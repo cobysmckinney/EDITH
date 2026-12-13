@@ -2,15 +2,20 @@ name: Release
 
 # Builds, signs and publishes a Wingman release on GitHub Releases
 # (docs/github-releases-plan.md, 3.2): a nightly beta from next every night,
-# and stable from master by hand.
+# and stable from master by hand. The scheduled beta follows the nightly
+# (nightly.yml: the whole Windows suite, three runs on each PowerShell edition,
+# #803): it is built only when the newest scheduled nightly of next finished
+# green within the last day, from the commit that nightly tested
+# (scripts/nightly-gate.js). A beta started by hand does not wait for it.
 #   gh workflow run release.yml                          beta from next (a dry run unless dry_run=false)
 #   gh workflow run release.yml -f channel=stable        stable from master: waits for the owner
 #   gh workflow run release.yml -f channel=stable -f fix=true    the live stable's next fix
 #
 # Jobs, in order:
-#   plan           what the release-state branch serves, the version and tag
+#   plan           the nightly a scheduled beta follows, what the release-state branch
+#                  serves, the version and tag
 #   approve        stable only: the stable-approval environment waits for the owner
-#   test-*         npm test on Linux and Windows
+#   test-*         npm test on Linux, and on Windows on the desktop runtime's Node
 #   build          Windows, environment signing: stage the release, sign its
 #                  PowerShell scripts with Artifact Signing (OIDC, no secret),
 #                  seal it (scripts/release-build.js). Native binaries are not
@@ -31,7 +36,7 @@ name: Release
 # Live since the cut-over (P5): FORCE_DRY_RUN below is 'false'. Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
 on:
   schedule:
-    # 03:17 Pacific standard time, 02:17 in summer.
+    # 03:17 Pacific standard time, 02:17 in summer: three hours after the nightly.
     - cron: '17 11 * * *'
   workflow_dispatch:
     inputs:
@@ -69,6 +74,9 @@ jobs:
     name: Plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       dry_run: ${{ steps.mode.outputs.dry_run }}
       channel: ${{ steps.mode.outputs.channel }}
@@ -88,22 +96,46 @@ jobs:
             beta|stable) echo "channel=${INPUT_CHANNEL:-beta}" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::channel must be beta or stable."; exit 1 ;;
           esac
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Node's built-ins only, before any checkout of the code to release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Stable comes only from master, beta from next.
-          ref: ${{ steps.mode.outputs.channel == 'stable' && 'master' || 'next' }}
+          node-version: '24'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          path: gate
+          sparse-checkout: |
+            scripts/nightly-gate.js
+            src/entry-point.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # A scheduled beta needs a green nightly of next (#803); when there is
+      # none the rest of the run is skipped, with a warning.
+      - id: nightly
+        name: The nightly this beta follows
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$REPO/actions/workflows/nightly.yml/runs?branch=next&event=schedule&per_page=1" | node gate/scripts/nightly-gate.js
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.nightly.outputs.green != 'false'
+        with:
+          # Stable comes only from master, beta from next: after a nightly,
+          # the commit of next it tested.
+          ref: ${{ steps.nightly.outputs.sha || (steps.mode.outputs.channel == 'stable' && 'master' || 'next') }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.nightly.outputs.green != 'false'
         with:
           ref: release-state
           path: state
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
       - id: plan
         name: Version, tag and whether to publish
+        if: steps.nightly.outputs.green != 'false'
         env:
           CHANNEL: ${{ steps.mode.outputs.channel }}
           FIX: ${{ inputs.fix && '--fix' || '' }}
@@ -155,7 +187,7 @@ jobs:
     needs: [plan, approve]
     if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.approve.result != 'failure' }}
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +198,27 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npm test
+      # The tests run on the desktop runtime's own Node, as Wingman does (#803).
+      - name: Restore the desktop runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Prepare the desktop runtime
+        run: node src/desktop/launch.js --check --every-percent
+      - name: Find the desktop runtime
+        run: |
+          $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
+          if (-not $electron) { throw 'The desktop runtime is not prepared.' }
+          "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+      # electron.exe is a Windows GUI program: PowerShell runs one without
+      # waiting, and without its exit code, unless its output is piped.
+      - name: Tests on the desktop runtime's Node
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build:
     name: Build and sign (windows-2025)

@@ -117,7 +117,7 @@ function requireBot(id) {
 }
 
 // approvalMode: "auto" or "ask" for its unattended runs (src/schedule.js),
-// or undefined to follow CONFIRM_TOOLS.
+// or undefined for none (its runs then work on their own; jobRunMode).
 export function createBot(fields) {
   return addJob(newBotJob(fields));
 }
@@ -286,15 +286,37 @@ function readPreviousNotebook(id) {
   return previousNotebookStore(id).read()?.trim() ?? null;
 }
 
-// An empty notebook is no file, and its copies go with it.
-function storeNotebook(path, text) {
-  if (text) notebookStore(path).replace(`${text}\n`);
-  else notebookStore(path).remove();
+// A notebook change is written as steps, [store, text] (text null: remove
+// the file), yielded by the generators below, which return the change's
+// result. The plain writers run them for tools, the scheduler and the
+// terminal; the *Async ones for the desktop's main process, where waiting
+// for a lock another process holds never holds up the window (#915).
+function runSteps(steps) {
+  let step = steps.next();
+  while (!step.done) {
+    const [store, text] = step.value;
+    if (text === null) store.remove(); else store.replace(text);
+    step = steps.next();
+  }
+  return step.value;
 }
+
+async function runStepsAsync(steps) {
+  let step = steps.next();
+  while (!step.done) {
+    const [store, text] = step.value;
+    if (text === null) store.remove(); else await store.replaceAsync(text);
+    step = steps.next();
+  }
+  return step.value;
+}
+
+// An empty notebook is no file, and its copies go with it.
+const storeNotebook = (id, text) => [notebookStore(notebookPath(id)), text ? `${text}\n` : null];
 
 // The previous version is kept also when it is empty (an empty file), so
 // that undoing a bot's first notebook gives back an empty one.
-const keepPreviousNotebook = (id, text) => previousNotebookStore(id).replace(text ? `${text}\n` : "");
+const keepPreviousNotebook = (id, text) => [previousNotebookStore(id), text ? `${text}\n` : ""];
 
 // ---------------------------------------------------------------------------
 // Notebook history: ~/.edith/bots/<id>.history/<n>.md holds version n of the
@@ -407,13 +429,21 @@ function notebookVersionsByRun(id) {
 // Replaces the notebook, keeping the version it replaces for undo and the
 // new one in the history. author: { by, run? } (NOTEBOOK_AUTHORS).
 export function writeNotebook(id, text, author = { by: "chat" }) {
+  return runSteps(notebookWrite(id, text, author));
+}
+
+export function writeNotebookAsync(id, text, author = { by: "chat" }) {
+  return runStepsAsync(notebookWrite(id, text, author));
+}
+
+function* notebookWrite(id, text, author) {
   requireBot(id);
   const notebook = validateNotebook(text);
   const current = readNotebook(id);
   if (current === notebook) return { changed: false, chars: notebook.length };
   const written = notebookWrittenAt(id);
-  keepPreviousNotebook(id, current);
-  storeNotebook(notebookPath(id), notebook);
+  yield keepPreviousNotebook(id, current);
+  yield storeNotebook(id, notebook);
   const version = recordNotebookVersion(id, current, notebook, author, written);
   return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
 }
@@ -440,11 +470,19 @@ export function writeRunNotebook(id, text) {
 // change of its own (Undo last change can take it back), recorded as a
 // restore of n. Returns the notebook text.
 export function restoreNotebookVersion(id, version) {
+  return runSteps(notebookVersionRestore(id, version));
+}
+
+export function restoreNotebookVersionAsync(id, version) {
+  return runStepsAsync(notebookVersionRestore(id, version));
+}
+
+function* notebookVersionRestore(id, version) {
   requireBot(id);
   if (!Number.isSafeInteger(version) || version < 1) throw new Error("Invalid notebook version.");
   const entry = readVersion(id, version);
   if (!entry) throw new Error(`Version ${version} of the notebook is no longer kept.`);
-  writeNotebook(id, entry.text, { by: "restore", from: version });
+  yield* notebookWrite(id, entry.text, { by: "restore", from: version });
   return readNotebook(id);
 }
 
@@ -455,6 +493,14 @@ export function restoreNotebookVersion(id, version) {
 // it is refused. Without `expect` (Undo last change on the bot's page, which
 // shows the current notebook) the last change is undone whatever it was.
 export function restorePreviousNotebook(id, { expect = null } = {}) {
+  return runSteps(previousNotebookRestore(id, expect));
+}
+
+export function restorePreviousNotebookAsync(id, { expect = null } = {}) {
+  return runStepsAsync(previousNotebookRestore(id, expect));
+}
+
+function* previousNotebookRestore(id, expect) {
   requireBot(id);
   if (expect !== null && expect !== notebookVersion(id)) {
     throw new Error("The notebook has changed since then, so this change can no longer be undone from here. The bot's page shows the notebook as it is now.");
@@ -463,8 +509,8 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
   if (previous === null) throw new Error("There is no earlier notebook version.");
   const current = readNotebook(id);
   const written = notebookWrittenAt(id);
-  storeNotebook(notebookPath(id), previous);
-  keepPreviousNotebook(id, current);
+  yield storeNotebook(id, previous);
+  yield keepPreviousNotebook(id, current);
   if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" }, written);
   return readNotebook(id);
 }
@@ -552,9 +598,21 @@ export function unreportedRuns(id) {
 // The chat was given the report of the run that started at `started`, and
 // with it every earlier one.
 export function markRunsReported(id, started) {
+  reportedStore(id).update(reportedChange(started));
+}
+
+// The same for the desktop's main process, which places the reports (#915).
+export async function markRunsReportedAsync(id, started) {
+  await reportedStore(id).updateAsync(reportedChange(started));
+}
+
+// The marker only moves forward; the change runs under the marker's lock.
+function reportedChange(started) {
   if (typeof started !== "string" || !RUN_STARTED.test(started)) throw new Error("Invalid run.");
-  const through = reportedThrough(id);
-  if (!through || started > through) reportedStore(id).replace(`${started}\n`);
+  return (stored) => {
+    const through = (stored ?? "").trim();
+    return RUN_STARTED.test(through) && started <= through ? undefined : `${started}\n`;
+  };
 }
 
 // A run's report as it is placed in the bot's chat: { note, text }. text is

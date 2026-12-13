@@ -43,11 +43,14 @@ import { isRecord } from "./is-record.js";
 export { SCRIPTS_DIR };
 const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+// A script's origin as it is stored: "edith" for one Wingman wrote, the name
+// 6.4 reads, which this release keeps writing (#826, src/legacy-names.js).
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];
-// A later release writes the origin "wingman": the same as "edith", which is
-// what this one keeps, so a script it saved still restores and lists here.
+// The same origins as the model and the window are told them: "wingman".
+export const SHOWN_SCRIPT_ORIGINS = ["user", "wingman", "learned"];
 const ORIGIN_ALIASES = Object.freeze({ wingman: "edith" });
 export const scriptOrigin = (origin) => (typeof origin === "string" && Object.hasOwn(ORIGIN_ALIASES, origin) ? ORIGIN_ALIASES[origin] : origin);
+export const shownScriptOrigin = (origin) => (scriptOrigin(origin) === "edith" ? "wingman" : origin);
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const MAX_TAGS = 20;
@@ -424,7 +427,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const givenTags = normalizeTags(args.tags);
   // A file from disk is the user's own script unless the caller says otherwise.
   const origin = scriptOrigin(args.origin) ?? (file ? "user" : "edith");
-  if (!SCRIPT_ORIGINS.includes(origin)) throw new Error(`origin must be one of ${SCRIPT_ORIGINS.join(", ")}.`);
+  if (!SCRIPT_ORIGINS.includes(origin)) throw new Error(`origin must be one of ${SHOWN_SCRIPT_ORIGINS.join(", ")}.`);
   const existing = readMetaOrNull(name);
   // A new version without tags keeps the script's tags.
   const tags = args.tags === undefined && existing ? existing.tags ?? [] : givenTags;
@@ -477,8 +480,9 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     }])].slice(-MAX_VERSION_RECORDS),
   };
   // Runs recorded while the script was checked are kept, and so are fields
-  // this version does not know.
-  metaStore(name).update((current) => ({ ...current, ...meta,
+  // this version does not know. Waiting for the lock never holds up the
+  // desktop's window, which saves imported and restored scripts (#915).
+  await metaStore(name).updateAsync((current) => ({ ...current, ...meta,
     ...(current ? { runs: current.runs ?? meta.runs, failures: current.failures ?? meta.failures, last_run: current.last_run ?? meta.last_run } : {}) }));
   return {
     action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,
@@ -498,7 +502,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
 function scriptSummary(meta) {
   return {
     name: meta.name, description: meta.description, tags: meta.tags ?? [], version: meta.version, updated: meta.updated,
-    origin: scriptOrigin(meta.origin), runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
+    origin: shownScriptOrigin(meta.origin), runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
     parameters: (meta.parameters ?? []).map((parameter) => `${parameter.mandatory ? "" : "["}-${parameter.name}${parameter.type ? ` <${parameter.type}>` : ""}${parameter.mandatory ? "" : "]"}`),
     admin: Boolean(meta.requires?.admin?.required),
     risks: [...new Set((meta.risks ?? []).map((risk) => risk.label))],
@@ -552,12 +556,12 @@ export function showScript({ name, version, diff = false } = {}) {
   if (text === null) throw new Error(`Version ${shown} of ${name} is not stored.`);
   const result = {
     name: meta.name, description: meta.description, tags: meta.tags ?? [], version: shown, current_version: meta.version,
-    origin: scriptOrigin(meta.origin), created: meta.created, updated: meta.updated, path: files.script,
+    origin: shownScriptOrigin(meta.origin), created: meta.created, updated: meta.updated, path: files.script,
     parameters: meta.parameters ?? [], requires: meta.requires ?? {}, risks: meta.risks ?? [], compatibility: meta.compatibility ?? [],
     help: meta.help ?? {}, runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
-    versions: (meta.versions ?? []).slice(-50),
+    versions: (meta.versions ?? []).slice(-50).map((record) => (record?.origin ? { ...record, origin: shownScriptOrigin(record.origin) } : record)),
     tests: { exists: existsSync(files.tests), path: files.tests },
-    modified_outside_edith: shown === meta.version && sha256(text) !== meta.sha256,
+    modified_outside_wingman: shown === meta.version && sha256(text) !== meta.sha256,
     text,
   };
   if (diff === true) {

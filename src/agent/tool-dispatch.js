@@ -13,7 +13,7 @@ import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSign
 import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { modeName } from "../approval-wording.js";
+import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
@@ -309,7 +309,7 @@ export function installToolDispatch(ctx) {
       if (risk && isHeadless()) return headlessRiskDenial(risk);
       // A scheduled run's own mode is its task's (src/scheduler.js sets it).
       if (isHeadless()) return headlessApprovalDenial(tool, source, ctx.dependencies?.scheduledJob ? ctx.approvalMode : null);
-      sink.setState(`Approval: ${tool.name}`, true);
+      sink.setState(WAITING_FOR_ANSWER, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
@@ -558,14 +558,17 @@ export function installToolDispatch(ctx) {
   function withRepeatNote(turn, tool, result) {
     if (isToolFailure(result) || !readOnly(turn, tool)) return result;
     if (turn.repeat?.key !== toolOperationKey(tool) || turn.repeat.sameResults < 2) return result;
-    return { ...result, edith_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
+    return { ...result, wingman_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
       "Use the earlier result instead of repeating the call; a third identical call stops the request." };
   }
 
   // Tells the model that its direct call loaded the tool's group.
+  // First in the result, so it survives when the result is later sent
+  // shortened: where the text bridge keeps the catalog cached, the request
+  // builder adds the group's tools after this result (src/protocol.js).
   function withGroupNote(result, groupId) {
     if (!groupId || !result || typeof result !== "object" || Array.isArray(result)) return result;
-    return { ...result, tool_group_loaded: `${groupId} (its tools stay available in this conversation)` };
+    return { tool_group_loaded: `${groupId} (its tools stay available in this conversation)`, ...result };
   }
 
   // A feature tool's image (a page screenshot) is sent with the next model

@@ -7,6 +7,11 @@
 // Windows cannot delete a running program, and cmd.exe still reads the
 // command's file, so those go once this exits.
 //
+// A copy installed for every user (under Program Files) also loses the
+// detection value deployment tools check (src/update/detection.js). Run as
+// an administrator already (from a deployment tool, as SYSTEM), the parts
+// under Program Files are removed without asking Windows for one.
+//
 // It lists what it found, with sizes, and asks once. It refuses while an
 // Wingman process runs (the desktop app, chats finishing in the background,
 // the terminal, the scheduler), since Windows cannot delete files in use and
@@ -25,6 +30,8 @@ import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from ".
 import { readEnv } from "../env-names.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
+import { programDataFolder, UPDATE_TASK_NAME } from "./system-task.js";
+import { DETECTION_KEY_POWERSHELL, detectionRemovalLine } from "./detection.js";
 
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: wingman uninstall)",
@@ -82,7 +89,7 @@ function runPowerShell(script, env, options = {}) {
 }
 
 // Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
-// the all-users folders (install-edith.ps1, unless -PerUser).
+// the all-users folders (install-wingman.ps1, unless -PerUser).
 function windowsShortcutFolders(env) {
   const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
     "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
@@ -213,7 +220,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   folders = shortcutFolders({ env, platform, home }), readLnk, canChange = canChangeFolder, execPath = process.execPath } = {}) {
   if (!isInstalledCopy(root)) {
     return { refusal: `${root} is not an installed copy of Wingman (it has no release.json, or it is a git checkout), so nothing was removed. ` +
-      "To remove a checkout's shortcuts, run its scripts/install-edith script with --remove (-Remove on Windows)." };
+      "To remove a checkout's shortcuts, run its scripts/install-wingman script with --remove (-Remove on Windows)." };
   }
   const remove = [], admin = [], kept = [];
   for (const shortcut of findShortcuts(root, { folders, env, platform, readLnk })) {
@@ -232,7 +239,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
   // Program Files\Wingman\electron: an administrator put it there (the website's install.ps1 asks
-  // for one, as does install-edith.ps1), and the launcher looks for it.
+  // for one, as does install-wingman.ps1), and the launcher looks for it.
   const machineFolder = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "Wingman") : null;
   const machine = machineFolder ? join(machineFolder, "electron") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine), machineRuntime: true });
@@ -241,16 +248,37 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   // never deleted for the user, not even with --data.
   const chosen = data !== dataDir({ home, env: {} });
   if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
-  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
+  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
+  const underProgramFiles = Boolean(machineFolder) && [env.ProgramFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder)));
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
-  else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true,
-    underProgramFiles: Boolean(machineFolder) && [env.ProgramFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder))) });
+  else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true, underProgramFiles });
+  // The update task and its inbox (src/update/system-task.js, update-inbox.js)
+  // belong to a copy under Program Files\Wingman.
+  if (machineFolder && sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(machineFolder))) {
+    admin.push({ label: "Wingman Update task (installs updates for every user of this computer)", path: UPDATE_TASK_NAME, updateTask: true });
+    const parent = join(programDataFolder(env), "Wingman");
+    if (existsSync(parent)) admin.push({ label: "Update inbox (files the update task had not used yet)", path: parent, bytes: pathSize(parent), updateInbox: true });
+  }
+  // Removed by the administrator's step once the install folder is gone.
+  if (underProgramFiles) admin.push({ label: "Detection value for deployment tools", path: DETECTION_KEY_POWERSHELL, detection: true, root });
   if (platform !== "win32") kept.push("Node.js stays installed.");
-  if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, "Electron"))) {
-    kept.push(`${join(env.APPDATA, "Electron")}: the desktop runtime's own cache, which other Electron apps run from source may share. Delete it yourself if nothing else uses it.`);
+  // Wingman's own Electron profile is in the data folder (src/desktop/profile.js)
+  // and goes with it. Releases before 27.1 used Electron's shared one.
+  const sharedProfile = sharedElectronProfile({ env, platform, home });
+  if (sharedProfile && existsSync(sharedProfile)) {
+    kept.push(`${sharedProfile}: the desktop runtime's shared profile, which Wingman used before 27.1 and other Electron apps run from source may use. Delete it yourself if nothing else uses it.`);
   }
   return { remove, admin, kept };
+}
+
+// The profile Electron gives an app it does not know the name of: Wingman's
+// before 27.1, and any other Electron app's run from source.
+export function sharedElectronProfile({ env = process.env, platform = process.platform, home = homedir() } = {}) {
+  if (platform === "win32") return env.APPDATA?.trim() ? join(env.APPDATA.trim(), "Electron") : null;
+  if (platform === "darwin") return join(home, "Library", "Application Support", "Electron");
+  const config = env.XDG_CONFIG_HOME?.trim();
+  return join(config && config.startsWith("/") ? config : join(home, ".config"), "Electron");
 }
 
 // The per-user unpacked runtime (src/desktop/launch.js), outside the install
@@ -264,16 +292,52 @@ export function runtimeCacheDirectory({ env = process.env, platform = process.pl
 // Files\Wingman (app, where the website installs it) or directly under
 // Program Files, and the all-users shortcuts. Anything else an administrator
 // put somewhere is left to them.
-export const elevatedRemovable = (item) => Boolean(item.machineRuntime || item.shortcut || item.underProgramFiles);
+export const elevatedRemovable = (item) => Boolean(item.machineRuntime || item.shortcut || item.underProgramFiles || item.updateTask || item.updateInbox || item.detection);
+
+// The elevated lines that remove the update task and its inbox. The task
+// goes first, so it cannot start while its files go. The inbox (in
+// ProgramData, where users may make folders) is emptied only when it and its
+// folder are folders, not links, that Administrators own: Wingman made them
+// so (src/update/update-inbox.js), and no user can then change them. Only
+// files are removed from it (a link there removes only the link), then the
+// two folders, each only when empty.
+function updateTaskRemovalLines({ task, inbox }) {
+  const lines = [];
+  if (task) {
+    // A run going now is stopped first, so it does not write into what is removed.
+    lines.push(`& (Join-Path ([Environment]::GetFolderPath('System')) 'schtasks.exe') /end /tn ${powerShellLiteral(UPDATE_TASK_NAME)} 2>$null | Out-Null`,
+      `& (Join-Path ([Environment]::GetFolderPath('System')) 'schtasks.exe') /delete /tn ${powerShellLiteral(UPDATE_TASK_NAME)} /f 2>$null | Out-Null`);
+  }
+  if (inbox) {
+    lines.push(
+      "function Test-AdministratorsFolder([string]$Path) {",
+      "  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue",
+      "  if (-not $item -or -not $item.PSIsContainer -or \"$($item.Attributes)\" -match 'ReparsePoint') { return $false }",
+      "  try { return (Get-Acl -LiteralPath $Path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' } catch { return $false }",
+      "}",
+      "$inboxParent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Wingman'",
+      "$inbox = Join-Path $inboxParent 'inbox'",
+      "if ((Test-AdministratorsFolder $inboxParent) -and (Test-AdministratorsFolder $inbox)) {",
+      "  Get-ChildItem -LiteralPath $inbox -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }",
+      "  if (-not (Get-ChildItem -LiteralPath $inbox -Force)) { Remove-Item -LiteralPath $inbox -Force -ErrorAction SilentlyContinue }",
+      "  if (-not (Get-ChildItem -LiteralPath $inboxParent -Force)) { Remove-Item -LiteralPath $inboxParent -Force -ErrorAction SilentlyContinue }",
+      "}");
+  }
+  return lines;
+}
 
 // The PowerShell that removes them as an administrator once this process
 // (pid) has ended. It checks each path again itself, against the folders
 // Windows names, so it removes nothing else whatever it is given. Program
 // Files\Wingman itself goes once nothing is left in it but the copy of
-// these steps (src/update/elevate.js).
-export function adminRemovalScript(paths, pid) {
+// these steps (src/update/elevate.js). updateTask, updateInbox: also remove
+// the update task and its inbox (updateTaskRemovalLines). detectionRoot: the
+// install folder of a copy for every user; once it is gone (this process may
+// remove it, a few seconds after it ends), so is the detection value.
+export function adminRemovalScript(paths, pid, { updateTask = false, updateInbox = false, detectionRoot = null } = {}) {
   return [
     "$ErrorActionPreference = 'Continue'",
+    ...updateTaskRemovalLines({ task: updateTask, inbox: false }),
     "$programFiles = [Environment]::GetFolderPath('ProgramFiles')",
     "$wingman = Join-Path $programFiles 'Wingman'",
     "$shortcutFolders = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))",
@@ -288,16 +352,23 @@ export function adminRemovalScript(paths, pid) {
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
     `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
+    ...updateTaskRemovalLines({ task: false, inbox: updateInbox }),
+    ...(detectionRoot ? [
+      `$detectionMain = Join-Path ${powerShellLiteral(detectionRoot)} 'src\\main.js'`,
+      "for ($wait = 0; $wait -lt 30 -and (Test-Path -LiteralPath $detectionMain); $wait++) { Start-Sleep -Seconds 1 }",
+      `if (-not (Test-Path -LiteralPath $detectionMain)) { ${detectionRemovalLine()} }`,
+    ] : []),
     "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
   ].join("\r\n");
 }
 
-export function describePlan(plan, { platform = process.platform } = {}) {
+export function describePlan(plan, { platform = process.platform, administrator = false } = {}) {
   const lines = ["This removes:"];
   for (const item of plan.remove) lines.push(`  ${item.label}: ${item.path}${item.bytes ? `  (${sizeLabel(item.bytes)})` : ""}`);
   const elevated = platform === "win32" ? plan.admin.filter(elevatedRemovable) : [];
   if (elevated.length) {
-    lines.push("", "And, as an administrator (Windows asks first; other users of this computer lose them too):");
+    lines.push("", administrator ? "And, as the administrator this runs as (other users of this computer lose them too):"
+      : "And, as an administrator (Windows asks first; other users of this computer lose them too):");
     for (const item of elevated) lines.push(`  ${item.label}: ${item.path}${item.bytes ? `  (${sizeLabel(item.bytes)})` : ""}`);
   }
   const manual = plan.admin.filter((item) => !elevated.includes(item));
@@ -313,10 +384,12 @@ export function describePlan(plan, { platform = process.platform } = {}) {
 // Windows refuses to delete a folder a process still has open (a console
 // whose current folder is inside it, the runtime this runs on). What is left,
 // a folder or a file, goes a few seconds later, once this has exited.
-function removeAfterExit(path, env) {
-  const command = `ping -n 5 127.0.0.1 >nul & del /f /q "${path}" 2>nul & rmdir /s /q "${path}" 2>nul`;
+// ping by its full path: cmd.exe would look for a bare name in the current
+// folder first.
+function removeAfterExit(path) {
+  const command = `"${windowsSystemTool("PING.EXE")}" -n 5 127.0.0.1 >nul & del /f /q "${path}" 2>nul & rmdir /s /q "${path}" 2>nul`;
   // Verbatim: Node would otherwise escape the inner quotes as \", which cmd.exe does not read.
-  const child = spawn(windowsSystemTool("cmd.exe", env), ["/d", "/s", "/c", `"${command}"`],
+  const child = spawn(windowsSystemTool("cmd.exe"), ["/d", "/s", "/c", `"${command}"`],
     { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
   child.unref();
 }
@@ -343,13 +416,24 @@ export function removePlanned(plan, { env = process.env, platform = process.plat
   return { removed, failed, deferred, afterExit };
 }
 
+// Runs the administrator's removal steps in a PowerShell of their own (the
+// one powerShellHost picks), for an uninstall that already runs as an
+// administrator: it outlives this process, which it waits for.
+function runAdminSteps({ script, env = process.env }) {
+  const host = powerShellHost(env);
+  const child = spawn(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { detached: true, stdio: "ignore", windowsHide: true, env: powerShellChildEnv(host, env) });
+  child.unref();
+  return { approved: true };
+}
+
 // The console's input also under the desktop runtime (src/console-input.js).
 async function askYes(question, input = terminalInput()) {
   const prompt = createInterface({ input, output: process.stdout });
   try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); releaseTerminalInput(input); }
 }
 
-// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, later, execPath, elevate.
+// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, later, execPath, elevate, runAdmin.
 export async function runUninstall(args = [], options = {}) {
   const write = options.write ?? ((text) => process.stdout.write(`${text}\n`));
   const unknown = args.find((arg) => !["--data", "--yes", "-y", "--help", "-h"].includes(arg));
@@ -371,7 +455,11 @@ export async function runUninstall(args = [], options = {}) {
     write(`Wingman is still running: ${which}. Close Wingman, and let any chat finishing in the background end or stop it, then run this again. Nothing was removed.`);
     return 1;
   }
-  write(describePlan(plan, { platform }));
+  // Already an administrator (an elevated window, or SYSTEM from a
+  // deployment tool): Program Files\Wingman is this account's to change.
+  const machineFolder = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "Wingman") : null;
+  const administrator = Boolean(machineFolder) && existsSync(machineFolder) && (options.canChange ?? canChangeFolder)(machineFolder);
+  write(describePlan(plan, { platform, administrator }));
   const yes = args.includes("--yes") || args.includes("-y");
   if (!yes && !(options.ask ? true : terminalInput().isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
   const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove Wingman and delete your data?" : "Remove Wingman?"} [y/N] `);
@@ -388,17 +476,23 @@ export async function runUninstall(args = [], options = {}) {
   let left = plan.admin;
   const elevated = platform === "win32" ? plan.admin.filter(elevatedRemovable) : [];
   if (elevated.length) {
-    write("Windows asks for an administrator to remove the parts under Program Files.");
+    if (!administrator) write("Windows asks for an administrator to remove the parts under Program Files.");
     let answer = { approved: false };
     let failed = false;
-    try { answer = await (options.elevate ?? runElevated)({ script: adminRemovalScript(elevated.map((item) => item.path), process.pid), wait: false, platform }); }
+    const detection = elevated.find((item) => item.detection);
+    const paths = elevated.filter((item) => !item.updateTask && !item.updateInbox && !item.detection).map((item) => item.path);
+    const script = adminRemovalScript(paths, process.pid, { updateTask: elevated.some((item) => item.updateTask), updateInbox: elevated.some((item) => item.updateInbox),
+      detectionRoot: detection?.root ?? null });
+    try { answer = administrator ? await (options.runAdmin ?? runAdminSteps)({ script, env }) : await (options.elevate ?? runElevated)({ script, wait: false, platform }); }
     catch (error) { failed = true; write(`Could not ask for an administrator (${error.message}).`); }
     if (answer.approved) {
       left = plan.admin.filter((item) => !elevated.includes(item));
       write("They are removed a few seconds after this ends.");
     } else {
-      write(`${failed ? "So" : "Nobody approved it, so"} these are left in place:\n${elevated.map((item) => `  ${item.path}`).join("\n")}\n` +
-        "  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'");
+      const task = elevated.some((item) => item.updateTask);
+      write(`${failed ? "So" : "Nobody approved it, so"} these are left in place:\n${elevated.filter((item) => !item.updateTask).map((item) => `  ${item.path}`).join("\n")}\n` +
+        "  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'" +
+        (task ? `\n  and the Wingman Update task with: schtasks /delete /tn ${UPDATE_TASK_NAME} /f` : ""));
     }
   }
   const leftForAdmin = left.some((item) => item.installFolder);

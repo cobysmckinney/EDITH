@@ -20,6 +20,12 @@ export const MODE_NAMES = Object.freeze({
 });
 export const modeName = (mode) => MODE_NAMES[mode]?.label ?? "";
 
+// While an approval or a question waits on the user (#742, board M3): the
+// live status line in the desktop and both terminals, and the message box,
+// which offers no Send until the card is answered.
+export const WAITING_FOR_ANSWER = "Waiting for your answer";
+export const ANSWER_PLACEHOLDER = "Answer the request above";
+
 // The modes a bot or scheduled task can run in, unattended: Plans first needs
 // someone to approve the plan, so a job is never in it. Stored on the job as
 // approval_mode (src/schedule.js). What each means for a run with nobody

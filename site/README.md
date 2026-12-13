@@ -212,7 +212,7 @@ runs it only if it starts with `// EDITH installer`, and both the bootstrap
 and the release's installer retry with curl when `fetch` is refused (the large
 dependencies archive continues where a dropped connection stopped). A refusal
 is reported in a few lines, never as the filter's page. On Windows the
-installed copy's `scripts/install-edith.ps1` then verifies and test-starts the
+installed copy's `scripts/install-wingman.ps1` then verifies and test-starts the
 desktop runtime and creates the shortcuts. Options are environment variables:
 `WINGMAN_CHANNEL=beta`, `WINGMAN_INSTALL_DIR`, on Windows `WINGMAN_PER_USER=1`, and
 on macOS and Linux `WINGMAN_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
@@ -256,7 +256,7 @@ All of them print as one installer: a heading, one line per finished step
 (`✓ Desktop runtime  Electron 44.4.5, signed by ...`), then closing lines.
 On a terminal the running step is a single line that redraws, with a spinner
 and, for downloads, a progress bar (`createReporter` in `install.mjs`; the
-same shape in `scripts/install-edith.ps1`, which `install.ps1` runs with
+same shape in `scripts/install-wingman.ps1`, which `install.ps1` runs with
 `WINGMAN_SETUP_NESTED=1`, and `EDITH_SETUP_NESTED=1` for a release before
 27.1, so it adds steps without a heading of its own).
 Output that is not a terminal gets the finished steps only, in ASCII, and
@@ -282,6 +282,9 @@ an isolated home folder. Tools really run there. Paths are rewritten to
 details of the computer it ran on.
 
 - After renderer changes: `npm run build:site`.
+- A new bridge method (a table in `src/desktop/ipc/`) needs an answer in
+  `site/demo/backend.js`, or its path in `DEMO_REFUSES` there;
+  test/desktop-ipc-parity.test.js fails until it has one.
 - After changes to the protocol, tools or their output: `npm run site:record`,
   then `npm run build:site`. Windows only (the scenarios use PowerShell).
 - New scenario: add it to `site/demo/scenarios.js` and a task button (the

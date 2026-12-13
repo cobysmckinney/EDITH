@@ -3,21 +3,52 @@
 // A program started by its bare name ("powershell.exe") is searched for, and
 // on Windows the search begins in the current folder: a file of that name
 // planted in the folder Wingman was started in would run instead. These paths
-// come from %SystemRoot% and %ProgramFiles%, never from PATH or the working
-// folder (as src/update/curl.js does for curl.exe).
-import { existsSync } from "node:fs";
+// never come from PATH or the working folder. System32 is taken from the
+// operating system, never from %SystemRoot% or %windir% (#940): an elevated
+// step must not run a tar.exe or icacls.exe from a folder an environment
+// variable names. PowerShell 7 comes from %ProgramFiles%.
+import { existsSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
 
+// \\?\GLOBALROOT\SystemRoot is the kernel's own \SystemRoot link, which
+// Windows sets at boot to the folder it started from (what
+// GetWindowsDirectory reports). Resolving it asks the file system for the
+// folder's real path, so no environment variable takes part.
+const KERNEL_SYSTEM_ROOT = "\\\\?\\GLOBALROOT\\SystemRoot";
+const DEFAULT_WINDOWS_FOLDER = "C:\\Windows";
+const DRIVE_PATH = /^[A-Za-z]:\\[^\\/:*?"<>|]/;
+
+// The Windows folder as the operating system reports it, or null when it
+// cannot be read. resolve: the real-path lookup (tests).
+export function readWindowsFolder({ resolve = realpathSync.native, platform = process.platform } = {}) {
+  if (platform !== "win32") return null;
+  try {
+    const folder = String(resolve(KERNEL_SYSTEM_ROOT)).replace(/\\+$/, "");
+    return DRIVE_PATH.test(folder) ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+let windowsFolderCache;
+
+// The Windows folder, read once per process. Where the operating system
+// cannot say, C:\Windows, never an environment variable.
+export function windowsFolder() {
+  windowsFolderCache ??= readWindowsFolder() ?? DEFAULT_WINDOWS_FOLDER;
+  return windowsFolderCache;
+}
+
 // A file in System32, for example "rundll32.exe" or "tar.exe".
-export function windowsSystemTool(name, env = process.env) {
-  return win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", name);
+export function windowsSystemTool(name) {
+  return win32.join(windowsFolder(), "System32", name);
 }
 
 // Windows PowerShell 5.1. Deprecated (KB5137172) and blocked by policy on
 // some machines: start it only through powerShellHost, which prefers
 // PowerShell 7.
-export function windowsPowerShell(env = process.env) {
-  return windowsSystemTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), env);
+export function windowsPowerShell() {
+  return windowsSystemTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"));
 }
 
 // PowerShell 7 where its installer (MSI, winget) puts it. Program Files can
@@ -42,7 +73,7 @@ const HOSTS = {
 export function powerShellHost(env = process.env, exists = existsSync) {
   const pwsh = powerShell7(env);
   if (exists(pwsh)) return { ...HOSTS.core, path: pwsh, installed: true };
-  const desktop = windowsPowerShell(env);
+  const desktop = windowsPowerShell();
   return { ...HOSTS.desktop, path: desktop, installed: exists(desktop) };
 }
 

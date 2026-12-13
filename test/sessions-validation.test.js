@@ -631,6 +631,21 @@ test("recovery opt-out skips automatic writes while explicit save/list/delete re
   agent.quit();
 });
 
+test("/sessions says how many conversations could not be read, in History's words (#778)", async () => {
+  config("");
+  const { agent, ui } = await agentWith(async () => final(), []);
+  const kept = sessions.saveSession(state([{ role: "user", content: "kept fixture" }]));
+  const damaged = sessions.saveSession(state([{ role: "user", content: "damaged fixture" }]));
+  fs.writeFileSync(damaged.file, "{ \"version\": ");
+  await agent.submit("/sessions");
+  const shown = ui.events.map((event) => String(event[2] ?? "")).find((text) => text.includes(kept.id));
+  assert.ok(shown, "the readable conversation is listed");
+  assert.ok(shown.startsWith("1 conversation could not be read (kept in "), shown);
+  assert.match(shown, /sessions\/unreadable\)\./);
+  assert.ok(!shown.includes(damaged.id), "the damaged one is not listed");
+  agent.quit();
+});
+
 test("saved session content is not exposed through built-in file content tools", async () => {
   const saved = sessions.saveSession(state([{ role: "user", content: "sensitive-fixture-marker" }]));
   const read = await TOOL_REGISTRY.read_file({ filename: saved.file });
@@ -802,4 +817,17 @@ test("two saves in the same millisecond keep their order in the listing (#450)",
     assert.deepEqual(listed, ids.toReversed(), "newest save first, whatever the random part of its id");
     assert.equal(sessions.groupSessionsByConversation(sessions.listSessions()).find((group) => group.conversationId === conversationId).id, ids.at(-1));
   } finally { clock.mock.restore(); }
+});
+
+// #789: a user message records the tool groups its turn loaded, so a
+// request can send their tools after it; 6.4 drops the field.
+test("a user message keeps the tool groups its turn loaded, and nothing else under that name", () => {
+  const [kept, mixed, other] = sessions.validateSessionMessages([
+    { role: "user", content: "Open example.com", tool_groups: ["browser", "bots"] },
+    { role: "user", content: "x", tool_groups: ["ok", "Bad Id", 7, "../x"] },
+    { role: "assistant", content: "y", tool_groups: ["browser"] },
+  ]);
+  assert.deepEqual(kept.tool_groups, ["browser", "bots"]);
+  assert.deepEqual(mixed.tool_groups, ["ok"]);
+  assert.equal("tool_groups" in other, false);
 });

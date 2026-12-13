@@ -68,11 +68,14 @@ export const HEALTHY_AFTER_MS = 30_000;
 // The `update` options Wingman 6.4 knows. Never add to this list: it is
 // what an older release can be given, not what this one accepts.
 export const EVERY_RELEASE_UPDATE_OPTIONS = Object.freeze(["--channel", "--runtime-dir", "--keep"]);
-const ROLES = new Set(["desktop", "scheduler", "update", "uninstall", "run-job"]);
-// Roles that may run as an administrator (src/update/elevate.js). They never
-// read the records, which this user can change: what runs elevated is only
-// ever chosen from the install folder.
-const ELEVATED_ROLES = new Set(["update", "uninstall"]);
+const ROLES = new Set(["desktop", "scheduler", "update", "uninstall", "run-job", "update-task"]);
+// Roles that may run as an administrator (src/update/elevate.js) or as
+// SYSTEM (the update task, src/update/system-task.js). They never read the
+// records, which this user can change: what runs elevated is only ever
+// chosen from the install folder.
+const ELEVATED_ROLES = new Set(["update", "uninstall", "update-task"]);
+// Roles a release before 27.1 does not have: never handed over to one.
+const NEWER_ROLES = new Set(["update-task"]);
 const RECORD_ROLE = /^[a-z][a-z-]{0,30}$/;
 // Set while a release this guard handed over to runs in this process, so
 // that release's own guard (27.1 and later) does not fall back again.
@@ -464,7 +467,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     result = await start(argv, { onStartFailure: role === "desktop" ? restartInto : null });
   } catch (error) {
     const target = fallbackTarget(install, commit);
-    if (!target) throw error;
+    if (!target || NEWER_ROLES.has(role)) throw error;
     if (ELEVATED_ROLES.has(role)) {
       log(`Wingman: ${role} could not start (${error.message}); trying ${saidVersion(target.version)}.`);
       return handOver(target, argv, { ...context, from: commit });

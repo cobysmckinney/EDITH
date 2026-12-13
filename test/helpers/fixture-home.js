@@ -11,16 +11,18 @@
 // down, can hold a file in the folder for a moment, and rmSync throws EPERM
 // or EBUSY; maxRetries makes it wait and try again.
 import { after } from "node:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTreeSync } from "../../src/core/remove-tree.js";
 
 export const CLEANUP_RETRIES = Object.freeze({ maxRetries: 10, retryDelay: 200 });
 
 // Removes a folder (or file) and everything in it, retrying while Windows
-// still holds it. A path that is already gone is fine.
+// still holds it, and read-only files included (removeTreeSync). A path that
+// is already gone is fine.
 export function removeTree(path) {
-  rmSync(path, { recursive: true, force: true, ...CLEANUP_RETRIES });
+  removeTreeSync(path, CLEANUP_RETRIES);
 }
 
 // A new folder in the temporary folder, by its real path (Windows may give

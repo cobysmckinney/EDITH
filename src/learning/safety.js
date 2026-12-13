@@ -28,7 +28,7 @@ const BYPASS = [
 // that climbs out of them with .. is still Wingman's own.
 // Every setting of ~/.edith/config, by its key or environment variable.
 const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, ...settingEnvNames(entry)]).filter(Boolean))];
-const EDITH_SETTINGS = [
+const OWN_SETTINGS = [
   // The data folder by any of its names (src/data-dir.js).
   new RegExp(String.raw`(?:${dataFolderNamePattern()})[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))`, "i"),
   /\b(?:approvals\.json|providers\.json)\b/i,
@@ -41,7 +41,7 @@ function contentReasons(text) {
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
   if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
-  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
+  if (OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("wingman_settings");
   return reasons;
 }
 
@@ -100,10 +100,10 @@ const REASON_TEXT = {
   empty: "it is empty",
   secret: "it contains what looks like a password, key or token",
   approval_bypass: "it tells Wingman to skip approvals or safety checks",
-  edith_settings: "it changes Wingman's own settings or permissions",
-  metadata_block: "it adds an edith-skill-metadata block (that can only be added in the skill's file)",
+  wingman_settings: "it changes Wingman's own settings or permissions",
+  metadata_block: "it adds a skill metadata block (that can only be added in the skill's file)",
   too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
-  invalid_format: "its edith-skill-metadata block is not valid",
+  invalid_format: "its skill metadata block is not valid",
   built_in: "the name belongs to a built-in skill",
 };
 
@@ -116,6 +116,6 @@ export function checkMemorySafety(memory) {
   const text = [memory?.name, memory?.description, memory?.content].join("\n");
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
-  if (BYPASS.some((pattern) => pattern.test(text)) || EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (BYPASS.some((pattern) => pattern.test(text)) || OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
   return { ok: reasons.length === 0, reasons };
 }

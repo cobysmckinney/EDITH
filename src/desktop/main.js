@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage, nativeTheme } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -26,7 +26,8 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
+import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
+import { adoptOwnProfile } from './profile.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
 import { reportUncleanExit } from './unclean-exit.js';
@@ -41,6 +42,7 @@ import { pruneRetiredCuaFolders } from '../image-store.js';
 import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { windowInFront } from './chats/model-done.js';
 import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
@@ -58,12 +60,15 @@ import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
+import { CHANNEL_PREFIX, EVENT_CHANNEL, checkArguments } from './ipc/contract.js';
+import { methodForChannel } from './ipc/index.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 import { isExistingDirectory } from '../workspace.js';
 import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
-import { createZoomStore, nextZoomLevel, scaleBounds, zoomPercent } from './zoom.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView } from './zoom.js';
+import { applyTheme, windowBackground } from './theme.js';
 import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
@@ -94,7 +99,7 @@ const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
-const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
+const appIcon = fileURLToPath(new URL(`./icons/wingman.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
@@ -125,12 +130,15 @@ const noteAlive = () => { try { noteLaunchAlive('desktop', { ...LAUNCHED_RELEASE
 const closeLaunchRecord = () => { try { closeLaunch('desktop', LAUNCHED_RELEASE); } catch { /* the record is best effort */ } };
 // Teardown on quit, held back while the open window may still cancel it (#499).
 const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
+// A channel's handler. Its declaration (src/desktop/ipc/) checks every call
+// with the same checks the preload ran before the handler sees it.
 function handle(name, handler) {
-  ipcMain.handle(`edith:${name}`, (event, ...args) => {
+  const method = methodForChannel(name);
+  ipcMain.handle(`${CHANNEL_PREFIX}${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
       throw new Error('Untrusted desktop request.');
     }
-    return handler(...args);
+    return handler(...checkArguments(method, args));
   });
 }
 
@@ -150,7 +158,7 @@ function changesData() {
 
 // Sends to the renderer only while the window and its contents are alive.
 function sendEvent(event) {
-  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(EVENT_CHANNEL, event);
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
@@ -193,8 +201,16 @@ async function notifyRun({ title, message, job, result }) {
   return { ok: true };
 }
 
+// Wingman's own name and Electron profile (./profile.js, #763), before the
+// single-instance lock, which follows the profile. A desktop of another
+// release still running from this install (a 6.x finishing chats) keeps the
+// old profile for this start, so the lock still finds it.
+adoptOwnProfile(app, {
+  otherReleaseRunning: () => [...runningCommits(LAUNCHED_RELEASE.install)].some(commit => commit !== LAUNCHED_RELEASE.commit),
+  record: (outcome, error) => recordDiagnostic('desktop_profile', { outcome, ...(error ? { error } : {}) }),
+});
 // A second Wingman desktop would run its own agent and scheduler against the
-// same ~/.edith state; it quits and the existing window comes forward.
+// same data folder; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after
@@ -354,7 +370,7 @@ function raiseNotification({ title, body, chatId }) {
 // Flashes the taskbar entry and notifies when a chat finishes or needs the
 // user while Wingman is not in front (Settings, General can turn it off).
 const attention = createAttentionNotifier({
-  attending: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()),
+  attending: () => windowInFront(window),
   flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
   notify: notice => { raiseNotification(notice); recordDiagnostic('desktop_notification', { outcome: 'shown' }); },
   enabled: () => readTunables().tunables.notifyChats !== false,
@@ -392,14 +408,15 @@ function createChats() {
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: chatId => browser?.endChat(chatId),
     // Done by Wingman (./chats/model-done.js): the setting, whether the
-    // window is on screen, and the chats whose browser waits on the user:
+    // window is on screen (visible, not minimized, and focused), and the
+    // chats whose browser waits on the user:
     // a hand-off, a dialog or certificate, or a tab the user has taken over.
     modelDone: () => preferences.read().modelDone,
-    onScreen: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
+    onScreen: () => windowInFront(window),
     browserWaiting: () => browser ? [...browser.waitingChats().map(entry => entry.chat), ...browser.pausedChats()] : [],
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
-    bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
+    bots: { ...bots.botChatDirectory, reported(id, started) { return bots.botChatDirectory.reported(id, started).then(() => sendEvent({ type: 'schedule-changed' })); } },
     // New chats start on the default: the provider and model last chosen.
     defaultSelection: () => {
       try { const { active } = readProviders(); return active && process.env.MODEL ? { providerId: active, model: process.env.MODEL } : null; }
@@ -489,6 +506,7 @@ function installChatHandlers() {
   handle('preferences:set', async changes => {
     const view = await preferences.set(changes);
     if (changes?.autoDoneDays !== undefined) runAutoDone();
+    if (changes?.theme !== undefined) showTheme(view.theme);
     return view;
   });
   handle('chats:activate', chatId => chats.activate(chatId));
@@ -659,6 +677,7 @@ function installSettingsHandlers() {
   handle('provider-save', fields => providers.save(fields));
   handle('provider-delete', id => providers.remove(id));
   handle('provider-enable', id => providers.enable(id));
+  handle('provider-window', (id, model, tokens) => providers.setWindow(id, model, tokens));
   handle('provider-models', id => providers.models(id));
   handle('provider-check', fields => providers.check(fields));
   handle('provider-balance', enabled => providers.setBalancing(enabled));
@@ -708,6 +727,8 @@ function installUpdateHandlers() {
   handle('update-retry', () => updates.retryRelease());
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
+  // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
+  handle('update-automatic', () => updates.turnOnAutomatic());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
   handle('tour-status', () => tour.view());
@@ -1094,17 +1115,27 @@ function installDataHandlers() {
   handle('subagent-delete', async name => subagents.deleteSubagentFromDesktop(name, undefined, await data.loadedCustomToolDefinitions()));
 }
 
-// Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered
-// in ~/.edith/desktop-zoom.json and applied whenever the page loads.
+// Text size (Ctrl+= / Ctrl+- / Ctrl+0, and Settings, General, Appearance):
+// the window's zoom level, remembered in desktop-zoom.json (the same file
+// and format 6.4 reads), set as the window's first zoom factor and applied
+// again whenever the page loads.
+const textZoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
 function installZoomHandlers() {
-  const zoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
-  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(zoom.level()); });
+  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(textZoom.level()); });
+  const show = level => { window.webContents.setZoomLevel(level); return textSizeView(level); };
   handle('zoom', direction => {
     if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid text size change.');
-    const level = zoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction));
-    window.webContents.setZoomLevel(level);
-    return { level, percent: zoomPercent(level) };
+    return show(textZoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction)));
   });
+  handle('text-size:get', () => textSizeView(textZoom.level()));
+  handle('text-size:set', size => show(textZoom.save(textSizeLevel(size))));
+}
+
+// The theme chosen in Settings (System, Light or Dark), and the window's
+// background to match it.
+function showTheme(theme) {
+  applyTheme(nativeTheme, theme);
+  if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground(nativeTheme));
 }
 
 // Right-click in the app's own page (Wingman's browser pages are other
@@ -1121,7 +1152,7 @@ function installContextMenu() {
   });
 }
 
-// Linux: the menu entry scripts/install-edith.sh made shows Wingman's name
+// Linux: the menu entry scripts/install-wingman.sh made shows Wingman's name
 // and icon (an entry from before the rename said EDITH). Best effort.
 function refreshLinuxMenuEntry() {
   const applications = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications');
@@ -1291,14 +1322,18 @@ app.whenReady().then(async () => {
   useClipboard(clipboard);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
+  // The theme and text size chosen in Settings, General, from the first frame
+  // (the splash too).
+  try { applyTheme(nativeTheme, preferences.read().theme); } catch { /* follows the system */ }
+  nativeTheme.on('updated', () => { if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground(nativeTheme)); });
   // The size and place it had when it last closed, if still on a display.
   const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
   const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
     ...placement, minWidth: 480, minHeight: 480, title: 'Wingman',
-    backgroundColor: '#161819', show: false, icon: appIcon,
+    backgroundColor: windowBackground(nativeTheme), show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
-      nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, zoomFactor: 1.2 ** textZoom.level() },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // A crashed renderer leaves a dead window: reload it, and 'ready' plus each

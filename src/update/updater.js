@@ -11,7 +11,8 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { powerShellChildEnv, powerShellHost } from "../windows-system.js";
+import { removeUnusedModules } from "./unused-modules.js";
+import { powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
@@ -22,6 +23,7 @@ import { readEnvelope, updateSources, MAX_ENVELOPE_BYTES } from "./release-envel
 import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 import { readEnv } from "../env-names.js";
+import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
 // The format-2 release tree on the Wingman website (channels/, source/,
 // objects/, modules/, models/). Releases are read first from the format-3
@@ -78,7 +80,9 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
 // format-3 manifest gave the file's release asset) to path, checking its size
 // and SHA-256 against the signed manifest before it is kept.
 // downloadFile(url, path, options), when given (curl.exe on Windows), writes
-// the file itself; it is hashed after. mismatch: the error for a bad file.
+// the file itself; it is hashed after. Its options carry the expected size
+// (maxBytes) and sha256, so the update task can take the file from its inbox
+// (src/update/update-inbox.js). mismatch: the error for a bad file.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
   const partial = `${path}.part`;
@@ -86,7 +90,7 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
   let result;
   try {
     if (downloadFile) {
-      await downloadFile(url, partial, { maxBytes: manifest.size, signal,
+      await downloadFile(url, partial, { maxBytes: manifest.size, sha256: manifest.sha256, signal,
         onProgress: ({ received }) => onProgress({ phase: "downloading", received, total: manifest.size }) });
       result = await hashFile(partial);
     } else {
@@ -118,7 +122,8 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)}: ${failure(result)}`);
     return "unzip";
   }
-  const tar = join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "tar.exe");
+  // From System32 as Windows reports it, never %SystemRoot%: this runs elevated (#940).
+  const tar = windowsSystemTool("tar.exe");
   let tarFailure = "tar.exe is not available";
   if (exists(tar)) {
     const result = run(tar, ["-xf", archive, "-C", destination], options);
@@ -179,7 +184,7 @@ export async function installModules(directory, node, run = spawn) {
   if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
   // The desktop runtime (Windows) runs npm as Node; it has no npm of its own, so npm comes from a Node.js beside it, if any.
   const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000, env: asNodeEnvironment(node) }, run);
-  if (result.status === 0) return;
+  if (result.status === 0) { removeUnusedModules(join(directory, "node_modules")); return; }
   // npm's own last lines say why (no registry access, a proxy, a full disk).
   const reason = (result.error?.message || result.output).trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
   throw new Error(`npm ci failed, so nothing was installed. This computer needs access to the npm registry (or your proxy or mirror).${reason ? `\n${reason}` : ""}`);
@@ -298,11 +303,18 @@ export function channelRoot(root, channel, active = readActive(root)) {
   return directory && isCompleteVersion(directory) ? directory : resolve(root);
 }
 
-// { latest, installed, available } for a channel of the install at root.
+// { latest, installed, available, held } for a channel of the install at
+// root. held: why a newer release is not staged, else null (available is
+// then false): it needs a newer Node.js than the one that starts Wingman
+// here (#833). options.nodeVersion: that Node.js (default
+// launcherNodeVersion; null when not known, which holds nothing).
 export async function checkChannel(root, channel, options = {}) {
   const latest = await latestForChannel(channel, options);
   const installed = currentRelease(channelRoot(root, channel));
-  return { latest, installed, available: isUpdate(latest, installed) };
+  const newer = isUpdate(latest, installed);
+  const nodeVersion = "nodeVersion" in options ? options.nodeVersion : launcherNodeVersion({ env: options.env ?? process.env });
+  const held = newer ? releaseNodeHold(latest, nodeVersion) : null;
+  return { latest, installed, available: newer && !held, held };
 }
 
 // --- Staging ----------------------------------------------------------------
@@ -327,14 +339,21 @@ function linkDirectory(target, path) {
 }
 
 // Copies a file from a release already on disk when one has the same path
-// and content; the copy is verified, not the source.
+// and content. A source of the right size but other content (a version
+// number changed in place) is passed over before anything is copied: a
+// copy removed again can stay pending deletion on Windows while another
+// program (an antivirus scan) holds it, and the next copy to that name then
+// fails (EPERM, seen with the desktop runtime's Node). The copy is verified
+// too, not only the source.
 async function copyFromLocal(file, trees, destination) {
   for (const tree of trees) {
     const source = join(tree, ...file.path.split("/"));
     try { if (!statSync(source).isFile() || statSync(source).size !== file.size) continue; } catch { continue; }
+    try { if ((await hashFile(source)).sha256 !== file.sha256) continue; } catch { continue; }
     copyFileSync(source, destination);
     if ((await hashFile(destination)).sha256 === file.sha256) return true;
     rmSync(destination, { force: true });
+    return false;
   }
   return false;
 }

@@ -119,7 +119,7 @@ export function useProblems(storeRef, dispatch) {
   return { toast: shown.text, toastKind: shown.kind, setToast, dismissToast, report, shownRef };
 }
 
-const WELCOME_SINCE_KEY = 'edith.welcomeSince';
+const WELCOME_SINCE_KEY = 'wingman.welcomeSince';
 const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 

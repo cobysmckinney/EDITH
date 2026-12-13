@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runUninstall, runsThisCopy, scannedEdithProcesses, sizeLabel } from "../src/update/uninstall.js";
+import { planUninstall, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
 
 const fixtures = [];
 test.after(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
@@ -237,7 +237,10 @@ function programFilesCopy() {
   mkdirSync(join(programFiles, "Wingman", "electron", "win32-x64-v1"), { recursive: true });
   const root = join(programFiles, "Wingman", "app");
   renameSync(fixture.root, root);
-  return { ...fixture, root, programFiles, env: { ...fixture.env, ProgramFiles: programFiles } };
+  // The update task's inbox would be in this ProgramData (none yet).
+  const programData = join(fixture.base, "PD");
+  mkdirSync(programData);
+  return { ...fixture, root, programFiles, programData, env: { ...fixture.env, ProgramFiles: programFiles, ProgramData: programData } };
 }
 
 test("an install under Program Files is removed as an administrator once the uninstall ends", async () => {
@@ -253,6 +256,41 @@ test("an install under Program Files is removed as an administrator once the uni
   assert.match(asked[0].script, new RegExp(`Wait-Process -Id ${process.pid} `));
   assert.ok(asked[0].script.includes(`'${join(fixture.programFiles, "Wingman", "electron")}'`) && asked[0].script.includes(`'${fixture.root}'`));
   assert.equal(existsSync(fixture.root), true, "the administrator removes it, not this process");
+  // The Wingman Update task goes with it (#729); there was no inbox to remove.
+  assert.match(output, /Wingman Update task \(installs updates for every user of this computer\): \\Wingman\\Update/);
+  assert.match(asked[0].script, /schtasks\.exe'\) \/delete \/tn '\\Wingman\\Update' \/f/);
+  assert.doesNotMatch(asked[0].script, /\$inboxParent/);
+  assert.ok(!asked[0].script.includes("'\\Wingman\\Update', "), "the task is not a path to remove");
+});
+
+test("the update task's inbox is removed only when it is a folder Administrators own, and only its files", async () => {
+  const fixture = programFilesCopy();
+  mkdirSync(join(fixture.programData, "Wingman", "inbox"), { recursive: true });
+  writeFileSync(join(fixture.programData, "Wingman", "inbox", "blob-x"), "12345");
+  const asked = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async (options) => { asked.push(options); return { approved: true }; } });
+  assert.equal(code, 0, output);
+  assert.match(output, /Update inbox \(files the update task had not used yet\): \S+PD\\?\/?Wingman/);
+  const script = asked[0].script.split("\r\n");
+  // The task first, so it does not start while its files go; the inbox after the install folder.
+  const taskLine = script.findIndex((line) => line.includes("/delete /tn"));
+  const pathsLine = script.findIndex((line) => line.startsWith("foreach ($path in"));
+  const inboxLine = script.findIndex((line) => line.startsWith("$inboxParent = "));
+  assert.ok(taskLine >= 0 && taskLine < pathsLine && pathsLine < inboxLine, asked[0].script);
+  assert.equal(script[inboxLine], "$inboxParent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Wingman'", "found through Windows, not the environment");
+  assert.ok(script.includes("  if (-not $item -or -not $item.PSIsContainer -or \"$($item.Attributes)\" -match 'ReparsePoint') { return $false }"), "never through a link");
+  assert.ok(script.some((line) => line.includes("GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544'")), "only one Administrators own");
+  assert.ok(script.includes("  Get-ChildItem -LiteralPath $inbox -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }"));
+  assert.ok(!script.some((line) => line.includes("$inbox") && line.includes("-Recurse")), "never recursively");
+  assert.ok(!asked[0].script.includes(`'${join(fixture.programData, "Wingman")}'`), "not one of the paths removed by name");
+});
+
+test("when nobody approves, the update task is left with the command that removes it", async () => {
+  const fixture = programFilesCopy();
+  const { output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async () => ({ approved: false }) });
+  assert.match(output, /Remove-Item -Recurse -Force -LiteralPath '<path>'\n {2}and the Wingman Update task with: schtasks \/delete \/tn \\Wingman\\Update \/f/);
 });
 
 test("when nobody approves, the Program Files parts are left and the uninstall says how to remove them", async () => {
@@ -260,7 +298,7 @@ test("when nobody approves, the Program Files parts are left and the uninstall s
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
     elevate: async () => ({ approved: false }) });
   assert.equal(code, 1, output);
-  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+Remove them from an administrator PowerShell/);
+  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+HKLM:\\SOFTWARE\\Wingman\n\s+Remove them from an administrator PowerShell/);
   assert.match(output, /Wingman was partly removed; its install folder needs an administrator/);
 });
 
@@ -278,4 +316,27 @@ test("the administrator's removal checks every path again against the folders Wi
   assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\Wingman\\electron', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-Item/);
   // Program Files\Wingman goes too once only the copy of these steps is left in it.
   assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*' \}\)\) \{ Remove-Item -LiteralPath \$wingman -Recurse/);
+});
+
+// Wingman's own Electron profile is in the data folder (#763); the shared
+// one releases before 27.1 used is named, and left to the user.
+test("the shared Electron profile of older releases is named and kept; Wingman's own goes with the data", () => {
+  assert.equal(sharedElectronProfile({ platform: "win32", env: { APPDATA: "C:\\Users\\me\\AppData\\Roaming" } }), join("C:\\Users\\me\\AppData\\Roaming", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "win32", env: {} }), null);
+  assert.equal(sharedElectronProfile({ platform: "darwin", env: {}, home: "/Users/me" }), join("/Users/me", "Library", "Application Support", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "linux", env: {}, home: "/home/me" }), join("/home/me", ".config", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "linux", env: { XDG_CONFIG_HOME: "/home/me/conf" }, home: "/home/me" }), join("/home/me/conf", "Electron"));
+  const base = mkdtempSync(join(tmpdir(), "wingman-uninstall-profile-"));
+  try {
+    const root = join(base, "app");
+    mkdirSync(root);
+    writeFileSync(join(root, "release.json"), "{}");
+    const home = join(base, "home");
+    mkdirSync(join(home, ".edith", "desktop"), { recursive: true });
+    const appData = join(base, "Roaming");
+    mkdirSync(join(appData, "Electron"), { recursive: true });
+    const plan = planUninstall({ root, home, env: { APPDATA: appData }, platform: "win32", withData: true, folders: [], readLnk: () => null, canChange: () => true, execPath: join(base, "node.exe") });
+    assert.ok(plan.kept.some((line) => line.startsWith(join(appData, "Electron")) && /before 27\.1/.test(line)), plan.kept.join("\n"));
+    assert.ok(plan.remove.some((item) => item.path === join(home, ".edith") && /window preferences/.test(item.label)));
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });

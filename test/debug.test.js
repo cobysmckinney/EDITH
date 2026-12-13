@@ -57,11 +57,11 @@ test("debug packs round-trip and snapshots include source/runtime diagnostics", 
   const pack = await collectDebugPack();
   const decoded = decodeDebugPack(encodeDebugPack(pack));
   assert.deepEqual(decoded, JSON.parse(JSON.stringify(pack)));
-  assert.equal(decoded.schema, "edith-debug-v2");
+  assert.equal(decoded.schema, "wingman-debug-v3");
   assert.ok(decoded.sources["src/agent.js"]);
   assert.equal(decoded.interface, "terminal");
   assert.ok(decoded.recent_log.length > 0);
-  assert.ok(Number.isInteger(decoded.edith_dir.sessions));
+  assert.ok(Number.isInteger(decoded.data_dir.sessions));
   assert.deepEqual(parseDebugPackFile(formatDebugPack(pack)), decoded);
 });
 

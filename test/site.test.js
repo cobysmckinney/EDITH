@@ -18,6 +18,7 @@ import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powersh
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
+import { isReplyRole } from "../src/ui-roles.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
@@ -170,7 +171,7 @@ test("symbols follow what the terminal can draw", () => {
 test("the installer scripts are plain ASCII, however they are downloaded and read", () => {
   // irm, curl.exe and Windows PowerShell (a .ps1 without a byte-order mark)
   // each assume a different encoding for anything else.
-  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
+  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-wingman.ps1", "../scripts/install-wingman.sh", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
   }
 });
@@ -201,13 +202,14 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
     ["New-WebServiceProxy", /\bNew-WebServiceProxy\b/i],
     ["Add-PSSnapin", /\bAdd-PSSnapin\b/i],
   ];
-  for (const file of ["../site/public/install.ps1", "../scripts/install-edith.ps1"]) {
+  for (const file of ["../site/public/install.ps1", "../scripts/install-wingman.ps1", "../scripts/install-edith.ps1"]) {
     const code = readFileSync(new URL(file, import.meta.url), "utf8").replace(/<#[\s\S]*?#>/g, "")
       .split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
     for (const [what, pattern] of sevenOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which Windows PowerShell 5.1 does not have`);
     for (const [what, pattern] of fiveOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which PowerShell 7 does not have`);
     // pwsh 7 already drops its module folders; 5.1 started from pwsh must.
-    assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
+    // The forwarder runs install-wingman.ps1 in its own session, which does.
+    if (!file.endsWith("install-edith.ps1")) assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
   }
   // The check itself finds each of them.
   for (const sample of ["$a = $b ?? 'c'", "${a}?.Name", "$x = $y ? 1 : 2", "git pull && npm ci", "Get-Content $p -AsByteStream",
@@ -683,8 +685,15 @@ test("install.ps1 installs under Program Files as an administrator, running only
   // Every user may record the release they run in versions\running, made
   // safe before install.mjs reads it and after it installed (#924).
   assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',"), installer);
-  assert.ok(installer.includes("'    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',"), installer);
+  assert.match(installer, /'    if \(\$process\.ExitCode -eq 0 -or \$process\.ExitCode -eq 3\) \{',\r?\n\s+'      try \{ Protect-RunningFolder \$running \} catch \{ \}',/, installer);
   assert.ok(installer.indexOf("Protect-RunningFolder $running } catch") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  // Then the Wingman Update task (#729): the installed copy's own launcher on
+  // the runtime under Program Files, only after install.mjs succeeded.
+  assert.match(installer, /\$taskLauncher = Join-Path \$directory 'src\\main\.js'\r?\n\s+\$taskArguments = \(@\(\$taskLauncher, 'update-task', 'on', '--runtime-dir', \$runtimes\)/);
+  assert.ok(installer.includes("\"      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\\src\\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\\*\\electron.exe'))) {\","),
+    "only the launcher and runtime under the Program Files Windows names");
+  assert.ok(installer.includes("\"        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru"), installer);
+  assert.ok(installer.indexOf("$task = Start-Process") > installer.indexOf("$process.WaitForExit()"), "after install.mjs");
   const protect = /function Protect-RunningFolder \{[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   assert.ok(protect.includes("& (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q"), protect);
   assert.ok(protect.includes("& (Join-Path $system 'fsutil.exe') reparsepoint delete $Folder"), "a junction is undone, never followed");
@@ -825,7 +834,7 @@ test("every demo scenario replays into the renderer's store and finishes", async
     const turn = Object.values(chat.turns).at(-1);
     assert.ok(turn.finishedAt, `${scenario.id} turn closed`);
     assert.equal(chat.entries.find((entry) => entry.role === "YOU").text, scenario.request);
-    assert.ok(chat.entries.some((entry) => entry.role === "EDITH" && entry.text.length > 20), `${scenario.id} answered`);
+    assert.ok(chat.entries.some((entry) => isReplyRole(entry.role) && entry.text.length > 20), `${scenario.id} answered`);
     assert.ok(chat.entries.filter((entry) => entry.role === "STEP").every((step) => step.status === "done"), `${scenario.id} steps done`);
     assert.equal(store.list[0].status, "idle");
   }
@@ -840,10 +849,10 @@ test("a demo approval follows the user's choice", async () => {
   assert.equal(await waiting.api.chats.answer(waiting.chat.id, waiting.chat.prompt.id, null), true);
   for (let i = 0; i < 20_000 && waiting.backend.isWorking(); i++) await new Promise((resolve) => setImmediate(resolve));
   const denied = waiting.store().chats[waiting.chat.id];
-  assert.match(denied.entries.findLast((entry) => entry.role === "EDITH").text, /Nothing was deleted/);
+  assert.match(denied.entries.findLast((entry) => isReplyRole(entry.role)).text, /Nothing was deleted/);
   assert.equal(denied.entries.find((entry) => entry.role === "STEP").status, "failed");
   const approved = await play(request, "approve");
-  assert.match(approved.chat.entries.findLast((entry) => entry.role === "EDITH").text, /Deleted/);
+  assert.match(approved.chat.entries.findLast((entry) => isReplyRole(entry.role)).text, /Deleted/);
 });
 
 test("a demo bot opens one chat of its own", async () => {
@@ -880,7 +889,7 @@ test("a demo side question fills the side panel and leaves the conversation alon
 
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {
   const { chat, api } = await play("What's the weather in Lisbon?");
-  assert.match(chat.entries.findLast((entry) => entry.role === "EDITH").text, /replays a few recorded tasks/);
+  assert.match(chat.entries.findLast((entry) => entry.role === "WINGMAN").text, /replays a few recorded tasks/);
   await assert.rejects(api.saveMemory({ name: "x" }), /demo/);
   await assert.rejects(api.learning.undo("x"), /demo/);
   assert.equal(matchScenario("please remember my seat preference")?.id, "remember");
@@ -888,6 +897,23 @@ test("the demo answers requests it has no recording for, and refuses what it can
   assert.equal(titleFor("a".repeat(80)).length, 60);
   assert.equal(typeof readOnlyFallback({}).then, "undefined", "the API is not mistaken for a promise");
   assert.equal(shiftDates({ at: "2026-01-01T00:00:00.000Z", name: "x" }, DAY).at, "2026-01-02T00:00:00.000Z");
+});
+
+// The damaged-file notices (#778) are part of the renderer the demo bundles;
+// the demo's pages get the fields they are drawn from, as the app gives
+// them, and nothing in the demo is damaged, so neither notice shows.
+test("the demo's History, Schedule and Bots pages get the app's damaged-file notice fields, with nothing to report", async () => {
+  const { unreadableSessionsText } = await import("../src/desktop/renderer/history-view.js");
+  const { scheduleFileNoticeText } = await import("../src/desktop/renderer/schedule-view.js");
+  const { api } = createDemoBackend(recording);
+  const storage = await api.historyStorage();
+  assert.deepEqual(Object.keys(storage.unreadable).sort(), ["count", "folder"]);
+  assert.equal(unreadableSessionsText(storage.unreadable), "");
+  assert.equal(unreadableSessionsText({ ...storage.unreadable, count: 2 }), "2 conversations could not be read (kept in sessions/unreadable)");
+  for (const view of [await api.schedule(), await api.bots.view()]) {
+    assert.ok("fileNotice" in view.scheduler, "recorded from the app");
+    assert.equal(scheduleFileNoticeText(view.scheduler.fileNotice), "");
+  }
 });
 
 // The home page's demo buttons name the recorded scenarios by id (#577).

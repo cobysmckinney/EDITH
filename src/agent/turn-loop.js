@@ -100,10 +100,19 @@ export function installTurnLoop(ctx) {
           if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
           turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
         }
-        const { messages, providerTools, textChars } = await ctx.buildTurnRequest(turn);
+        let request = await ctx.buildTurnRequest(turn);
         const requestedAt = Date.now();
-        reply = await requestReply(turn, messages, providerTools, view, thinking);
-        recordReplyUsage(turn, reply, textChars);
+        try {
+          reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
+        } catch (error) {
+          // A provider that refuses Wingman's system or developer message
+          // gets the instructions as user text: built again, sent once more.
+          if (!ctx.adoptUserInstructions(turn, error, request.messages, turn.apiOverrides?.selection ?? ctx.selection)) throw error;
+          checkTurn(turn);
+          request = await ctx.buildTurnRequest(turn);
+          reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
+        }
+        recordReplyUsage(turn, reply, request.textChars);
         turn.onReply?.(reply);
 
         checkTurn(turn);
@@ -283,7 +292,7 @@ export function installTurnLoop(ctx) {
       content:
         `${PROTOCOL_ERROR_PREFIX}\n` +
         `${err.message}\n\n` +
-        "Nothing executed. Resend corrected host requests: one edith: NAME({JSON}) " +
+        "Nothing executed. Resend corrected host requests: one wingman: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
     turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`, "warning");

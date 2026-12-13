@@ -10,7 +10,7 @@ import { settingEnvNames, settingSource, readSetting } from "../src/settings-reg
 import { desktopSettingsSnapshot } from "../src/desktop/settings.js";
 import { eventLogEnabled } from "../src/event-log.js";
 import { tuiSupported } from "../src/tui/index.js";
-import { claudeExecutable } from "../src/model-runtimes/claude.js";
+import { claudeCodeStatus } from "../src/model-runtimes/claude-code.js";
 import { installBlocker, updateBaseUrl } from "../src/update/updater.js";
 import { preparedDesktopRuntime, resolveElectronExecutable } from "../src/desktop/launch.js";
 import { addWingmanCommand, posixCommandPath, terminalCommandPath, terminalCommandText, TERMINAL_COMMAND_NAMES } from "../src/desktop/app-identity.js";
@@ -94,7 +94,7 @@ test("UPDATE_URL and NODE are read under either name by the updater", () => {
 });
 
 test("CLAUDE_PATH is read under either name", () => {
-  for (const { env, expect } of spellings("CLAUDE_PATH", "C:\\new\\claude.exe", "C:\\old\\claude.exe")) assert.equal(claudeExecutable("win32", "x64", env), expect);
+  for (const { env, expect } of spellings("CLAUDE_PATH", "C:\\new\\claude.exe", "C:\\old\\claude.exe")) assert.equal(claudeCodeStatus({ platform: "win32", env, home: "C:\\none", exists: () => true }).path, expect);
 });
 
 test("CODEX_PATH is read under either name", async (t) => {

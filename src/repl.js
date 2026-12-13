@@ -15,7 +15,7 @@ import {
 
 const ROLE_COLORS = {
   YOU: "bold",
-  Wingman: "cyan",
+  WINGMAN: "cyan",
   ERROR: "red",
   CANCELLED: "red",
   SYSTEM: "yellow",
@@ -415,7 +415,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (name === "THINKING" && collapsed) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
-      out(`  ${colorForRole(name)(isReplyRole(name) ? "WINGMAN" : name)}`); // the protocol role id (src/ui-roles.js)
+      out(`  ${colorForRole(name)(name)}`);
       if (isReplyRole(name)) {
         responseRenderer = createMarkdownRenderer(color,
           (text) => { writeDisplay(text); streaming = !text.endsWith("\n"); },

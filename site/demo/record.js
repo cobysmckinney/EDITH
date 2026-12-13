@@ -216,6 +216,10 @@ try {
   const data = await pageData(null);
   // The demo has no saved conversations of its own.
   data.sessions = [];
+  // Whether (and where) Claude Code is installed on the recording computer
+  // is not the demo's (#811): its Settings, Models shows the found-install
+  // wording without it.
+  if (data.providers) delete data.providers.claudeCode;
   // What a scenario added to memory or the schedule, so the demo's pages
   // show it after the scenario plays.
   const added = (before, after, key) => after.filter(item => !before.some(old => old[key] === item[key]));

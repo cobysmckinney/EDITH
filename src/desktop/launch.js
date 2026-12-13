@@ -11,8 +11,8 @@ import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
-import { asNodeEnvironment } from '../launcher-executable.js';
-import { envSource, readEnv, setEnv } from '../env-names.js';
+import { asNodeEnvironment, isElectronExecutable } from '../launcher-executable.js';
+import { deleteEnv, envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
 import { HIDDEN_FLAG } from './tray-host.js';
 
@@ -91,7 +91,7 @@ const sizeInMegabytes = bytes => (bytes / 1_000_000).toFixed(0);
 
 // Progress for a terminal: one updating line on a TTY, a few lines otherwise.
 // everyPercent writes a line per percent even when not a TTY, for a program
-// that follows the output (scripts/install-edith.ps1 draws its own line).
+// that follows the output (scripts/install-wingman.ps1 draws its own line).
 export function createProgressReporter(stream = process.stderr, { everyPercent = false } = {}) {
   let shown = -1;
   return {
@@ -151,7 +151,7 @@ function failureText(result) {
 // is missing or fails. Returns the tool that succeeded.
 export function unpackElectronArchive(archive, destination, { run = spawnSync, env = process.env, exists = isFile } = {}) {
   const options = { encoding: 'utf8', windowsHide: true, timeout: 300_000, maxBuffer: 1_000_000 };
-  const tar = windowsSystemTool('tar.exe', env);
+  const tar = windowsSystemTool('tar.exe');
   let tarFailure = 'tar.exe is not available';
   mkdirSync(destination, { recursive: true });
   if (exists(tar)) {
@@ -194,7 +194,7 @@ function renameDirectoryWithRetry(source, destination) {
 
 // The runtime under Program Files, where an administrator unpacked it: the
 // website's install.ps1 puts it there (it asks for one), as does
-// scripts/install-edith.ps1 unless -PerUser. No program is then kept in the user's
+// scripts/install-wingman.ps1 unless -PerUser. No program is then kept in the user's
 // own folders, and organizations that only allow programs from Program Files
 // (AppLocker's default rules) can run it. It is beside the copy that
 // installer installs (Program Files\Wingman\app), so all of Wingman is in
@@ -454,7 +454,7 @@ export async function resolveElectronExecutable({
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
     'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
-    'Or run scripts\\install-edith.ps1 as an administrator: it installs the runtime under Program Files.',
+    'Or run scripts\\install-wingman.ps1 as an administrator (install-edith.ps1 in a copy first installed before Wingman 27.1): it installs the runtime under Program Files.',
   4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
     'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
@@ -594,9 +594,15 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
 // runtime itself, so the desktop moves shortcuts that still start node.exe
 // over to it (src/desktop/app-identity.js); elsewhere this Node.js. It is
 // set as EDITH_NODE too, for a release before 27.1 (src/env-names.js).
-export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+// Elsewhere WINGMAN_LAUNCHER_NODE_VERSION says which Node.js that is, since the
+// desktop's own is Electron's: updates that need a newer one wait (#833,
+// src/node-floor.js).
+export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath,
+  nodeVersion = process.versions.node } = {}) {
   const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
+  deleteEnv(env, 'LAUNCHER_NODE_VERSION');
+  if (platform !== 'win32') env.WINGMAN_LAUNCHER_NODE_VERSION = nodeVersion;
   return setEnv(env, 'NODE', platform === 'win32' ? executable : execPath);
 }
 
@@ -687,11 +693,11 @@ function existingDirectory(read) {
 export function relaunchCommand({ node, root, hidden = false, cwd = () => process.cwd(), env = process.env }) {
   const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
   return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG] : [])],
-    node && asNodeEnvironment(node, env).ELECTRON_RUN_AS_NODE ? { ...options, env: asNodeEnvironment(node, env) } : options];
+    isElectronExecutable(node) ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
-//   Unpacks and test-starts the runtime (scripts/install-edith.ps1 uses it).
+//   Unpacks and test-starts the runtime (scripts/install-wingman.ps1 uses it).
 //   --runtime-dir unpacks into that folder, for example under Program Files.
 //   --every-percent reports each percent of the download on its own line.
 // node src/desktop/launch.js [entrypoint]

@@ -29,7 +29,7 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 1. Open Wingman from its shortcut (or `npm start desktop`). The first launch downloads the desktop runtime (about 158 MB) once.
 2. Set up a model provider when asked (later: Settings, Models, Add a provider). Either:
    - **An API**: enter the endpoint's base URL without `/chat/completions` (for example `https://api.openai.com/v1`), your API key and a model. Any OpenAI-compatible endpoint works; for a local server that needs no key, enter any placeholder.
-   - **Codex or Claude Code**: choose it under Connection. Sign in with `codex login` or Claude Code on this computer first; Wingman uses that sign-in and needs no key.
+   - **Codex or Claude Code**: choose it under Connection. Install it on this computer and sign in first (`codex login`, or run `claude` once); Wingman uses that sign-in and needs no key. Wingman does not include either program.
 3. Type what you want done in the message box and press Enter. For example:
    - "Compare the three best-reviewed 27-inch monitors under $300 and summarize the trade-offs."
    - "Every weekday at 8, summarize my unread email." (after signing in to Microsoft 365 under Settings, Connections)
@@ -58,6 +58,7 @@ Wingman saves a debug pack to `~/.edith/debug` whenever something fails. Packs h
 - [Tools](docs/tools.md): every built-in tool, tool modes, custom tools
 - [Context and recovery](docs/context-and-recovery.md): the request budget, compaction, recovery, saved conversations
 - [Installing and updating](docs/installing.md): installers, shortcuts, updates, uninstalling, moving computers
+- [Deploying in an organization](docs/deploying.md): silent install from Intune or Configuration Manager, detection, updates, silent uninstall, hosts to allow
 - [Troubleshooting](docs/troubleshooting.md): debug packs, logs and common problems
 - [Where Wingman keeps things](docs/files.md): every file in `~/.edith`
 - [Configuration](docs/configuration.md): every configuration key and environment variable (generated)

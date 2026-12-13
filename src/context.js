@@ -279,7 +279,7 @@ const parseArguments = (text) => {
 // The call behind each tool result in items, by index: { name, rawArgs }. A
 // native result pairs with its call by id; a bridge result names its
 // operation and echoes its arguments.
-function resultCalls(items) {
+export function toolResultCalls(items) {
   const calls = new Map();
   const byIndex = new Map();
   items.forEach((message, index) => {
@@ -334,7 +334,7 @@ function truncatedResult(message, call, readOnly) {
   const { advice, kept } = shortenedResultAdvice(message, call, readOnly);
   const note = `Wingman truncated this earlier result (${original} characters) to fit MAX_CONTEXT_CHARS. ${advice}`;
   if (message.role === "tool") {
-    return { ...message, content: JSON.stringify({ edith_truncated: true, note, ...kept, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
+    return { ...message, content: JSON.stringify({ wingman_truncated: true, note, ...kept, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
   }
   return { ...message, content: `${message.content.slice(0, SHRINK_EXCERPT_CHARS)}\n[${note}${keptText(kept)}]` };
 }
@@ -360,7 +360,7 @@ export function shrinkToolResults(items, start, fits, readOnly = NOTHING_READ_ON
   for (let index = start; index < lastAssistant && !roomy; index++) {
     const message = result[index];
     if (!isToolResultMessage(message) || typeof message.content !== "string" || message.content.length < SHRINK_MIN_CHARS) continue;
-    calls ??= resultCalls(items);
+    calls ??= toolResultCalls(items);
     result[index] = truncatedResult(message, calls.get(index), readOnly);
     shortened++;
     roomy = fits(result, SHRINK_TARGET);
@@ -653,7 +653,7 @@ export function shortenEarlierResults(items, boundary, limit, readOnly = NOTHING
     if (index >= boundary || typeof message?.content !== "string" || message.content.length <= keep) return message;
     if (!isToolResultMessage(message)) return message;
     changed = true;
-    calls ??= resultCalls(items);
+    calls ??= toolResultCalls(items);
     const { advice, kept } = shortenedResultAdvice(message, calls.get(index), readOnly);
     const head = Math.floor(keep * 0.7);
     const omitted = message.content.length - keep;

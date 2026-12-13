@@ -395,7 +395,7 @@ test("a bound agent tells the model it is the bot and records the bot in its ses
 
 // --- Run reports in the bot's chat ------------------------------------------------
 
-test("a bot's chat is owed the report of every run it has not been given", () => {
+test("a bot's chat is owed the report of every run it has not been given", async () => {
   const bot = bots.createBot({ name: "Orders", mission: "List new orders." });
   assert.equal(bots.unreportedRunCount(bot.id), 0);
   assert.deepEqual(bots.unreportedRuns(bot.id), { runs: [], earlier: 0 });
@@ -414,7 +414,8 @@ test("a bot's chat is owed the report of every run it has not been given", () =>
   bots.markRunsReported(bot.id, "2026-03-01T08:00:00.000Z");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["Two orders.", "No orders."]);
   assert.equal(botsData.botChatDirectory.reports(bot.id).runs.length, 2);
-  botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z");
+  assert.equal(await botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z"), true);
+  assert.equal(await botsData.botChatDirectory.reported("ffffffff", "2026-03-03T08:00:00.000Z"), false, "an unknown bot has no marker");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["No orders."]);
   // A long absence: the newest few are given, the rest are counted.
   for (let day = 10; day < 10 + bots.MAX_REPORTS_AT_ONCE + 2; day++) writeRun(bot.id, `2026-03-${day}T08:00:00.000Z`, "Finished", `Day ${day}.`);
@@ -451,7 +452,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(postedLabel({ role: "assistant", content: note }), null);
   assert.deepEqual(historyEntries([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" },
     { role: "user", content: note }, { role: "assistant", content: "Two orders." }]),
-  [{ role: "HISTORY", text: "hi" }, { role: "EDITH", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
+  [{ role: "HISTORY", text: "hi" }, { role: "WINGMAN", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
 
   const requests = [];
   const events = [];
@@ -467,7 +468,9 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
   // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
   await agent.submit("Who are they from?");
-  const sent = requests.at(-1);
+  // Wingman's instructions lead as a system message (#791); the conversation follows.
+  const [instructions, ...sent] = requests.at(-1);
+  assert.equal(instructions.role, "system");
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
   assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
@@ -480,7 +483,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
   events.length = 0;
   await agent.submit(`/resume ${manual.id}`);
-  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "EDITH"]);
+  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "WINGMAN"]);
   await agent.quit();
 });
 

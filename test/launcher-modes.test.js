@@ -134,7 +134,7 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
     assert.equal(read.status, 0, read.stderr);
     const text = lines(read.stdout);
     assert.equal(text[0], path);
-    assert.equal(text[1], "Wingman debug pack (edith-debug-v2)");
+    assert.equal(text[1], "Wingman debug pack (wingman-debug-v3)");
     assert.ok(text.includes(`Version:   Wingman ${version}, terminal interface, run ${parseDebugPackFile(readFileSync(path, "utf8")).run}`), read.stdout);
     assert.ok(text.includes("Trigger:   manual"));
     assert.ok(text.some((line) => line.startsWith("Scope:     Metadata only.")));
@@ -143,7 +143,7 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
   // npm run debug stays: src/debug.js run directly takes the same options.
   const direct = run(home, join(repo, "src", "debug.js"), ["--read", path]);
   assert.equal(direct.status, 0, direct.stderr);
-  assert.equal(lines(direct.stdout)[1], "Wingman debug pack (edith-debug-v2)");
+  assert.equal(lines(direct.stdout)[1], "Wingman debug pack (wingman-debug-v3)");
   const printed = run(home, mainJs, ["debug", "--print"]);
   assert.ok(printed.stdout.includes(PACK_BEGIN));
   assert.equal(readdirSync(join(home, ".edith", "debug")).length, 2);

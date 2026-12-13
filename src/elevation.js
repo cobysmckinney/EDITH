@@ -83,7 +83,7 @@ import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { powerShellHost, windowsSystemTool } from "./windows-system.js";
+import { powerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
@@ -92,7 +92,6 @@ const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
 const ERROR_CANCELLED = 1223;
 
-const systemRoot = () => process.env.SystemRoot || process.env.windir || "C:\\Windows";
 const CMD_PATH = () => windowsSystemTool("cmd.exe");
 
 // "PowerShell 7 (pwsh.exe), elevated (Administrator) session"
@@ -197,7 +196,7 @@ async function startProcessElevated({ file, args, signal }) {
 // loader, pipes and protocol. Only reachable through configureElevationForTests.
 export function startHelperWithoutElevation({ file, args }) {
   // Starts in the system directory like an elevated cmd.exe does.
-  const child = spawn(file, [args], { cwd: systemRoot(), windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+  const child = spawn(file, [args], { cwd: windowsFolder(), windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("spawn", () => { child.unref(); resolve({ pid: child.pid }); });

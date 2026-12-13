@@ -14,7 +14,7 @@ Signed archive: https://github.com/cobysmckinney/EDITH/releases/download/runtime
 (the runtime's GitHub Release; https://agent.ascii.computer/content/electron/signed-<sha256, 12>/
 keeps the same file for copies up to 6.4)
 
-On the first `npm start desktop` (or `scripts/install-edith.ps1`), Wingman:
+On the first `npm start desktop` (or `scripts/install-wingman.ps1`), Wingman:
 
 1. uses `vendor/electron/electron-v44.4.5-win32-x64.zip` if it is here (the
    vendored bundle from `npm run release:vendored` puts it here), otherwise
@@ -24,10 +24,10 @@ On the first `npm start desktop` (or `scripts/install-edith.ps1`), Wingman:
 2. checks its exact size and SHA-256 against the manifest. A mismatch stops
    the launch; a bad download is deleted;
 3. unpacks it with Windows' `tar.exe` (Expand-Archive if tar is unavailable or
-   fails) into `Program Files\Wingman\electron` when `install-edith.ps1` does it (the
+   fails) into `Program Files\Wingman\electron` when `install-wingman.ps1` does it (the
    website's `install.ps1` unpacks it there itself), or into
    `%LOCALAPPDATA%\edith-electron` on a first launch without setup or with
-   `install-edith.ps1 -PerUser`, and records the SHA-256 of
+   `install-wingman.ps1 -PerUser`, and records the SHA-256 of
    `electron.exe` there.
 
 Every later launch checks `electron.exe` against that recorded SHA-256 and

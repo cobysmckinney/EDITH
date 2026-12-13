@@ -24,8 +24,12 @@ import { saveConfigAsync as saveConfigFile } from "../config.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
 // contextTokens: the chosen model's context window ('' clears it);
-// profile: the model profile chosen for it ('' for the detected one).
-const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile"]);
+// profile: the model profile chosen for it ('' for the detected one);
+// instructionRole: the connection check's finding, "user" when the
+// provider refuses system messages ('' when it takes them; #791).
+const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole"]);
+// Fields a save takes that a connection check does not.
+const SAVE_ONLY_FIELDS = new Set(["toolMode", "contextTokens", "profile", "instructionRole"]);
 
 const checkProviderId = (id) => {
   if (typeof id !== "string" || !PROVIDER_ID_PATTERN.test(id)) throw new Error("Invalid provider.");
@@ -89,6 +93,16 @@ export function createProvidersController({ chats, store = providerStore, listMo
   }
 
   async function remove(id) { checkProviderId(id); assertNotInUse(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
+  // One model's context window, from Settings, Models (#742): a whole number
+  // of tokens, or null to clear it. A working chat keeps its budget until its
+  // next request.
+  async function setWindow(id, model, tokens) {
+    checkProviderId(id); checkModelId(model);
+    if (tokens !== null && !Number.isSafeInteger(tokens)) throw new Error("Enter the window in tokens.");
+    await store.setProviderWindowAsync(id, model.trim(), tokens);
+    chats.afterSettingsChange();
+    return store.providersView();
+  }
   // A provider switched off after a usage limit, back on before the next day.
   async function enable(id) { checkProviderId(id); await store.enableProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
 
@@ -107,7 +121,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // (src/provider-check.js). The key stays here; a newer check ends an older one.
   let providerCheck = null;
   async function check(fields) {
-    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || key === "toolMode" || key === "contextTokens" || key === "profile") ||
+    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || SAVE_ONLY_FIELDS.has(key)) ||
         Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
     if (fields.id) checkProviderId(fields.id);
     providerCheck?.abort(new DOMException("A newer connection check started.", "AbortError"));
@@ -162,5 +176,5 @@ export function createProvidersController({ chats, store = providerStore, listMo
     return store.providersView();
   }
 
-  return { view, save, remove, enable, models, check, setBalancing, refreshCatalogs, useModel };
+  return { view, save, remove, enable, setWindow, models, check, setBalancing, refreshCatalogs, useModel };
 }

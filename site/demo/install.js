@@ -12,7 +12,7 @@ const openLink = url => {
 installFocusGate(window, HTMLElement.prototype);
 
 // The page around the demo has its own intro; skip the app's launch splash.
-try { sessionStorage.setItem('edith.splashShown', '1'); } catch { /* storage unavailable: it plays */ }
+try { sessionStorage.setItem('wingman.splashShown', '1'); } catch { /* storage unavailable: it plays */ }
 
 export const backend = createDemoBackend(recording, { openLink });
 window.edith = backend.api;

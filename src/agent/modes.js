@@ -13,7 +13,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { normalizePlan } from "../agent-tools.js";
 import { readTunables } from "../config.js";
-import { modeName } from "../approval-wording.js";
+import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
 
 export const APPROVAL_MODES = ["ask", "auto", "plan"];
 export const PROPOSE_PLAN_NAME = "propose_plan";
@@ -26,6 +26,10 @@ export const PROPOSE_PLAN_DEFINITION = {
   // Presenting a plan changes nothing; once approved the chat leaves plan
   // mode, so it is never an action in the task record.
   evidence: false,
+  // Offered in one approval mode only: a sign-in runtime gets it in the
+  // turn context, so switching modes leaves its cached system prompt as it
+  // was (#789; src/protocol.js).
+  modeTool: true,
   function: {
     name: PROPOSE_PLAN_NAME,
     description:
@@ -111,7 +115,7 @@ export function installModes(ctx) {
       return { action: "plan_not_approved", note: "Nobody can approve a plan in this run. Report the plan as your answer." };
     }
     if (steps.length) ctx.agentToolHandlers.update_plan({ items: steps });
-    ui.setState("Waiting for plan approval", true);
+    ui.setState(WAITING_FOR_ANSWER, true);
     const answer = await ctx.confirmSerially({ name: PROPOSE_PLAN_NAME, args: { steps: steps.length }, approval_text: plan, plan: true },
       { signal: context.signal, allowAlways: false, plan: true });
     if (answer !== true && answer !== "always") {

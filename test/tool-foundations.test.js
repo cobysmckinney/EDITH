@@ -354,7 +354,7 @@ test("bridge replies that contain a request in the wrong shape are correctable e
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), BridgeProtocolError);
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), /last lines of the reply/);
   assert.throws(() => extractToolInvocations(`edith: read_file({"filename":a})\n${read}`), /not valid JSON/);
-  assert.throws(() => extractToolInvocations("edith: read_file"), /expected edith: NAME/);
+  assert.throws(() => extractToolInvocations("edith: read_file"), /expected wingman: NAME/);
 });
 
 test("bridge requests alternate roles, echo short arguments and carry one footer per result batch", () => {

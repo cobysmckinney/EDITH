@@ -234,11 +234,16 @@ export function requestPlan(env = process.env, read = readProviders, selection =
 // Models. Balanced routes are API providers in the same tool mode; the
 // request is built once for the chat's own endpoint, so its profile decides.
 //   toolMode: the chat's tool mode (by default the endpoint's);
-//   promptCaching: PROMPT_CACHING.
-export function planProfile(plan, env = process.env, { toolMode, promptCaching = false } = {}) {
+//   promptCaching: PROMPT_CACHING;
+//   refusesInstructions: whether this endpoint refused a system or
+//   developer message in this process (#791); the provider's own flag from
+//   the connection check counts too.
+export function planProfile(plan, env = process.env, { toolMode, promptCaching = false, refusesInstructions = false } = {}) {
   const kind = plan?.endpoint?.kind ?? (env.MODEL_RUNTIME || "api");
+  const own = (plan?.provider?.kind ?? "api") === kind;
   const endpoint = { kind, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
-    profile: (plan?.provider?.kind ?? "api") === kind ? plan?.provider?.profile ?? null : null };
+    profile: own ? plan?.provider?.profile ?? null : null,
+    instructionRole: refusesInstructions || (own && plan?.provider?.instructionRole === "user") ? "user" : null };
   return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
 }
 

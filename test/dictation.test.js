@@ -365,7 +365,7 @@ test("dictation preferences fall back to the defaults and keep only valid choice
   writeDictationPrefs({ removeFillers: false }, storage);
   assert.deepEqual(readDictationPrefs(storage), { microphone: { id: "abc", label: "USB mic" }, removeFillers: false, autoStopSeconds: 5 });
   assert.deepEqual(normalizeDictationPrefs({ autoStopSeconds: 7, removeFillers: "yes", microphone: { id: 3 } }), DEFAULT_DICTATION_PREFS);
-  store.set("edith.dictation", "{not json");
+  store.set("wingman.dictation", "{not json");
   assert.deepEqual(readDictationPrefs(storage), DEFAULT_DICTATION_PREFS);
   assert.deepEqual(readDictationPrefs({ getItem() { throw new Error("blocked"); } }), DEFAULT_DICTATION_PREFS);
 });

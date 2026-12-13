@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
-import { updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
+import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
 import { displayVersion } from '../../update/version-scheme.js';
 
 const api = window.edith;
@@ -58,11 +58,11 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
           ? <button type="button" className="primary-button" onClick={onInstall} disabled={working}>
             <Icon name="shield" size={14} /> {view.phase === 'installing' ? 'Installing…' : 'Install update'}</button>
           : <button type="button" className="outline-button small-button" onClick={onCheck} disabled={working}>
-            {view.phase === 'checking' ? 'Checking…' : <><Icon name="reload" size={14} /> Check now</>}</button>}
+            {view.phase === 'checking' ? 'Checking…' : view.phase === 'updating' ? 'Updating…' : <><Icon name="reload" size={14} /> Check now</>}</button>}
         {view.checkedAt && <small>Checked {time(view.checkedAt)}</small>}
       </div>
     </div>
-    {['downloading', 'installing'].includes(view.phase) && <ProgressMeter progress={view.progress} />}
+    {['downloading', 'installing', 'updating'].includes(status.state) && <ProgressMeter progress={view.progress} />}
     {notes && <div className="update-notes-block">
       <strong>What's new in Wingman {notes.version}</strong>
       <p className="update-notes">{notes.text}</p>
@@ -85,6 +85,19 @@ function ChannelChoice({ view, disabled, onChoose }) {
           <span className="channel-copy"><strong>{label}</strong><small>{hint}</small></span>
         </label>)}
     </div>
+  </SettingsGroup>;
+}
+
+// Where Wingman is installed under Program Files: whether Windows installs
+// updates by itself (the Wingman Update task), and turning that on once.
+function AutomaticUpdates({ view, working, onTurnOn }) {
+  const automatic = automaticUpdates(view);
+  if (!automatic) return null;
+  return <SettingsGroup id="settings-update-automatic" title="Automatic updates" description={automatic.detail}>
+    {automatic.state === 'missing' && <div className="tour-row">
+      <button type="button" className="outline-button small-button" onClick={onTurnOn} disabled={working}>
+        <Icon name="shield" size={14} /> {view.progress?.phase === 'turning-on' ? 'Turning on…' : 'Turn on automatic updates'}</button>
+    </div>}
   </SettingsGroup>;
 }
 
@@ -126,16 +139,18 @@ export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
   useEffect(() => { if (!status) api.updates.status().then(onStatus, onError); }, []);
   const view = status && pending ? { ...status, ...pending } : status;
   if (!view) return <p className="page-note">Loading updates…</p>;
-  const working = ['checking', 'downloading', 'installing'].includes(view.phase);
+  const working = ['checking', 'downloading', 'installing', 'updating'].includes(view.phase);
   const failed = error => { setPending(null); onError(error); };
   const check = () => { setPending({ phase: 'checking', error: '' }); api.updates.check().then(onStatus, failed); };
   const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
   const install = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'installing' } }); api.updates.install().then(onStatus, failed); };
+  const turnOn = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'turning-on' } }); api.updates.turnOnAutomatic().then(onStatus, failed); };
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
   const retry = () => { setRestarting(true); api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
 
   return <>
     <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onRetry={retry} onInstall={install} restarting={restarting} />
+    <AutomaticUpdates view={view} working={working} onTurnOn={turnOn} />
     {!view.blocker && <ChannelChoice view={view} disabled={working} onChoose={choose} />}
     <UpdateDetails view={view} />
     {onStartTour && <TourButtons version={view.current.version} onStart={onStartTour} />}

@@ -7,6 +7,7 @@ import { trustSystemCertificates } from "./system-ca.js";
 import { isSuccess } from "./outcomes.js";
 import { asNodeEnvironment, insideElectronMain } from "./launcher-executable.js";
 import { releaseTerminalInput, terminalInput } from "./console-input.js";
+import { MINIMUM_NODE_MAJOR, nextNodeNotice, nodeMajor } from "./node-floor.js";
 
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
@@ -28,8 +29,9 @@ async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
 }
 
 async function main() {
-  if (Number(process.versions.node.split(".")[0]) < 22) {
-    throw new Error("Wingman requires Node.js 22 or newer.");
+  // Raised to 24 in the release after 27.1, which 27.1 holds on Node.js 22 (#833).
+  if (nodeMajor(process.versions.node) < MINIMUM_NODE_MAJOR) {
+    throw new Error(`Wingman requires Node.js ${MINIMUM_NODE_MAJOR} or newer.`);
   }
 
   // Loaded here so `npm start desktop` does not pull in a terminal UI. A
@@ -59,6 +61,9 @@ async function main() {
   process.once("SIGHUP", terminate);
   try {
     await agent.start();
+    // macOS and Linux on a Node.js the next release will not start on.
+    const nodeNotice = nextNodeNotice(process.versions.node);
+    if (nodeNotice) await ui.notice("Node.js", nodeNotice);
     while (!ui.closed || ui.pendingInput() > 0) {
       let line;
       try {
@@ -219,6 +224,9 @@ const MODES = {
   // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]
   // (installed copies; the desktop runs it as an administrator under Program Files)
   update: loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed)),
+  // node src/main.js update-task on --runtime-dir <folder> | off | status
+  // (Windows, a copy under Program Files; on and off as an administrator)
+  "update-task": loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateTaskCli }) => runUpdateTaskCli(argv.slice(3))).catch(failed)),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };

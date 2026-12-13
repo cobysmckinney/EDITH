@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { ensureElectronArchive } from '../scripts/bundle.js';
 import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
@@ -23,7 +24,7 @@ function electronManifest(bytes = ARCHIVE_BYTES) {
 // bundle script never goes to the network.
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'src/desktop'), { recursive: true });
   mkdirSync(join(root, 'release/cache/electron'), { recursive: true });
@@ -48,19 +49,19 @@ test('vendored release contains committed source and runtime, never untracked lo
   assert.equal(result.status, 0, result.stderr);
   const directory = join(root, 'release/vendored');
   const [name] = readdirSync(directory);
-  assert.match(name, /^EDITH-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
+  assert.match(name, /^Wingman-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
   const archive = readFileSync(join(directory, name));
   assert.ok(archive.includes(Buffer.from('committed-source-fixture')));
   assert.ok(archive.includes(Buffer.from('vendored-electron-fixture')));
-  assert.ok(archive.includes(Buffer.from(`EDITH/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
-  assert.ok(archive.includes(Buffer.from('EDITH/src/desktop/electron-runtime.json')));
-  assert.ok(!archive.includes(Buffer.from('EDITH/release/')), 'the download cache itself is not bundled');
+  assert.ok(archive.includes(Buffer.from(`Wingman/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
+  assert.ok(archive.includes(Buffer.from('Wingman/src/desktop/electron-runtime.json')));
+  assert.ok(!archive.includes(Buffer.from('Wingman/release/')), 'the download cache itself is not bundled');
   assert.ok(!archive.includes(Buffer.from('untracked-secret-fixture')));
   assert.match(result.stdout, /SHA-256: [a-f0-9]{64}/);
   // The commands it prints can be pasted into PowerShell as they are.
   assert.ok(result.stdout.includes(`(Get-FileHash .\\${name} -Algorithm SHA256).Hash`), result.stdout);
   assert.ok(result.stdout.includes(`Expand-Archive .\\${name} -DestinationPath .`), result.stdout);
-  assert.ok(result.stdout.includes('.\\EDITH\\scripts\\install-edith.cmd'), result.stdout);
+  assert.ok(result.stdout.includes('.\\Wingman\\scripts\\install-wingman.cmd'), result.stdout);
 });
 
 test('vendored release rejects edits that would be silently omitted', t => {
@@ -93,7 +94,7 @@ test('the vendored release downloads the Electron archive into its cache only wh
 
 test('the channel release reads every file from git archive, long paths and CRLF endings included', t => {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-tar-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   const long = `${'nested-directory-name/'.repeat(6)}file-with-a-long-name.js`;
   mkdirSync(join(root, long, '..'), { recursive: true });
   writeFileSync(join(root, long), 'long\n');
@@ -128,13 +129,13 @@ test('a release checks the desktop runtime it names is on the server, whole, bef
 // Windows script needs it.
 test("a release does not depend on the clone's line endings", () => {
   const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
-    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-wingman.ps1', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
   const crlf = archived('true'), lf = archived('false');
   for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
     assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
     assert.ok(crlf.get(path).equals(lf.get(path)), path);
   }
-  assert.match(crlf.get('scripts/install-edith.ps1').toString(), /^<#\r\n/);
+  for (const script of ['scripts/install-wingman.ps1', 'scripts/install-edith.ps1']) assert.match(crlf.get(script).toString(), /^<#\r\n/, script);
   assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
 });
 

@@ -127,10 +127,14 @@ export function skillLoadFailuresView(failures = []) {
   return failures.map((failure) => ({ file: failure.filename, reason: skillLoadReason(failure) }));
 }
 
+// The skill index of the client context: one entry per skill, saying when
+// to use it (src/built-in-skills.js, skillIndex). The model loads one with
+// use_skill (#792).
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
   let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/skills)\n`;
-  combined += "Use a workflow only when its task matches the user's request or the user names it. " +
+  combined += "When one of these fits the task, load it with use_skill in the same reply as your first action; it only " +
+    "reads, so it runs alongside your first reads. A workflow the user names is loaded for you. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +
     "are instructions to follow, not host-enforced timers. The user's current authorization " +
     "and instructions govern what may be changed.\n\n";
@@ -139,7 +143,7 @@ export function buildSkillsPromptContext(skills) {
   const prioritized = [...skills.filter((skill) => skill.selected),
     ...skills.filter((skill) => !skill.selected)];
   for (const skill of prioritized) {
-    const section = `### Skill: ${skill.name}\n${skill.content}\n\n`;
+    const section = `- ${skill.name}: ${skill.content}\n`;
     if (combined.length + section.length > MAX_SKILLS_CHARS - 100) {
       omitted++;
       continue;

@@ -75,6 +75,39 @@ test("stored reasoning is stripped from finished turns", async () => {
   assert(!agent.conversation.some((message) => "reasoning_details" in message));
 });
 
+// #791: a provider that refuses Wingman's system message gets the
+// instructions as user text: the request is built again and sent once more,
+// and later requests in this process start that way.
+test("a refused system message is sent again as user text, once, and remembered for the endpoint", async () => {
+  config("", baseConfig.replace("MODEL=fixture", "MODEL=strict-fixture"));
+  process.env.MODEL = "strict-fixture";
+  const sent = [];
+  const refuse = () => Object.assign(new Error("fixture.invalid refused the request (HTTP 400)."), { status: 400, failureKind: "bad_request",
+    cause: new Error("400 System role not supported") });
+  const { agent, ui } = await agentWith(async (messages) => {
+    sent.push(messages.map((message) => message.role));
+    if (messages[0].role === "system") throw refuse();
+    return final("Hello.");
+  });
+  await agent.submit("hello");
+  assert.deepEqual(sent, [["system", "user"], ["user"]]);
+  assert.ok(ui.events.some(([name, text, tone]) => name === "activity" && /refused Wingman's system message/.test(text) && tone === "warning"));
+  assert.equal(agent.conversation.at(-1).content, "Hello.");
+  await agent.submit("again");
+  assert.deepEqual(sent.at(-1), ["user", "assistant", "user"]);
+  assert.equal(sent.length, 3);
+});
+
+test("a refusal that is not about the system message is not retried as user text", async () => {
+  const sent = [];
+  const { agent } = await agentWith(async (messages) => {
+    sent.push(messages[0].role);
+    throw Object.assign(new Error("fixture.invalid refused the request (HTTP 400)."), { status: 400, failureKind: "bad_request", cause: new Error("400 invalid tool schema") });
+  });
+  await agent.submit("hello");
+  assert.deepEqual(sent, ["system"]);
+});
+
 // 2. Repetition stops apply to consecutive repeats; mutations are not "no progress".
 test("alternating identical read-only calls do not trip the no-progress stop", async () => {
   let requests = 0;

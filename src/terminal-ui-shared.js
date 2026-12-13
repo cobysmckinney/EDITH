@@ -9,12 +9,16 @@ import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { workspaceAgentsPath } from "./paths.js";
+import { windowsSystemTool } from "./windows-system.js";
 import { APPROVALS_PATH } from "./constants.js";
 import { terminalText } from "./ui-helpers.js";
 import { compactLine, describeTool, elapsedLabel } from "./repl-style.js";
 import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
 import { effectLines, effectView } from "./approval-wording.js";
+// The status both terminals show while an approval or a question waits: the
+// desktop's words (src/approval-wording.js), set by the agent through setState.
+export { WAITING_FOR_ANSWER } from "./approval-wording.js";
 
 // How long a new approval refuses y, a and Enter, so a key already on its way
 // down cannot approve what has not been read. The desktop app waits as long
@@ -24,7 +28,7 @@ export const APPROVAL_ARM_DELAY_MS = 600;
 export const TOO_SOON_TEXT = "That came too soon after the request appeared to count. Answer again.";
 
 // Activity lines that show even with the activity log off.
-const WARNING_ACTIVITY = /^(?:Configuration warning|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
+const WARNING_ACTIVITY = /^(?:Configuration warning|Context window unknown|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
 
 export function isWarningActivity(text) {
   return WARNING_ACTIVITY.test(String(text ?? ""));
@@ -179,7 +183,7 @@ export function editorSpawn(command, args, platform = process.platform, env = pr
   const unsafe = words.find((word) => /["%\r\n\0]/.test(word));
   if (unsafe !== undefined) throw new Error(`Cannot pass ${JSON.stringify(unsafe)} to a .cmd or .bat editor safely. Set EDITOR to an .exe instead.`);
   const line = words.map((word) => `"${word}"`).join(" ");
-  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
+  return { file: windowsSystemTool("cmd.exe"), args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
 }
 
 // Runs the editor `editorCommand` names on `path` and waits for it to close.

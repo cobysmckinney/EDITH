@@ -64,6 +64,7 @@ test("a run that reaches its limit stops itself, saves its conversation and writ
     createAgent: () => ({
       start: async () => {},
       submit: () => new Promise(() => {}),
+      setApprovalMode: () => null,
       cancel: (_quit, source) => { cancelled = source; },
       quit: () => { quitCalled = true; return new Promise(() => {}); },
       sessionSnapshot: () => ({ messages: [{ role: "user", content: "Read everything." }, { role: "assistant", content: "Read 3 of 40 so far." }] }),
@@ -91,7 +92,7 @@ test("a run that finishes in time is not stopped", async () => {
   const job = schedule.addJob({ name: "Quick check", schedule: "every 6h", prompt: "Check." });
   let cancelled = false;
   const result = await scheduler.runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, cancel: () => { cancelled = true; }, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, cancel: () => { cancelled = true; }, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: "user", content: "Check." }] }) }),
     limitMs: MINUTE + 5_000,
   });

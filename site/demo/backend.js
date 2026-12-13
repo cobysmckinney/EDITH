@@ -83,7 +83,7 @@ export function genericTurn(text) {
     { at: 2, event: { type: 'message', entry: { id: 1, role: 'YOU', text } } },
     { at: 4, event: { type: 'state', phase: 'Waiting for response', busy: true } },
     { at: 420, event: { type: 'state', phase: 'Streaming', busy: true } },
-    { at: 422, event: { type: 'message', entry: { id: 2, role: 'EDITH', text: '' } } },
+    { at: 422, event: { type: 'message', entry: { id: 2, role: 'WINGMAN', text: '' } } },
   ];
   let at = 422;
   for (const piece of reply.match(/[\s\S]{1,14}/g)) events.push({ at: at += 18, event: { type: 'append', id: 2, text: piece } });
@@ -101,7 +101,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   let activeChatId = null;
   let serial = 0;
   let model = data.providers?.model ?? recording.model;
-  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true };
+  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true, theme: 'system' };
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
   const summary = chat => ({
@@ -384,7 +384,10 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     sessions: value(() => []),
     // History is empty in the demo: nothing to search, nothing stored.
     searchSessions: value(() => ({ results: [], pending: 0 })),
-    historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
+    // The same shape as the app's (src/sessions.js historyStorage): no
+    // conversation of the demo is damaged, so History has no unreadable row.
+    historyStorage: value(() => ({ unreadable: { count: 0, folder: 'sessions/unreadable' }, conversations: 0, kept: 0, bytes: 0,
+      limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     // The demo shows usage figures, as an install that had them keeps them.
     preferences: value(() => ({ ...preferences })),
     setPreferences: guarded(changes => Object.assign(preferences, changes) && { ...preferences }),
@@ -430,16 +433,46 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.
-    zoom: value(() => ({ level: 0, percent: 100 })),
+    zoom: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    textSize: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    setTextSize: refuse,
     // Dictation runs a speech model on the user's computer: not in a web page.
     dictation: { status: value(() => ({ supported: false })) },
     forceQuit: value(() => true),
   };
+  for (const path of DEMO_REFUSES) {
+    const keys = path.split('.');
+    const name = keys.pop();
+    const group = keys.reduce((object, key) => (object[key] ??= {}), api);
+    group[name] ??= refuse;
+  }
   return { api: readOnlyFallback(api), isWorking: () => [...chats.values()].some(chat => chat.play) };
 }
 
-// Methods the demo does not implement reject with READ_ONLY instead of
-// being undefined, so a newer renderer still runs against this backend.
+// Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
+// and what needs the desktop app (its browser, artifacts, folders, dictation,
+// the Windows script library). Every method of window.edith is either
+// answered above or listed here: test/desktop-ipc-parity.test.js fails on
+// one that is neither (#772).
+export const DEMO_REFUSES = Object.freeze([
+  'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
+  ...['open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close', 'activate', 'reloadFresh', 'zoom', 'historyMenu', 'tabMenu',
+    'reopen', 'find', 'stopFind', 'answerDialog', 'chooseCertificate', 'handoff', 'takeOver', 'handBack', 'clearData', 'showDownload',
+    'cancelDownload', 'addBookmark', 'updateBookmark', 'importBookmarks', 'removeBookmark', 'openBookmark'].map(name => `browser.${name}`),
+  ...['show', 'reload', 'saveAs', 'open', 'reveal'].map(name => `artifacts.${name}`),
+  'saveSettings', 'saveProvider', 'deleteProvider', 'enableProvider', 'setModelWindow', 'setBalancing', 'refreshProviderCatalogs',
+  'addPermission', 'removePermission', 'movePermission', 'subagents.save', 'subagents.create', 'subagents.remove',
+  'saveMemory', 'deleteMemory', 'undoMemory',
+  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
+  'scripts', 'script', 'deleteScript', 'exportScript', 'chooseScriptImport', 'importScript', 'restoreScript',
+  'changes', 'change', 'openChangeFolder', 'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
+  ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
+  ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),
+  ...['download', 'cancel', 'remove', 'prepare', 'transcribe'].map(name => `dictation.${name}`),
+]);
+
+// A method the demo neither answers nor lists in DEMO_REFUSES (a renderer
+// newer than this backend) rejects with READ_ONLY instead of being undefined.
 // Every read gives the same value, as the real bridge's functions do: the
 // renderer may key effects on a method (useLoader once did), and a new
 // function on each read re-rendered the page endlessly.

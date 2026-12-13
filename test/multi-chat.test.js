@@ -365,7 +365,9 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   assert.match(reports()[0], /^\*\*Unattended run: Finished\*\* · .*\n\nTwo new orders\.$/);
   assert.equal(statusOf(manager, opened.id), "done");
   assert.equal(manager.get(opened.id).agent.conversation.at(-1).content, reports()[0]);
-  assert.equal(botStore.unreportedRunCount(bot.id), 0, "the chat has been given the report");
+  // The marker is saved without holding up the window; the chat itself
+  // remembers the report at once (a placed report is never repeated).
+  await until(() => botStore.unreportedRunCount(bot.id) === 0, "the chat has been given the report");
   assert.equal(manager.deliverBotReports(), 0, "a report is placed once");
   // A run that crashed left no record: the open chat still says so.
   manager.botRunFinished(bot.id, { outcome: "Crashed", report: "", recorded: false });
@@ -463,7 +465,7 @@ test("a run report that arrives while the bot's chat works is placed after the r
   assert.equal(messages().at(-1).role, "RUN REPORT");
   assert.deepEqual(manager.get(opened.id).agent.conversation.slice(-3).map((message) => message.role), ["assistant", "user", "assistant"]);
   assert.match(manager.get(opened.id).agent.conversation.at(-1).content, /Unattended run: Partial.*\n\nThe site was slow\./);
-  assert.equal(botStore.unreportedRunCount(bot.id), 0);
+  await until(() => botStore.unreportedRunCount(bot.id) === 0, "the report is marked as given");
   await manager.quitAll({ timeoutMs: 2000 });
 });
 

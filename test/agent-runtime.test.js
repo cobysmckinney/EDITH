@@ -30,6 +30,7 @@ const { saveConfig } = await import("../src/config.js");
 const { boundToolResult, toolResultFingerprint } = await import("../src/tool-results.js");
 const { buildRuntimeContext, buildRequestMessages } = await import("../src/protocol.js");
 const { readBuiltInSkills } = await import("../src/built-in-skills.js");
+const { modelProfile } = await import("../src/model-profiles.js");
 const { runShellTool, buildPowerShellScript } = await import("../src/shell.js");
 // Evidence targets are canonical (case-folded on Windows, 8.3 names expanded).
 const { canonicalPath } = await import("../src/paths.js");
@@ -714,7 +715,21 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   const history = [{ role: "user", content: "hello" }];
   const now = new Date("2026-09-25T21:03:00Z");
 
-  const withoutCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: undefined, turnState: { now } });
+  // Native requests send the static context as a system message (#791).
+  const system = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now } });
+  assert.deepEqual(system.map((message) => message.role), ["system", "user"]);
+  assert.equal(typeof system[0].content, "string");
+  assert.match(system[0].content, /^WINGMAN LOCAL CLIENT CONTEXT/);
+  assert.doesNotMatch(system[0].content, /Current local time/);
+  assert.match(system[1].content, /^\[User message\]\nhello\n\nWINGMAN TURN CONTEXT/);
+  const systemCached = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: true, turnState: { now } });
+  assert.deepEqual(systemCached[0].content, [{ type: "text", text: system[0].content, cache_control: { type: "ephemeral" } }]);
+  assert.deepEqual(systemCached[1], system[1]);
+
+  // A provider that refuses system messages gets the 6.4 layout: the
+  // context merged into the first user message.
+  const userFirst = (promptCaching) => ({ profile: modelProfile({ kind: "api", apiUrl: "", instructionRole: "user" }, { toolMode: "native", promptCaching }) });
+  const withoutCaching = buildRequestMessages({ history, ...userFirst(false), guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, turnState: { now } });
   assert.equal(withoutCaching.length, 1);
   const current = withoutCaching[0];
   assert.equal(typeof current.content, "string");
@@ -724,10 +739,10 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
 
   // Explicitly passing false must produce the exact same request shape as
   // omitting the argument (regression guard for the default path).
-  const explicitlyOff = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now } });
-  assert.deepEqual(explicitlyOff, withoutCaching);
+  const omitted = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: undefined, turnState: { now } });
+  assert.deepEqual(omitted, system);
 
-  const withCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: true, turnState: { now } });
+  const withCaching = buildRequestMessages({ history, ...userFirst(true), guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, turnState: { now } });
   const cachedCurrent = withCaching[0];
   assert.ok(Array.isArray(cachedCurrent.content));
   assert.equal(cachedCurrent.content.length, 2);
@@ -749,26 +764,27 @@ test("request prefix stays byte-identical across turns so provider prompt caches
   const turnTwo = [...turnOne, { role: "user", content: "Now enter rows from this CSV into the CRM", sent_at: "2026-09-25T20:05:00Z" }];
   const first = buildRequestMessages({ history: [...turnOne, { role: "user", content: "Thanks" }], mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date() } });
   const second = buildRequestMessages({ history: turnTwo, mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date(Date.now() + 60_000) } });
-  assert.deepEqual(second.slice(0, 2), first.slice(0, 2));
-  assert.match(second[0].content, /\[User message · sent /);
+  assert.deepEqual(second.slice(0, 3), first.slice(0, 3));
+  assert.match(second[1].content, /\[User message · sent /);
   assert.equal(second.every((message) => message.sent_at === undefined), true);
 });
 
-test("request context follows the current workflow", () => {
+test("request context follows the workflow the current task loaded or named, never a keyword (#792)", () => {
   const skills = readBuiltInSkills();
-  const switched = buildRequestMessages({ history: [
+  const request = (last) => buildRequestMessages({ history: [
     { role: "user", content: "Research the policy" },
     { role: "assistant", content: "I found the policy." },
-    { role: "user", content: "Now enter rows from this CSV into the CRM" },
-  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
-  const context = switched.at(-1).content;
-  assert.match(context, /# Data entry and record transfer/);
-  assert.doesNotMatch(context, /# Browser research/);
+    { role: "user", content: last },
+  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills }).map((message) => message.content).join("\n");
+  assert.doesNotMatch(request("Now enter rows from this CSV into the CRM"), /# Data entry and record transfer|# Browser research/);
+  const named = request("Now use the data-entry workflow for the rows of this CSV");
+  assert.match(named, /# Data entry and record transfer/);
+  assert.doesNotMatch(named, /# Browser research/);
 
   const loaded = buildRequestMessages({ history: [{ role: "user", content: "Help me with a trip" }], mode: "native", guidance: "", guidanceEnabled: false,
     skills: [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false,
     turnState: { activeSkills: ["travel-booking"] } });
-  assert.match(loaded.at(-1).content, /ACTIVE WORKFLOWS[\s\S]*Detailed private instructions/);
+  assert.match(loaded.at(-1).content, /WORKFLOW travel-booking[^\n]*\n# Travel booking\n\nDetailed private instructions[\s\S]*ACTIVE WORKFLOWS: travel-booking\./);
 });
 
 test("mock API retries transient HTTP and reports usage without live requests", async () => {
@@ -1701,8 +1717,8 @@ test("a repeated read-only result is flagged once before the third repeat stops 
   await agent.submit("read it");
   const results = agent.conversation.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
   assert.equal(reads, 3);
-  assert.equal(results[0].edith_note, undefined);
-  assert.match(results[1].edith_note, /already returned this same result/);
+  assert.equal(results[0].wingman_note, undefined);
+  assert.match(results[1].wingman_note, /already returned this same result/);
   assert.equal(requests, 3, "the third identical result still stops the request");
 });
 

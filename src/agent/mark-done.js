@@ -21,7 +21,7 @@
 // the turn in that round (the root frame's onCalls): the call is taken off
 // the stored reply, so the signal costs no extra model round and the history
 // reads as an ordinary final reply. In bridge mode that holds only when each
-// request is a whole "edith: mark_done({})" line; otherwise the call runs
+// request is a whole "wingman: mark_done({})" line; otherwise the call runs
 // as a tool and the model writes its reply after it.
 import { isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
 

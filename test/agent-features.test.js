@@ -151,19 +151,27 @@ test("update_plan shows a checklist, repeats it in turn context, and persists wi
   agent.quit();
 });
 
-test("use_skill loads a personal workflow into the turn context until the task changes", async () => {
+// #792: the instructions go once into the conversation, after the use_skill
+// result; the turn context only names the workflow.
+test("use_skill brings a personal workflow into the conversation once, until the task changes", async () => {
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "expense-report.md"), "# Expense report\n\nFile receipts monthly.\n\nSECRET-STEP: attach the PDF receipts.");
   const flow = scripted(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
   const { agent } = await agentWith(flow.api);
   await agent.submit("Help with my receipts");
-  assert.doesNotMatch(JSON.stringify(flow.sent[0].messages), /SECRET-STEP/);
-  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /ACTIVE WORKFLOWS[\s\S]*SECRET-STEP/);
+  const steps = (messages) => JSON.stringify(messages).split("SECRET-STEP").length - 1;
+  assert.equal(steps(flow.sent[0].messages), 0);
+  const result = flow.sent[1].messages.find((message) => message.role === "tool");
+  assert.match(result.content, /"action":"skill_loaded"[\s\S]*WORKFLOW expense-report[\s\S]*SECRET-STEP/);
+  assert.equal(steps(flow.sent[1].messages), 1);
+  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /ACTIVE WORKFLOWS: expense-report\./);
   await agent.submit(`/continue ${agent.sessionSnapshot().taskEvidence.taskId} continue`);
-  assert.match(JSON.stringify(flow.sent[2].messages.at(-1)), /SECRET-STEP/);
+  assert.equal(steps(flow.sent[2].messages), 1);
+  assert.match(JSON.stringify(flow.sent[2].messages.at(-1)), /ACTIVE WORKFLOWS: expense-report\./);
   await agent.submit("What's the weather like?");
-  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /SECRET-STEP/);
+  assert.equal(steps(flow.sent[3].messages), 0);
+  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /ACTIVE WORKFLOWS/);
   assert.equal(toolResults(agent)[0].action, "skill_loaded");
   agent.quit();
 });
@@ -456,7 +464,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
   const flow = scripted(final("Two rows."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("", { attachments: [csv, image] });
-  const current = flow.sent[0].messages[0];
+  const current = flow.sent[0].messages.find((message) => message.role === "user");
   assert.ok(Array.isArray(current.content));
   assert.match(current.content.map((part) => part.text ?? "").join(""), /Please look at the attached files\.[\s\S]*ATTACHED FILES[\s\S]*Contents of rows\.csv:\n```\nname,amount\nAda,12/);
   assert.equal(current.content.filter((part) => part.type === "image_url").length, 1);
@@ -477,7 +485,7 @@ test("/attach stages a file for the next message in the terminal", async () => {
   await agent.submit("/attach notes.txt");
   assert.ok(ui.events.some((event) => /notes\.txt will be attached/.test(String(event[2] ?? event[1]))));
   await agent.submit("What does it say?");
-  assert.match(flow.sent[0].messages[0].content, /Contents of notes\.txt:\n```\nremember the milk/);
+  assert.match(flow.sent[0].messages.find((message) => message.role === "user").content, /Contents of notes\.txt:\n```\nremember the milk/);
   await agent.submit("/attach");
   assert.ok(ui.events.some((event) => /Usage: \/attach <path>/.test(String(event[2] ?? ""))));
   agent.quit();
@@ -620,7 +628,7 @@ test("a scheduled run uses a headless agent without the clipboard tools and save
   let firstPrompt = "";
   const api = async (messages, _onText, _signal, options) => {
     seenTools = options.tools.map((tool) => tool.function.name);
-    firstPrompt ||= String(messages[0].content);
+    firstPrompt ||= String(messages.find((message) => message.role === "user").content);
     return final("Widgets cost $4, down from $5.");
   };
   const notifications = [];
@@ -716,7 +724,7 @@ test('scheduled helper gaps stay partial and notification omits private findings
   const job = addJob({ name: 'Research', schedule: 'every 6h', prompt: 'read' });
   const notifications = [];
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-1', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'helper-1', content: JSON.stringify({ action: 'delegate_findings', status: 'partial', findings: [{ key: 'secret', value: 'PRIVATE BODY', refs: ['/private/file'] }], gaps: ['Missing source'], artifacts: [{ kind: 'document', ref: '/private/file' }], source_verification: 'tool_result_only' }) }] }) }),
     notify: async item => { notifications.push(item); },
   });
@@ -748,7 +756,7 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Failed helper', schedule: 'every 6h', prompt: 'read' });
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-err', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'helper-err', content: JSON.stringify({ error: 'Helper budget exhausted' }) }] }) }),
   });

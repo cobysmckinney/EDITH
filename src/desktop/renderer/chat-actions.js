@@ -5,7 +5,7 @@
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { idleChatId, reusableChat } from './workspace-view.js';
-import { chatTitle } from './chat-store.js';
+import { chatTitle, undoShowsChat } from './chat-store.js';
 
 const api = window.edith;
 
@@ -62,12 +62,13 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
       .then(() => setDoneNotice(settled ? { chatId, title: chatTitle(summary) } : null))
       .catch(error => report(error, chatId));
   }, []);
-  // Undo on the notice: the chat comes back to Chats and is shown.
+  // Undo on the notice: the chat comes back to Chats, and is shown after
+  // the user's own Done; after Done by Wingman the user stays where they are.
   const undoDone = useCallback(() => {
     const notice = doneNoticeRef.current;
     setDoneNotice(null);
     if (!notice) return;
-    api.chats.settle(notice.chatId, false).then(() => showChat(notice.chatId, false)).catch(report);
+    api.chats.settle(notice.chatId, false).then(() => { if (undoShowsChat(notice)) showChat(notice.chatId, false); }).catch(report);
   }, []);
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;

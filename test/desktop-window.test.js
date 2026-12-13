@@ -433,8 +433,8 @@ test("the installer's .cmd launcher is pointed at the runtime this desktop runs 
   // A .cmd file cannot hold these characters: left for the installer.
   writeFileSync(join(desktop, "Wingman.cmd"), launcherCommandText({ executable: old, launcherRoot: root }));
   assert.equal(refreshLauncherCommands({ folders: [desktop], launcherRoot: root, executable: join("C:", "Users", "Zoë", "electron.exe") }), 0);
-  // The installer writes these lines (scripts/install-edith.ps1).
-  const installer = readFileSync(new URL("../scripts/install-edith.ps1", import.meta.url), "utf8");
+  // The installer writes these lines (scripts/install-wingman.ps1).
+  const installer = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
   assert.ok(installer.includes("$lines = @('@echo off', 'set ELECTRON_RUN_AS_NODE=', 'cd /d \"%USERPROFILE%\"', \"start `\"Wingman`\" `\"$Executable`\" `\"$MainJs`\" desktop\")"));
 });
 
@@ -484,7 +484,7 @@ test("the icon files are a real ICO and PNG", () => {
   const ico = readFileSync(ICON_ICO);
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1]);
   assert.ok(ico.readUInt16LE(4) >= 4, "several sizes");
-  const png = readFileSync(new URL("../src/desktop/icons/edith.png", import.meta.url));
+  const png = readFileSync(new URL("../src/desktop/icons/wingman.png", import.meta.url));
   assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
 });
 

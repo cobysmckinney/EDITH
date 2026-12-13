@@ -25,7 +25,7 @@ These are read from the environment only:
 | Variable | What it does |
 | --- | --- |
 | `WINGMAN_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
-| `WINGMAN_CODEX_PATH`, `WINGMAN_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
+| `WINGMAN_CODEX_PATH`, `WINGMAN_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A full path, not a shell command. Wingman does not include Claude Code; see [Providers and models](providers.md). |
 | `WINGMAN_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
 | `WINGMAN_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `WINGMAN_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
@@ -34,7 +34,7 @@ These are read from the environment only:
 | `WINGMAN_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
 | `WINGMAN_INSTALL_DIR`, `WINGMAN_BIN_DIR` | Where the website installer puts Wingman, and the `wingman` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
 | `WINGMAN_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
-| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-edith.sh` makes, separated by `;`. |
+| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-wingman.sh` makes, separated by `;`. |
 | `WINGMAN_HOME` | Another folder for Wingman's data, instead of `~/.edith` (an absolute path). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |

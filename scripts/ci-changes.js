@@ -1,0 +1,71 @@
+// What a pull request's CI runs on Windows (#803), from the files it
+// changes:
+//   windows     the Windows job (tests on the desktop runtime's Node and the
+//               desktop smoke tests): any change but documentation, designs
+//               and the website's pages;
+//   powershell  the Windows PowerShell 5.1 lane (npm test -- --lane
+//               powershell): a change to what starts PowerShell (shell,
+//               PowerShell, update, install and Windows admin code), to the
+//               tests of the lane, or to how tests and CI run.
+// The `windows-full` label, a run by hand and a change list that could not be
+// read turn on both. The nightly runs everything (.github/workflows/nightly.yml).
+//
+//   node scripts/ci-changes.js --files <list> [--labels <a,b>]
+// reads the changed paths, one a line, and writes windows=... and
+// powershell=... to $GITHUB_OUTPUT (else to stdout).
+import { appendFileSync, readFileSync } from "node:fs";
+import { isEntryPoint } from "../src/entry-point.js";
+import { POWERSHELL_LANE } from "../test/helpers/lanes.js";
+
+export const FULL_LABEL = "windows-full";
+
+// Changes no Windows test can see: Markdown, the docs and designs, and the
+// website's pages (its installers are tested on Windows).
+const WINDOWS_IRRELEVANT = [/\.md$/i, /^docs\//, /^design\//, /^site\/(?!public\/install\.)/];
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const lanePattern = new RegExp(`^test/(?:${POWERSHELL_LANE.map(escape).join("|")})$`);
+
+// What starts PowerShell or installs Wingman, and what decides how the tests run.
+const POWERSHELL_RELEVANT = [
+  /\.ps[dm]?1$/i,
+  /^src\/(?:shell[a-z-]*|ps-session|powershell-[a-z-]+|script-check[a-z-]*|elevation|health|changes|changes-[a-z-]+|change-[a-z-]+|remote|hosts|host-facts|scripts|command-scripts|data-transfer|windows-[a-z-]+|launcher-executable|protected-store)\.js$/,
+  /^src\/features\/(?:windows-[a-z-]+|changes|elevation|remote-hosts|health|scripts|script-check|shell[a-z-]*)\.js$/,
+  /^src\/update\//,
+  /^src\/desktop\/launch\.js$/,
+  /^scripts\/(?:install-|uninstall)/,
+  /^site\/public\/install\./,
+  lanePattern,
+  /^test\/helpers\//,
+  /^scripts\/(?:run-tests|test-report|ci-changes)\.js$/,
+  /^\.github\/workflows\/(?:ci|nightly)\.yml$/,
+  /^package(?:-lock)?\.json$/,
+];
+
+// { windows, powershell } for the changed paths and the pull request's labels.
+// files null: the list could not be read, so everything runs.
+export function classifyChanges(files, labels = []) {
+  if (!files || labels.includes(FULL_LABEL)) return { windows: true, powershell: true };
+  const paths = files.map((file) => file.trim().replace(/\\/g, "/")).filter(Boolean);
+  const powershell = paths.some((path) => POWERSHELL_RELEVANT.some((pattern) => pattern.test(path)));
+  const windows = powershell || paths.some((path) => !WINDOWS_IRRELEVANT.some((pattern) => pattern.test(path)));
+  return { windows, powershell };
+}
+
+function argument(args, name) {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+function main(args) {
+  const listFile = argument(args, "--files");
+  let files = null;
+  try { files = listFile ? readFileSync(listFile, "utf8").split(/\r?\n/) : null; } catch { files = null; }
+  const labels = (argument(args, "--labels") ?? "").split(",").map((label) => label.trim()).filter(Boolean);
+  const result = classifyChanges(files, labels);
+  const lines = `windows=${result.windows}\npowershell=${result.powershell}\n`;
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines);
+  process.stdout.write(lines);
+}
+
+if (isEntryPoint(import.meta.url)) main(process.argv.slice(2));

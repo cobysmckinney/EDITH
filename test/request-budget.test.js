@@ -6,14 +6,20 @@
 //   npm run budget:update
 // and commit the snapshot with the change (details in the snapshot's
 // "about" and in test/fixtures/request-budget.js).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { familyOf, matching, measureFamily, readFixture, snapshotDifferences, updateFixture } from "./fixtures/request-budget.js";
 
 const UPDATE = process.env.UPDATE_REQUEST_BUDGET === "1";
 const family = familyOf();
 const fixture = readFixture();
-const measured = UPDATE ? (await updateFixture())[family] : await measureFamily(family);
+// Each request as sent, for the check of what the model reads below.
+const dump = process.env.REQUEST_BUDGET_DUMP || mkdtempSync(join(tmpdir(), "wingman-budget-dump-"));
+if (!process.env.REQUEST_BUDGET_DUMP) after(() => rmSync(dump, { recursive: true, force: true }));
+const measured = UPDATE ? (await updateFixture())[family] : await measureFamily(family, dump);
 
 test("requests match the recorded budget snapshot", { skip: UPDATE && "the snapshot was just rewritten" }, () => {
   const recorded = fixture.families?.[family];
@@ -30,6 +36,20 @@ test("no request or section is over its budget", () => {
       .filter(([, entry]) => entry[field] > limit).map(([path, entry]) => `${path}.${field}: ${entry[field]} > ${limit}`);
   });
   assert.deepEqual(over, []);
+});
+
+// What the model reads never says EDITH (#764): prompts, tool descriptions,
+// host-request framing and tool results, on every surface, mode and model
+// runtime. The one exception is the data folder's path (~/.edith/skills, a
+// tool's path in its result) until #765 moves it (src/legacy-names.js).
+test("no request says EDITH, except the data folder's path", { skip: UPDATE && "the snapshot was just rewritten" }, () => {
+  const files = readdirSync(dump).filter((name) => name.endsWith(".txt"));
+  assert.ok(files.length >= 16, `only ${files.length} requests were written`);
+  const found = files.flatMap((name) => {
+    const text = readFileSync(join(dump, name), "utf8").replace(/(?:~|\\\\|\\|\/)\.edith(?=\\|\/|\b)/g, "<data folder>");
+    return [...text.matchAll(/.{0,40}edith.{0,40}/gi)].map((match) => `${name}: ${match[0]}`);
+  });
+  assert.deepEqual(found, []);
 });
 
 test("consecutive requests share at least their target prefix", () => {

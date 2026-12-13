@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode } from '../schedule.js';
+import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTaskAsync } from '../bots.js';
@@ -21,7 +21,7 @@ import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
 import { statsFor } from './learning-data.js';
-import { undoLearnedMemory } from '../learning/memory-undo.js';
+import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
@@ -62,9 +62,9 @@ export function memoriesView(sessions = listSessions()) {
 }
 
 // Undo on a "Wingman saved a memory" notice: version is the notice's.
-export function undoLearnedMemoryFromDesktop(name, version) {
+export async function undoLearnedMemoryFromDesktop(name, version) {
   if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
-  const result = undoLearnedMemory(name, version);
+  const result = await undoLearnedMemoryAsync(name, version);
   recordDiagnostic('learning_undo', { action: result.action });
   return result;
 }
@@ -140,16 +140,13 @@ function taskRuns(id) {
 }
 
 // The approval mode a job's unattended runs work in, for the Bots page
-// editor: approvalMode is the job's own, or for a job without one what
-// CONFIRM_TOOLS resolves it to now (approvalModeOwn false). Direct jobs run
-// no model and have none.
+// editor: approvalMode is the job's own, or Works on its own for a job saved
+// before it had one (approvalModeOwn false; jobRunMode). Direct jobs run no
+// model and have none.
 export function jobModeView(job) {
   if (job.kind && !isBotJob(job)) return {};
   const own = jobApprovalMode(job);
-  if (own) return { approvalMode: own, approvalModeOwn: true };
-  let confirm = true;
-  try { confirm = Boolean(readTunables().tunables.confirmTools); } catch { /* reads as asking first */ }
-  return { approvalMode: confirm ? 'ask' : 'auto', approvalModeOwn: false };
+  return { approvalMode: jobRunMode(job), approvalModeOwn: Boolean(own) };
 }
 
 // A mode the editor sent: undefined (the field was not sent) or one of

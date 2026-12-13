@@ -1,37 +1,36 @@
-import { readEnv } from '../env-names.js';
-import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
 import { warmExecutable } from './executable.js';
+import { requireClaudeCode } from './claude-code.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 
-// The native binary the SDK launches on Windows: WINGMAN_CLAUDE_PATH (or
-// EDITH_CLAUDE_PATH), or the
-// platform package installed beside the SDK (the SDK resolves it the same way).
-export function claudeExecutable(platform = process.platform, arch = process.arch, env = process.env) {
-  if (platform !== 'win32') return null;
-  const chosen = readEnv(env, 'CLAUDE_PATH');
-  if (chosen) return /\.exe$/i.test(chosen) ? chosen : null;
-  try { return createRequire(import.meta.resolve(SDK_PACKAGE)).resolve(`${SDK_PACKAGE}-win32-${arch}/claude.exe`); }
-  catch { return null; }
+// The Claude Agent SDK, without its bundled Claude Code (#811). Missing only
+// when its optional install failed.
+async function loadSdkQuery() {
+  try { return (await import(SDK_PACKAGE)).query; }
+  catch (error) {
+    if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    throw new Error('Wingman\'s Claude Agent SDK is not installed, so it cannot use Claude Code. Update Wingman, or choose another provider.', { cause: error });
+  }
 }
-
 
 // The SDK spawns Claude Code on the calling thread. Its first launch after an
 // install or a scanner update would freeze the window for seconds (see
-// warmExecutable), so that launch happens on a worker thread first.
-async function loadSdkQuery(signal) {
-  const { query } = await import(SDK_PACKAGE);
-  const executable = claudeExecutable();
-  if (executable) await orAborted(warmExecutable(executable), signal);
-  return query;
+// warmExecutable), so on Windows that launch happens on a worker thread first.
+async function prepareExecutable(executable, signal) {
+  if (process.platform === 'win32') await orAborted(warmExecutable(executable), signal);
 }
 
+// dependencies: { query, executable } in tests; otherwise the SDK and the
+// user's own Claude Code (claude-code.js), with a message people can act on
+// when it is not installed.
 async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   signal?.throwIfAborted();
-  const query = dependencies.query ?? await loadSdkQuery(signal);
+  const executable = dependencies.executable ?? requireClaudeCode();
+  const query = dependencies.query ?? await loadSdkQuery();
+  if (!dependencies.query) await prepareExecutable(executable, signal);
   signal?.throwIfAborted();
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason);
@@ -40,7 +39,9 @@ async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   try {
     session = query({ prompt, options: {
       abortController: controller, env: runtimeEnvironment('claude'),
-      ...(readEnv(process.env, 'CLAUDE_PATH') ? { pathToClaudeCodeExecutable: readEnv(process.env, 'CLAUDE_PATH') } : {}),
+      // The user's Claude Code may be older than this SDK: an empty server
+      // list on its command line works on every version, and holds nothing.
+      pathToClaudeCodeExecutable: executable, mcpServersDelivery: 'argv',
       tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
       persistSession: false, includePartialMessages: true, maxTurns: 1,
       permissionMode: 'dontAsk', canUseTool: async () => ({ behavior: 'deny', message: 'Use Wingman host operations.' }),

@@ -334,7 +334,7 @@ test("Settings, Storage lists Downloads and Outputs among Wingman's own folders"
   assert.match(settings, /\['downloads', 'Downloads'\], \['outputs', 'Outputs'\]/);
 });
 
-test("main reveals only recorded files and opens only the chat's own folder (#215)", () => {
+test("main reveals only recorded files and opens only the chat's own folder (#215)", async () => {
   const main = readFileSync(join(originalCwd, "src/desktop/main.js"), "utf8");
   const reveal = main.slice(main.indexOf("handle('chats:reveal-file'"), main.indexOf("handle('chats:reveal-file'") + 700);
   assert.match(reveal, /ui\.recordedFile\?\.\(fileId\)/, "the path comes from the chat's record");
@@ -342,8 +342,9 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
   assert.doesNotMatch(reveal, /openPath|openExternal/, "a written file is never opened");
   const folder = main.slice(main.indexOf("handle('chats:open-directory'"), main.indexOf("handle('chats:open-directory'") + 400);
   assert.match(folder, /chats\.get\(chatId\)\.agent\.directory \|\| process\.cwd\(\)/);
-  const preload = readFileSync(join(originalCwd, "src/desktop/preload.cjs"), "utf8");
-  assert.match(preload, /revealFile: \(chatId, fileId\) => \(Number\.isSafeInteger\(fileId\)/);
+  const { methodForChannel } = await import(new URL("../src/desktop/ipc/index.js", import.meta.url));
+  assert.deepEqual(methodForChannel("chats:reveal-file").params.map((param) => [param.name, param.check]),
+    [["chatId", ["string", { pattern: "CHAT_ID" }]], ["fileId", ["integer", { min: 1 }]]], "the window sends a chat id and a file id, never a path");
 });
 
 // --- #219 Help ---------------------------------------------------------------

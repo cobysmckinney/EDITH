@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
-import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
+import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
+import { unreadableSessionsText } from "../unreadable-sessions.js";
 import { notifyConversationRestored } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
@@ -60,8 +61,11 @@ export function installCommandHandlers(ctx) {
         }
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
-        return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+        const listing = entries.length ? entries.map((entry) =>
+          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.";
+        // Conversations the store layer set aside (#778): the line History shows.
+        const unreadable = unreadableSessionsText(unreadableSessions());
+        return display("Sessions", unreadable ? `${unreadable}.\n\n${listing}` : listing);
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
@@ -351,10 +355,11 @@ export function installCommandHandlers(ctx) {
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
       `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Wingman sends no competing system/developer prompt. Runtime environment, skills, " +
-      "and AGENTS.md are supplied as user-level context.\n\n" +
+      "Wingman's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
+      "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
-      "edith: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
+      "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
       "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
     );

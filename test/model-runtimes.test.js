@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
-import { claudeExecutable, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
+import { claudeModels, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
+import { claudeCodeStatus } from '../src/model-runtimes/claude-code.js';
 import { REASONING_EFFORTS } from '../src/constants.js';
 import { SETTINGS } from '../src/settings-registry.js';
 import { warmExecutable, codexCommand, searchablePathEntries } from '../src/model-runtimes/executable.js';
@@ -152,9 +153,11 @@ test('Codex malformed protocol output fails pending requests without echoing con
   client.close();
 });
 
+// Tests never start a real Claude Code: the SDK's query is a stand-in.
+const FAKE_CLAUDE = join(tmpdir(), 'wingman-test', 'claude.exe');
 function fakeClaude(events, inspect = () => {}) {
   let closed = false;
-  return { get closed() { return closed; }, query(args) {
+  return { executable: FAKE_CLAUDE, get closed() { return closed; }, query(args) {
     inspect(args);
     const stream = (async function* () { yield* events; })();
     stream.close = () => { closed = true; };
@@ -169,6 +172,8 @@ test('Claude SDK disables runtime tools, uses stream completion and normalizes u
   const mock = fakeClaude([delta('Done'), success('Done')], ({ options }) => {
     assert.deepEqual(options.tools, []); assert.deepEqual(options.settingSources, []);
     assert(options.strictMcpConfig); assert.equal(options.persistSession, false);
+    // The user's own Claude Code (#811), which may be older than the SDK.
+    assert.equal(options.pathToClaudeCodeExecutable, FAKE_CLAUDE); assert.equal(options.mcpServersDelivery, 'argv');
   });
   const result = await claudeReply(input, options(), mock);
   assert.equal(result.text, 'Done'); assert.equal(result.usage.prompt_tokens, 5); assert(mock.closed);
@@ -217,13 +222,55 @@ test('a codex file in the current folder is not run when PATH has an empty entry
   }
 });
 
-test('Claude Code executable is the platform binary beside the SDK, or EDITH_CLAUDE_PATH', () => {
-  assert.equal(claudeExecutable('linux', 'x64', {}), null);
-  assert.equal(claudeExecutable('win32', 'x64', { EDITH_CLAUDE_PATH: 'C:/tools/claude.exe' }), 'C:/tools/claude.exe');
-  assert.equal(claudeExecutable('win32', 'x64', { EDITH_CLAUDE_PATH: 'C:/tools/cli.js' }), null);
-  // Installed only on Windows x64 (an optional dependency of the SDK).
-  const bundled = claudeExecutable('win32', 'x64', {});
-  if (bundled) assert.match(bundled, /claude-agent-sdk-win32-x64[\\/]claude\.exe$/);
+// #811: Wingman starts the user's own Claude Code, found the way the Codex
+// lookup is (#906): only fully qualified folders, never the current one.
+test('Claude Code is the user\'s own install: the path setting, then where its installers put it', () => {
+  const home = 'C:\\Users\\me';
+  const present = paths => candidate => paths.includes(candidate);
+  const native = 'C:\\Users\\me\\.local\\bin\\claude.exe';
+  assert.deepEqual(claudeCodeStatus({ platform: 'win32', env: { PATH: 'C:\\tools' }, home, exists: present([native, 'C:\\tools\\claude.exe']) }),
+    { installed: true, path: native, source: 'found', problem: null });
+  assert.equal(claudeCodeStatus({ platform: 'win32', env: { PATH: 'C:\\tools' }, home, exists: present(['C:\\tools\\claude.exe']) }).path, 'C:\\tools\\claude.exe');
+  const npmGlobal = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
+  assert.equal(claudeCodeStatus({ platform: 'win32', env: { PATH: '' }, home, exists: present([npmGlobal]) }).path, npmGlobal);
+  // Empty and relative PATH entries are never searched.
+  const seen = [];
+  const none = claudeCodeStatus({ platform: 'win32', env: { PATH: ';.;tools;C:relative' }, home, exists: candidate => { seen.push(candidate); return false; } });
+  assert.equal(none.installed, false);
+  assert.match(none.problem, /Claude Code is not installed on this computer/);
+  assert.match(none.problem, /code\.claude\.com\/docs\/en\/setup/);
+  assert.ok(seen.every(candidate => /^[A-Za-z]:\\/.test(candidate)), seen.join(' '));
+  // The setting wins, and must be a full path to claude.exe that is there.
+  const chosen = 'D:\\apps\\claude.exe';
+  assert.equal(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: chosen }, home, exists: present([chosen, native]) }).path, chosen);
+  assert.equal(claudeCodeStatus({ platform: 'win32', env: { EDITH_CLAUDE_PATH: chosen }, home, exists: present([chosen]) }).source, 'setting');
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: 'claude.exe' }, home, exists: () => true }).problem, /full path/);
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: 'C:\\tools\\cli.js' }, home, exists: () => true }).problem, /claude\.exe/);
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: chosen }, home, exists: present([native]) }).problem, /is not there/);
+  // Linux and macOS: the native installer's ~/.local/bin, PATH, then Homebrew on macOS.
+  assert.equal(claudeCodeStatus({ platform: 'linux', env: { PATH: '/usr/bin::.' }, home: '/home/me', exists: present(['/usr/bin/claude']) }).path, '/usr/bin/claude');
+  assert.equal(claudeCodeStatus({ platform: 'darwin', env: { PATH: '/usr/bin' }, home: '/Users/me', exists: present(['/opt/homebrew/bin/claude']) }).path, '/opt/homebrew/bin/claude');
+  assert.equal(claudeCodeStatus({ platform: 'linux', env: { PATH: 'bin' }, home: '/home/me', exists: present(['bin/claude']) }).installed, false);
+});
+
+// #826: a copy that used the Claude Code runtime on 6.4, updated without
+// installing Claude Code, gets a message to act on, before anything starts.
+test('without Claude Code a request fails with how to install it, and the SDK is never started', async () => {
+  const empty = mkdtempSync(join(tmpdir(), 'wingman-no-claude-'));
+  const saved = { ...process.env };
+  try {
+    for (const name of ['WINGMAN_CLAUDE_PATH', 'EDITH_CLAUDE_PATH']) delete process.env[name];
+    Object.assign(process.env, { PATH: empty, Path: empty, HOME: empty, USERPROFILE: empty, APPDATA: empty, LOCALAPPDATA: empty });
+    let started = false;
+    const query = () => { started = true; throw new Error('started'); };
+    await assert.rejects(claudeReply(input, options(), { query }), error => error.code === 'CLAUDE_CODE_MISSING' && /not installed/.test(error.message));
+    await assert.rejects(claudeModels(AbortSignal.timeout(1000), { query }), /not installed/);
+    assert.equal(started, false);
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    rmSync(empty, { recursive: true, force: true });
+  }
 });
 
 test('an executable is first launched once, off the calling thread, and never rejects', async () => {
@@ -257,7 +304,7 @@ test('Claude Code refusing the breakpoint gets the request again without it, and
   const prompts = [];
   let calls = 0;
   const state = { refused: false };
-  const dependencies = { breakpointState: state, query(args) {
+  const dependencies = { executable: FAKE_CLAUDE, breakpointState: state, query(args) {
     prompts.push(promptOf(args));
     const events = calls++ === 0 ? [refused] : [delta('Done'), success('Done')];
     const stream = (async function* () { yield* events; })();
@@ -273,7 +320,7 @@ test('Claude Code refusing the breakpoint gets the request again without it, and
   assert.equal(calls, 3, 'one request, already without the breakpoint');
   assert.equal((await prompts[2])[0].cache_control, undefined);
   // Any other failure is not retried.
-  const other = { breakpointState: { refused: false }, query: fakeClaude([{ ...refused, message: { content: [{ type: 'text', text: 'API Error: 500' }] } }]).query };
+  const other = { executable: FAKE_CLAUDE, breakpointState: { refused: false }, query: fakeClaude([{ ...refused, message: { content: [{ type: 'text', text: 'API Error: 500' }] } }]).query };
   await assert.rejects(claudeReply(blockInput, options(), other), /Claude request failed/);
 });
 
@@ -294,7 +341,7 @@ test('Codex gets the instructions as base instructions and the transcript as one
 
 test('Claude cancellation reaches the SDK controller and closes the query', async () => {
   const controller = new AbortController(); let closed = false, reachedSdk = false;
-  const mock = { query({ options }) {
+  const mock = { executable: FAKE_CLAUDE, query({ options }) {
     const stream = (async function* () {
       await new Promise((resolve, reject) => options.abortController.signal.addEventListener('abort', () => {
         reachedSdk = true; reject(options.abortController.signal.reason);

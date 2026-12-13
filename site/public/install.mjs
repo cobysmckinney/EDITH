@@ -138,7 +138,7 @@ export function glyphsFor(isTerminal, env = process.env, platform = process.plat
 // The installer's output: one line per finished step. On a terminal the
 // running step is a single line that redraws (spinner, progress bar);
 // anywhere else only finished steps are written. install.ps1, install.sh and
-// scripts/install-edith.ps1 print their steps in the same shape. The
+// scripts/install-wingman.ps1 print their steps in the same shape. The
 // release's installer reports through it too.
 export function createReporter(stream = process.stdout, env = process.env) {
   const live = Boolean(stream.isTTY);
@@ -279,12 +279,24 @@ function listedFiles(entries) {
   return files;
 }
 
+// A program in System32 (tar.exe, curl.exe). install.ps1 runs this as an
+// administrator, so the folder comes from Windows, never from %SystemRoot%
+// (#940): \\?\GLOBALROOT\SystemRoot is the kernel's own link to the folder
+// Windows started from, and its real path involves no environment variable.
+// C:\Windows where it cannot be read. src/windows-system.js does the same.
+export function windowsSystemTool(name, resolve = realpathSync.native) {
+  let folder = null;
+  try { folder = String(resolve("\\\\?\\GLOBALROOT\\SystemRoot")).replace(/\\+$/, ""); } catch { /* not readable */ }
+  if (!folder || !/^[A-Za-z]:\\[^\\/:*?"<>|]/.test(folder)) folder = "C:\\Windows";
+  return join(folder, "System32", name);
+}
+
 // curl, for networks that refuse fetch (some proxies, TLS setups and web
 // filters only let curl through): the same flags as src/update/curl.js.
 // Resolves the bytes, or null when curl could not get them; a missing file
 // rejects with NotFound.
 function curlDownload(url, maxBytes) {
-  const curl = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "curl.exe") : "curl";
+  const curl = process.platform === "win32" ? windowsSystemTool("curl.exe") : "curl";
   const secure = new URL(url).protocol === "https:";
   const args = ["--fail", "--silent", "--show-error", "--location", "--max-redirs", "5", "--proto", "=https,http",
     "--proto-redir", secure ? "=https" : "=https,http", "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60",
@@ -430,7 +442,7 @@ async function sourceArchive(base, release, options) {
 // blocking (the running step keeps redrawing).
 function extractZip(archive, destination) {
   const [command, args] = process.platform === "win32"
-    ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", archive, "-C", destination]]
+    ? [windowsSystemTool("tar.exe"), ["-xf", archive, "-C", destination]]
     : ["unzip", ["-q", "-o", archive, "-d", destination]];
   return new Promise((done) => {
     const child = spawn(command, args, { windowsHide: true, stdio: "ignore", timeout: 600_000 });

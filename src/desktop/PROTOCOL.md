@@ -33,6 +33,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 
 ## Methods (`window.edith.chats`)
 
+<!-- BEGIN GENERATED ipc chats: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
@@ -67,6 +68,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
+<!-- END GENERATED ipc -->
 
 ### Bot chats
 
@@ -105,6 +107,7 @@ them by id (the Bots page's recent runs do).
 
 History (`window.edith`, all on History's rows, so never a bot's):
 
+<!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
@@ -112,8 +115,9 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
 | `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. |
-| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage? }` after checking every value; a shorter `autoDoneDays` applies at once. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
+<!-- END GENERATED ipc -->
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
@@ -222,9 +226,12 @@ shortcuts topic (`shortcuts`) is the renderer's own, from
 `src/desktop/shortcuts.js`.
 
 `zoom(direction)` changes the window's text size: `in`, `out` or `reset`, in
-steps of half a zoom level between -2 and 3. Resolves `{ level, percent }`. The
-level is kept in `~/.edith/desktop-zoom.json` and applied whenever the page
-loads; the browser panel's area (`browser.setBounds`, in page pixels) is
+steps of half a zoom level between -2 and 3. Resolves `{ level, percent, size }`.
+`textSize()` resolves the same view, and `setTextSize(size)` sets one of the four
+steps Settings, General, Appearance offers: `small` (91 %), `default`, `large`
+(120 %) or `larger` (144 %); `size` is that id, or null for a level between steps.
+The level is kept in `~/.edith/desktop-zoom.json` (the format 6.4 reads), is the
+window's first zoom factor and is applied again whenever the page loads; the browser panel's area (`browser.setBounds`, in page pixels) is
 scaled by it in main, so the page still lines up with the panel.
 
 `checkProvider(fields)` checks a provider form's unsaved fields (`id`, `kind`,
@@ -275,6 +282,7 @@ owned by the main process; the renderer draws the panel around the shown tab
 and tells main where the page area is. A page in the browser has no preload
 and cannot call any of this.
 
+<!-- BEGIN GENERATED ipc browser: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
@@ -306,6 +314,7 @@ and cannot call any of this.
 | `importBookmarks()` | `{ added, existing, unusable, over_limit }` or `null` | Opens main's file window for an exported bookmarks file (HTML, the format every browser exports; at most 10 MB) and adds its links: address without user name or password, web addresses only, title and folder; nothing else in the file is kept. Addresses already saved are skipped (`existing`), as are other schemes (`unusable`) and those past 500 bookmarks (`over_limit`). `null` when the user chose no file. The path never reaches the renderer. |
 | `removeBookmark(bookmarkId)` | boolean | `false` when that bookmark is no longer saved. |
 | `openBookmark(bookmarkId)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
+<!-- END GENERATED ipc -->
 
 ```
 BrowserView = { tabs: Tab[], activeTabId,
@@ -426,6 +435,7 @@ area is. An artifact is named by its chat and its id (`/^a[1-9][0-9]{0,5}$/`,
 checked in the preload and again in main); a file's path never crosses to
 the renderer, in either direction.
 
+<!-- BEGIN GENERATED ipc artifacts: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `show(chatId, id)` | `ArtifactView` | Loads the artifact into the panel's page. Rejects for an id the chat does not list. |
@@ -434,6 +444,7 @@ the renderer, in either direction.
 | `setBounds(bounds)` | `true` | As `browser.setBounds`: where the page is drawn, or `null` to hide it. |
 | `saveAs(chatId, id)` | file name or `null` | The main process shows a save dialog and copies the file there; `null` when cancelled. |
 | `open(chatId, id)` / `reveal(chatId, id)` | `true` | The file in its own app, or selected in its folder. |
+<!-- END GENERATED ipc -->
 
 ```
 Artifact = { id, kind: 'html' | 'pdf' | 'pptx' | 'xlsx', title, name, bytes, version, updatedAt }
@@ -466,12 +477,14 @@ when the shown page stopped working.
 Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 (`src/subagents/settings.js`); the engine re-reads them every model round.
 
+<!-- BEGIN GENERATED ipc subagents: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `view()` | `{ enabled, profiles, warnings, limits }` | Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on. |
 | `save(settings)` | `view()` result | `{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent's defaults are dropped. |
 | `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.edith/subagents/<name>.md`, never over an existing file. |
 | `remove(name)` | `view()` result | Personal subagents only; built-in ones can only be switched off. |
+<!-- END GENERATED ipc -->
 
 `openFolder('subagents')` opens the personal subagents folder.
 
@@ -483,6 +496,7 @@ before it reaches the main process, which validates again. The renderer never
 runs a script: "Ask Wingman to run" only prefills the composer with a
 `script_run` request, which then goes through the normal approval.
 
+<!-- BEGIN GENERATED ipc scripts: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
@@ -492,6 +506,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Wingman may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
+<!-- END GENERATED ipc -->
 
 `openFolder('scripts')` opens the library folder.
 
@@ -506,11 +521,13 @@ only reads: "Ask Wingman to roll back" and "Ask Wingman to verify" prefill the
 composer with a `change_rollback` / `change_verify` request, and
 `change_rollback` always asks the user before it changes anything.
 
+<!-- BEGIN GENERATED ipc changes: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `changes()` | `{ changes, total, folder }` | Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin. |
 | `change(id)` | change detail | Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback. |
 | `openChangeFolder(id)` | `true` | Opens that record's folder. |
+<!-- END GENERATED ipc -->
 
 `openFolder('changes')` opens the folder of all records (Windows only).
 
@@ -521,29 +538,40 @@ Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
 changes.
 
 ```
-UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'error', available, needsAdmin, blocker, progress, error, checkedAt,
+UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'updating' | 'error', available, needsAdmin, automatic, blocker, progress, error, checkedAt,
                channel, channels, current: { version, commit, releasedAt, checkout },
                latest: { version, commit, releasedAt, channel, notes } | null,
                ready: { version, commit, releasedAt } | null,
                fallback: { from: { version, commit }, notice } | null, server, last }
 ```
 
+<!-- BEGIN GENERATED ipc updates: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Notes |
 | --- | --- |
 | `status()` | The current view. |
 | `check()` | Checks the chosen channel now and resolves at once. A newer release is downloaded in the background (`phase: 'downloading'`, `progress`); follow `update-status`. While a check or download runs it only resolves the view. |
 | `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
 | `install()` | Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder's `src/main.js update` as an administrator (Windows asks first; `phase: 'installing'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved). |
+| `turnOnAutomatic()` | Only where installing needs an administrator (`automatic` is not null); rejects otherwise, or with `blocker`. Runs the install folder's `src/main.js update-task on` as an administrator (Windows asks once; `phase: 'installing'` with `progress: { phase: 'turning-on' }`) and resolves when it ends: `automatic` is then `'on'`, and a release already `available` is installed through the task (`phase: 'updating'`), or `error` (also when nobody approved). |
 | `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
 | `retry()` | Rejects unless `fallback` is set. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again. |
 | `dismissFallback()` | Closes the fallback notice (`fallback.notice` becomes false); Settings, Updates still offers `retry()`. |
+<!-- END GENERATED ipc -->
 
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
 for example): show it instead of the controls. `needsAdmin` is
 `'install-folder'` when only administrators can change the install folder
-(Wingman under Program Files) and a newer release is available: nothing
-downloads by itself, so offer `install()`; `setChannel` there also runs as an
-administrator. `ready` is the release the
+(Wingman under Program Files), a newer release is available and the Wingman
+Update task cannot install it: nothing downloads by itself, so offer
+`install()`; `setChannel` there also runs as an administrator. `automatic`
+is that task's state there (`'on'`, `'off'` when an administrator turned it
+off, `'missing'`), and `null` where Wingman updates itself or before the
+first check. While it is `'on'` a newer release needs no administrator: it is
+downloaded into the task's inbox and the task installs it (`phase:
+'updating'`; `progress` is `{ phase: 'downloading', received, total }`, then
+`{ phase: 'updating', step, percent }` as the task reports it). While it is
+`'missing'`, offer `turnOnAutomatic()` beside `install()`; while it is
+`'off'`, say an administrator turned it off. `ready` is the release the
 launcher will start next when it differs from the one running. `error` is a
 sentence for the user; `last` is the result of the previous update attempt.
 `fallback` is set while this release runs because the active one (`from`)
@@ -554,10 +582,12 @@ release. `notice` is true in the first window that learns of it: show
 
 ### Feature tour (`window.edith.tour`)
 
+<!-- BEGIN GENERATED ipc tour: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `{ version, seenVersion }` | The installed release and the release whose tour was last finished or skipped (`null` if none), from `~/.edith/desktop-tour.json`. |
 | `markSeen()` | `{ version, seenVersion }` | Records the installed release as seen. Takes no arguments: the main process picks the version. |
+<!-- END GENERATED ipc -->
 
 The renderer decides what to show (`renderer/tour-steps.js`): the full tour
 when `seenVersion` is null, "What's new" when the installed release added
@@ -574,10 +604,12 @@ hard, or the computer lost power), the boot guard's launch record says so
 `previous_run_unclean` incident pack (`src/desktop/unclean-exit.js`) and
 keeps a notice for the window until it is closed.
 
+<!-- BEGIN GENERATED ipc unclean-exit: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `notice()` | `{ at, pack, restored }` or `null` | `at`: when the last run was last known to be alive (ISO time); `pack`: the name of the incident pack (or of the newest pack when it could not be saved), for `debugPack(pack, 'contents')`, or `null`; `restored`: chats were open and opened again. |
 | `dismiss()` | `true` | Closes the notice for the rest of this run. |
+<!-- END GENERATED ipc -->
 
 Show "Wingman closed unexpectedly at <time>." (and "Your chats were
 restored." when `restored`) once, with Details opening the pack. There is no
@@ -590,6 +622,7 @@ over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
 of every chat. Every method resolves the same view; no token, code verifier
 or refresh token is ever part of it.
 
+<!-- BEGIN GENERATED ipc connections: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `{ microsoft }` | See the view below. Poll it (the page uses 700 ms) while `phase` is not `idle`. |
@@ -597,6 +630,7 @@ or refresh token is ever part of it.
 | `cancelSignIn()` | `status()` result | Ends a sign-in started here. One started by `graph_sign_in` in a chat belongs to that chat. |
 | `signOut()` | `status()` result | Removes the sign-in from this computer. |
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
+<!-- END GENERATED ipc -->
 
 `microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
 `abilities` says in plain words what each granted permission lets Wingman do
@@ -619,6 +653,7 @@ and timings. The window may use the microphone only while the model is
 installed, only from Wingman's own page and only for audio; every other
 permission (camera, screen, notifications, ...) is refused.
 
+<!-- BEGIN GENERATED ipc dictation: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `DictationView` | Poll it (the page uses 500 ms) while `phase` is `downloading`. |
@@ -627,6 +662,7 @@ permission (camera, screen, notifications, ...) is refused.
 | `remove()` | `DictationView` | Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes. |
 | `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |
 | `transcribe(samples, { draft })` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). `draft: true` marks a live preview of an utterance still being spoken: it is not recorded in diagnostics. |
+<!-- END GENERATED ipc -->
 
 The page dictates live (`renderer/dictation-stream.js`): it splits the
 microphone's audio into utterances at short pauses, sends drafts of the one
@@ -733,13 +769,14 @@ batched per chat). Events without `chatId` are global.
 | `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
-| `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `EDITH` is Wingman's reply, and `WINGMAN`, which a later release sends instead, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `EDITH` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
+| `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `WINGMAN`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `WINGMAN` is Wingman's reply; `EDITH`, which releases before 27.1 sent, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `WINGMAN` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
 | `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
-| `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
+| `step-start` / `step-finish` | `{ id, label, target?, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
+| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Wingman assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.edith.setModelWindow(providerId, model, tokens)` saves it. |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
@@ -863,6 +900,7 @@ reflection model call and sends a `learned` event when it created, updated or
 queued something. Methods (global; arguments validated in the preload and again in
 `src/desktop/learning-data.js`):
 
+<!-- BEGIN GENERATED ipc learning: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.edith/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
@@ -873,6 +911,7 @@ queued something. Methods (global; arguments validated in the preload and again 
 | `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
 | `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
 | `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Wingman's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+<!-- END GENERATED ipc -->
 
 A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
 skill. A suggested skill (new, update or merge) also has `editable: true` and `diff`: a plain-text line diff of
@@ -881,3 +920,199 @@ Show `diff` and `preview` as text, never as markup: they are written by the mode
 
 In chat, the `update_skill` tool (on-demand tool group `skills`) corrects a personal skill through the same check
 and versioned save. Its approval text shows the changed lines; it is refused in unattended runs.
+
+## Every method
+
+Each method of `window.edith` is declared once, in the tables in
+`src/desktop/ipc/` (#772): `npm run build:ipc` writes `src/desktop/preload.cjs`
+and the method tables of this document from them, and main's `handle()`
+checks every call against the same declaration before the handler runs.
+A method is invoked on `edith:<channel>`. A call whose arguments fail a check
+rejects with the refusal below, in the preload and again in main; a malformed
+chat, tab or artifact id is refused as `Invalid chat.`, `Invalid tab.` or
+`Invalid artifact.`. An argument not listed is checked only by its handler
+in main.
+
+<!-- BEGIN GENERATED ipc index: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
+| Method | Channel | Arguments checked in the preload and in main | Refused as |
+| --- | --- | --- | --- |
+| `chats.list()` | `chats:list` | none | |
+| `chats.create({ title?, activate? = true })` | `chats:create` | none | |
+| `chats.close(chatId)` | `chats:close` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.rename(chatId, title)` | `chats:rename` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.settle(chatId, settled = true)` | `chats:settle` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `settled`: a boolean (default `true`) | Invalid settle request. |
+| `chats.inView(showing)` | `chats:in-view` | `showing`: a boolean | Invalid view state. |
+| `chats.delete(chatId)` | `chats:delete` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.activate(chatId)` | `chats:activate` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.snapshot(chatId)` | `chats:snapshot` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.openSession(sessionId, here = false)` | `chats:open-session` | none | |
+| `chats.submit(chatId, text, attachmentIds = [])` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.cancel(chatId)` | `chats:cancel` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.setReasoning(chatId, visible)` | `chats:set-reasoning` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `visible`: a boolean | Invalid reasoning setting. |
+| `chats.setMode(chatId, mode)` | `chats:set-mode` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `mode`: `'ask'`, `'auto'` or `'plan'` | Invalid mode. |
+| `chats.pickDirectory(chatId)` | `chats:pick-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.clearDirectory(chatId)` | `chats:clear-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.openDirectory(chatId)` | `chats:open-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.revealFile(chatId, fileId)` | `chats:reveal-file` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `fileId`: a safe integer, at least 1 | Invalid file. |
+| `chats.closeAdmin(chatId)` | `chats:close-admin` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.answer(chatId, requestId, value)` | `chats:answer` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.answerCredential(chatId, requestId, value)` | `chats:answer-credential` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `value`: `{ username, password }` (text) or `null` | Invalid credential answer. |
+| `chats.taskState(chatId)` | `chats:task-state` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.updateTask(chatId, taskId, text)` | `chats:task-update` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.sideQuestion(chatId, text)` | `chats:side-question` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `text`: text of at most 4000 characters, not blank | Type a question of at most 4,000 characters after /btw. |
+| `chats.dismissSide(chatId, id)` | `chats:side-dismiss` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: a safe integer | Invalid side question. |
+| `chats.attachDialog(chatId)` | `chats:attach-dialog` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.attachFiles(chatId, files)` | `chats:attach-paths` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `files`: dropped files, sent as their paths | |
+| `chats.attachData(chatId, name, bytes)` | `chats:attach-data` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.removeAttachment(chatId, id)` | `chats:remove-attachment` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.keep(chatId, kept)` | `chats:keep` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `kept`: a boolean | Invalid keep request. |
+| `chats.resume(chatId, sessionId, here = false)` | `chats:resume` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.deleteSession(chatId, sessionId)` | `sessions:delete` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.usage(chatId)` | `chats:usage` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.onEvent(cb)` | `event` (subscription) | none | |
+| `chats.routing(chatId)` | `chats:routing` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.context(chatId)` | `chats:context` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `sessions()` | `sessions` | none | |
+| `searchSessions(query)` | `sessions:search` | `query`: text of at most 500 characters, not blank | Search for 1 to 500 characters. |
+| `renameSession(id, title)` | `sessions:rename` | `id`: text; `title`: text of at most 200 characters | Invalid name. |
+| `keepSession(id, kept)` | `sessions:keep` | `id`: text; `kept`: a boolean | Invalid keep request. |
+| `historyStorage()` | `sessions:storage` | none | |
+| `preferences()` | `preferences:get` | none | |
+| `setPreferences(changes)` | `preferences:set` | `changes`: an object | Invalid preferences. |
+| `browser.state()` | `browser:state` | none | |
+| `browser.open(address = '')` | `browser:open` | `address`: text of at most 4096 characters (default `''`) | Invalid address. |
+| `browser.navigate(tabId, address)` | `browser:navigate` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `address`: text of at most 4096 characters | Invalid address. |
+| `browser.back(tabId)` | `browser:back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.forward(tabId)` | `browser:forward` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.reload(tabId)` | `browser:reload` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.stop(tabId)` | `browser:stop` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.close(tabId)` | `browser:close` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.activate(tabId)` | `browser:activate` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.reloadFresh(tabId)` | `browser:reload-fresh` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.zoom(tabId, direction)` | `browser:zoom` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'in'`, `'out'` or `'reset'` | Invalid page zoom. |
+| `browser.historyMenu(tabId, direction)` | `browser:history-menu` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'back'` or `'forward'` | Invalid history direction. |
+| `browser.tabMenu()` | `browser:tab-menu` | none | |
+| `browser.reopen()` | `browser:reopen` | none | |
+| `browser.find(tabId, text, forward = true, next = false)` | `browser:find` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `text`: text of 1 to 200 characters; `forward`: a boolean (default `true`); `next`: a boolean (default `false`) | Invalid find. |
+| `browser.stopFind(tabId)` | `browser:find-stop` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.setBounds(bounds)` | `browser:bounds` | `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid browser bounds. |
+| `browser.answerDialog(tabId, accept, text = null)` | `browser:dialog` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `accept`: a boolean; `text`: `null` or text of at most 2000 characters (default `null`) | Invalid dialog answer. |
+| `browser.chooseCertificate(tabId, requestId, index = null)` | `browser:certificate` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `requestId`: a certificate request id (`/^c[1-9][0-9]{0,8}$/`); `index`: `null` or a safe integer, from 0 to 49 (default `null`) | Invalid certificate choice. |
+| `browser.handoff(tabId, done)` | `browser:handoff` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `done`: a boolean | Invalid hand-off answer. |
+| `browser.takeOver(tabId)` | `browser:take-over` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.handBack(tabId, note = '')` | `browser:hand-back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `note`: text of at most 500 characters (default `''`) | Invalid note. |
+| `browser.clearData()` | `browser:clear-data` | none | |
+| `browser.history(query = '', limit = 50)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`) | Invalid history request. |
+| `browser.clearHistory()` | `browser:history-clear` | none | |
+| `browser.timeline()` | `browser:timeline` | none | |
+| `browser.showDownload(downloadId)` | `browser:show-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
+| `browser.cancelDownload(downloadId)` | `browser:cancel-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
+| `browser.bookmarks()` | `browser:bookmarks` | none | |
+| `browser.addBookmark(tabId)` | `browser:bookmark-add` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
+| `browser.updateBookmark(bookmarkId, fields)` | `browser:bookmark-update` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `fields`: `{ title?, note?, folder? }`: text of at most 200, 300, 60 characters | Invalid bookmark change. |
+| `browser.importBookmarks()` | `browser:bookmark-import` | none | |
+| `browser.removeBookmark(bookmarkId)` | `browser:bookmark-remove` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
+| `browser.openBookmark(bookmarkId)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
+| `artifacts.show(chatId, id)` | `artifacts:show` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
+| `artifacts.reload()` | `artifacts:reload` | none | |
+| `artifacts.clear()` | `artifacts:clear` | none | |
+| `artifacts.setBounds(bounds)` | `artifacts:bounds` | `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid artifact bounds. |
+| `artifacts.saveAs(chatId, id)` | `artifacts:save-as` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
+| `artifacts.open(chatId, id)` | `artifacts:open` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
+| `artifacts.reveal(chatId, id)` | `artifacts:reveal` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
+| `getSettings()` | `get-settings` | none | |
+| `saveSettings(values)` | `save-settings` | none | |
+| `providers()` | `providers` | none | |
+| `saveProvider(fields)` | `provider-save` | none | |
+| `deleteProvider(id)` | `provider-delete` | none | |
+| `enableProvider(id)` | `provider-enable` | none | |
+| `setModelWindow(id, model, tokens)` | `provider-window` | `id`: text; `model`: text; `tokens`: `null` or a safe integer | Invalid context window. |
+| `providerModels(id)` | `provider-models` | none | |
+| `checkProvider(fields)` | `provider-check` | none | |
+| `setBalancing(enabled)` | `provider-balance` | none | |
+| `refreshProviderCatalogs()` | `provider-refresh-catalogs` | none | |
+| `useModel(providerId, model, chatId?)` | `use-model` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `permissions()` | `permissions` | none | |
+| `addPermission(rule)` | `permission-add` | none | |
+| `removePermission(index, id)` | `permission-remove` | `index`: a safe integer; `id`: a rule id (`/^[0-9a-f]{16}$/`) | Invalid rule removal. |
+| `movePermission(index, direction, id)` | `permission-move` | `index`: a safe integer; `direction`: `'up'` or `'down'`; `id`: a rule id (`/^[0-9a-f]{16}$/`) | Invalid rule move. |
+| `subagents.view()` | `subagents` | none | |
+| `subagents.save(settings)` | `subagents-save` | none | |
+| `subagents.create(fields)` | `subagent-create` | none | |
+| `subagents.remove(name)` | `subagent-delete` | `name`: text | Invalid subagent. |
+| `customTools()` | `custom-tools` | none | |
+| `memories()` | `memories` | none | |
+| `saveMemory(fields)` | `memory-save` | none | |
+| `deleteMemory(name)` | `memory-delete` | none | |
+| `undoMemory(name, version)` | `memory-undo` | `name`: text; `version`: a safe integer | Invalid memory. |
+| `skills()` | `skills` | none | |
+| `learning.view()` | `learning` | none | |
+| `learning.history(name)` | `learning-history` | `name`: text | Invalid skill. |
+| `learning.undo(name, version?)` | `learning-undo` | `name`: text; `version`: `null` or a safe integer (default `null`) | Invalid skill. |
+| `learning.restore(name, version)` | `learning-restore` | `name`: text; `version`: a safe integer | Invalid version. |
+| `learning.archive(name)` | `learning-archive` | `name`: text | Invalid skill. |
+| `learning.unarchive(name)` | `learning-unarchive` | `name`: text | Invalid skill. |
+| `learning.decide(suggestionId, decision, text?)` | `learning-suggestion` | `suggestionId`: text; `decision`: `'approve'` or `'reject'`; `text`: `null` or text (default `null`); `text` other than `null` only when `decision` is `'approve'` | Invalid suggestion. |
+| `learning.source(name)` | `learning-source` | `name`: text | Invalid skill. |
+| `learning.edit(name, text, version)` | `learning-edit` | `name`: text; `text`: text; `version`: a safe integer | Invalid skill edit. |
+| `scripts()` | `scripts` | none | |
+| `script(name, version?)` | `script` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`); `version`: an integer (optional) | Invalid script. |
+| `deleteScript(name)` | `script-delete` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`) | Invalid script. |
+| `exportScript(name)` | `script-export` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`) | Invalid script. |
+| `chooseScriptImport()` | `script-import-choose` | none | |
+| `importScript(token, { name, description, overwrite })` | `script-import` | `token`: an import token (`/^[0-9a-f]{32}$/`); `fields`: `{ name, description, overwrite? }`: a script name and a description of at most 2000 characters (default `{}`) | Invalid import. |
+| `restoreScript(name, version)` | `script-restore` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`); `version`: an integer, at least 1 | Invalid script. |
+| `changes()` | `changes` | none | |
+| `change(id)` | `change` | `id`: a change id (`/^CHG-\d{8}-\d{3,}$/`) | Invalid change. |
+| `openChangeFolder(id)` | `change-folder` | `id`: a change id (`/^CHG-\d{8}-\d{3,}$/`) | Invalid change. |
+| `schedule()` | `schedule` | none | |
+| `createScheduledTask(fields)` | `schedule-create` | none | |
+| `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |
+| `bots.view()` | `bots` | none | |
+| `bots.create(fields)` | `bot-create` | none | |
+| `bots.action(id, action, payload = null)` | `bot-action` | `id`: text; `action`: text | Invalid bot action. |
+| `bots.notebookHistory(id)` | `bot-notebook-history` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
+| `bots.chat(id)` | `bot-chat` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
+| `autostart.status()` | `autostart` | none | |
+| `autostart.set(enabled)` | `autostart-set` | `enabled`: a boolean | Invalid setting. |
+| `ready()` | `ready` | none | |
+| `forceQuit()` | `force-quit` | none | |
+| `debug()` | `debug` | none | |
+| `openFolder(name)` | `open-folder` | none | |
+| `openExternal(url)` | `open-external` | `url`: text of at most 2048 characters | Invalid link. |
+| `overview(since = null)` | `overview` | `since`: text of at most 40 characters, anything else sent as `null` (default `null`) | |
+| `help.topics(query = '')` | `help:topics` | `query`: text of at most 100 characters (default `''`) | Invalid help search. |
+| `help.topic(id)` | `help:topic` | `id`: a Help topic id (`/^[a-z0-9-]{1,64}$/`) | Unknown help topic. |
+| `zoom(direction)` | `zoom` | `direction`: `'in'`, `'out'` or `'reset'` | Invalid text size change. |
+| `textSize()` | `text-size:get` | none | |
+| `setTextSize(size)` | `text-size:set` | `size`: `'small'`, `'default'`, `'large'` or `'larger'` | Choose a text size. |
+| `usageReport(period)` | `usage-report` | `period`: `'24h'`, `'7d'`, `'30d'` or `'90d'` | Invalid period. |
+| `diagnostics()` | `diagnostics` | none | |
+| `reportRendererError(report)` | `renderer-error` | `report`: `{ kind, area, name, frames, components }`: kind `component`, `script` or `rejection`, area `/^[a-z][a-z-]{0,29}$/`, a name of at most 40 characters, at most 25 frames and components of at most 200 characters each | Invalid error report. |
+| `debugPack(name, view)` | `debug-pack` | `name`: text of at most 240 characters; `view`: `'contents'` or `'file'` | Invalid debug pack. |
+| `uncleanExit.notice()` | `unclean-exit` | none | |
+| `uncleanExit.dismiss()` | `unclean-exit-dismiss` | none | |
+| `dataExport(includeKeys)` | `data-export` | `includeKeys`: a boolean | Invalid export. |
+| `dataImportPreview()` | `data-import-preview` | none | |
+| `tour.status()` | `tour-status` | none | |
+| `tour.markSeen()` | `tour-seen` | none | |
+| `updates.status()` | `update-status` | none | |
+| `updates.check()` | `update-check` | none | |
+| `updates.setChannel(channel)` | `update-channel` | `channel`: `'stable'` or `'beta'` | Invalid channel. |
+| `updates.install()` | `update-install` | none | |
+| `updates.turnOnAutomatic()` | `update-automatic` | none | |
+| `updates.restart()` | `update-restart` | none | |
+| `updates.retry()` | `update-retry` | none | |
+| `updates.dismissFallback()` | `update-dismiss-fallback` | none | |
+| `connections.status()` | `connections` | none | |
+| `connections.signIn(options)` | `connection-sign-in` | `options`: `{ cloud, tenant?, method?, grantedOnly? }`: cloud `Global`, `USGov` or `USGovDoD`; tenant text of at most 253 characters; method `browser` or `device_code`; grantedOnly a boolean (default `{}`) | Invalid sign-in request. |
+| `connections.cancelSignIn()` | `connection-cancel` | none | |
+| `connections.signOut()` | `connection-sign-out` | none | |
+| `connections.refresh()` | `connection-refresh` | none | |
+| `dictation.status()` | `dictation-status` | none | |
+| `dictation.download()` | `dictation-download` | none | |
+| `dictation.cancel()` | `dictation-cancel` | none | |
+| `dictation.remove()` | `dictation-remove` | none | |
+| `dictation.prepare()` | `dictation-prepare` | none | |
+| `dictation.transcribe(samples, { draft })` | `dictation-transcribe` | `samples`: a `Float32Array` of 1 to 4800000 samples | Invalid recording. |
+<!-- END GENERATED ipc -->

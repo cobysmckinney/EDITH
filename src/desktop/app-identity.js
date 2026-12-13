@@ -8,16 +8,16 @@
 // node.exe with --detach (the Node console closed once the window was up).
 // Windows shows a notification from an app without a package only when a
 // Start Menu shortcut carries the app's AppUserModelID.
-// scripts/install-edith.ps1 makes the shortcuts; the desktop adds the ID and
+// scripts/install-wingman.ps1 makes the shortcuts; the desktop adds the ID and
 // the icon to the current user's shortcuts that run this install, and points
 // them, the `wingman` and `edith` commands and the installer's .cmd
 // launchers, at the runtime it runs on (a node.exe shortcut, or a runtime an
 // update replaced). Beside an `edith` command that runs this install it adds
 // `wingman` (#762), unless that name is taken. It changes nothing else.
 //
-// Wingman was called EDITH before 5.5. The AppUserModelID, the icon files'
-// names and ~/.edith keep the old name so existing installs, pins and
-// notification settings carry on; a shortcut an earlier version made
+// Wingman was called EDITH before 5.5. The AppUserModelID and the data
+// folder keep the old name so existing installs, pins and notification
+// settings carry on (src/legacy-names.js); a shortcut an earlier version made
 // (EDITH.lnk) is renamed to Wingman.lnk and gets the new icon.
 import { copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -26,8 +26,8 @@ import { isElectronExecutable, samePath } from "../launcher-executable.js";
 import { readEnv } from "../env-names.js";
 
 export const APP_USER_MODEL_ID = "EDITH.Desktop";
-export const ICON_ICO = fileURLToPath(new URL("./icons/edith.ico", import.meta.url));
-export const ICON_PNG = fileURLToPath(new URL("./icons/edith.png", import.meta.url));
+export const ICON_ICO = fileURLToPath(new URL("./icons/wingman.ico", import.meta.url));
+export const ICON_PNG = fileURLToPath(new URL("./icons/wingman.png", import.meta.url));
 const SHORTCUT = "Wingman.lnk";
 // The name versions before 5.5 gave their shortcuts.
 const OLD_SHORTCUT = "EDITH.lnk";
@@ -174,7 +174,7 @@ export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolder
   return { registered, updated };
 }
 
-// Windows: where scripts/install-edith.ps1 may not create a .lnk it writes a
+// Windows: where scripts/install-wingman.ps1 may not create a .lnk it writes a
 // launcher file in its place (Wingman.cmd; EDITH.cmd before 5.5). Its one
 // line that starts the desktop names the program by full path.
 const LAUNCHER_COMMANDS = ["Wingman.cmd", "EDITH.cmd"];
@@ -222,10 +222,12 @@ export function posixCommandPath(env, home, name = "edith") {
   return join(readEnv(env, "BIN_DIR")?.trim() || join(home, ".local", "bin"), name);
 }
 
-// Windows: the terminal commands scripts/install-edith.ps1 writes
+// Windows: the terminal commands scripts/install-wingman.ps1 writes
 // (wingman.cmd and edith.cmd in a folder on PATH, with this one text). It
 // runs the launcher with the desktop runtime as Node, and a console waits
-// for it there (it would not for a windowed program run by hand).
+// for it there (it would not for a windowed program run by hand). Its
+// mark names the installer by its name before 27.1: every release's
+// installer knows its own command by that exact line (src/legacy-names.js).
 export function terminalCommandText({ executable, launcherRoot }) {
   return ["@echo off", "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\\install-edith.ps1).",
     "setlocal", "set ELECTRON_RUN_AS_NODE=1", `"${executable}" "${join(launcherRoot, "src", "main.js")}" %*`, "exit /b %ERRORLEVEL%", ""].join("\r\n");
@@ -274,7 +276,7 @@ export function addWingmanCommand({ paths, launcherRoot, text = null, platform =
   } catch { return false; }
 }
 
-// Linux: the applications-menu entry scripts/install-edith.sh wrote
+// Linux: the applications-menu entry scripts/install-wingman.sh writes
 // (edith.desktop; the file name stays, it is the entry's ID) shows the new
 // name and icon. Only an entry that runs this install is changed. Returns
 // true when it was rewritten.
