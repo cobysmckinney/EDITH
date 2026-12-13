@@ -240,6 +240,17 @@ function leaveTray() {
   recordDiagnostic('desktop_tray', { outcome: 'opened' });
 }
 
+// The window goes for good (a quit, or chats finishing without it), also
+// while it is hidden in the tray: the tray icon goes with it, since there is
+// no window left to open and its Quit could no longer act, and the
+// background scheduler's place is given up. Resolves once it is free (#914).
+function closeTray() {
+  inTray = false;
+  trayIcon?.destroy();
+  hostCheck?.reset();
+  return resident.release();
+}
+
 installCrashReporting();
 // Less for a page to attack on the pinned, older Chromium (#827). Before
 // Electron is ready, as these modules load (src/main.js).
@@ -662,13 +673,16 @@ function restartIntoUpdate() {
   if (window && !window.isDestroyed()) window.close();
 }
 
+// Whether closing this window starts the new release (startNewWindow).
+const relaunchPending = () => relaunchRequested && Boolean(readEnv(process.env, 'NODE'));
+
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
 // From the tray (relaunchHidden), the new one starts hidden in the tray too,
 // and takes over the background scheduler's place this one gives up.
 function startNewWindow() {
+  if (!relaunchPending()) return;
   const node = readEnv(process.env, 'NODE');
-  if (!relaunchRequested || !node) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
   resident.release();
@@ -1413,10 +1427,12 @@ app.whenReady().then(async () => {
   // an update; Wingman exits once they finish. On Windows and macOS the
   // window is hidden in the tray instead while Wingman has work (closeOutcome).
   // Opening Wingman again shows them as finishing in the background.
-  const continueInBackground = () => {
+  // relaunching: Restart to update starts the new release, whose window runs
+  // the scheduler; the background scheduler is not started besides it (#914).
+  const continueInBackground = ({ relaunching = false } = {}) => {
     inBackground = true;
     scheduler.stop();
-    handOverScheduler();
+    if (!relaunching) handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
@@ -1452,14 +1468,30 @@ app.whenReady().then(async () => {
     if (outcome === 'tray') { enterTray({ explain: true }); return; }
     closing = true;
     if (choice === 'stop') stopEverything = true;
+    const relaunching = relaunchPending();
+    // Closed while hidden in the tray (a quit from outside the window): the
+    // icon and the background scheduler's place go now (#914).
+    const trayClosed = closeTray();
     updates.dispose();
-    if (outcome === 'background') { continueInBackground(); return; }
-    // The browser's hidden window goes first, so closing this one ends Wingman.
-    const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
+    if (outcome === 'background') { continueInBackground({ relaunching }); return; }
+    // Restart to update starts the new release only once this one has let go
+    // of what the two would share: its chats, the scheduler lock, the
+    // background scheduler's place and the browser profile (#914). The
+    // browser's hidden window goes first, so closing this one ends Wingman.
+    const finish = async () => {
+      try {
+        if (relaunching) await scheduler.idle({ timeoutMs: 10_000 });
+        await trayClosed;
+        browser.dispose();
+        artifacts.dispose();
+      } finally {
+        startNewWindow();
+        if (!window.isDestroyed()) window.destroy();
+      }
+    };
     scheduler.stop();
-    handOverScheduler();
-    chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
-    startNewWindow();
+    if (!relaunching) handOverScheduler();
+    chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish).catch(() => {});
   };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => {
