@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/main.js",
     "debug": "node src/debug.js",
-    "build": "npm run build:desktop && npm run build:site",
+    "build": "npm run build:ipc && npm run build:desktop && npm run build:site",
+    "build:ipc": "node scripts/build-ipc.js",
     "build:desktop": "vite build",
     "build:site": "vite build -c site/vite.config.js",
     "docs:build": "node scripts/build-docs.js",
