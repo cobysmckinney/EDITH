@@ -40,7 +40,7 @@ The nightly (`.github/workflows/nightly.yml`, 08:17 UTC) runs the whole Windows 
 - **Full run** (every task, three runs each), before a release: `npm run eval -- --full --compare eval/baselines/<provider>.json`.
 - **Offline**: `npm run eval -- --dry-run` plays each task's scripted rounds through a local stand-in model and needs no provider; `test/eval-harness.test.js` runs it with `npm test`. CI never runs a real model.
 
-The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/claude.json` and `eval/baselines/local.json`, numbers only) are written with `--full --write-baseline <file>`. The suite's tasks (twelve in v1, #787), fixtures and the result and baseline formats are described in `eval/README.md` in a checkout. The browser task needs the desktop runtime and a display; elsewhere the run skips it and says so.
+The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/claude.json` and `eval/baselines/local.json`, numbers only) are written with `--full --write-baseline <file>`. The suite's tasks (thirteen in v1, #787), fixtures and the result and baseline formats are described in `eval/README.md` in a checkout. The browser task needs the desktop runtime and a display; elsewhere the run skips it and says so.
 
 ### The prompt-change rule
 
@@ -50,7 +50,7 @@ Prompt text grows unless each change is measured, so:
   - Smoke delta: `npm run eval -- --provider <claude provider id> --compare eval/baselines/claude.json` (four tasks, about 0.3 million tokens).
   - Budget diff: `npm run budget:update`, then the diff of `test/fixtures/request-budget.json` (#783).
   A task that drops below its baseline pass rate needs a sentence in the pull request on why, or a fix.
-- **Before each release**, the full suite runs on the Claude Code runtime: `npm run eval -- --provider <claude provider id> --full --compare eval/baselines/claude.json` (twelve tasks, three runs each, about 3 million tokens). A release does not ship with a task below its baseline pass rate unless its release notes say why.
+- **Before each release**, the full suite runs on the Claude Code runtime: `npm run eval -- --provider <claude provider id> --full --compare eval/baselines/claude.json` (thirteen tasks, three runs each, about 3 million tokens). A release does not ship with a task below its baseline pass rate unless its release notes say why.
 - **A new baseline** is written with `--full --write-baseline eval/baselines/claude.json` when a change is meant to move the numbers, and committed with it; the pull request says why the old one no longer holds.
 
 `.github/pull_request_template.md` asks for both pastes.
