@@ -1,4 +1,4 @@
-import { canonicalPath, resolveAbsPath } from './paths.js';
+import { canonicalPath, currentCanonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
 import { toolOperationKey } from './tool-results.js';
@@ -308,8 +308,24 @@ export function validTaskEvidence(value) {
 // keeps its own actions; a look at a target is noted in all of them, and an
 // action whose effect is unknown (or still running) in any of them holds back
 // the same change everywhere.
+// A saved record's file targets in today's canonical spelling: one saved
+// before the data folder moved names it by its old real path (#765).
+// Every copy of a target maps the same way, so what the record ties together
+// stays tied.
+function withCurrentTargets(record) {
+  if (!record) return record;
+  const map = (target) => {
+    const next = currentCanonicalPath(target);
+    return typeof next === 'string' && next.length <= MAX_TARGET_CHARS ? next : target;
+  };
+  const retarget = (item) => ({ ...item, target: map(item.target),
+    ...(item.verification?.observation ? { verification: { ...item.verification, observation: { ...item.verification.observation, target: map(item.verification.observation.target) } } } : {}) });
+  return { ...record, actions: record.actions.map(retarget), observations: record.observations.map(retarget),
+    ...(record.archived ? { archived: record.archived.map(retarget) } : {}) };
+}
+
 export function createTaskEvidence(taskId, saved = null, objective = undefined, family = null) {
-  const restored = validTaskEvidence(saved);
+  const restored = withCurrentTargets(validTaskEvidence(saved));
   const own = restored?.taskId === taskId ? restored : null;
   const actions = own ? own.actions : [];
   const observations = own ? own.observations : [];

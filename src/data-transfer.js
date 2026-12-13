@@ -15,7 +15,7 @@
 // reads it and written through the store; one that is not usable is left
 // out, and the import says so.
 import { readEnv } from "./env-names.js";
-import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -185,7 +185,13 @@ function copyTree(from, to) {
   for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
 }
 
-const edithFolder = (home) => dataDir({ home });
+// The data folder itself, never a link to it: after the move (#765)
+// ~/.edith is a junction to ~/.wingman, and an export, import or --replace
+// acts on the real folder, whichever name led to it.
+function edithFolder(home) {
+  const folder = dataDir({ home });
+  try { return lstatSync(folder).isSymbolicLink() ? realpathSync.native(folder) : folder; } catch { return folder; }
+}
 
 // Whether path is folder or inside it, compared as the file system sees them
 // (case on Windows, links, short names): ~/.edith-export is not inside ~/.edith.
@@ -456,7 +462,7 @@ export function importPreviewForDesktop(folder, { home = homedir(), platform = p
   const replace = preview.categories.some((category) => category.conflict);
   const args = `import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`;
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
-    dataFolder: dataDirLabel(edithFolder(home), { home }),
+    dataFolder: dataDirLabel(dataDir({ home }), { home }),
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
     command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...NOT_MOVED] };
 }

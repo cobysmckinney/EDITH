@@ -6,7 +6,7 @@ import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
   CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN,
 } from "./constants.js";
-import { dataDirCandidates } from "./data-dir.js";
+import { dataDirCandidates, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
 
 // Path resolution and safety checks live here so the file tools and the
 // read/edit tools share one definition of "the user's own configuration".
@@ -340,6 +340,20 @@ const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, ...guidanceFiles()
 function containsPath(parent, child) {
   const rel = relative(parent, child);
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
+}
+
+// A canonical path saved before the data folder moved (#765) spells it by
+// ~/.edith's own real path. After the move ~/.edith is a link, and the same
+// file's canonical path is under ~/.wingman, so a saved path compared with a
+// new one (src/task-evidence.js) is first brought to today's spelling. Any
+// other path is returned as it is.
+export function currentCanonicalPath(saved) {
+  if (typeof saved !== "string" || !isAbsolute(saved)) return saved;
+  try {
+    const legacy = join(canonicalPath(homedir()), LEGACY_DATA_FOLDER_NAME);
+    if (!containsPath(legacy, saved) || canonicalPath(join(homedir(), LEGACY_DATA_FOLDER_NAME)) === legacy) return saved;
+    return canonicalPath(saved);
+  } catch { return saved; }
 }
 
 // Whether a folder is, or holds, Wingman's own directory or another data
