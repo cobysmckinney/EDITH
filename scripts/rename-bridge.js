@@ -33,9 +33,10 @@ const UNRELEASED = 'docs/releases/unreleased';
 // Each rule: what to find, what it becomes, and the files it applies to
 // (all text files when `only` is absent).
 export const RULES = Object.freeze([
-  // The global the preload exposes: window.<name>, also as a regular
-  // expression writes it (window\.<name>).
-  { name: 'window global', find: new RegExp(`\\bwindow(\\\\?)\\.${OLD}(?![\\w-])`, 'g'), replace: `window$1.${NEW}` },
+  // The global the preload exposes: window.<name>, window?.<name>, as a
+  // regular expression writes it (window\.<name>), or window['<name>'].
+  { name: 'window global', find: new RegExp(`\\b(window|globalThis|self)(\\?\\.|\\\\?\\.)${OLD}(?![\\w-])`, 'g'), replace: `$1$2${NEW}` },
+  { name: 'window global', find: new RegExp(`\\b(window|globalThis|self)\\[(['"\`])${OLD}\\2\\]`, 'g'), replace: `$1[$2${NEW}$2]` },
   // The artifact scheme (<name>-artifact:) and the in-memory partitions.
   { name: 'artifact scheme or partition', find: new RegExp(`(?<![\\w.-])${OLD}-(artifacts?|pdf-print)(?![\\w])`, 'g'), replace: `${NEW}-$1` },
   // An IPC channel or the launcher's quit message: <name>:<kebab-name>, or

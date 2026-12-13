@@ -47,7 +47,7 @@ export function rendererErrorReport({ kind, area, error, componentStack }) {
 // At most MAX_REPORTS a page, each different one once: a view that keeps
 // failing must not flood main.
 const sent = new Set();
-export function reportRendererError(details, bridge = globalThis.window?.edith) {
+export function reportRendererError(details, bridge = globalThis.window?.wingman) {
   try {
     const report = rendererErrorReport(details);
     const key = JSON.stringify(report);

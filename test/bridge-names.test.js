@@ -39,6 +39,8 @@ test("the rename changes the bridge and nothing else that shares its old name", 
   const pairs = [
     [`const api = window.${OLD};`, "const api = window.wingman;"],
     [`window.${OLD}.chats.list()`, "window.wingman.chats.list()"],
+    [`bridge = globalThis.window?.${OLD}`, "bridge = globalThis.window?.wingman"],
+    [`window['${OLD}'].ready()`, "window['wingman'].ready()"],
     [`/\\b(?:api|window\\.${OLD})\\./`, "/\\b(?:api|window\\.wingman)\\./"],
     [`ipcRenderer.invoke('${OLD}:sessions')`, "ipcRenderer.invoke('wingman:sessions')"],
     [`"${OLD}:renderer-error"`, '"wingman:renderer-error"'],
