@@ -1,8 +1,9 @@
 // Renewing, pausing and rolling back signed channel manifests (#724, #725),
 // checked against the update client as installed copies run it: isNewer
 // (src/update/release.js), latestForChannel, checkChannel, stageVersion and
-// activateVersion (src/update/updater.js), unchanged since 6.4. Every key is
-// generated here; every server is a local fixture.
+// activateVersion (src/update/updater.js), unchanged since 6.4 but for
+// stageVersion rewriting the release.json of a release it reuses (#925).
+// Every key is generated here; every server is a local fixture.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -236,11 +237,11 @@ test("a rollback moves every copy on the bad release back, and a copy with it on
   assert.equal(moved.available, true);
   assert.equal(moved.latest.commit, A.commit);
   assert.deepEqual(moved.staged, { directory: versionPath(withA, A.commit), reused: true }, "the release on disk is used as it is");
-  assert.equal(releaseJson(withA, A.commit).releasedAt, A.releasedAt, "its release.json keeps the old releasedAt");
+  assert.equal(releaseJson(withA, A.commit).releasedAt, rolledBack.raw.releasedAt, "its release.json takes the rollback's releasedAt (#925)");
   assert.equal(readActive(withA).stable, A.commit);
   // The commit matches, so the next check finds nothing: no loop.
   const again = await checkChannel(withA, "stable", options);
-  assert.equal(again.installed.releasedAt, A.releasedAt);
+  assert.equal(again.installed.releasedAt, rolledBack.raw.releasedAt);
   assert.equal(again.available, false);
 
   const fresh = await checkChannel(onB, "stable", options);
@@ -298,9 +299,9 @@ test("beta copies follow a stable rollback without looping, and a beta rollback 
   server.publish("beta", release("beta", { commit: "dddddddddddd", version: "6.5.0-beta", releasedAt: new Date(NOW + DAY).toISOString() }));
   assert.equal((await checkChannel(beta, "beta", { ...options, now: NOW + DAY })).latest.commit, "dddddddddddd");
 
-  // Beta: A, then stable S, then the bad nightly. Copies with A on disk would
-  // take a beta rollback to A, drop it for the later stable S, and find the
-  // rollback newer again at every check.
+  // Beta: A, then stable S, then the bad nightly. Copies with A on disk that
+  // run a release from before #925 would take a beta rollback to A, drop it
+  // for the later stable S, and find the rollback newer again at every check.
   const loopContent = await contentServer(t);
   const loopServer = releaseServer(t, loopContent);
   const oldBeta = { commit: "eeeeeeeeeeee", version: "6.4.0-beta", releasedAt: "2026-10-01T00:00:00Z" };
@@ -312,14 +313,23 @@ test("beta copies follow a stable rollback without looping, and a beta rollback 
   await assert.rejects(withdrawRelease("rollback", "beta", { ...loopServer.hooks, now: NOW }),
     /Beta copies ran stable 6\.4\.0 \(ffffffffffff[^\n]*Pause beta instead, or publish stable's commit to beta \(wingman-release beta ffffffffffff\)/);
   assert.equal(JSON.parse(loopContent.files["channels/beta.json"]).commit, badBeta.commit, "nothing changed");
-  // What the refusal prevents, with the client's own code:
+  // What the refusal prevents for those copies: activated with the
+  // release.json oldBeta kept from when it was installed, the rollback is
+  // dropped for stable (and found newer again at every check).
   const copy = installedCopy(t, [oldBeta, stable, badBeta], { channel: "beta", stable: stable.commit, beta: badBeta.commit });
-  loopContent.put("beta", sign("beta", { ...release("beta", oldBeta), releasedAt: new Date(NOW).toISOString() }));
-  for (let check = 0; check < 2; check += 1) {
-    const result = await update(copy, "beta", { ...loopContent.client, now: NOW });
-    assert.equal(result.available, true, `check ${check + 1} finds the rollback newer again`);
-    assert.equal(readActive(copy).beta, null, "and withoutOvertakenBeta drops it for stable");
-  }
+  const rollback = { ...release("beta", oldBeta), releasedAt: new Date(NOW).toISOString() };
+  loopContent.put("beta", sign("beta", rollback));
+  const activeFile = join(copy, "versions", "active.json");
+  const activeBefore = readFileSync(activeFile);
+  activateVersion(copy, "beta", rollback, { resultPath: join(copy, "last-update.json") });
+  assert.equal(readActive(copy).beta, null, "withoutOvertakenBeta drops it for stable");
+  writeFileSync(activeFile, activeBefore);
+  // This release rewrites the release.json of a release it reuses (#925): no loop.
+  const result = await update(copy, "beta", { ...loopContent.client, now: NOW });
+  assert.deepEqual([result.available, result.staged.reused], [true, true]);
+  assert.equal(releaseJson(copy, oldBeta.commit).releasedAt, rollback.releasedAt);
+  assert.equal(readActive(copy).beta, oldBeta.commit, "the rollback stays beta's");
+  assert.equal((await checkChannel(copy, "beta", { ...loopContent.client, now: NOW })).available, false, "and the next check finds nothing");
   assert.equal(betaRollbackConflict(oldBeta, { ...stable, releasedAt: "2026-09-01T00:00:00Z" }), null, "a stable older than the target is no conflict");
   assert.equal(betaRollbackConflict(oldBeta, null), null);
   // A pause has no such problem: copies on the bad nightly stay, new installs get stable.

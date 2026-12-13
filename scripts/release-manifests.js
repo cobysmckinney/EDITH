@@ -190,9 +190,10 @@ export function chooseTarget(releases, { channel, to = null, force = false }) {
 // Why a beta rollback to target would not work, or null. Beta copies run the
 // later released of beta and stable (latestForChannel and withoutOvertakenBeta,
 // src/update/updater.js). When the live stable release is not older than the
-// target's own release, a copy that still has the target on disk keeps that
-// copy's older release.json (stageVersion reuses a complete folder), drops it
-// for stable, and finds the rollback newer again at every check.
+// target's own release, a copy that still has the target on disk and runs a
+// release from before #925 keeps that copy's older release.json (its
+// stageVersion reuses a complete folder as it is), drops it for stable, and
+// finds the rollback newer again at every check.
 export function betaRollbackConflict(target, stable) {
   if (!stable || sameCommit(stable.commit, target.commit)) return null;
   if (!(Date.parse(stable.releasedAt) >= Date.parse(target.releasedAt))) return null;
