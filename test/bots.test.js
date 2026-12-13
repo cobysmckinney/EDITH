@@ -467,7 +467,9 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
   // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
   await agent.submit("Who are they from?");
-  const sent = requests.at(-1);
+  // Wingman's instructions lead as a system message (#791); the conversation follows.
+  const [instructions, ...sent] = requests.at(-1);
+  assert.equal(instructions.role, "system");
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
   assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");

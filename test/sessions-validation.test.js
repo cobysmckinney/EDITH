@@ -803,3 +803,16 @@ test("two saves in the same millisecond keep their order in the listing (#450)",
     assert.equal(sessions.groupSessionsByConversation(sessions.listSessions()).find((group) => group.conversationId === conversationId).id, ids.at(-1));
   } finally { clock.mock.restore(); }
 });
+
+// #789: a user message records the tool groups its turn loaded, so a
+// request can send their tools after it; 6.4 drops the field.
+test("a user message keeps the tool groups its turn loaded, and nothing else under that name", () => {
+  const [kept, mixed, other] = sessions.validateSessionMessages([
+    { role: "user", content: "Open example.com", tool_groups: ["browser", "bots"] },
+    { role: "user", content: "x", tool_groups: ["ok", "Bad Id", 7, "../x"] },
+    { role: "assistant", content: "y", tool_groups: ["browser"] },
+  ]);
+  assert.deepEqual(kept.tool_groups, ["browser", "bots"]);
+  assert.deepEqual(mixed.tool_groups, ["ok"]);
+  assert.equal("tool_groups" in other, false);
+});

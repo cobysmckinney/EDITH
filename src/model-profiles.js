@@ -37,8 +37,14 @@
 //                      (appended to its text) or "part" (its own part, marked
 //                      TURN_TAIL, which a sign-in runtime sends after the
 //                      history the next request repeats)
-// The API profiles keep the 6.4 layout: the static context as user text,
-// first in native mode and in the final message in the text bridge. The
+// Where the static context goes (#791): native requests to an API address
+// send it as a system message, or a developer message for OpenAI's
+// reasoning models at OpenAI's own address, where providers weigh instructions
+// most; a provider found to refuse those (instructionRole "user": the
+// connection check, or a refused request in this process) gets it as user
+// text first, the 6.4 layout. The text bridge to an API address keeps each
+// request self-contained (the context and the current request in the final
+// user message), since a gateway may not show the model its history. The
 // sign-in runtimes (#789) put it in a system message, which becomes the
 // runtime's system prompt, so the runtime's cache serves it every round.
 import { presetForUrl } from "./provider-presets.js";
@@ -48,25 +54,25 @@ export const PROFILE_IDS = Object.freeze(["runtime-claude", "runtime-codex", "op
 const CONTEXT_ROLES = new Set(["user", "system", "developer"]);
 const CONTEXT_AT = new Set(["first", "final"]);
 
-// The 6.4 layout, kept by the API profiles (see above).
-const TODAY = Object.freeze({
-  native: Object.freeze({ role: "user", at: "first" }),
-  bridge: Object.freeze({ role: "user", at: "final" }),
-});
+const SYSTEM_FIRST = Object.freeze({ role: "system", at: "first" });
+const DEVELOPER_FIRST = Object.freeze({ role: "developer", at: "first" });
+// The 6.4 native layout: the instructions as user text, merged into the first message.
+const USER_FIRST = Object.freeze({ role: "user", at: "first" });
+const SELF_CONTAINED = Object.freeze({ role: "user", at: "final" });
+
+// An API address (see above).
+const API_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SELF_CONTAINED });
 
 // A sign-in runtime: the static context as the runtime's system prompt
 // (src/model-runtimes/common.js). Runtimes always use the text bridge.
-const RUNTIME_LAYOUT = Object.freeze({
-  native: TODAY.native,
-  bridge: Object.freeze({ role: "system", at: "first" }),
-});
+const RUNTIME_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SYSTEM_FIRST });
 
 const PROFILES = Object.freeze({
   "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
   "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
-  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: TODAY, cache: "prefix", acceptsOutputCap: true, turnTail: "text" }),
-  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: TODAY, cache: "none", acceptsOutputCap: true, turnTail: "text" }),
-  "local": Object.freeze({ label: "Local server", runtime: "api", layout: TODAY, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text" }),
+  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text" }),
+  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text" }),
+  "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text" }),
 });
 
 // What each preset of the provider editor (src/provider-presets.js) is.
@@ -142,9 +148,21 @@ function checkedLayout(layout, id, mode) {
   return layout;
 }
 
+// The layout of an API address's system message: a developer message for
+// OpenAI's reasoning models at OpenAI's own address (other services behind
+// the same profile may not take that role), user text first for a provider
+// that refuses either (#791).
+function instructionLayout(layout, { id, family, apiUrl, instructionRole }) {
+  if (layout.role !== "system" || PROFILES[id].runtime !== "api") return layout;
+  if (instructionRole === "user") return USER_FIRST;
+  return family === "openai-reasoning" && presetForUrl(apiUrl) === "openai" ? DEVELOPER_FIRST : layout;
+}
+
 // The profile one request is built with.
-//   endpoint:  { kind, apiUrl, model, profile } (profile: the one chosen in
-//              Settings, Models, if any)
+//   endpoint:  { kind, apiUrl, model, profile, instructionRole } (profile:
+//              the one chosen in Settings, Models, if any; instructionRole:
+//              "user" for a provider that refuses system and developer
+//              messages)
 //   toolMode:  the chat's tool mode, "native" or "bridge"
 //   promptCaching: PROMPT_CACHING, which adds cache_control markers
 // Returns a frozen { id, label, detected, chosen, family, toolMode, layout,
@@ -153,9 +171,10 @@ export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching
   const mode = toolMode === "native" ? "native" : "bridge";
   const { id, detected, chosen } = effectiveProfileId(endpoint);
   const data = PROFILES[id];
+  const family = modelFamily(endpoint.model);
   return Object.freeze({
-    id, label: data.label, detected, chosen, family: modelFamily(endpoint.model), toolMode: mode,
-    layout: checkedLayout(data.layout[mode], id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
+    id, label: data.label, detected, chosen, family, toolMode: mode,
+    layout: checkedLayout(instructionLayout(data.layout[mode], { id, family, apiUrl: endpoint.apiUrl, instructionRole: endpoint.instructionRole }), id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
     acceptsOutputCap: data.acceptsOutputCap, turnTail: data.turnTail,
   });
 }

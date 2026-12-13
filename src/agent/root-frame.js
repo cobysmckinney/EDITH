@@ -17,6 +17,7 @@ import { isHostRequestStart } from "../host-requests.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
+import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
 import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
@@ -96,9 +97,14 @@ export function installRootFrame(ctx) {
     if (!linkedTaskId) {
       ctx.activeTaskEvidence = createTaskEvidence(randomUUID(), null, text);
       restoreFeatureSessionFields(ctx.featureStates, {}, ctx.activeTaskEvidence.taskId);
-      ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [], methods: [] };
+      // An unmistakable continuation ("continue", "next batch") keeps the
+      // workflows loaded for the task it continues (#792).
+      const carried = isContinuation(text) ? [...activeSkills] : [];
+      ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [],
+        methods: carried.map((name) => ({ name, input: { name }, receipt: "skill_loaded" })) };
       ctx.plan = [];
       activeSkills.clear();
+      for (const name of carried) activeSkills.add(name);
       ui.setPlan?.(ctx.plan);
     }
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
@@ -140,8 +146,11 @@ export function installRootFrame(ctx) {
       applyPendingUpdate(current, turn);
     }
     // Tool groups a feature needs for this chat (a bot's chat: the bots tools)
-    // or for this message (a website task: the browser's tools).
-    turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates, { userText: text }));
+    // or for this message (a website task: the browser's tools). The message
+    // records them: where the catalog is cached, their tools are sent after
+    // it (src/protocol.js, deliveries).
+    const required = turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates, { userText: text }));
+    if (required.length) turn.userMessage.tool_groups = required;
     try {
       await refreshTurnContext(turn);
       await ctx.runRounds(turn);

@@ -137,6 +137,12 @@ export function validateSessionMessages(messages) {
     if (message.role === "user" && typeof message.sent_at === "string" && !Number.isNaN(Date.parse(message.sent_at))) {
       clean.sent_at = message.sent_at;
     }
+    // Tool groups this message's turn loaded (src/agent/root-frame.js); 6.4
+    // drops the field, which only places their tools in a request.
+    if (message.role === "user" && Array.isArray(message.tool_groups)) {
+      const groups = message.tool_groups.filter((id) => typeof id === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(id)).slice(0, 32);
+      if (groups.length) clean.tool_groups = groups;
+    }
     if (message.role === "user" && Array.isArray(message.attachments)) {
       clean.attachments = message.attachments.slice(0, 10).filter((item) => record(item) && typeof item.path === "string" && typeof item.name === "string")
         .map(({ name, path, mime, kind, size }) => ({ name: name.slice(0, 200), path: path.slice(0, 4096), mime: String(mime ?? "").slice(0, 120),

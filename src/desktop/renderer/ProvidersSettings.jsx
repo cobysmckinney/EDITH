@@ -120,11 +120,16 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       // A local server being added: native mode when the check finds native
       // tool calls get through; otherwise it keeps the text bridge.
       let toolMode = values.toolMode;
+      // What the newest check of this model found about system messages
+      // goes with the save (#791).
+      let checked = check?.model === values.model.trim() ? check : null;
       if (values.kind === 'api' && needsToolCheck({ preset, provider, model: values.model, check, modeChosen })) {
-        toolMode = (await runCheck(values.model.trim()))?.toolMode ?? toolMode;
+        checked = await runCheck(values.model.trim());
+        toolMode = checked?.toolMode ?? toolMode;
       }
       const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode, model: values.model.trim() };
       if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
+      if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
       if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
       const view = await api.saveProvider(fields);

@@ -351,8 +351,9 @@ export function installCommandHandlers(ctx) {
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
       `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Wingman sends no competing system/developer prompt. Runtime environment, skills, " +
-      "and AGENTS.md are supplied as user-level context.\n\n" +
+      "Wingman's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
+      "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
       "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
       "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +

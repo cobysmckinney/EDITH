@@ -25,7 +25,7 @@ const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSki
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply, parseMergeReply, MAX_MERGE_SOURCE_CHARS } = await import("../src/learning/curator.js");
 const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts, rankSessions } = await import("../src/learning/session-index.js");
-const { skillsForConversation } = await import("../src/built-in-skills.js");
+const { namedSkills } = await import("../src/built-in-skills.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
 const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
@@ -1165,5 +1165,5 @@ test("session search and skill matching treat names and query words as text", ()
   const index = { docs: { a: { tf: { typeerror: 1, widget: 1 }, length: 2, savedAt: "1" }, b: { tf: { constructor: 2 }, length: 2, savedAt: "2" } } };
   assert.deepEqual(rankSessions(index, "TypeError: Widget is not a constructor").map((entry) => entry.id).sort(), ["a", "b"]);
   const skills = [{ name: "c++ tips", content: "x", description: "" }, { name: "todo (wip", content: "y", description: "" }];
-  assert.doesNotThrow(() => skillsForConversation(skills, ["use the todo and c++ tips please"]));
+  assert.doesNotThrow(() => namedSkills(skills, "use the todo and c++ tips please"));
 });

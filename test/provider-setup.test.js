@@ -144,7 +144,9 @@ test("adding a local server runs the tool check first unless a check or the pers
 
   // The form saves with the check's mode: native when it passes, the bridge when it fails.
   const form = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
-  assert.match(form, /needsToolCheck\(\{ preset, provider, model: values\.model, check, modeChosen \}\)\) \{\s*toolMode = \(await runCheck\(values\.model\.trim\(\)\)\)\?\.toolMode \?\? toolMode;/);
+  assert.match(form, /needsToolCheck\(\{ preset, provider, model: values\.model, check, modeChosen \}\)\) \{\s*checked = await runCheck\(values\.model\.trim\(\)\);\s*toolMode = checked\?\.toolMode \?\? toolMode;/);
+  // So does what it found about system messages (#791).
+  assert.match(form, /if \(values\.kind === 'api' && typeof checked\?\.instructionRole === 'string'\) fields\.instructionRole = checked\.instructionRole;/);
   assert.match(form, /apiKey: keyToSend\(\), toolMode, model:/);
   // What that check (the form's api.checkProvider) answers for a local server.
   const checked = (nativeOk) => checkProviderFields({ kind: "api", apiUrl: ollama.apiUrl, apiKey: PLACEHOLDER_KEY, model: "llama3" }, {
@@ -340,6 +342,36 @@ test("the connection check reports a rejected key and an unreachable address in 
   const noList = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gateway.invalid", apiKey: "x" },
     { listModels: async () => { throw Object.assign(new Error("Model listing is unavailable (HTTP 404)."), { status: 404, failureKind: "not_found" }); }, callModel });
   assert.match(noList.message, /no model list at this address \(HTTP 404\).*end in \/v1/);
+});
+
+test("the connection check sends a system message; a provider that refuses it is checked again without and gets the instructions as user text (#791)", async () => {
+  const listModels = async () => ["m"];
+  const roles = [];
+  const refusing = async (history, _onText, _signal, options) => {
+    roles.push(history[0].role);
+    if (history[0].role === "system") {
+      throw Object.assign(new Error("Gateway refused the request (HTTP 400)."), { status: 400, failureKind: "bad_request",
+        cause: new Error("400 Unsupported value: 'messages[0].role' does not support 'system' with this model.") });
+    }
+    return options.toolChoice === "none" ? final("Listed.") : listingCall();
+  };
+  const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: refusing });
+  assert.deepEqual([refused.nativeTools, refused.toolMode, refused.instructionRole], ["pass", "native", "user"]);
+  assert.match(refused.message, /Gateway refuses a system message, so Wingman sends its instructions as user text./);
+  assert.deepEqual(roles, ["system", "user", "user"]);
+  // One that takes it says so; OpenAI's reasoning models get a developer message.
+  const seen = [];
+  const taking = async (history, _onText, _signal, options) => { seen.push(history[0].role); return options.toolChoice === "none" ? final("Listed.") : listingCall(); };
+  const took = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: taking });
+  assert.deepEqual([took.nativeTools, took.instructionRole], ["pass", ""]);
+  assert.deepEqual(seen, ["system", "system"]);
+  seen.length = 0;
+  await checkProvider({ kind: "api", apiUrl: "https://api.openai.com/v1", apiKey: "x", model: "o3" }, { listModels: async () => ["o3"], callModel: taking });
+  assert.deepEqual(seen, ["developer", "developer"]);
+  // A check that could not tell says nothing about it.
+  const offline = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" },
+    { listModels, callModel: async () => { throw Object.assign(new Error("Connection error."), { cause: connectionFailure("ECONNRESET") }); } });
+  assert.equal("instructionRole" in offline, false);
 });
 
 test("a gateway that drops tool calls, or refuses them, gets the text bridge", async () => {

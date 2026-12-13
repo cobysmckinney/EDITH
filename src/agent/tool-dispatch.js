@@ -563,9 +563,12 @@ export function installToolDispatch(ctx) {
   }
 
   // Tells the model that its direct call loaded the tool's group.
+  // First in the result, so it survives when the result is later sent
+  // shortened: where the text bridge keeps the catalog cached, the request
+  // builder adds the group's tools after this result (src/protocol.js).
   function withGroupNote(result, groupId) {
     if (!groupId || !result || typeof result !== "object" || Array.isArray(result)) return result;
-    return { ...result, tool_group_loaded: `${groupId} (its tools stay available in this conversation)` };
+    return { tool_group_loaded: `${groupId} (its tools stay available in this conversation)`, ...result };
   }
 
   // A feature tool's image (a page screenshot) is sent with the next model
