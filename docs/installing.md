@@ -102,6 +102,8 @@ Every Wingman records the release it runs, so an update never removes a release 
 
 After one administrator approval, updates under Program Files need none: the **Wingman Update** scheduled task (`\Wingman\Update`) installs them as SYSTEM. It is turned on by `install.ps1` when it installs or updates as an administrator, by the first update an administrator approves in Settings, Updates, and by Turn on automatic updates there (Windows asks once). From the command line, as an administrator: `wingman update-task on --runtime-dir "%ProgramFiles%\Wingman\electron"`; `wingman update-task off` removes it, and `wingman update-task status` shows the task, its last run and its inbox.
 
+A copy under Program Files that Wingman 6.4 updated to 27.1 has no task yet. That update ran 6.4's code, which cannot register one, so each update still needs an administrator. Settings, Updates offers Turn on automatic updates: an administrator approves it once, and from then on the task installs updates. An administrator can also run the `update-task on` command above. The upgrade test checks this (#826, `scripts/upgrade-e2e.js`).
+
 What the task is (`src/update/system-task.js`; registered with `schtasks.exe` and an XML definition, no PowerShell):
 
 - It runs as SYSTEM every day at 03:00 (within four hours; a missed run runs when the computer is next on) and 15 minutes after anyone signs in, one run at a time, for at most two hours. Any signed-in user may start it (its security descriptor gives Authenticated Users read and run, as Windows' own tasks do); Settings, Updates starts it when it finds a newer release.
