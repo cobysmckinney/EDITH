@@ -77,6 +77,12 @@ function sendPage(response, status, page) {
   response.end(page);
 }
 
+// Null for a request target that is not a URL ("//["): anything on this
+// computer can send one, and it must not end the process.
+function requestedUrl(request) {
+  try { return new URL(request.url ?? "/", "http://localhost"); } catch { return null; }
+}
+
 // Listens on 127.0.0.1 for the browser's redirect. Resolves
 // { redirectUri, result, close }: result settles with { code } once a request
 // carrying the expected state arrives, or rejects on a sign-in error, timeout
@@ -90,7 +96,8 @@ export function listenForRedirect({ state, signal, timeoutMs = SIGN_IN_TIMEOUT_M
     result.catch(() => {});
 
     const server = createServer((request, response) => {
-      const url = new URL(request.url ?? "/", "http://localhost");
+      const url = requestedUrl(request);
+      if (!url) { response.writeHead(400, { connection: "close" }).end(); return; }
       if (request.method !== "GET" || url.pathname !== "/") { response.writeHead(404, { connection: "close" }).end(); return; }
       if (settled || !sameText(url.searchParams.get("state") ?? "", state)) { sendPage(response, 400, WRONG_LINK_PAGE); return; }
       const code = url.searchParams.get("code");

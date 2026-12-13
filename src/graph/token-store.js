@@ -12,6 +12,10 @@
 // account.json beside it is a non-secret summary (who is signed in, which
 // cloud, which permissions) so status checks need no decryption.
 //
+// Every process saves and removes the sign-in under one lock (token.bin.lock,
+// or token.stamp.lock beside a keyring), so a renewal that finishes after
+// another process signed out, or signed in anew, writes nothing.
+//
 // macOS and Linux keep the record in the Keychain or the desktop's keyring
 // (Secret Service) where there is one (src/key-backends.js), with the same
 // account.json beside a stamp file. Elsewhere the sign-in lives in memory
@@ -20,6 +24,7 @@ import { mkdirSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { defineStore, writeWholeFile } from "../core/store.js";
+import { renameWithRetry, withStoreLockAsync } from "../store-file.js";
 import { CONFIG_DIR } from "../constants.js";
 import { ACL_FUNCTION, PROTECTED_DATA_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
 import { systemSecretBackend } from "../key-backends.js";
@@ -34,14 +39,15 @@ const ENTROPY = "EDITH Microsoft Graph sign-in v1";
 const MAX_RECORD_CHARS = 100_000;
 const DATA_MARKER = "edith-data:";
 
-// Reads { path, directory, data (base64), entropy } as JSON from stdin.
+// Reads { path, directory, data (base64), entropy } as JSON from stdin and
+// writes the sealed record to path, a new file beside token.bin that Wingman
+// then moves into place under the lock.
 const PROTECT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 ${ACL_FUNCTION}
 ${PROTECTED_DATA_FUNCTION}
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$temporary = $null
 try {
   Import-EdithProtectedData
   if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
@@ -51,15 +57,11 @@ try {
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $sealed = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Array]::Clear($plain, 0, $plain.Length)
-  $temporary = $request.path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-  [IO.File]::WriteAllBytes($temporary, $sealed)
-  Protect-EdithPath $temporary $false
-  Move-Item -LiteralPath $temporary -Destination $request.path -Force
+  [IO.File]::WriteAllBytes($request.path, $sealed)
   Protect-EdithPath $request.path $false
   [Console]::Out.Write('edith-stored')
 } catch {
   [Console]::Error.Write($_.Exception.Message)
-  if ($temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
   exit 1
 }
 `;
@@ -128,23 +130,39 @@ function readAccountFile(path) {
   } catch { return null; }
 }
 
+// Writes the sign-in while no other Wingman process saves or removes it.
+// `over`, when given, is the store version the write must replace: once
+// another process saved or removed the sign-in, nothing is written and the
+// result is null. Otherwise the version written.
+function saveLocked(path, version, over, write) {
+  return withStoreLockAsync(path, () => {
+    if (over !== undefined && version() !== over) return null;
+    write();
+    return version();
+  });
+}
+
+// The time of the file that changes with every save; 0 when there is none.
+function fileVersion(path) {
+  try { return statSync(path).mtimeMs; } catch { return 0; }
+}
+
 // macOS and Linux: the record is kept in the Keychain or the Secret Service
 // (src/key-backends.js), as the secret "graph:signin". token.stamp beside
 // account.json changes with every save, so other processes notice one.
 function keyringStore(directory, backend) {
   const stampPath = join(directory, STAMP_FILE);
   const accountPath = join(directory, ACCOUNT_FILE);
+  const version = () => fileVersion(stampPath);
   return {
     persistent: true,
     description: `saved ${backend.description}; kept across restarts`,
-    version() {
-      try { return statSync(stampPath).mtimeMs; } catch { return 0; }
-    },
+    version,
     readAccount() {
-      return this.version() ? readAccountFile(accountPath) : null;
+      return version() ? readAccountFile(accountPath) : null;
     },
     async load() {
-      if (!this.version()) return null;
+      if (!version()) return null;
       let text;
       try { text = backend.get([KEYRING_NAME]).get(KEYRING_NAME); }
       catch (error) { throw new Error(`The saved Microsoft 365 sign-in could not be read; sign in again. ${error.message}`); }
@@ -154,20 +172,24 @@ function keyringStore(directory, backend) {
       if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
       return record;
     },
-    async save(record) {
+    async save(record, { over } = {}) {
       const plain = JSON.stringify(record);
       if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
-      try { backend.put([{ name: KEYRING_NAME, value: plain }]); }
-      catch (error) { throw new Error(`The Microsoft 365 sign-in could not be saved: ${error.message}`); }
-      writeAccountFile(accountPath, record);
-      writeWholeFile(stampPath, `${randomUUID()}\n`);
+      return saveLocked(stampPath, version, over, () => {
+        try { backend.put([{ name: KEYRING_NAME, value: plain }]); }
+        catch (error) { throw new Error(`The Microsoft 365 sign-in could not be saved: ${error.message}`); }
+        writeAccountFile(accountPath, record);
+        writeWholeFile(stampPath, `${randomUUID()}\n`);
+      });
     },
     clear() {
-      const existed = this.version() !== 0;
-      try { backend.remove([KEYRING_NAME]); } catch { /* the stamp goes below, so it is not read again */ }
-      rmSync(stampPath, { force: true });
-      accountStore(accountPath).remove();
-      return existed;
+      return withStoreLockAsync(stampPath, () => {
+        const existed = version() !== 0;
+        try { backend.remove([KEYRING_NAME]); } catch { /* the stamp goes below, so it is not read again */ }
+        rmSync(stampPath, { force: true });
+        accountStore(accountPath).remove();
+        return existed;
+      });
     },
   };
 }
@@ -187,19 +209,18 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
   }
   const tokenPath = join(directory, TOKEN_FILE);
   const accountPath = join(directory, ACCOUNT_FILE);
+  // Changes whenever any process saves or clears the sign-in.
+  const version = () => fileVersion(tokenPath);
 
   return {
     persistent: true,
     description: "saved encrypted for this Windows account (DPAPI); kept across restarts",
-    // Changes whenever any process saves or clears the sign-in.
-    version() {
-      try { return statSync(tokenPath).mtimeMs; } catch { return 0; }
-    },
+    version,
     readAccount() {
-      return this.version() ? readAccountFile(accountPath) : null;
+      return version() ? readAccountFile(accountPath) : null;
     },
     async load() {
-      if (!this.version()) return null;
+      if (!version()) return null;
       const result = await runWithStdin(UNPROTECT_SCRIPT, asciiJson({ path: tokenPath, entropy: ENTROPY }), { spawnProcess, maxOutputChars: MAX_RECORD_CHARS * 2 });
       const start = result.stdout.indexOf(DATA_MARKER);
       if (result.code !== 0 || start < 0) throw failure("The saved Microsoft 365 sign-in could not be read on this computer; sign in again. Windows said", result);
@@ -208,20 +229,30 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
       return record;
     },
-    async save(record) {
+    async save(record, { over } = {}) {
       const plain = JSON.stringify(record);
       if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
       mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const input = asciiJson({ path: tokenPath, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
-      const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
-      if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
-      writeAccountFile(accountPath, record);
+      // Sealing takes a PowerShell child, too long to hold the lock for: it
+      // writes a new file, and only moving that into place is locked.
+      const sealed = `${tokenPath}.${randomUUID()}.tmp`;
+      try {
+        const input = asciiJson({ path: sealed, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
+        const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
+        if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
+        return await saveLocked(tokenPath, version, over, () => {
+          renameWithRetry(sealed, tokenPath);
+          writeAccountFile(accountPath, record);
+        });
+      } finally { rmSync(sealed, { force: true }); }
     },
     clear() {
-      const existed = this.version() !== 0;
-      rmSync(tokenPath, { force: true });
-      accountStore(accountPath).remove();
-      return existed;
+      return withStoreLockAsync(tokenPath, () => {
+        const existed = version() !== 0;
+        rmSync(tokenPath, { force: true });
+        accountStore(accountPath).remove();
+        return existed;
+      });
     },
   };
 }
