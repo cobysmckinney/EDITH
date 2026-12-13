@@ -265,6 +265,62 @@ function Install-Edith {
     finally { if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
   }
 
+  # versions\running in an install folder under Program Files, where every
+  # Wingman records the release it runs (src\update\update-cli.js does the
+  # same for updates): every user may add files to it and change the ones
+  # they added, and nothing more. Whoever may add files to an empty folder
+  # may turn it into a junction to any other, where an update run as an
+  # administrator would then read and remove files (#924). So the folder
+  # always holds a file of the administrator's that users cannot remove, and
+  # a junction found there is undone first: the folder stays, empty, and
+  # what it pointed to is never touched. icacls changes the folder itself
+  # (/L). Like Install-RuntimeArchive, it uses nothing else from this file.
+  function Protect-RunningFolder {
+    param([string]$Folder)
+    $system = [Environment]::GetFolderPath('System')
+    $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    if ($item -and "$($item.Attributes)" -match 'ReparsePoint') {
+      & (Join-Path $system 'fsutil.exe') reparsepoint delete $Folder | Out-Null
+      $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $item) { $item = New-Item -ItemType Directory -Force -Path $Folder }
+    if (-not $item.PSIsContainer -or "$($item.Attributes)" -match 'ReparsePoint') { return }
+    # A new file under a name nobody can guess, then every other one removed
+    # (one a user made while every user could change the folder, too). By
+    # name: Windows PowerShell gives the long form of a short (8.3) path.
+    $keeper = '.keep-' + [guid]::NewGuid()
+    Set-Content -LiteralPath (Join-Path $Folder $keeper) -Encoding ASCII -Value 'Wingman keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.'
+    Get-ChildItem -LiteralPath $Folder -Force -Filter '.keep-*' | Where-Object { -not $_.PSIsContainer -and $_.Name -ne $keeper } |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+    & (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q | Out-Null
+  }
+
+  # Where an elevated PowerShell writes what it reports (output, exit code,
+  # outcome), and where the installer it runs keeps its temporary files: a
+  # new folder in Program Files\Wingman, .elevated-<guid>, that
+  # administrators can change and every user only read. An administrator's
+  # temporary folder is still this user's own, where any program running as
+  # this user could swap what is written or unpacked (#923); src\update\
+  # elevate.js does the same for updates (#728). Program Files is found
+  # through Windows, here and by the elevated PowerShell. Earlier runs'
+  # folders are removed, and New-Item fails if this one is there already.
+  # @{ Path (where this PowerShell reads); Lines (the elevated steps that
+  # make it, as $elevatedOutput) }.
+  function New-ElevatedOutput {
+    $name = ".elevated-$([guid]::NewGuid())"
+    $grants = "'*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'"
+    return @{
+      Path = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') $name
+      Lines = @(
+        "`$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
+        "Get-ChildItem -LiteralPath `$wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { `$_.Name -like '.elevated-*' -and `$_.Name -ne '$name' } | ForEach-Object { Remove-Item -LiteralPath `$_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
+        "`$elevatedOutput = Join-Path `$wingmanFolder '$name'",
+        '$null = New-Item -ItemType Directory -Path $elevatedOutput',
+        "& (Join-Path ([Environment]::GetFolderPath('System')) 'icacls.exe') `$elevatedOutput /inheritance:r /grant:r $grants /Q | Out-Null",
+        'if ($LASTEXITCODE -ne 0) { throw "Could not limit who may change $elevatedOutput." }')
+    }
+  }
+
   # Whether this PowerShell may create folders in $Directory (Program Files:
   # only when it runs as an administrator).
   # A folder it had to make is removed again: install.mjs moves a new copy
@@ -376,19 +432,22 @@ function Install-Edith {
 
   # Install-RuntimeArchive as an administrator (Invoke-Elevated), with these
   # values. Returns nothing, or why the runtime was not installed; a refused
-  # prompt ends the install.
+  # prompt ends the install. The outcome comes back through the elevated
+  # output folder (New-ElevatedOutput).
   function Install-RuntimeElevated([string]$Archive, [string]$Directory) {
     $work = Split-Path -Parent $Archive
-    $outcome = Join-Path $work 'install-runtime.txt'
+    $output = New-ElevatedOutput
+    $outcome = Join-Path $output.Path 'install-runtime.txt'
     $call = "Install-RuntimeArchive -Archive $(ConvertTo-Literal $Archive) -Directory $(ConvertTo-Literal $Directory) -Name $(ConvertTo-Literal $runtimeName)" +
       " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
     Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
-    $approved = Invoke-Elevated @(
+    $lines = @(
       "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
       "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
-      'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+      'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
       "`$reason = $call",
-      "Set-Content -LiteralPath $(ConvertTo-Literal $outcome) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })") $work 'Desktop runtime: unpacking as an administrator'
+      "Set-Content -LiteralPath (Join-Path `$elevatedOutput 'install-runtime.txt') -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })")
+    $approved = Invoke-Elevated $lines $work 'Desktop runtime: unpacking as an administrator'
     if (-not $approved) {
       Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
         "It goes in $Directory, so that no program is kept in your user folder.",
@@ -526,42 +585,51 @@ function Install-Edith {
   # install.mjs (and the desktop runtime, when it waits in $pending) as an
   # administrator, through Invoke-Elevated. install.mjs is in the temporary
   # folder too, so it is copied into Program Files\Wingman and run only with the
-  # SHA-256 it had here. Returns install.mjs's exit code; a refused prompt
-  # ends the install.
+  # SHA-256 it had here. What it reports comes back through the elevated
+  # output folder (New-ElevatedOutput), which is also its temporary folder:
+  # it unpacks the release there, not in this user's own. Returns
+  # install.mjs's exit code; a refused prompt ends the install.
   function Invoke-InstallerElevated([string]$Installer, [string[]]$Arguments) {
     $work = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID-$(Get-Random)"
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
-      $files = @{ Output = (Join-Path $work 'output.txt'); Errors = (Join-Path $work 'errors.txt'); Code = (Join-Path $work 'exit-code.txt'); Runtime = (Join-Path $work 'runtime.txt') }
+      $output = New-ElevatedOutput
+      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt') }
       $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
       # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
       $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
       $lines = @(
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
-        'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+        "function Protect-RunningFolder {${function:Protect-RunningFolder}}",
+        'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
         '$reason = $null')
       if ($pending.Archive) {
         $lines += "`$reason = Install-RuntimeArchive -Archive $(ConvertTo-Literal $pending.Archive) -Directory $(ConvertTo-Literal $runtimes) -Name $(ConvertTo-Literal $runtimeName)" +
           " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
-        $lines += "Set-Content -LiteralPath $(ConvertTo-Literal $files.Runtime) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })"
+        $lines += "Set-Content -LiteralPath (Join-Path `$elevatedOutput 'runtime.txt') -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })"
       }
       $lines += @(
         'if (-not $reason) {',
         "  `$installerCopy = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') ('.installer-' + [guid]::NewGuid() + '.mjs')",
         "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
         '  try {',
-        "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath $(ConvertTo-Literal $files.Errors) -Value 'The installer changed before it ran, so it was not run.'; return }",
-        "    `$env:ELECTRON_RUN_AS_NODE = '1'")
+        "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The installer changed before it ran, so it was not run.'; return }",
+        # Every user records the release they run there, so no update removes
+        # it: made safe before the release's installer reads it, if the copy
+        # has one, and after (#924).
+        "    `$running = Join-Path $(ConvertTo-Literal $directory) 'versions\running'",
+        '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',
+        "    `$env:ELECTRON_RUN_AS_NODE = '1'",
+        '    $env:TEMP = $elevatedOutput',
+        '    $env:TMP = $elevatedOutput')
       if ($env:EDITH_UPDATE_URL) { $lines += "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $env:EDITH_UPDATE_URL)" }
       $lines += @(
-        "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput $(ConvertTo-Literal $files.Output) -RedirectStandardError $(ConvertTo-Literal $files.Errors)",
+        "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'output.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'errors.txt')",
         '    $null = $process.Handle',
         '    $process.WaitForExit()',
-        # Every user records the release they run there, so no update removes it (src\update\update-cli.js).
-        "    `$running = Join-Path $(ConvertTo-Literal $directory) 'versions\running'",
-        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { New-Item -ItemType Directory -Force -Path $running | Out-Null; & (Join-Path $env:SystemRoot ''System32\icacls.exe'') $running /grant ''*S-1-5-32-545:(OI)(CI)M'' | Out-Null } catch { } }',
-        "    Set-Content -LiteralPath $(ConvertTo-Literal $files.Code) -Encoding ASCII -Value `$process.ExitCode",
+        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',
+        "    Set-Content -LiteralPath (Join-Path `$elevatedOutput 'exit-code.txt') -Encoding ASCII -Value `$process.ExitCode",
         '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
         '}')
       $what = if ($existing) { 'the update goes' } elseif ($pending.Archive) { 'Wingman and its desktop runtime go' } else { 'Wingman goes' }
@@ -578,7 +646,9 @@ function Install-Edith {
       }
       $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
       if ($code -match '^-?\d+$') { return [int]$code }
-      foreach ($line in @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 5)) { if ("$line".Trim()) { Write-Host "    $line" } }
+      $said = @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last 5)
+      foreach ($line in $said) { Write-Host "    $line" }
+      if (-not $said.Count) { Write-StepLine $marks.Fail 'Red' "The administrator's PowerShell ended before Wingman's installer said how it went." }
       return 1
     } finally {
       Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
