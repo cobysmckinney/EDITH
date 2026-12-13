@@ -69,7 +69,9 @@ export function sha256File(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("error", reject)
-      .on("end", () => resolve(hash.digest("hex")));
+      // Settled once the file is closed (an error rejects first): on Windows a
+      // file still open cannot be replaced under the same name.
+      .on("close", () => resolve(hash.digest("hex")));
   });
 }
 

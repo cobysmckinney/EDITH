@@ -41,7 +41,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 const sha256File = (path) => new Promise((done, fail) => {
   const hash = createHash("sha256");
-  createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("error", fail).on("end", () => done(hash.digest("hex")));
+  createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("error", fail).on("close", () => done(hash.digest("hex"))); // once closed
 });
 
 // Downloads url to path, refusing more than size bytes. Resolves to its
