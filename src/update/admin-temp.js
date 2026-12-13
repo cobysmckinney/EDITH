@@ -111,6 +111,10 @@ export function makeAdminTemp({ folders = null, run = spawnSync, owner = ADMINIS
     mkdirSync(folder);
     plainFolder(folder);
     icacls(run, folder, ["/setowner", owner]);
+    // Entries of its own (a new folder gets its creator's default access
+    // list when its parent passes none on) would survive /inheritance:r:
+    // /reset drops them, then only Administrators and SYSTEM are granted.
+    icacls(run, folder, ["/reset"]);
     icacls(run, folder, ["/inheritance:r", "/grant:r", `${ADMINISTRATORS}:(OI)(CI)F`, `${SYSTEM}:(OI)(CI)F`]);
     // Its access list may no longer let anyone but an administrator open it.
     plainFolder(folder, { realPath: false });

@@ -90,10 +90,18 @@ test("the update's temporary folder is new, in Program Files\\Wingman, owned by 
   assert.deepEqual(readdirSync(join(folders.programFiles, "Wingman")), [win32.basename(made)], "the check's file is gone");
   // Not even this account can use it, unless it runs as an administrator (CI does).
   if (!runsElevated()) assert.throws(() => writeFileSync(join(made, "planted"), "x"), { code: "EPERM" });
+  // A Program Files\Wingman that passes nothing on: the new folder gets its
+  // creator's default access list, entries of its own that /reset removes.
+  const bare = { programFiles: join(base, "PF-bare"), programData: folders.programData };
+  mkdirSync(join(bare.programFiles, "Wingman"), { recursive: true });
+  assert.equal(spawnSync(icacls(), [join(bare.programFiles, "Wingman"), "/inheritance:r", "/grant:r", `*${sid}:F`, "*S-1-5-32-544:F", "*S-1-5-18:F", "/Q"]).status, 0);
+  const own = makeAdminTemp({ folders: bare, owner: `*${sid}` });
+  const ownDacl = savedDacl(own, base);
+  assert.equal(adminOnlyDacl(ownDacl), true, ownDacl);
   // Owned by Administrators, as an administrator: the default.
   const tools = icaclsStandIn();
   const second = makeAdminTemp({ folders, run: tools.run });
-  assert.deepEqual(tools.calls.map((args) => args.slice(1)), [["/setowner", "*S-1-5-32-544", "/L", "/Q"],
+  assert.deepEqual(tools.calls.map((args) => args.slice(1)), [["/setowner", "*S-1-5-32-544", "/L", "/Q"], ["/reset", "/L", "/Q"],
     ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/L", "/Q"], ["/save", `${second}.acl`, "/L", "/Q"]]);
   assert.ok(tools.calls.every((args) => args[0] === second));
 });

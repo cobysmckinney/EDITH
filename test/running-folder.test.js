@@ -425,7 +425,9 @@ test("locking an old folder of records leaves every folder in it to administrato
     const sddl = saved(path);
     assert.match(sddl, /^D:PAI?\(/, `protected, nothing inherited: ${sddl}`);
     const trustees = [...sddl.matchAll(/\(A;[^)]*;;;([^)]+)\)/g)].map((match) => match[1]).sort();
-    assert.deepEqual(trustees.filter((trustee) => trustee !== me), ["BA", "SY"], sddl);
+    // The built-in Administrator (CI runs as it) is written LA.
+    const mine = (trustee) => trustee === me || (trustee === "LA" && me.endsWith("-500"));
+    assert.deepEqual(trustees.filter((trustee) => !mine(trustee)), ["BA", "SY"], sddl);
   }
   assert.equal(saved(victim), victimAcl, "the junction's target keeps its permissions");
   assert.deepEqual(readdirSync(victim), ["keep.txt"]);
