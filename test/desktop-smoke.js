@@ -1330,6 +1330,21 @@ try {
     // with where the page is now.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
+    // At 1024 px with the browser beside it, the chat column is narrow by its
+    // own width (#747): the compact header and message box, the title whole,
+    // and a placeholder that cannot wrap out of the box.
+    window.setSize(1024, 800);
+    await until("!document.querySelector('.app-shell').classList.contains('browser-solo') && document.querySelector('.main-pane').getBoundingClientRect().width < 760");
+    await until("getComputedStyle(document.getElementById('conversation')).paddingLeft === '14px'");
+    const narrow = await js(`(() => {
+      const title = document.querySelector('.chat-heading h1');
+      const placeholder = getComputedStyle(document.getElementById('input'), '::placeholder');
+      return { title: title.scrollWidth <= title.clientWidth, whiteSpace: placeholder.whiteSpace, overflow: placeholder.textOverflow,
+        labels: [...document.querySelectorAll('.chat-header .header-label')].every(label => getComputedStyle(label).display === 'none') };
+    })()`);
+    assert.deepEqual(narrow, { title: true, whiteSpace: 'nowrap', overflow: 'ellipsis', labels: true });
+    await shot('chat-beside-browser-1024');
+    window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
     await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Wingman needs you: Sign in to the smoke portal'");
