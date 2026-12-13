@@ -181,8 +181,12 @@ that protect the folder by name match every name it has had or will have.
   steps run elevated (one prompt), and what they run must stand on its own
   and be checked by hash after it is copied into Program Files\Wingman
   (EDITH_PER_USER=1 keeps both per user, with no administrator). Updates
-  there run `src/main.js update` elevated (src/update/elevate.js) from
-  Settings, Updates; never elevate code from a folder the user can change.
+  there are applied by the Wingman Update scheduled task (SYSTEM), which
+  runs only code under Program Files\Wingman and accepts downloaded bytes
+  only after checking them, in an admin-only folder, against the signed
+  manifest. Settings, Updates may still run `update` elevated when the task
+  is missing (src/update/system-task.js, src/update/update-inbox.js,
+  src/update/elevate.js); never elevate code from a folder the user can change.
   On macOS and Linux scripts/install-edith.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
