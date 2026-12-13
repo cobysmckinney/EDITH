@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeLink, settleDataFolderAtStart } from "../src/data-folder-move.js";
-import { planUninstall, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
+import { planUninstall, removePlanned, runsElevated, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const fixtures = [];
@@ -48,6 +48,8 @@ const run = (fixture, args, extra = {}) => {
   const lines = [];
   return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: fixture.folders, readLnk: () => new Map(),
     processes: [], write: (text) => lines.push(text),
+    // Not run as an administrator, unless a test says so (CI's Windows runner is one).
+    elevated: false,
     // A test never asks Windows for an administrator.
     elevate: async () => { throw new Error("a test asked for an administrator"); }, runAdmin: async () => { throw new Error("a test ran administrator steps"); },
     ...extra }).then((code) => ({ code, output: lines.join("\n") }));
@@ -364,9 +366,12 @@ test("the administrator's removal checks every path again against the folders Wi
   assert.match(script, /if \(\(\$parent -ieq \$programFiles -or \$parent -ieq \$wingman\) -and \(Test-Path/);
   assert.match(script, /Test-Path -LiteralPath \(Join-Path \$full 'release\.json'\)\) -and \(Test-Path -LiteralPath \(Join-Path \$full 'src\\main\.js'\)\)/);
   assert.match(script, /Wait-Process -Id 4321 -Timeout 120/);
-  assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\Wingman\\electron', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-Item/);
-  // Program Files\Wingman goes too once only the copy of these steps is left in it.
-  assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*' \}\)\) \{ Remove-Item -LiteralPath \$wingman -Recurse/);
+  // Removed without going through a link or junction (#974).
+  assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\Wingman\\electron', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-TreeNoFollow \$path \} \}/);
+  assert.ok(script.includes("function Remove-TreeNoFollow {"), "defined in the script itself");
+  assert.doesNotMatch(script.replace(/Remove-Item -LiteralPath 'HKLM:[^']*' -Recurse/g, ""), /-Recurse/, "no recursive Remove-Item");
+  // Program Files\Wingman goes too once only the copy of these steps, and their temporary folders, are left in it.
+  assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*' -and \$_\.Name -notlike '\.temp-\*' \}\)\) \{ Remove-TreeNoFollow \$wingman \}/);
 });
 
 // Wingman's own Electron profile is in the data folder (#763); the shared
@@ -391,4 +396,86 @@ test("the shared Electron profile of older releases is named and kept; Wingman's
     assert.ok(plan.kept.some((line) => line.startsWith(join(appData, "Electron")) && /before 27\.1/.test(line)), plan.kept.join("\n"));
     assert.ok(plan.remove.some((item) => item.path === join(home, ".edith") && /window preferences/.test(item.label)));
   } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// --- Run as an administrator or SYSTEM (#974) ----------------------------------
+
+// The data folder and the per-user runtime are this account's own: its other
+// processes can change them while an administrator's walk goes through
+// them. An uninstall run as an administrator keeps them, and says so.
+test("as an administrator, uninstall --data keeps the user's own folders and says so", async () => {
+  const fixture = installed();
+  const { code, output } = await run(fixture, ["--data", "--yes"], { platform: "win32", elevated: true, later: () => {} });
+  assert.equal(code, 0, output);
+  assert.equal(existsSync(join(fixture.home, ".edith", "memory", "office.md")), true, "the data folder is kept");
+  assert.equal(existsSync(fixture.runtime), true, "the per-user runtime is kept");
+  assert.equal(existsSync(fixture.root), false, "the install folder, outside the user's profile, is removed");
+  assert.match(output, /Kept:[^]*\n\s+Your data in [^\n]+? \(chats, memory, skills, bots, settings\): kept, since this runs as an administrator, which never deletes your own folders\. Delete it yourself, from a window that is not an administrator's\./);
+  assert.match(output, /Desktop runtime \(shared[^\n]*: kept, since this runs as an administrator/);
+  assert.doesNotMatch(output.split("Kept:")[0], /Your Wingman data/, "not listed as removed");
+  assert.match(output, /Wingman was removed\. Your data is kept\./);
+  // Not as an administrator: removed as before.
+  const own = installed();
+  const second = await run(own, ["--data", "--yes"], { platform: "win32", elevated: false, later: () => {} });
+  assert.equal(second.code, 0, second.output);
+  assert.equal(existsSync(join(own.home, ".edith")), false);
+  assert.equal(existsSync(own.runtime), false);
+  assert.match(second.output, /Wingman was removed\.$/);
+});
+
+test("as an administrator, uninstall --data after the move keeps ~/.wingman and the ~/.edith link to it", async () => {
+  const fixture = installed();
+  const result = await settleDataFolderAtStart({ role: "desktop", home: fixture.home, env: {}, inUse: async () => null, place: () => null });
+  assert.equal(result.outcome, "moved");
+  const unlinked = [];
+  const { code, output } = await run(fixture, ["--data", "--yes"], { platform: "win32", elevated: true, later: () => {}, unlink: (path) => unlinked.push(path) });
+  assert.equal(code, 0, output);
+  assert.deepEqual(unlinked, [], "no link to the kept data is removed");
+  assert.equal(readFileSync(join(fixture.home, ".wingman", "memory", "office.md"), "utf8"), "kept\n");
+  assert.equal(readFileSync(join(fixture.home, ".edith", "memory", "office.md"), "utf8"), "kept\n", "6.4's name still finds the data");
+  assert.match(output, /A link to your data under its other name: [^\n]+: kept, since this runs as an administrator/);
+  removeLink(join(fixture.home, ".edith"));
+});
+
+test("as an administrator, a copy in the user's own profile is not removed at all", async () => {
+  const fixture = installed();
+  const root = join(fixture.home, "AppData", "Local", "Programs", "Wingman");
+  mkdirSync(join(fixture.home, "AppData", "Local", "Programs"), { recursive: true });
+  renameSync(fixture.root, root);
+  const { code, output } = await run({ ...fixture, root }, ["--yes"], { platform: "win32", elevated: true, later: () => {} });
+  assert.equal(code, 1, output);
+  assert.match(output, /is in your own folders, so it is not removed as an administrator: run the uninstall from a window that is not an administrator's\. Nothing was removed\./);
+  for (const path of [root, fixture.shortcut, fixture.runtime]) assert.equal(existsSync(path), true, path);
+});
+
+// Elevated, items other than the install folder are removed only when they
+// are a file, a link (itself) or an empty folder: nothing is walked.
+test("removing without walking takes files and links, never a folder's contents", () => {
+  const base = mkdtempSync(join(tmpdir(), "wingman-uninstall-nowalk-"));
+  fixtures.push(base);
+  const file = join(base, "Wingman.cmd"), folder = join(base, "folder"), link = join(base, "link"), victim = join(base, "victim");
+  writeFileSync(file, "x");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "inside.txt"), "x");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "keep.txt"), "x");
+  symlinkSync(victim, link, process.platform === "win32" ? "junction" : "dir");
+  const outcome = removePlanned({ remove: [{ path: file }, { path: folder }, { path: link }] }, { platform: "linux", walk: false, later: () => {} });
+  assert.deepEqual(outcome.removed, [file, link]);
+  assert.deepEqual(outcome.failed.map((entry) => entry.path), [folder]);
+  assert.equal(existsSync(join(folder, "inside.txt")), true);
+  assert.deepEqual(readdirSync(victim), ["keep.txt"]);
+});
+
+// Whether it runs elevated: the integrity level whoami lists by SID, the same
+// in every language. When it cannot tell, it takes it that it is.
+test("an uninstall knows it runs as an administrator or SYSTEM by its integrity level", () => {
+  const whoami = (stdout, status = 0) => () => ({ status, stdout });
+  const line = (sid) => `"Mandatory Label\\Level","Label","${sid}","Mandatory group, Enabled by default, Enabled group"\r\n`;
+  assert.equal(runsElevated({ platform: "win32", run: whoami(`"Everyone","Well-known group","S-1-1-0",""\r\n${line("S-1-16-8192")}`) }), false, "medium: a user");
+  assert.equal(runsElevated({ platform: "win32", run: whoami(line("S-1-16-12288")) }), true, "high: elevated");
+  assert.equal(runsElevated({ platform: "win32", run: whoami(line("S-1-16-16384")) }), true, "system");
+  assert.equal(runsElevated({ platform: "win32", run: whoami("", 1) }), true, "unknown");
+  assert.equal(runsElevated({ platform: "win32", run: whoami("\"Everyone\",\"Well-known group\",\"S-1-1-0\",\"\"\r\n") }), true, "no label: unknown");
+  assert.equal(runsElevated({ platform: "linux", run: () => { throw new Error("not run"); } }), false);
 });

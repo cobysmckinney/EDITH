@@ -14,7 +14,14 @@
 // write and users can only read: nothing elevated is written where this
 // user could redirect it (#728). The desktop reads the output while the
 // program runs (its progress lines, src/update/progress-lines.js). The
-// folder stays for this process to read; the next run removes it.
+// folder stays for this process to read; the next run removes it, never
+// following a link (Remove-TreeNoFollow, src/update/remove-tree-powershell.js).
+//
+// What runs elevated has a temporary folder of its own, too (#974): the
+// steps first make one in Program Files\Wingman that only administrators
+// can use and point TEMP and TMP at it (withAdminTemp,
+// src/update/admin-temp.js), so neither the program nor what it starts
+// writes or unpacks in this user's.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +31,8 @@ import { join } from "node:path";
 import { elevatedPowerShellHost, knownMachineFolders, powerShell7, powerShellChildEnv } from "../windows-system.js";
 import { refuseElevationUnderTests } from "../test-elevation-guard.js";
 import { isProgressLine } from "./progress-lines.js";
+import { withAdminTemp } from "./admin-temp.js";
+import { removeTreeNoFollowLines } from "./remove-tree-powershell.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
 export const DECLINED = 1223;
@@ -65,7 +74,7 @@ export function elevatedOutputFolder(outputId, folders = null) {
 // removed, then this run's is created, Administrators and SYSTEM in full
 // control and Users read-only, nothing inherited. New-Item fails if the
 // folder is already there, so the steps never write into one they did not
-// make.
+// make. Earlier folders are removed without following a link.
 function outputFolderLines(outputId) {
   if (!OUTPUT_ID.test(outputId)) throw new Error(`Not an output folder id: ${outputId}`);
   const name = powerShellLiteral(`${OUTPUT_FOLDER_PREFIX}${outputId}`);
@@ -73,8 +82,9 @@ function outputFolderLines(outputId) {
     `(New-Object System.Security.Principal.SecurityIdentifier('${sid}')), '${rights}', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))`;
   return [
     "$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
+    ...removeTreeNoFollowLines(),
     `Get-ChildItem -LiteralPath $wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '${OUTPUT_FOLDER_PREFIX}*' -and $_.Name -ne ${name} } | ` +
-      "ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
+      "ForEach-Object { Remove-TreeNoFollow $_.FullName }",
     `$elevatedOutput = Join-Path $wingmanFolder ${name}`,
     "$elevatedOutputAcl = New-Object System.Security.AccessControl.DirectorySecurity",
     "$elevatedOutputAcl.SetAccessRuleProtection($true, $false)",
@@ -166,7 +176,8 @@ const readText = (path) => {
 // program (its output does not come back). wait false: resolves once
 // Windows has started it (for steps that wait for this process to end); the
 // steps then stay in the temporary folder, which it may not have copied
-// yet. after: lines run once the program has ended (elevatedSteps).
+// yet. after: lines run once the program has ended (elevatedSteps). Either
+// runs with a temporary folder only administrators can use (withAdminTemp).
 // outputFolder (tests): where the output folder is read. Windows only.
 export async function runElevated({ program, args = [], env = {}, after = [], script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
   folders = null, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
@@ -184,7 +195,7 @@ export async function runElevated({ program, args = [], env = {}, after = [], sc
     const files = Object.fromEntries(Object.entries(OUTPUT_FILES).map(([name, file]) => [name, join(folder, file)]));
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.
-    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, outputId, after })}\r\n`, "utf8");
+    const steps = Buffer.from(`\uFEFF${withAdminTemp(script ?? elevatedSteps({ program, args, env, outputId, after }))}\r\n`, "utf8");
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");

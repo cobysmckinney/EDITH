@@ -344,7 +344,7 @@ test(`install.ps1 stops with the command for IT when a policy blocks the runtime
 
 test("the runtime a policy blocks in the user's folder is removed, never one elsewhere", () => {
   const stop = psFunctionBody("Stop-PolicyBlocked");
-  assert.ok(stop.includes('if ("$folder".ToLower().StartsWith("$userRuntimes\\".ToLower())) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }'), stop);
+  assert.ok(stop.includes('if ("$folder".ToLower().StartsWith("$userRuntimes\\".ToLower())) { Remove-TreeNoFollow $folder }'), stop);
   assert.ok(existsSync(new URL("../docs/deploying.md", import.meta.url)));
   assert.equal(readdirSync(new URL("../docs/", import.meta.url)).includes("deploying.md"), true);
 });

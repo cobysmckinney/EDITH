@@ -29,7 +29,8 @@ import { readEnv } from "../env-names.js";
 import { insideFolder, machineFolder, machineTaskPaths, queryUpdateTask, readTaskStatus, registerUpdateTask, removeUpdateTask, writeTaskStatus } from "./system-task.js";
 import { cleanInbox, ensureUpdateInbox, inboxDownloads, verifiedInbox } from "./update-inbox.js";
 import { writeDetectionVersion } from "./detection.js";
-import { moveRunningRecords } from "./running-folder.js";
+import { moveRunningRecords, underProgramFiles } from "./running-folder.js";
+import { useAdminTemp } from "./admin-temp.js";
 
 export const UP_TO_DATE = 3;
 // The options this release knows. Releases up to 6.4 throw on any other:
@@ -73,6 +74,18 @@ function protectRunningRecords(root, { platform, run, folders, write = null }) {
   const result = moveRunningRecords({ root, platform, folders, ...(run ? { run } : {}) });
   if (write && result.status === "failed") write(`  ${result.reason}`);
   return result;
+}
+
+// A copy under Program Files is updated only as an administrator or SYSTEM
+// (the elevated update, the update task, `update-task on`): TEMP and TMP
+// then point at a folder only administrators can use, made for this run
+// (src/update/admin-temp.js, #974), never the user's own or
+// C:\Windows\Temp, for what the update writes and unpacks and the programs
+// it starts. Returns its release(), or null elsewhere. Throws, before
+// anything is changed, when that folder cannot be made.
+function adminTempFor(root, { platform, run, folders }) {
+  if (platform !== "win32" || !underProgramFiles(root, folders)) return null;
+  return useAdminTemp({ folders, ...(run ? { run } : {}) }).release;
 }
 
 // What the update says: one line per finished step. Run as an administrator
@@ -163,8 +176,10 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
   const startedAt = now();
   const status = { state: "running", pid: process.pid, startedAt: new Date(startedAt).toISOString() };
   writeTaskStatus(root, status);
-  let inbox = null;
+  let inbox = null, releaseTemp = null;
   try {
+    // SYSTEM's own is C:\Windows\Temp, where every user may add files.
+    releaseTemp = platform === "win32" ? useAdminTemp({ folders, ...(run ? { run } : {}) }).release : null;
     protectRunningRecords(root, { platform, run, folders, write });
     inbox = verifiedInbox(root, folders) ?? ensureUpdateInbox({ root, folders, platform, ...(run ? { run } : {}) }).inbox;
     const downloads = inbox ? inboxDownloads(installerDownloads(), inbox) : installerDownloads();
@@ -190,7 +205,7 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
     if (inbox) cleanInbox(inbox);
     writeTaskStatus(root, { ...status, state: "failed", message: error.message, finishedAt: new Date(now()).toISOString() });
     throw error;
-  }
+  } finally { releaseTemp?.(); }
 }
 
 // progress: also write progress lines (when the output is not a terminal).
@@ -201,20 +216,23 @@ export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write 
   const report = lineReporter(write, { progress });
   const machine = platform === "win32" && machineInstall(root, options.runtimeDirectory, folders);
   const task = { root, runtimeDirectory: options.runtimeDirectory, env, platform, run, execPath, folders };
-  // First, so the task is on even when this update does not get through.
-  const turnedOn = machine ? await turnOnAfterUpdate(task) : null;
-  // Before the update prunes releases, which reads the records.
-  protectRunningRecords(root, { platform, run, folders, write });
-  const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(env), report,
-    runtimeDirectory: options.runtimeDirectory, keep: options.keep });
-  // Again: the release now active may name another runtime.
-  if (machine) write(result.status === "up-to-date" ? turnedOn : await turnOnAfterUpdate(task));
-  if (result.status === "up-to-date") {
-    write(`Wingman ${displayVersion(result.version)} is up to date  ${result.channel} channel`);
-    return UP_TO_DATE;
-  }
-  write(`Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}  ${result.channel} channel`);
-  return 0;
+  const releaseTemp = adminTempFor(root, { platform, run, folders });
+  try {
+    // First, so the task is on even when this update does not get through.
+    const turnedOn = machine ? await turnOnAfterUpdate(task) : null;
+    // Before the update prunes releases, which reads the records.
+    protectRunningRecords(root, { platform, run, folders, write });
+    const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(env), report,
+      runtimeDirectory: options.runtimeDirectory, keep: options.keep });
+    // Again: the release now active may name another runtime.
+    if (machine) write(result.status === "up-to-date" ? turnedOn : await turnOnAfterUpdate(task));
+    if (result.status === "up-to-date") {
+      write(`Wingman ${displayVersion(result.version)} is up to date  ${result.channel} channel`);
+      return UP_TO_DATE;
+    }
+    write(`Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}  ${result.channel} channel`);
+    return 0;
+  } finally { releaseTemp?.(); }
 }
 
 export function runUpdateCli(args) {
@@ -254,13 +272,16 @@ export async function runUpdateTask(args, { root = installRoot(PACKAGE_ROOT), wr
     write(`The update task is only for a copy installed under ${machineFolder(folders)} on Windows.`);
     return 1;
   }
-  // A copy an older release installed: its running-copy records move out
-  // of Program Files (#953), also when the task cannot be registered.
-  protectRunningRecords(root, { platform, run, folders, write });
-  const { task, inbox } = await enableUpdateTask({ root, runtimeDirectory, env, platform, run, execPath, force: true, folders });
-  write(`Automatic updates are on${task === "unchanged" ? " (they already were)" : ""}: Windows installs new releases without asking an administrator.`);
-  if (inbox.reason) write(`  ${inbox.reason} The task downloads updates itself instead.`);
-  return 0;
+  const releaseTemp = adminTempFor(root, { platform, run, folders });
+  try {
+    // A copy an older release installed: its running-copy records move out
+    // of Program Files (#953), also when the task cannot be registered.
+    protectRunningRecords(root, { platform, run, folders, write });
+    const { task, inbox } = await enableUpdateTask({ root, runtimeDirectory, env, platform, run, execPath, force: true, folders });
+    write(`Automatic updates are on${task === "unchanged" ? " (they already were)" : ""}: Windows installs new releases without asking an administrator.`);
+    if (inbox.reason) write(`  ${inbox.reason} The task downloads updates itself instead.`);
+    return 0;
+  } finally { releaseTemp?.(); }
 }
 
 export function runUpdateTaskCli(args) {

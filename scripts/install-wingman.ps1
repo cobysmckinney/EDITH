@@ -113,6 +113,21 @@ function Remove-PowerShell7ModulePaths([string]$ModulePath) {
   return $kept -join ';'
 }
 if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
+
+# Removes $Path and what is in it, never following a link or junction: a
+# link or junction is removed itself (what it points to is left alone), a
+# folder emptied one entry at a time and then removed. Windows PowerShell's
+# Remove-Item -Recurse would go through a junction, here possibly as an
+# administrator (#974). What cannot be removed is left, silently.
+# src\update\remove-tree-powershell.js has the same lines (a test checks).
+function Remove-TreeNoFollow {
+  param([string]$Path)
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return }
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { try { if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) } } catch { }; return }
+  if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-TreeNoFollow $_.FullName }; try { [IO.Directory]::Delete($item.FullName, $false) } catch { }; return }
+  Remove-Item -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue
+}
 # A setting from the environment: WINGMAN_<Name>, else EDITH_<Name>, the name
 # it had before (src\env-names.js reads them the same way).
 function Get-WingmanSetting([string]$Name) {
@@ -483,7 +498,7 @@ function Expand-RuntimeArchive([string]$Archive, [string]$Destination) {
   if (Test-Path -LiteralPath $tar) {
     & $tar -xf $Archive -C $Destination
     if ($LASTEXITCODE -eq 0) { return }
-    Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-TreeNoFollow $Destination
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
   }
   try { Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force }
@@ -525,12 +540,12 @@ function Install-DesktopRuntime($Manifest, [string]$Directory, [string]$LocalArc
     Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -Encoding ASCII
     $folder = Get-RuntimeFolder $Directory $Manifest
     if (Test-Path -LiteralPath $folder) {
-      try { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
-      catch { Stop-Setup "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+      Remove-TreeNoFollow $folder
+      if (Test-Path -LiteralPath $folder) { Stop-Setup "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
     }
     Move-Item -LiteralPath $contents -Destination $folder
     return (Join-Path $folder 'electron.exe')
-  } finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+  } finally { Remove-TreeNoFollow $staging }
 }
 
 # Who signed the runtime, after Windows has found its signature valid.
