@@ -259,7 +259,7 @@ test("every method the renderer calls is in the demo, or refused there by its re
   assert.equal(api.chats, api.chats, "a group is one object");
   assert.equal(api.notInTheBridge, api.notInTheBridge, "a refused method is one function");
   await assert.rejects(api.notInTheBridge(), /demo/);
-  assert.deepEqual(await api.diagnostics(), { packs: [], logs: { bytes: 0, files: 0 } }, "Activity and Settings, Storage read real figures");
+  assert.deepEqual(await api.diagnostics(), { packs: [], logs: { bytes: 0, files: 0 } }, "Activity and Settings, Tools and folders read real figures");
 });
 
 test("the preload's id patterns are the canonical ones", () => {

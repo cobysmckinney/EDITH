@@ -52,7 +52,7 @@ Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md.
 
 ## `/config [all|<KEY> [value|default]]`
 
-Every setting in ~/.edith/config is known to Wingman. /config lists the ones that differ from their defaults and where each comes from (the file or the environment), plus any problem with the file, such as a misspelt key. /config all lists every setting. /config `<KEY>` explains one: what it does, its value, default and range. /config `<KEY>` `<value>` checks the value and saves it; /config `<KEY>` default removes it. Secrets are never shown and are set in Settings; the model, endpoint and key are set with /model and Settings, Models.
+Every setting in ~/.edith/config is known to Wingman. /config lists the ones that differ from their defaults and where each comes from (the file or the environment), plus any problem with the file, such as a misspelt key. /config all lists every setting. /config `<KEY>` explains one: what it does, its value, default and range. /config `<KEY>` `<value>` checks the value and saves it; /config `<KEY>` default removes it. Secrets are never shown and are set in Settings; the model, endpoint and key are set with /model and Settings, AI model.
 
 ## `/model [model-id]`
 
@@ -120,7 +120,7 @@ Token counts (and cost estimates when PRICE_* is set) for the last request, this
 
 ## `/context [window <tokens>|window clear]`
 
-The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the window of this chat's model on its provider when Wingman cannot detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model.
+The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the window of this chat's model on its provider when Wingman cannot detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model.
 
 ## `/debug [save]`
 

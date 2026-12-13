@@ -12,7 +12,7 @@ export function customToolTemplate(name) {
 //
 // Wingman loads every .js and .mjs file in this folder (~/.edith/tools) and
 // reloads a file when you save it. A file that fails to load is left out of
-// the model's tools and reported once in Activity, and in Settings, Storage
+// the model's tools and reported once in Activity, and in Settings, Tools and folders
 // and updates, Custom tools (also by /tools status in the terminal).
 //
 //   name         what the model calls: letters, digits and _, not the name

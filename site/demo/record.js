@@ -217,7 +217,7 @@ try {
   // The demo has no saved conversations of its own.
   data.sessions = [];
   // Whether (and where) Claude Code is installed on the recording computer
-  // is not the demo's (#811): its Settings, Models shows the found-install
+  // is not the demo's (#811): its Settings, AI model shows the found-install
   // wording without it.
   if (data.providers) delete data.providers.claudeCode;
   // What a scenario added to memory or the schedule, so the demo's pages

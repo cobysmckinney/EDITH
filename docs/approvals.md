@@ -41,6 +41,6 @@ Unattended runs (bots and scheduled tasks) have no one to ask: anything that wou
 
 The first matching rule wins. `tool` is a name or `*`; `command` is a regular expression for `run_shell`; `path` is a glob (`**` crosses folders): an allow rule applies when every path argument matches it, a deny or ask rule as soon as one does, so a copy or move with only one end in a blocked folder is blocked too; `operation` matches browser operations. deny blocks a tool even with `CONFIRM_TOOLS=0`; allow and ask refine `CONFIRM_TOOLS=1`. Without a matching rule nothing changes. A command rule never allows a command chained to or substituted into another.
 
-"Always allow" in an approval (a in the terminal) adds the narrowest rule: that exact command, that browser operation, that path for deletes and moves, otherwise the tool. Settings, Permissions lists, reorders and removes the rules. Wingman's file tools refuse to change this file. Like the other path policies that is a guard, not a sandbox.
+"Always allow" in an approval (a in the terminal) adds the narrowest rule: that exact command, that browser operation, that path for deletes and moves, otherwise the tool. Settings, Rules lists, reorders and removes the rules. Wingman's file tools refuse to change this file. Like the other path policies that is a guard, not a sandbox.
 
 Microsoft 365 has its own rules about what always asks; see [Microsoft 365](microsoft-365.md#what-needs-your-approval).

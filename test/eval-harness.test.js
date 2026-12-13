@@ -142,7 +142,7 @@ test("model requests go through Wingman's own openai client: the harness has no 
 
 test("a run without --dry-run uses the saved provider, and its key stays out of the results", { timeout: 300_000 }, async () => {
   // The "saved provider" is the scripted model, saved in a data folder of
-  // this test's own (never the user's), as Settings, Models saves one.
+  // this test's own (never the user's), as Settings, AI model saves one.
   const task = (await loadTasks(TASKS_DIR)).find((entry) => entry.id === "file-question");
   const model = await startScriptedModel(task);
   const home = join(scratch, "owner-home");

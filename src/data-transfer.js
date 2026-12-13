@@ -1,5 +1,5 @@
 // Moving Wingman's data to another computer: node src/main.js export <folder>
-// and import <folder> (also Settings, System).
+// and import <folder> (also Settings, Tools and folders).
 //
 // The export is a plain folder (no archive format): edith-export.json, which
 // says what it holds, and edith-data/ with a fixed allowlist of ~/.edith
@@ -130,7 +130,7 @@ export const CATEGORIES = Object.freeze([
 
 // Said with every export and import: what is not in an export, and why.
 export const NOT_MOVED = Object.freeze([
-  "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Connections",
+  "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Accounts",
   "Wingman's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
   "remote host credentials (encrypted for this account): store them again with host_credential_set",
   "connections.json, the retired connector's tokens, which Wingman never reads",
@@ -234,7 +234,7 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
-    categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
+    categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, AI model"])] };
   writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   return { folder: target, manifest, removedKeys };
 }
@@ -280,8 +280,8 @@ function missingJobFolders(home) {
 function redoList(imported, keysIncluded, home, unusable = []) {
   const ids = new Set(imported.map((category) => category.id));
   const redo = unusable.map((category) => `${category.label}: not imported (the file in the export could not be read).`);
-  if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, Models (the export did not include them).");
-  redo.push("Sign in to Microsoft 365 again in Settings, Connections, if you used it.");
+  if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, AI model (the export did not include them).");
+  redo.push("Sign in to Microsoft 365 again in Settings, Accounts, if you used it.");
   redo.push("Sign in again to the websites you used in Wingman's browser.");
   if (ids.has("hosts")) redo.push("Store remote host credentials again (host_credential_set); they never leave the computer they were saved on.");
   for (const job of missingJobFolders(home)) redo.push(`Scheduled task ${job}: that folder does not exist here; edit or recreate the task.`);
@@ -415,7 +415,7 @@ export function runTransfer(mode, args = [], options = {}) {
   }
 }
 
-// Settings, System. The folders come from dialogs in the main
+// Settings, Tools and folders. The folders come from dialogs in the main
 // process; these return plain views.
 
 // Exports into a new folder inside parent ("Wingman export 2026-11-27").

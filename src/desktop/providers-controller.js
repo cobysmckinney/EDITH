@@ -1,4 +1,4 @@
-// Settings, Models and the chat's model picker: the saved model providers,
+// Settings, AI model and the chat's model picker: the saved model providers,
 // load balancing and the provider and model in use. The rules live here,
 // apart from Electron, so they can be tested with a fake chat manager;
 // main.js only wires handle() to them. The renderer sees names, endpoints
@@ -93,7 +93,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   }
 
   async function remove(id) { checkProviderId(id); assertNotInUse(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
-  // One model's context window, from Settings, Models (#742): a whole number
+  // One model's context window, from Settings, AI model (#742): a whole number
   // of tokens, or null to clear it. A working chat keeps its budget until its
   // next request.
   async function setWindow(id, model, tokens) {
@@ -158,7 +158,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     const global = chatId === undefined || !chats.configured;
     if (global) assertIdle({ requireReady: false });
     const saved = store.findProvider(id);
-    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Models.`);
+    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, AI model.`);
     if (global) {
       const chosen = await store.activateProviderAsync(id, model.trim());
       settingsChat().agent.useProvider(chosen);

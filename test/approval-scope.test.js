@@ -1,7 +1,7 @@
 // What "Always allow" says it saves before the click (src/approvals.js
 // alwaysAllowOffer) on the desktop card and in the terminal, the folder rule
 // it saves for file changes, dated notes, how rules read and move in
-// Settings, Permissions, and the overwrite diff and delete size shown on file
+// Settings, Rules, and the overwrite diff and delete size shown on file
 // change approvals (src/file-change-preview.js).
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -241,7 +241,7 @@ test("the terminal prompt says what a=always saves, or why it is not offered", a
   } finally { ui.close(); }
 });
 
-// --- reading and ordering rules in Settings, Permissions ------------------------
+// --- reading and ordering rules in Settings, Rules ------------------------
 
 test("an exact rule reads back as its command; other patterns do not", () => {
   for (const command of ["npm test", ".\\build.ps1 -Flag $x", "git log --format=%H (a|b) [c] {d} ^e$ *?+."]) {

@@ -161,7 +161,7 @@ export function installSettings(ctx) {
   function useChatModel({ providerId, model }, { within = null } = {}) {
     if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
     const provider = findProvider(providerId);
-    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Models.`);
+    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, AI model.`);
     const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
     if (!chosen) throw new Error("Choose a model.");
     ctx.selection = { providerId: provider.id, model: chosen };

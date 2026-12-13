@@ -272,7 +272,7 @@ export function recordUsageLimit(id, { now = new Date(), resetAt = null, disable
 function blockedError(provider, model) {
   return Object.assign(new Error(`${provider.name} reached its usage limit and is off until ${untilLabel(provider.disabledUntil)}. ` +
     `No other saved provider serves ${model || "this model"}. Choose another provider or model in the model picker, or re-enable ` +
-    `${provider.name} in Settings, Models.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
+    `${provider.name} in Settings, AI model.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
 function unreadableProvidersError(cause) {
@@ -281,7 +281,7 @@ function unreadableProvidersError(cause) {
 }
 
 function missingProviderError() {
-  return new Error("The provider this chat uses is no longer saved (it was deleted in Settings, Models), so the request was not " +
+  return new Error("The provider this chat uses is no longer saved (it was deleted in Settings, AI model), so the request was not " +
     "sent to the default one. Choose a provider and model for this chat in the model picker.");
 }
 
@@ -338,6 +338,6 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     const resumeAt = resets.length ? new Date(Math.min(...resets.map((until) => until.getTime()))) : null;
     const others = limited.length > 1 ? ` (as did ${limited.length - 1} other provider${limited.length === 2 ? "" : "s"} for this model)` : "";
     throw Object.assign(new Error(`${last.name} reached its usage limit${others}${last.until ? `, so Wingman switched it off until ${untilLabel(last.until)}` : ""}. ` +
-      "Choose another provider in the model picker, or re-enable it in Settings, Models, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
+      "Choose another provider in the model picker, or re-enable it in Settings, AI model, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
   }
 }

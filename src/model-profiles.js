@@ -2,7 +2,7 @@
 // request is laid out, how that provider caches, and what it accepts. The
 // request builder (src/protocol.js) reads only the profile; it has no
 // provider-specific branch of its own. Pure data and lookups: the desktop
-// renderer (Settings, Models) and the main process both import it.
+// renderer (Settings, AI model) and the main process both import it.
 //
 // A profile is chosen by the provider's kind:
 //   runtime-claude  the Claude Code sign-in runtime (src/model-runtimes/claude.js)
@@ -15,7 +15,7 @@
 //   local           a model server on this computer or this network (Ollama,
 //                   LM Studio, an Open WebUI on the LAN)
 // detected from the preset or address (detectProfileId), unless the person
-// chose one for the provider in Settings, Models (its `profile`), and by the
+// chose one for the provider in Settings, AI model (its `profile`), and by the
 // model's family (modelFamily). The tool mode is the chat's own: the
 // connection check (src/provider-check.js) chose it for the provider.
 //
@@ -81,7 +81,7 @@ const PRESET_PROFILES = Object.freeze({
   ollama: "local", lmstudio: "local",
 });
 
-// One line per profile for Settings, Models.
+// One line per profile for Settings, AI model.
 export const PROFILE_DESCRIPTIONS = Object.freeze({
   "runtime-claude": "The Claude Code sign-in on this computer.",
   "runtime-codex": "The Codex sign-in on this computer.",
@@ -160,7 +160,7 @@ function instructionLayout(layout, { id, family, apiUrl, instructionRole }) {
 
 // The profile one request is built with.
 //   endpoint:  { kind, apiUrl, model, profile, instructionRole } (profile:
-//              the one chosen in Settings, Models, if any; instructionRole:
+//              the one chosen in Settings, AI model, if any; instructionRole:
 //              "user" for a provider that refuses system and developer
 //              messages)
 //   toolMode:  the chat's tool mode, "native" or "bridge"
@@ -185,7 +185,7 @@ export function defaultProfile(toolMode = "bridge", { promptCaching = false } = 
   return modelProfile({ kind: "api", apiUrl: "" }, { toolMode, promptCaching });
 }
 
-// What Settings, Models shows for a provider: the profile in use, whether it
+// What Settings, AI model shows for a provider: the profile in use, whether it
 // was chosen or detected, and the choices. No keys or addresses.
 export function profileView(provider = {}) {
   const kind = provider.kind ?? "api";

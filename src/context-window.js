@@ -140,7 +140,7 @@ export function describeContextBudget(budget, model = "") {
     case "detected": return `Context window ${tokens}${model ? ` for ${model}` : ""} (reported by the endpoint); ${chars}.`;
     case "provider": return `Context window ${tokens}${model ? ` for ${model}` : ""} (assumed for this provider's API); ${chars}.`;
     default: return `Context window unknown${model ? ` for ${model}` : ""}; assuming ${tokens} (${chars}). ` +
-      "Set the model's window with /context window <tokens>, or in Settings → Models, to use more.";
+      "Set the model's window with /context window <tokens>, or in Settings, AI model, to use more.";
   }
 }
 
