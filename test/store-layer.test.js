@@ -44,6 +44,9 @@ const { readSkillFile } = await import("../src/learning/skill-store.js");
 const { readNotebook } = await import("../src/bots.js");
 const { readUsageLedger } = await import("../src/usage.js");
 const sessions = await import("../src/sessions.js");
+const { LEARNING_DIR } = await import("../src/learning/skill-store.js");
+const { listSuggestions, lastCurated } = await import("../src/learning/state.js");
+const { rememberLearnedMemory } = await import("../src/learning/memory-undo.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
 const setAsideCopies = (file) => {
@@ -200,6 +203,17 @@ const STORES = [
     good: "Report every Monday.\nSkip the newsletters.\n" },
   { name: "usage ledger", file: USAGE_PATH, record: true, emptyValue: { days: {}, hours: {} }, read: () => readUsageLedger(USAGE_PATH),
     good: JSON.stringify({ days: { "2026-01-01": { requests: 1, input: 5, output: 5 } }, hours: {} }) },
+  // The learning loop's own files: the review queue, its daily state and the
+  // memories it saved that can still be undone.
+  { name: "learning suggestions", file: join(LEARNING_DIR, "suggestions.json"), read: () => listSuggestions(),
+    good: JSON.stringify([{ id: "s-0123456789ab", createdAt: "2026-01-01T00:00:00.000Z", kind: "archive", name: "old-report" }]) },
+  { name: "learning state", file: join(LEARNING_DIR, "state.json"), record: true, emptyValue: 0, read: () => lastCurated(),
+    good: JSON.stringify({ day: "2026-01-01", reflections: 2, lastCurate: "2026-01-01T00:00:00.000Z" }) },
+  // Only the learning loop reads the list, as it adds to it: a damaged list
+  // is set aside and the new entry starts a list of its own.
+  { name: "memory undo list", file: join(LEARNING_DIR, "memory-undo.json"), record: true, emptyValue: 1767225600000,
+    read: () => rememberLearnedMemory({ name: "learned-fact", updated: "2026-01-01T00:00:00.000Z" }),
+    good: JSON.stringify([{ name: "home-address", stamp: 1767225600000 }]) },
 ];
 
 const DAMAGE = {
@@ -485,4 +499,30 @@ test("nothing outside the store layer calls replaceStoreFile or replaceJsonStore
     .filter((name) => /\breplace(?:Json)?StoreFile\b/.test(readFileSync(join(SRC, name), "utf8")));
   assert.deepEqual(callers.filter((name) => !NOT_YET_MOVED.has(name)), [], "use defineStore (or writeWholeFile) from src/core/store.js");
   assert.deepEqual([...NOT_YET_MOVED.keys()].filter((name) => !callers.includes(name)), [], "a module that has moved comes off the list");
+});
+
+// writeWholeFile is for files written whole and never read back to be
+// changed; a file that is read, changed and written back is a store. These
+// modules use it, and what they write with it.
+const WHOLE_FILE_WRITERS = new Map([
+  ["bots.js", "a notebook version kept in history"],
+  ["desktop/autostart.js", "the autostart entry"],
+  ["desktop/background.js", "a background process's own record"],
+  ["desktop/data.js", "the newest run the user has seen"],
+  ["desktop/json-file.js", "the window's place, and the version whose tour was seen"],
+  ["desktop/zoom.js", "the zoom level"],
+  ["graph/token-store.js", "the sign-in's stamp"],
+  ["learning/skill-store.js", "a skill version kept in history"],
+  ["learning/session-index-store.js", "the search index, a cache rebuilt from the sessions"],
+  ["scripts.js", "a script's text"],
+  ["session-listing-store.js", "the History listing, a cache rebuilt from the sessions"],
+]);
+
+test("only files written whole go through writeWholeFile (or skill-store's atomicWrite)", () => {
+  const callers = sourceFiles(SRC)
+    .map((path) => relative(SRC, path).replace(/\\/g, "/"))
+    .filter((name) => name !== "core/store.js")
+    .filter((name) => /\bwriteWholeFile\(|\batomicWrite\(/.test(readFileSync(join(SRC, name), "utf8")));
+  assert.deepEqual(callers.filter((name) => !WHOLE_FILE_WRITERS.has(name)), [], "a file read, changed and written back is a store: use defineStore");
+  assert.deepEqual([...WHOLE_FILE_WRITERS.keys()].filter((name) => !callers.includes(name)), [], "a module that no longer writes whole files comes off the list");
 });
