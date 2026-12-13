@@ -52,7 +52,7 @@ export const KEPT = Object.freeze({
   // (src/data-dir.js).
   dataFolder: ".edith",
   // The desktop bridge until #766 renames it: window.edith and its edith:
-  // IPC channels ship together with the renderer.
+  // IPC channels ship together with the renderer (src/desktop/ipc/contract.js).
   rendererBridge: "edith",
   // The per-user desktop runtime folder: shortcuts, pins and the edith
   // command point at electron.exe inside it (src/desktop/launch.js).
