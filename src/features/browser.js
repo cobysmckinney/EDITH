@@ -7,6 +7,7 @@
 // and registers as the browser host (src/browser/host.js). The terminal and
 // scheduled runs have no embedded browser, so the feature is left out there.
 import { readEnv } from "../env-names.js";
+import { insideElectronMain } from "../launcher-executable.js";
 import { browserHost } from "../browser/host.js";
 import { mentionsWebWork } from "../web-routing.js";
 import { notExecuted } from "../tool-results.js";
@@ -181,7 +182,9 @@ export default {
   present: { [BROWSER_TOOL_NAME]: { label: (args) => BROWSER_LABELS[args.operation] || "Using browser" } },
   // Only the desktop app has the embedded browser.
   // A scheduled or bot run asks the desktop app that started it (src/browser/run-channel.js).
-  available: () => Boolean(process.versions.electron) || readEnv(process.env, "SCHEDULED_CHILD") === "1",
+  // The desktop's main process, or a scheduled run it hands the browser to.
+  // Electron run as Node (the edith command on Windows) has no window.
+  available: () => insideElectronMain() || readEnv(process.env, "SCHEDULED_CHILD") === "1",
   definitions: [definition],
   handlers: { [BROWSER_TOOL_NAME]: browserTool },
   // A malformed call is refused before the user is asked to approve it.
