@@ -150,11 +150,12 @@ const RUNTIME_STARTS = {
   'src/desktop/electron-launcher.js': 'runs the desktop in process.execPath, or restarts the launcher with it',
   'src/desktop/launch.js': 'resolves the pinned runtime, Program Files first',
   'src/desktop/main.js': 'dictation utility process (same electron.exe); runtime preparation for updates',
-  'src/desktop/updates.js': 'elevated update: EDITH_NODE, only from under Program Files',
+  'src/desktop/updates.js': 'elevated update and update-task on: EDITH_NODE, only from under Program Files',
   'src/launcher-executable.js': 'helpers',
   'src/model-runtimes/common.js': 'model app servers: process.execPath',
   'src/scheduler.js': 'job processes: process.execPath',
   'src/update/install-release.js': 'release installs: process.execPath; a release\'s runtime goes to the runtime folder given',
+  'src/update/system-task.js': 'the SYSTEM update task: the electron.exe the active release pins under Program Files\\Wingman\\electron, refused anywhere else',
   'src/update/updater.js': 'npm ci for a release: EDITH_NODE',
 };
 // The NODE variable is read and set by either name (src/env-names.js, #855).
