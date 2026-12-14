@@ -3,15 +3,17 @@
 // works on networks that inspect HTTPS with a company certificate. Callers
 // still verify everything they download (signing.js, the manifest's SHA-256).
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
+import { windowsSystemTool } from "../windows-system.js";
 
-// curl.exe from System32 on Windows (never one from PATH or the working
-// folder), else curl on PATH; null when Windows has none.
-export function findCurl({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
+// curl.exe from System32 on Windows (never one from PATH, the working folder
+// or a folder an environment variable names), else curl on PATH; null when
+// Windows has none.
+export function findCurl({ platform = process.platform, exists = existsSync } = {}) {
   if (platform !== "win32") return "curl";
-  const path = win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "curl.exe");
+  const path = windowsSystemTool("curl.exe");
   return exists(path) ? path : null;
 }
 
@@ -121,10 +123,18 @@ function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, plat
 
 // A small file (the manifest or its signature) as a Buffer.
 export async function curlDownloadBuffer(url, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "edith-curl-"));
+  const directory = mkdtempSync(join(tmpdir(), "wingman-curl-"));
+  const path = join(directory, "download");
   try {
-    const path = join(directory, "download");
     await curlDownload(url, path, options);
     return readFileSync(path);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    // The one file, then the folder only if that left it empty: the update
+    // task runs this as SYSTEM, and standard users may add entries to a
+    // folder in its temporary folder (C:\Windows\Temp). What someone else
+    // put there is left, never walked into (#967). unlink removes a link
+    // itself, never what it points to.
+    try { unlinkSync(path); } catch { /* not downloaded */ }
+    try { rmdirSync(directory); } catch { /* not empty: left */ }
+  }
 }

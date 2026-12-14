@@ -2,12 +2,12 @@
 // ~/.edith/memory with a small front matter header. The index (names and
 // one-line descriptions) goes into every request; full text is read on
 // demand with memory_search.
-import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync } from "node:fs";
+import { readdirSync, statSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { replaceStoreFile } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
-import { oneLine } from "./plain-text.js";
+import { oneLine, holdsControlCharacters } from "./plain-text.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -58,6 +58,23 @@ export function parseMemory(text, fallbackName = "") {
   };
 }
 
+// A memory's file as the store layer reads it: its text, unchanged. A file
+// that is not a memory any more (control characters: garbage; a front matter
+// block that starts but never ends: cut short) is damaged. Empty is damaged
+// too (the layer's rule): no memory is ever written empty. A damaged file is
+// set aside as <name>.md.unreadable-<time> and its last good copy,
+// <name>.md.bak, put back; 6.4 lists only *.md, so neither shows up there.
+// Text without a front matter block is a hand-written memory, not damage.
+// The same check runs on the text being written (format), so a save never
+// leaves a file the next read sets aside (#989).
+function checkMemoryText(text) {
+  if (holdsControlCharacters(text)) throw new Error("The memory file holds control characters.");
+  if (/^---\r?\n/.test(text) && !/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(text)) throw new Error("The memory file's header is cut short.");
+  return text;
+}
+
+const memoryStore = (name) => defineStore({ name: "memory", path: join(MEMORY_DIR, `${name}.md`), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
+
 function formatMemory(memory) {
   const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
     .filter(key => memory[key] !== undefined).map(key => `${key}: ${memory[key]}\n`).join('');
@@ -96,7 +113,10 @@ function parsedMemories() {
   if (parsedCache.key === key) return parsedCache.records;
   const records = [];
   for (const { name, path } of files) {
-    try { records.push({ ...parseMemory(readFileSync(path, "utf8"), name), name, path }); } catch {}
+    try {
+      const text = memoryStore(name).read();
+      if (text !== null) records.push({ ...parseMemory(text, name), name, path });
+    } catch {}
   }
   parsedCache = { key, records };
   return records;
@@ -136,12 +156,31 @@ export function readMemory(name) {
 // origin.learnedFrom: the conversation the learning loop took this memory
 // from. It is the host's record, not something a model can set through
 // memory_save, and later edits keep it.
-export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
+export function saveMemory(fields, options) {
+  const { memory, created } = memoryToSave(fields, options);
+  const path = writeMemoryFile(memory, SAVE_FAILED);
+  return { ...memory, path, created };
+}
+
+// saveMemory for the desktop's main process: waiting for the file's lock
+// never holds up the window (#915).
+export async function saveMemoryAsync(fields, options) {
+  const { memory, created } = memoryToSave(fields, options);
+  const path = await writeMemoryFileAsync(memory, SAVE_FAILED);
+  return { ...memory, path, created };
+}
+
+const SAVE_FAILED = 'Memory storage failed; no replacement committed.';
+const DELETE_FAILED = 'Memory storage failed; nothing was deleted.';
+
+// The memory saveMemory writes, after every check: { memory, created }.
+function memoryToSave({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
   if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
   if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
   if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
   if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
+  if (holdsControlCharacters(content)) throw new Error("content holds control characters (such as terminal color codes); remove them and save again.");
   if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. Wingman does not store secrets in memory.");
   const memories = listMemories();
   const existing = memories.find((memory) => memory.name === name) ?? null;
@@ -169,15 +208,28 @@ export function saveMemory({ name, description, type = "fact", content, provenan
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
     replaced_by: existing?.replaced_by, learned_from: learnedFrom ?? existing?.learned_from };
-  const path = writeMemoryFile(memory, 'Memory storage failed; no replacement committed.');
-  return { ...memory, path, created: !existing };
+  return { memory, created: !existing };
 }
 
 // One atomic write of a memory's file (a temporary file renamed into place).
 function writeMemoryFile(memory, failure) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
   try {
-    replaceStoreFile(path, formatMemory(memory));
+    memoryStore(memory.name).replace(formatMemory(memory));
+  } catch {
+    throw new Error(failure);
+  } finally {
+    invalidateMemoryCache();
+  }
+  return path;
+}
+
+// writeMemoryFile without holding up the desktop's main process: the whole
+// file is replaced under its lock (updateAsync), whatever it held.
+async function writeMemoryFileAsync(memory, failure) {
+  const path = join(MEMORY_DIR, `${memory.name}.md`);
+  try {
+    await memoryStore(memory.name).updateAsync(() => formatMemory(memory));
   } catch {
     throw new Error(failure);
   } finally {
@@ -192,15 +244,32 @@ function writeMemoryFile(memory, failure) {
 // replaced current again; the result names it (`reactivated`) so the caller
 // can say so, or delete that one too.
 export function deleteMemory(name) {
+  const deletion = memoryDeletion(name);
+  if (deletion.relink) writeMemoryFile(deletion.relink, DELETE_FAILED);
+  return deletion.finish();
+}
+
+// deleteMemory for the desktop's main process (#915).
+export async function deleteMemoryAsync(name) {
+  const deletion = memoryDeletion(name);
+  if (deletion.relink) await writeMemoryFileAsync(deletion.relink, DELETE_FAILED);
+  return deletion.finish();
+}
+
+// { relink, finish }: relink is the successor to write first (or null);
+// finish() removes the memory and returns what deleteMemory returns.
+function memoryDeletion(name) {
   const memories = listMemories();
   const memory = memories.find((entry) => entry.name === name);
   if (!memory) throw new Error(`No memory named ${name}.`);
   const previous = memories.find((entry) => entry.name === memory.replaces && entry.replaced_by === name);
   const successor = memories.find((entry) => entry.name === memory.replaced_by && entry.replaces === name);
-  if (previous && successor) writeMemoryFile({ ...successor, replaces: previous.name }, 'Memory storage failed; nothing was deleted.');
-  try { rmSync(memory.path); } finally { invalidateMemoryCache(); }
-  const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
-  return { ...memory, reactivated };
+  const finish = () => {
+    try { memoryStore(memory.name).remove(); } finally { invalidateMemoryCache(); }
+    const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
+    return { ...memory, reactivated };
+  };
+  return { relink: previous && successor ? { ...successor, replaces: previous.name } : null, finish };
 }
 
 // Whether a memory belongs to the given project/application context (an

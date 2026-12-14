@@ -15,7 +15,6 @@ import { createAgentToolHandlers } from "../agent-tools.js";
 import { createTelemetry } from "../telemetry.js";
 import { createUsageTracker, formatUsage } from "../usage.js";
 import { createRuntimeSessions } from "../model-runtimes/index.js";
-import { resetCuaSession, shutdownCua } from "../computer/cua.js";
 import { createFeatureStates } from "../features/index.js";
 import { BUILT_IN_SUBAGENTS } from "../subagents/profiles.js";
 
@@ -88,6 +87,9 @@ function initialState() {
 function createSerialPrompts(ctx, ui) {
   let promptQueue = Promise.resolve();
   function promptSerially(show, { signal } = {}) {
+    // Waiting on the user: a Done signal given before it no longer holds
+    // (src/agent/mark-done.js).
+    if (ctx.operation) ctx.operation.doneSignal = false;
     const release = ctx.operation?.deadline?.hold() ?? (() => {});
     const answer = promptQueue.then(async () => {
       signal?.throwIfAborted();
@@ -122,9 +124,11 @@ function createServices(ctx, ui, dependencies) {
     contextWindows: dependencies.contextWindows ?? (dependencies.executeLlmCall ? null : modelWindows),
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
-    // The Cua session is process-wide. A host running several agents decides
-    // when a reset (/new, /resume) or shutdown (quit) is safe for the others.
-    computerSession: dependencies.computerSession ?? { reset: resetCuaSession, shutdown: shutdownCua },
+    // The desktop chat this agent serves, assigned by the host (null: no
+    // chat, as in the terminal or a scheduled run). It follows the chat, not
+    // the conversation (/new, /resume), and tools that keep state per chat
+    // (the browser's tabs) are told it with each call; no call can name another.
+    chatId: typeof dependencies.chatId === "string" && dependencies.chatId ? dependencies.chatId : null,
     recoveryOwner: randomUUID(),
     // Workflows the model loaded with use_skill for the current task.
     activeSkills: new Set(),
@@ -208,6 +212,10 @@ function installCoreHelpers(ctx) {
 
 export function createAgentContext(ui, dependencies = {}) {
   const ctx = initialState();
+  // The conversation travels with the workspace holder, read at call time
+  // (a /new changes it), so file tools know which saved results are this
+  // chat's (src/paths.js).
+  Object.defineProperty(ctx.workspace, "conversationId", { get: () => ctx.conversationId, enumerable: true });
   ctx.featureStates = createFeatureStates(ctx.agentId, { ui });
   Object.assign(ctx, createServices(ctx, ui, dependencies));
   installCoreHelpers(ctx);

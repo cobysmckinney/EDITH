@@ -18,7 +18,14 @@ export function SidePanel({ side, closing, onClose, author = BRAND }) {
   if (!side) return null;
   // The answer is read from its start, so the panel does not follow the stream.
   const answering = side.status === 'answering';
-  return <section id="side-panel" className={`side-panel${closing ? ' closing' : ''}`} role="dialog" aria-modal="false" aria-label="Side question" aria-busy={answering}>
+  // "Close (Esc)" also from inside the panel; the keyboard goes back to the message box.
+  const keyDown = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    onClose();
+    document.getElementById('input')?.focus();
+  };
+  return <section id="side-panel" className={`side-panel${closing ? ' closing' : ''}`} role="dialog" aria-modal="false" aria-label="Side question" aria-busy={answering} onKeyDown={keyDown}>
     <header className="side-head">
       <span className="side-kicker">{answering && <Spinner />}Side question</span>
       <button type="button" className="icon-button side-close" onClick={onClose} aria-label="Close side answer" title="Close (Esc)">×</button>

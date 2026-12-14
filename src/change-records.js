@@ -15,7 +15,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { replaceJsonStoreFile } from "./store-file.js";
+import { defineStore } from "./core/store.js";
+import { isRecord } from "./is-record.js";
 import { isLocalHostName } from "./hosts.js";
 import { stateName, targetType } from "./change-targets.js";
 
@@ -53,17 +54,27 @@ export function reserveId(now = new Date()) {
   throw new Error("Could not reserve a change id.");
 }
 
+// A change's change.json through the store layer (src/core/store.js): what
+// a rollback needs, so a damaged one is set aside and its last good copy
+// restored. changes.js holds the change's own lock around every change.
+function parseRecord(text) {
+  const record = JSON.parse(text);
+  if (!isRecord(record)) throw new Error("Not a change record.");
+  return record;
+}
+
+const recordStore = (id) => defineStore({ name: "change-record", path: join(recordDir(id), "change.json"), parse: parseRecord, empty: () => null });
+
 export function loadRecord(id) {
   if (!isChangeId(id)) throw new Error("id must be a change id like CHG-20260115-001.");
-  let raw;
-  try { raw = readFileSync(join(recordDir(id), "change.json"), "utf8"); }
-  catch (error) { if (error.code === "ENOENT") throw new Error(`No change record ${id}. List changes with change_log.`); throw error; }
-  return JSON.parse(raw);
+  const record = recordStore(id).read();
+  if (!record) throw new Error(`No change record ${id}. List changes with change_log.`);
+  return record;
 }
 
 export function saveRecord(record) {
   record.updated_at = nowIso();
-  replaceJsonStoreFile(join(recordDir(record.id), "change.json"), record);
+  recordStore(record.id).replace(record);
 }
 
 export function addHistory(record, event, extra = {}) {

@@ -5,7 +5,7 @@
 // The IPC protocol built on this is described in PROTOCOL.md.
 import { randomBytes } from "node:crypto";
 import { createDesktopUI } from "./ui.js";
-import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation } from "../sessions.js";
+import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation, sessionExists, deleteSession as deleteSavedSession } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
@@ -14,15 +14,24 @@ import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
 import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
 import { createBotReports } from "./chats/bot-reports.js";
 import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-handoff.js";
+import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
 import { discardStagedAttachments } from "../attachments.js";
+import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, createReplayBuffer, createChatListStore, validSelection };
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
+const BOT_CHAT_DELETE = "A bot's chat stays with its bot. Delete the bot to delete its conversation.";
+const DAY_MS = 24 * 60 * 60 * 1000;
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
+// The most hand-back notes an idle chat keeps for the user's next message,
+// and the longest one (MAX_HAND_BACK_NOTE_CHARS of src/desktop/browser-view.js,
+// which this module does not import: it stays independent of Electron).
+const MAX_HELD_NOTES = 5;
+export const MAX_HELD_NOTE_CHARS = 500;
 
 // MAX_WORKING_CHATS as the settings registry reads it: the default when
 // missing or invalid, at most HARD_MAX_WORKING.
@@ -55,8 +64,6 @@ async function waitUntil(condition, ms, interval = 25) {
 //   maxWorking                     number, or a function read at each submit
 //                                  and after a settings change
 //   agentDependencies              merged into every agent's dependencies
-//   resetComputer / shutdownComputer   the process-wide Cua session
-//   setForeground(allowed)         allows or forbids foreground Cua control
 //   onExitRequest()                /exit in any chat: close the app, or ask first;
 //                                  the chat stays as it is until quitAll or drain
 //   onSessionsChanged()            saved sessions may have changed
@@ -74,6 +81,14 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
+//   onChatEnd(chatId)              a chat was made Done (settled) or closed: what it
+//                                  kept open for itself (its browser tabs) closes
+//   modelDone()                    whether Wingman may mark finished chats Done
+//                                  (Settings, General; ./chats/model-done.js)
+//   onScreen()                     whether the window is in front of the user
+//   browserWaiting()               ids of the chats whose browser waits on the user
+//                                  (a hand-off, a page dialog, a certificate, or
+//                                  a tab the user has taken over)
 //   loadSession(id)                reads a saved session (src/sessions.js loadSession)
 //   conversations                  saved conversations, grouped as History groups them
 //                                  ({ id, ids }): history() those History lists
@@ -85,12 +100,18 @@ async function waitUntil(condition, ms, interval = 25) {
 export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
-    resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
+    onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
+    onChatEnd = () => {}, modelDone = () => true, onScreen = () => true, browserWaiting = () => [],
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
+  // The chat the window showed at the last status: when another is shown,
+  // the user has left it (Done by Wingman, ./chats/model-done.js).
+  let shownChatId = null;
+  // Whether the window shows the chat rather than a page over it (setInView).
+  let chatInView = true;
 
   // The limit is read (from ~/.edith/config, in the desktop) when a message is
   // sent and after a settings change; status events reuse that value instead
@@ -105,6 +126,8 @@ export function createChatManager(options) {
   // Content-free: an action name and counts of open and working chats.
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
+  // A chat ended: its listeners must not break the settle or close.
+  const endChat = (chat) => { try { onChatEnd(chat.id); } catch { /* best effort */ } };
 
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
@@ -140,8 +163,13 @@ export function createChatManager(options) {
       // A chat not opened yet (only the shown chat starts at launch) is not
       // ready; it names the session it will reopen, and starts when shown.
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null, ready: Boolean(chat.agent?.ready),
-      kept: Boolean(chat.agent?.conversation.length && chat.agent.kept),
-      admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt,
+      // Pin; a chat not opened yet says what its saved conversation says.
+      kept: chat.agent?.conversation.length ? Boolean(chat.agent.kept)
+        : Boolean(chat.restoreSessionId && savedSessionInfo(chat.restoreSessionId)?.kept === true),
+      // settled is Done; settledAuto: it became Done by itself (autoDone);
+      // settledByModel: Wingman marked it Done (./chats/model-done.js).
+      admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt, settledAuto: chat.settledAuto === true,
+      settledByModel: chat.settledByModel === true,
       selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
       botId: chat.botId,
     };
@@ -157,6 +185,7 @@ export function createChatManager(options) {
   }
 
   function emitStatus(force = false) {
+    noteShownChat();
     const view = list();
     const key = JSON.stringify(view.chats.map(({ lastActivity, ...rest }) => rest)) + view.activeChatId + view.maxWorking;
     if (!force && key === lastStatusKey) return view;
@@ -172,9 +201,10 @@ export function createChatManager(options) {
 
   // The saved session a chat reopens from after a restart: the one its agent
   // names (its recovery record, or with recovery off its last save), or for a
-  // chat not opened yet the one it is still to restore.
+  // chat not opened yet the one it is still to restore. A chat whose first
+  // task has just started already has its recovery record's name.
   function reopenSessionOf(chat) {
-    if (!chat.agent?.conversation.length) return chat.restoreSessionId ?? null;
+    if (!chat.agent?.conversation.length && !chat.agent?.busy) return chat.restoreSessionId ?? null;
     return chat.agent.reopenSessionId ?? chat.agent.recoveryId;
   }
 
@@ -187,7 +217,9 @@ export function createChatManager(options) {
       store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: reopenSessionOf(chat),
-        settled: chat.settled, settledAt: chat.settledAt,
+        settled: chat.settled, settledAt: chat.settledAt, ...(chat.settledAuto ? { settledAuto: true } : {}),
+        // Fields 6.4 ignores (#826): it lists the chat as Done (Settled).
+        ...(chat.settledByModel ? { settledByModel: true } : {}),
         // The sidebar orders chats by the first and shows the age of the second.
         createdAt: chat.createdAt, lastActivity: chat.lastActivity,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
@@ -203,15 +235,22 @@ export function createChatManager(options) {
       case "state": chat.phase = event.phase; break;
       case "prompt":
         chat.promptKind = event.kind;
+        modelDoneRule.cancel(chat);
         // Nobody can answer once the window is gone.
         if (handoffs.drainingChat(chat.id)) queueMicrotask(() => handoffs.stopInBackground(chat, "needs_answer"));
         break;
       case "dismiss-prompt": if (!chat.ui.prompting) chat.promptKind = null; break;
       case "admin-session": chat.admin = event.active === true; break;
-      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); reportRun({ type: "start", chatId: chat.id }); break;
+      // A new or resumed conversation: the view drops a queued note, so it is not sent either.
+      case "reset": chat.heldNotes = []; return;
+      // Saved now, so a chat whose first task is cut short (Wingman killed,
+      // a power cut) still opens again with what the task did (#774).
+      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); modelDoneRule.cancel(chat); persistList(); reportRun({ type: "start", chatId: chat.id }); break;
       case "finished":
         chat.lastOutcome = event.outcome;
         chat.unseen = chat.id !== activeChatId;
+        // A chat finishing without a window cannot be seen: no Done by Wingman.
+        modelDoneRule.finished(chat, event.done === true && !handoffs.drainingChat(chat.id));
         chat.lastActivity = now();
         persistList();
         // A task finishing without a window is reported once it is saved (finishInBackground).
@@ -231,22 +270,6 @@ export function createChatManager(options) {
     observe(chat, event);
   }
 
-  // /new or /resume in one chat must not pull the Cua session out from under
-  // another chat's running task: the reset is skipped while others work.
-  function computerSessionFor(chat) {
-    return {
-      reset() {
-        if (othersWorking(chat)) {
-          chat.ui.activity("Computer session kept: another chat is using it.");
-          return Promise.resolve();
-        }
-        return resetComputer();
-      },
-      // Shut down once, when the app quits (quitAll), never per chat.
-      shutdown: () => Promise.resolve(),
-    };
-  }
-
   function syncSettings(source) {
     for (const chat of chats.values()) if (chat !== source && chat.agent?.ready) chat.agent.syncSettings?.();
   }
@@ -262,12 +285,32 @@ export function createChatManager(options) {
     try { chat.agent.featureAction?.("bindBotChat", botId); } catch { /* an agent without the bots feature */ }
   }
 
-  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, selection = null,
+  // Chats in the list, Done ones included; one being closed no longer counts.
+  const listedCount = () => [...chats.values()].filter((chat) => !chat.closing).length;
+
+  // A Done chat that may be closed to make room: idle, not shown, and not
+  // finishing elsewhere. Its conversation stays in History.
+  const closable = (chat) => chat.settled && !chat.closing && !chat.opening && !chat.background && chat.id !== activeChatId &&
+    !isWorking(chat) && !chat.ui.prompting && !chat.starting;
+
+  // There is no Clear: at the limit, the Done chat made Done longest ago
+  // closes to make room for a new one. Only when every listed chat is in
+  // Chats (none is Done) is a new chat refused.
+  function makeRoom() {
+    if (listedCount() < MAX_OPEN_CHATS) return;
+    const oldest = [...chats.values()].filter(closable).sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))[0];
+    if (!oldest) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be in Chats at once. Mark one Done first; its conversation stays in History.`);
+    close(oldest.id).catch(() => { /* its conversation is in History already */ });
+  }
+
+  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, settledAuto = false, settledByModel = false, selection = null,
     backgroundOwner = null, botId = null, directory, createdAt = null, lastActivity = null } = {}) {
-    if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one or clear settled chats first.`);
+    makeRoom();
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
-      id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, pendingSelection: selection, seq: 0, phase: "Starting", promptKind: null,
+      id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, settledAuto: settled && settledAuto === true,
+      settledByModel: settled && settledByModel === true, doneSignal: null,
+      pendingSelection: selection, seq: 0, phase: "Starting", promptKind: null,
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       // A chat restored from the open-chat list keeps its times; a list saved
       // before they were kept gives none.
@@ -276,6 +319,9 @@ export function createChatManager(options) {
       // A bot's chat: runs that ended without a run record and are still to
       // be reported here, and the runs already reported in this chat.
       unrecordedRuns: [], reportedRuns: new Set(),
+      // Notes the user handed back with a browser tab while the chat was
+      // idle, sent with their next message (handBackNote). In memory only.
+      heldNotes: [],
       // From the open-chat list (a path or null); undefined once applied.
       savedDirectory: directory,
     };
@@ -285,8 +331,14 @@ export function createChatManager(options) {
     const requestExit = () => { if (!chat.closing && !quitting) onExitRequest(); };
     chat.ui = createUI((event) => forward(chat, event), requestExit);
     chat.agent = createAgent(chat.ui, {
-      ...agentDependencies, processHooks: false, computerSession: computerSessionFor(chat), requestExit,
+      ...agentDependencies, processHooks: false, requestExit,
+      // The chat's own id: what the agent keeps per chat (its browser tabs)
+      // follows the chat, through /new and /resume.
+      chatId: id,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
+      // mark_done (src/agent/mark-done.js): never in a bot's chat, nor with
+      // the setting off.
+      chatDone: { offered: () => !chat.botId && modelDoneOn() },
     });
     if (botId && !botChat(botId)) bindBot(chat, botId);
     chats.set(id, chat);
@@ -412,7 +464,7 @@ export function createChatManager(options) {
         // that ended names the session it was saved as (handoffSession).
         const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle,
           restoreSessionId: ended ? handoffs.handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
-          settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
+          settled: entry.settled, settledAt: entry.settledAt, settledAuto: entry.settledAuto, settledByModel: entry.settledByModel, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
           directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
@@ -513,12 +565,14 @@ export function createChatManager(options) {
     }
   }
 
-  // Resolves once a chat that is still starting has started (or failed), so
-  // a message typed into a brand-new chat is not refused. A chat not opened
-  // since launch starts here.
+  // Resolves once a chat that is still starting has started and restored its
+  // conversation (or failed), so a message typed into a brand-new chat is not
+  // refused. The agent is ready before its conversation is restored, so a
+  // chat still starting is waited for too. A chat not opened since launch
+  // starts here.
   function whenStarted(chatId) {
     const chat = get(chatId);
-    return configured && !chat.agent.ready ? startWhenNeeded(chat) : Promise.resolve();
+    return configured && (!chat.agent.ready || chat.starting) ? startWhenNeeded(chat) : Promise.resolve();
   }
 
   // Runs input in a chat. Validation errors throw at once; the returned
@@ -526,23 +580,73 @@ export function createChatManager(options) {
   function submit(chatId, text, attachments = []) {
     const chat = get(chatId);
     assertCanSubmit(chat);
-    // Writing in a settled chat picks its work back up.
-    if (chat.settled) { chat.settled = false; chat.settledAt = null; }
-    return { done: run(chat, () => chat.agent.submit(text, { attachments })) };
+    // Writing in a settled chat picks its work back up; a new message
+    // cancels a Done Wingman marked and that is still to happen.
+    if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
+    modelDoneRule.cancel(chat);
+    const message = withHeldNotes(chat, text);
+    return { done: run(chat, () => chat.agent.submit(message, { attachments })) };
   }
 
-  // The chat to show when the active one is settled or closed: the most
-  // recently used open chat, else (closing) the most recent settled one.
-  // No chat is created for it: new chats come from the New chat button.
-  function nextActiveChat(leaving, { includeSettled = false } = {}) {
+  // --- Hand-back notes (#848) ------------------------------------------------
+  // A note the user handed back with one of this chat's browser tabs while
+  // no operation of Wingman's waited there for it (src/desktop/browser-view.js
+  // onHandBackNote) is the user's own message in this chat. A running task
+  // reads it before its next step, as a follow-up. An idle chat shows it
+  // queued and sends it with the user's next message: it does not start a
+  // turn by itself. Its text is never logged. Returns where it went:
+  // "follow-up" or "next-message".
+  async function handBackNote(chatId, note) {
+    const chat = get(chatId);
+    const text = typeof note === "string" ? note.trim() : "";
+    if (!text || text.length > MAX_HELD_NOTE_CHARS) throw new Error("Invalid note.");
+    // The note is the user's message: like a new one, it cancels a Done
+    // Wingman marked and that is still to happen.
+    modelDoneRule.cancel(chat);
+    if (await followUpToTask(chat, text)) return "follow-up";
+    chat.heldNotes = [...chat.heldNotes, text].slice(-MAX_HELD_NOTES);
+    chat.ui.followUp({ status: "queued", text: chat.heldNotes.join("\n\n"), next: true });
+    return "next-message";
+  }
+
+  // The note (with any held before it) as a follow-up to the chat's running
+  // task, as the composer sends one (chats:task-update). False when no task
+  // runs or it was not taken.
+  async function followUpToTask(chat, text) {
+    if (chat.background || !chat.agent?.busy) return false;
+    const { taskEvidence, taskUpdate } = chat.agent.sessionSnapshot();
+    const taskId = taskEvidence?.taskId;
+    if (typeof taskId !== "string" || !taskId) return false;
+    let correction;
+    try { correction = combineFollowUps(taskUpdate, taskId, [...chat.heldNotes, text].join("\n\n")); } catch { return false; }
+    await chat.agent.submit(`/update ${taskId} ${correction}`);
+    const update = chat.agent.sessionSnapshot().taskUpdate;
+    if (update?.taskId !== taskId || update.text?.trim() !== correction.trim() || !["received", "applied"].includes(update.status)) return false;
+    chat.heldNotes = [];
+    return true;
+  }
+
+  // The user's message with the notes held for it in front, each a paragraph
+  // of its own. A slash command leaves them held for the next message.
+  function withHeldNotes(chat, text) {
+    if (!chat.heldNotes.length || typeof text !== "string" || text.trimStart().startsWith("/")) return text;
+    const notes = chat.heldNotes.join("\n\n");
+    chat.heldNotes = [];
+    chat.ui.followUp({ status: "applied", text: notes, next: true });
+    return text.trim() ? `${notes}\n\n${text}` : notes;
+  }
+
+  // The chat to show when the active one is closed: the most recently used
+  // chat in Chats (not a Done one), or null.
+  function nextActiveChat(leaving) {
     const others = [...chats.values()].filter((chat) => chat !== leaving && !chat.closing);
     const recent = (list) => list.sort((a, b) => b.lastActivity - a.lastActivity)[0]?.id ?? null;
     const open = others.filter((chat) => !chat.settled);
     // An ordinary chat before a bot's chat: bots are opened from their own rows.
-    return recent(open.filter((chat) => !chat.botId)) ?? recent(open) ?? (includeSettled ? recent(others) : null);
+    return recent(open.filter((chat) => !chat.botId)) ?? recent(open);
   }
 
-  // Shows a chat because the shown one was settled or closed. The renderer
+  // Shows a chat because the shown one was made Done or closed. The renderer
   // follows activeChatId without calling activate, so what activate does for
   // a chat the user picks happens here: its result is seen, and it starts if
   // it has not since launch.
@@ -552,49 +656,138 @@ export function createChatManager(options) {
     startWhenNeeded(chat);
   }
 
-  // Settling marks a chat's work complete: its conversation is saved to
-  // History, it moves to the Settled group, and when it was the active chat
-  // Wingman shows the most recent open chat (or keeps showing this one).
-  // Unsettling (or sending) reopens it.
-  function settle(chatId, settled = true) {
+  // After Done the window shows a new chat: an empty one already in Chats,
+  // else a new one. (Done is called settle in code and stored data.)
+  function showNewChat(leaving) {
+    const empty = [...chats.values()].find((chat) => chat !== leaving && !chat.closing && !chat.opening && !chat.settled && !chat.botId &&
+      !chat.restoreSessionId && !chat.agent.conversation.length && !isWorking(chat) && !chat.background);
+    if (empty) { showChat(empty); return; }
+    try { activeChatId = create({ activate: true }).id; }
+    catch { showChat(chats.get(nextActiveChat(leaving) ?? leaving.id)); }
+  }
+
+  // Done (settle) marks a chat's work complete: its conversation is saved
+  // to History, the chat leaves Chats for History, and when it was the
+  // shown chat Wingman shows a new chat. Undoing it (settled false) or
+  // sending a message in it brings it back to Chats.
+  // automatic: made Done by autoDone, which History says. byModel: made
+  // Done by Wingman (./chats/model-done.js), which History says too.
+  function settle(chatId, settled = true, { automatic = false, byModel = false } = {}) {
     if (typeof settled !== "boolean") throw new Error("Invalid settle request.");
     const chat = get(chatId);
     if (chat.settled === settled) return { settled, activeChatId };
     if (settled) {
       if (chat.botId) throw new Error(BOT_CHAT_SETTLE);
       if (chat.background) throw new Error(BACKGROUND_BUSY);
-      if (isWorking(chat) || chat.ui.prompting || chat.starting) throw new Error("Finish or stop this chat's task before settling it.");
+      if (isWorking(chat) || chat.ui.prompting || chat.starting) throw new Error("Finish or stop this chat's task before marking it Done.");
       // A chat not opened since launch has its conversation saved already.
       const unopened = !chat.agent.ready && Boolean(chat.restoreSessionId);
-      if (!chat.agent?.conversation.length && !unopened) throw new Error("This chat has no conversation to settle yet.");
+      if (!chat.agent?.conversation.length && !unopened) throw new Error("This chat has no conversation to mark Done yet.");
       try { chat.agent.persistConversation?.(); } catch { /* History is a convenience; settling still applies. */ }
     }
     chat.settled = settled;
     chat.settledAt = settled ? now() : null;
+    chat.settledAuto = settled && automatic === true;
+    chat.settledByModel = settled && !chat.settledAuto && byModel === true;
+    chat.doneSignal = null;
     chat.unseen = false;
-    if (settled && activeChatId === chat.id) showChat(chats.get(nextActiveChat(chat) ?? chat.id));
-    recordChat(settled ? "settle" : "unsettle");
+    // Done: the tabs it opened close, and are not opened again if it is reopened.
+    if (settled) endChat(chat);
+    if (settled && activeChatId === chat.id) showNewChat(chat);
+    recordChat(settled ? (chat.settledAuto ? "auto_done" : chat.settledByModel ? "model_done" : "settle") : "unsettle");
     persistList();
     emitStatus();
     onSessionsChanged();
     return { settled, activeChatId };
   }
 
-  // A settled chat Clear settled may close: open, and not working.
-  const clearable = (chat) => chats.get(chat.id) === chat && chat.settled && !chat.closing && !chat.background && !isWorking(chat) && !chat.ui.prompting;
+  // Whether a chat may become Done by itself: idle since before cutoff, with
+  // a conversation, and none of: at work, waiting on the user (in the chat or
+  // in its browser: browserWaits), a result not yet seen, pinned, a bot's,
+  // shown, or finishing in another process.
+  function idleEnough(chat, cutoff, browserWaits) {
+    if (chat.closing || chat.opening || chat.settled || chat.botId || chat.background || chat.id === activeChatId) return false;
+    if (browserWaits.has(chat.id)) return false;
+    if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.unseen) return false;
+    if (!(chat.lastActivity < cutoff)) return false;
+    if (chat.agent.conversation.length) return !chat.agent.kept;
+    // A chat not opened since launch: its saved conversation says whether it is pinned.
+    if (chat.agent.ready || !chat.restoreSessionId) return false;
+    return savedSessionInfo(chat.restoreSessionId)?.kept !== true;
+  }
 
-  // Closes every settled chat that is not working; their conversations stay
-  // in History. Returns how many this call closed. Each close is awaited, so
-  // a chat is looked at again when its turn comes: one closed, reopened or
-  // set to work meanwhile (Clear settled asked twice, a message sent to it)
-  // is left alone.
-  async function clearSettled() {
-    let closed = 0;
-    for (const chat of [...chats.values()].filter(clearable)) {
-      if (!clearable(chat)) continue;
-      try { await close(chat.id); closed++; } catch { /* the others are still closed */ }
+  // Done by Wingman (./chats/model-done.js): what keeps a chat whose work
+  // the model marked finished in Chats when the user leaves it.
+  const modelDoneOn = () => { try { return modelDone() === true; } catch { return false; } };
+  function modelDoneBlocked(chat) {
+    if (chat.closing || chat.opening || chat.settled || chat.botId || chat.background) return "gone";
+    if (isWorking(chat) || chat.starting || chat.ui.prompting) return "busy";
+    if (chat.unseen) return "unread";
+    // A hand-back note queued for the next message is the user's own words, not read yet.
+    if (chat.heldNotes.length) return "queued";
+    if (!chat.agent?.ready || !chat.agent.conversation.length || chat.agent.kept) return "pinned";
+    return "";
+  }
+  const modelDoneRule = createModelDone({
+    enabled: modelDoneOn, onScreen: () => chatInView && onScreen(), browserWaiting, activeChatId: () => activeChatId, blocked: modelDoneBlocked,
+    settle: (chat) => {
+      settle(chat.id, true, { byModel: true });
+      // The window offers Undo, as for a Done the user chose.
+      // A global event: `id`, not chatId (PROTOCOL.md, done-by-wingman).
+      send({ type: "done-by-wingman", id: chat.id, title: titleOf(chat) });
+    },
+  });
+
+  // The chat shown changed since the last status: the user left the one
+  // before (it may move to Done) and sees the new one.
+  function noteShownChat() {
+    if (shownChatId === activeChatId) return;
+    const previous = shownChatId === null ? null : chats.get(shownChatId);
+    shownChatId = activeChatId;
+    if (previous) modelDoneRule.left(previous);
+    const shown = activeChatId === null ? null : chats.get(activeChatId);
+    if (shown) modelDoneRule.shown(shown);
+  }
+
+  // The window came to the front: the shown chat is seen.
+  function windowShown() {
+    noteShownChat();
+    const shown = activeChatId === null ? null : chats.get(activeChatId);
+    if (shown) modelDoneRule.shown(shown);
+  }
+
+  // The renderer shows the chat (true) or a page over it, such as Settings
+  // or History (false): opening a page leaves the chat.
+  function setInView(showing) {
+    if (typeof showing !== "boolean") throw new Error("Invalid view state.");
+    if (showing === chatInView) return showing;
+    chatInView = showing;
+    const shown = activeChatId === null ? null : chats.get(activeChatId);
+    if (shown) showing ? modelDoneRule.shown(shown) : modelDoneRule.left(shown);
+    return showing;
+  }
+
+  // The window closed (or went to the tray): the user left the shown chat.
+  // Called before the chats quit, so a move is still saved.
+  function windowLeft() {
+    if (quitting) return false;
+    const shown = activeChatId === null ? null : chats.get(activeChatId);
+    return shown ? modelDoneRule.left(shown) : false;
+  }
+
+  // Makes chats left idle `days` days Done (Settings, General; 0: never).
+  // browserWaiting: ids of the chats whose browser waits on the user (a
+  // hand-off, a page dialog, a certificate; browser-view.js waitingChats).
+  // Returns the ids of the chats it made Done.
+  function autoDone(days, { browserWaiting = [] } = {}) {
+    if (!Number.isFinite(days) || days <= 0 || !restored) return [];
+    const cutoff = now() - days * DAY_MS;
+    const browserWaits = new Set(browserWaiting);
+    const done = [];
+    for (const chat of [...chats.values()].filter((item) => idleEnough(item, cutoff, browserWaits))) {
+      try { settle(chat.id, true, { automatic: true }); done.push(chat.id); } catch { /* left in Chats; tried again later */ }
     }
-    return closed;
+    return done;
   }
 
   async function run(chat, work) {
@@ -606,6 +799,8 @@ export function createChatManager(options) {
     finally {
       chat.submitting = false;
       chat.lastActivity = now();
+      // A bot deleted in this run (bot_delete) leaves its open chat an ordinary one.
+      if (bots) try { forgetMissingBots(); } catch { /* the Bots page tries again */ }
       // Run reports that arrived while the chat worked.
       reports.deliverRunReports(chat);
       nameConversation(chat);
@@ -693,12 +888,6 @@ export function createChatManager(options) {
     return applied;
   }
 
-  // Foreground Cua control for the whole app (every chat's meta follows).
-  function setForeground(allowed) {
-    if (typeof allowed !== "boolean") throw new Error("Invalid foreground setting.");
-    return applyForeground(allowed);
-  }
-
   // Ends the chat's elevated (Administrator) session, if it has one.
   async function closeAdmin(chatId) {
     const chat = get(chatId);
@@ -727,7 +916,9 @@ export function createChatManager(options) {
   // Stops the chat's work (bounded), keeps its conversation findable in the
   // saved sessions, and closes it. The window always shows a chat, so only
   // closing the very last one opens a new, empty chat.
-  function close(chatId, { timeoutMs = 5000 } = {}) {
+  // discard: the conversation is about to be deleted (deleteChat), so it is
+  // not saved first.
+  function close(chatId, { timeoutMs = 5000, discard = false } = {}) {
     const chat = get(chatId);
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     // Marked before any work: agent.quit() closes the UI synchronously, and
@@ -736,7 +927,7 @@ export function createChatManager(options) {
     // The next chat is chosen now: stopping a working chat can take seconds,
     // and until then the window would fall back to the oldest chat.
     if (activeChatId === chat.id) {
-      const next = nextActiveChat(chat, { includeSettled: true });
+      const next = nextActiveChat(chat);
       if (next) showChat(chats.get(next));
     }
     chat.closing = (async () => {
@@ -748,15 +939,16 @@ export function createChatManager(options) {
       }
       // A chat not started since launch holds its conversation in the
       // session it was to reopen; nothing needs saving.
-      const sessionId = chat.agent.ready && !chat.agent.busy ? chat.agent.persistConversation?.() ?? null
+      const sessionId = discard ? null : chat.agent.ready && !chat.agent.busy ? chat.agent.persistConversation?.() ?? null
         : !chat.startPromise ? chat.restoreSessionId ?? null : null;
       await bounded(chat.agent.quit(), timeoutMs);
       discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
+      endChat(chat);
       recordChat("close");
       if (activeChatId === chat.id) {
         // A chat opened while this one was closing.
-        const next = nextActiveChat(chat, { includeSettled: true });
+        const next = nextActiveChat(chat);
         if (next) showChat(chats.get(next));
         else activeChatId = create({ activate: true }).id;
       }
@@ -883,6 +1075,40 @@ export function createChatManager(options) {
     return true;
   }
 
+  // History's entry for a chat's conversation: the one listing its session,
+  // else the one of the same conversation. With recovery off the session a
+  // chat names may never have been written while a /save of it was.
+  function historyEntryOf(sessionId, conversationId) {
+    const history = conversations.history();
+    return history.find((item) => item.ids.includes(sessionId)) ?? (conversationId
+      ? history.find((item) => (item.conversationId ?? savedSessionInfo(item.id)?.conversationId) === conversationId) ?? null : null);
+  }
+
+  // Delete in the chat's menu: closes the chat without saving it and deletes
+  // every saved record of its conversation, as History's Delete does. The
+  // renderer asks first. Not for a bot's chat (it stays with the bot) or
+  // while the chat works.
+  async function deleteChat(chatId) {
+    const chat = get(chatId);
+    if (chat.botId) throw new Error(BOT_CHAT_DELETE);
+    if (chat.background) throw new Error(BACKGROUND_BUSY);
+    if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.opening) throw new Error("Finish or stop this chat's task before deleting it.");
+    const sessionId = reopenSessionOf(chat);
+    if (activeChatId === chat.id) showNewChat(chat);
+    const listed = sessionId ? historyEntryOf(sessionId, chat.agent?.conversation.length ? chat.agent.conversationId : null) : null;
+    const ids = sessionId ? [...new Set([...(listed?.ids ?? []), sessionId])] : [];
+    const closed = await close(chatId, { discard: true });
+    // The chat quit, which let go of its recovery record.
+    const failed = [];
+    for (const id of ids) {
+      try { if (sessionExists(id)) deleteSavedSession(id); } catch { failed.push(id); }
+    }
+    recordChat("delete");
+    onSessionsChanged();
+    if (failed.length) throw new Error("The chat was closed, but its conversation could not be deleted. Delete it in History.");
+    return { deleted: true, activeChatId: closed.activeChatId };
+  }
+
   // --- Bot chats --------------------------------------------------------------
   // Each bot has one chat: the conversation the user has with that bot. Its
   // agent is bound to the bot, and closing it keeps the conversation for the
@@ -928,6 +1154,14 @@ export function createChatManager(options) {
     return orphaned.length;
   }
 
+  // Whether a chat has a task running, is waiting for the user or is still
+  // finishing in another process: what it has open is in use (its browser
+  // tabs are not unloaded). False for a chat that is not open.
+  function busy(chatId) {
+    const chat = typeof chatId === "string" ? chats.get(chatId) : null;
+    return Boolean(chat && (chat.background || chat.starting || isWorking(chat) || chat.ui.prompting));
+  }
+
   function anyWorking() {
     return [...chats.values()].some((chat) => isWorking(chat) || chat.ui.prompting);
   }
@@ -956,6 +1190,24 @@ export function createChatManager(options) {
     if (anyWorking()) throw new Error("Finish or stop the tasks in every chat first.");
   }
 
+  // The providers that working chats' requests use: the ones they chose
+  // (ids; a chat finishing in another process counts) and whether any uses
+  // the process-wide default (no provider of its own). except: a chat id
+  // left out.
+  function providersInUse({ except = null } = {}) {
+    const ids = new Set();
+    let usesDefault = false;
+    for (const chat of chats.values()) {
+      if (chat.id === except) continue;
+      const working = isWorking(chat) || chat.ui.prompting;
+      if (!working && !chat.background) continue;
+      const providerId = (chat.agent?.selection ?? chat.pendingSelection)?.providerId;
+      if (providerId) ids.add(providerId);
+      else if (working) usesDefault = true;
+    }
+    return { ids, usesDefault };
+  }
+
   // The chat that applies a global settings change: the active chat when it
   // has started, else any started chat, else the active chat (first-run
   // setup), else null before the renderer is ready.
@@ -981,16 +1233,14 @@ export function createChatManager(options) {
     }
   }
 
-  // Quits every chat within the time limit, then shuts the Cua session down.
+  // Quits every chat within the time limit.
   async function quitAll({ timeoutMs = 15_000 } = {}) {
     keepIdleConversations();
     persistList();
     quitting = true;
-    const deadline = Date.now() + timeoutMs;
     // Files attached to a message never sent: staging lives only in this process.
     for (const chat of chats.values()) discardStagedAttachments(chat.staged);
     await bounded(Promise.all([...chats.values()].map((chat) => chat.agent.quit())), timeoutMs);
-    await bounded(shutdownComputer(), Math.max(0, deadline - Date.now()));
   }
 
   function debugState() {
@@ -1002,7 +1252,7 @@ export function createChatManager(options) {
   });
   const handoffs = createBackgroundHandoff({
     chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,
-    persistList, emitStatus, keepIdleConversations, shutdownComputer, ensureStarted, run, restoreConversation,
+    persistList, emitStatus, keepIdleConversations, ensureStarted, run, restoreConversation,
     isConfigured: () => configured, activeChatId: () => activeChatId, markQuitting: () => { quitting = true; },
   });
 
@@ -1010,9 +1260,9 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
+    list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
-    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState,
+    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,
     get draining() { return handoffs.draining; },
   };

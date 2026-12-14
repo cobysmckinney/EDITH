@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { MODE_LABEL, providerOff, offUntilLabel, useDismiss, SearchField } from './ui.jsx';
+import { MODE_LABEL, providerOff, offUntilLabel, useDismiss, SearchField, savedWindow } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Models to offer for one provider: recent ones first, then any loaded list,
 // narrowed by the search text.
@@ -38,7 +38,10 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
 
 // Chooses this chat's provider and model. selection: the chat's own choice
 // ({ providerId, model }); routing: the providers its requests use.
-export function ModelPicker({ view, selection, routing, busy, onUse, onManage, onError }) {
+// unknownWindow: the chat's model does not report its context window
+// (#742), marked here with "Set context window" (onSetWindow) instead of a
+// message in the chat.
+export function ModelPicker({ view, selection, routing, busy, unknownWindow = null, onUse, onManage, onSetWindow, onError }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [loaded, setLoaded] = useState({});
@@ -50,6 +53,9 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
   const active = view?.providers.find(provider => provider.id === current.provider);
   const balanced = routing?.providers ?? view?.balance?.providers ?? [];
   const activeDisabled = routing ? routing.activeDisabled : view?.activeDisabled;
+  const windowNote = unknownWindow && unknownWindow.providerId === current.provider && unknownWindow.model === current.model && !savedWindow(view, unknownWindow)
+    ? `${unknownWindow.model} does not report its context window, so Wingman assumes ${(unknownWindow.assumedTokens ?? 32_000).toLocaleString('en-US')} tokens and shortens long conversations sooner.`
+    : '';
 
   useEffect(() => {
     if (!open) return undefined;
@@ -78,6 +84,7 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
     <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title={busy ? 'Finish or stop this chat’s task to switch its model' : 'Choose the model for this chat'} onClick={() => setOpen(value => !value)}>
       <span className="model-name">{current.model || 'Choose a model'}</span>
+      {windowNote && <span className="model-window-mark" role="img" aria-label="Context window not known" title={windowNote}>?</span>}
       {activeDisabled
         ? <span className="model-limited" title={`${active?.name ?? 'This provider'} hit its usage limit${balanced.length ? `; using ${balanced.map(entry => entry.name).join(', ')}` : ''}`}>
           {balanced.length ? `via ${balanced[0].name}${balanced.length > 1 ? ` +${balanced.length - 1}` : ''}` : 'usage limit'}</span>
@@ -88,6 +95,10 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
     </button>
     {open && <div className="model-menu" role="dialog" aria-label="Choose a model">
       <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Find a model, or type its ID" label="Find a model" />
+      {windowNote && <div className="model-window-note">
+        <p>{windowNote}</p>
+        <button type="button" className="outline-button small-button" onClick={() => { setOpen(false); (onSetWindow ?? onManage)(); }}>Set context window</button>
+      </div>}
       <p className="model-balance-note">For this chat only; other chats keep theirs. New chats start with your latest choice.
         {view.balance?.enabled ? ' Load balancing is on: the model is shared across every provider that lists it.' : ''}</p>
       <div className="model-groups">

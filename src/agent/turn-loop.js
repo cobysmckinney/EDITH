@@ -100,10 +100,19 @@ export function installTurnLoop(ctx) {
           if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
           turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
         }
-        const { messages, providerTools, textChars } = await ctx.buildTurnRequest(turn);
+        let request = await ctx.buildTurnRequest(turn);
         const requestedAt = Date.now();
-        reply = await requestReply(turn, messages, providerTools, view, thinking);
-        recordReplyUsage(turn, reply, textChars);
+        try {
+          reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
+        } catch (error) {
+          // A provider that refuses Wingman's system or developer message
+          // gets the instructions as user text: built again, sent once more.
+          if (!ctx.adoptUserInstructions(turn, error, request.messages, turn.apiOverrides?.selection ?? ctx.selection)) throw error;
+          checkTurn(turn);
+          request = await ctx.buildTurnRequest(turn);
+          reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
+        }
+        recordReplyUsage(turn, reply, request.textChars);
         turn.onReply?.(reply);
 
         checkTurn(turn);
@@ -116,7 +125,7 @@ export function installTurnLoop(ctx) {
         // one-off run_shell) before anything judges or records them.
         policy.prepareCalls?.(turn, tools);
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
+        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools, turn, reply)) {
           throw turn.finalRound === "deadline" ? budgetError(turn) : policy.roundLimitError(turn);
         }
         if (tools.length) await yieldToEventLoop();
@@ -143,11 +152,15 @@ export function installTurnLoop(ctx) {
           if (next?.continue) continue;
           return next?.value;
         }
-        // A frame may take some calls itself (a subagent's submit_report).
-        const handled = policy.onCalls?.(turn, tools, round);
+        // A frame may take some calls itself (a subagent's submit_report,
+        // the root's mark_done with its final reply).
+        const handled = policy.onCalls?.(turn, tools, round, reply);
         if (handled?.done) return handled.value;
         if (handled?.continue) continue;
         turn.ranTools = true;
+        // The prose that came with these calls: an approval quotes it as the
+        // model's own reason, apart from what the call will do (tool-dispatch.js).
+        turn.roundText = typeof reply.text === "string" ? reply.text : "";
         if (thinking.started) {
           sink.activity("Reasoning trace received (/thinking shows reasoning)", "detail");
         }
@@ -222,13 +235,27 @@ export function installTurnLoop(ctx) {
   function requestReply(turn, messages, providerTools, view, thinking) {
     const { current, signal, sink } = turn;
     let receivedText = false;
+    // What the status line says while the reply is heard from.
+    let phase = "Waiting for response";
+    let warned = false;
     const accept = (state) => {
       if (!isCurrent(current) || signal.aborted) return false;
       if (!receivedText) {
         sink.setState(state, true);
+        phase = state;
         receivedText = true;
       }
       return true;
+    };
+    // A provider that sends nothing: the live status line says so, and says
+    // what it said before once the provider is heard from again (#777).
+    const silent = (silence) => {
+      if (!isCurrent(current) || signal.aborted) return;
+      if (!silence) { sink.setState(phase, true); return; }
+      const text = `No response from ${silence.provider} for ${silence.seconds} s`;
+      sink.setState(text, true);
+      if (!warned) sink.activity(text, "warning");
+      warned = true;
     };
     return callApi(messages, (delta) => {
       if (accept("Streaming")) view.write(delta);
@@ -241,6 +268,7 @@ export function installTurnLoop(ctx) {
       ...(turn.lastRoundOptions ?? {}),
       mode: turn.mode,
       tools: providerTools,
+      onSilence: silent,
       onReasoning: (delta) => {
         if (accept("Thinking")) thinking.write(delta);
       },
@@ -264,7 +292,7 @@ export function installTurnLoop(ctx) {
       content:
         `${PROTOCOL_ERROR_PREFIX}\n` +
         `${err.message}\n\n` +
-        "Nothing executed. Resend corrected host requests: one edith: NAME({JSON}) " +
+        "Nothing executed. Resend corrected host requests: one wingman: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
     turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`, "warning");

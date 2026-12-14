@@ -102,14 +102,14 @@ async function tickOnce(runJob, options = {}) {
 const finishedRun = async () => ({ outcome: "Finished", sessionId: "s1", runRecord: "recorded by the run" });
 
 test("Run now on a paused scheduled task runs it once and leaves it paused", async () => {
-  const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail.", allowComputer: true });
+  const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail." });
   schedule.setJobEnabled(task.id, false);
-  data.jobActionFromDesktop(task.id, "run");
+  await data.jobActionFromDesktop(task.id, "run");
   const queued = schedule.findJob(task.id);
   assert.equal(queued.enabled, true, "the scheduler only starts enabled jobs");
   assert.equal(queued.pause_after_run, true);
   // Clicking twice before it starts changes nothing.
-  data.jobActionFromDesktop(task.id, "run");
+  await data.jobActionFromDesktop(task.id, "run");
   assert.equal(schedule.findJob(task.id).pause_after_run, true);
   const ran = [];
   await tickOnce(async (job) => { ran.push(job.id); return finishedRun(); });
@@ -126,9 +126,9 @@ test("Run now on a paused scheduled task runs it once and leaves it paused", asy
   assert.ok(schedule.setJobEnabled(task.id, true).next_run_at);
 });
 
-test("Run now on an active task keeps its schedule, and pausing by hand cancels a queued run's pause mark", () => {
+test("Run now on an active task keeps its schedule, and pausing by hand cancels a queued run's pause mark", async () => {
   const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
-  data.jobActionFromDesktop(task.id, "run");
+  await data.jobActionFromDesktop(task.id, "run");
   assert.equal(schedule.findJob(task.id).pause_after_run, undefined);
   schedule.setJobEnabled(task.id, false);
   schedule.queueJobRun(task.id);
@@ -160,7 +160,7 @@ async function spentOneOff(name) {
 test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
   const later = atSpec(Date.now() + 7 * 86_400_000);
   const task = await spentOneOff("Reminder");
-  data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me.", allowComputer: false });
+  await data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me." });
   let moved = schedule.findJob(task.id);
   assert.deepEqual([moved.enabled, moved.next_run_at], [true, slotOf(later)], "it waits for the new time");
   // Resume, clicked as well, leaves it there; so does pausing and resuming.
@@ -251,14 +251,15 @@ test("a bot run that times out is recorded by the scheduler, reaches the bot's c
   assert.match(record, /^- Session: not saved$/m);
   assert.match(record, /\n## Errors\n\n- Job process exited with code null\.\n/);
   // The chat with the bot is owed this run like any other, chat open or not.
+  // 37 minutes: the default 30-minute REQUEST_DEADLINE_MS, its 5-minute grace and 2 to report.
   const owed = bots.unreportedRuns(bot.id).runs;
   assert.equal(owed.length, 1);
   assert.equal(owed[0].outcome, "Timed out");
-  assert.match(owed[0].report, /^Wingman stopped this run after 35 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
+  assert.match(owed[0].report, /^Wingman stopped this run after 37 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
   assert.equal(owed[0].started, bots.findBot(bot.id).last_run_at, "the record is the one of the run the scheduler started");
   assert.match(bots.runReportPost(owed[0]).text, /^\*\*Unattended run: Timed out\*\* · .*\n\nWingman stopped this run/);
   assert.deepEqual(notifications.map((sent) => sent.title), ["Wingman · Supplier portal"]);
-  assert.match(notifications[0].message, /^Timed out\. Wingman stopped this run after 35 minutes/);
+  assert.match(notifications[0].message, /^Timed out\. Wingman stopped this run after 37 minutes/);
   // The app is told the run has a record, so it does not report it a second way.
   const finished = events.find((event) => event.type === "finished");
   assert.equal(finished.result.outcome, "Timed out");
@@ -392,7 +393,7 @@ test("removing a scheduled task while it runs stops it too, from the Schedule pa
     const { scheduler, tick, child } = await startIdleRun(notifications, events);
     try {
       const closed = new Promise((resolve) => child.once("close", resolve));
-      remove(task.id);
+      await remove(task.id);
       await closed;
       await tick;
     } finally { scheduler.stop(); child.kill("SIGKILL"); }
@@ -405,7 +406,7 @@ test("removing a scheduled task while it runs stops it too, from the Schedule pa
 
 // #676: only deleting a bot removed its run records. A removed task left up
 // to 50 reports on disk that no page lists any more.
-test("removing a scheduled task removes its run records, from the Schedule page and from cancel_scheduled_task", () => {
+test("removing a scheduled task removes its run records, from the Schedule page and from cancel_scheduled_task", async () => {
   const folder = (id) => join(SCHEDULE_RUNS_DIR, id);
   const taskWithRun = (name) => {
     const task = schedule.addJob({ name, schedule: "every 1h", prompt: "Check." });
@@ -416,8 +417,8 @@ test("removing a scheduled task removes its run records, from the Schedule page 
   };
   const kept = taskWithRun("Kept");
   const fromPage = taskWithRun("From the page");
-  data.jobActionFromDesktop(fromPage.id, "seen");
-  data.jobActionFromDesktop(fromPage.id, "remove");
+  await data.jobActionFromDesktop(fromPage.id, "seen");
+  await data.jobActionFromDesktop(fromPage.id, "remove");
   assert.equal(existsSync(folder(fromPage.id)), false);
   const fromChat = taskWithRun("From chat");
   assert.equal(botsFeature.handlers.cancel_scheduled_task({ id: fromChat.id }, {}).action, "task_cancelled");
@@ -562,17 +563,17 @@ test("Undo on a notebook notice is refused once the notebook is no longer the on
   // A later run rewrites the notebook.
   bots.writeNotebook(bot.id, "N2: flag client mail, skip Acme newsletters, last handled 14:05.");
   assert.notEqual(bots.notebookVersion(bot.id), notice.version);
-  assert.throws(() => undoNotice(notice), /The notebook has changed since then/);
+  await assert.rejects(() => undoNotice(notice), /The notebook has changed since then/);
   assert.equal(bots.readNotebook(bot.id), "N2: flag client mail, skip Acme newsletters, last handled 14:05.", "the old change was not put back in");
   // Undo last change on the bot's page still undoes the last change, whatever it was.
-  assert.equal(botsData.botActionFromDesktop(bot.id, "restore-notebook").bots[0].notebook, "N1: flag client mail, skip Acme newsletters.");
+  assert.equal((await botsData.botActionFromDesktop(bot.id, "restore-notebook")).bots[0].notebook, "N1: flag client mail, skip Acme newsletters.");
   // The same text written again, at another time, is a different change: the old notice does not undo it.
   // (The time is set here because two writes a few milliseconds apart can carry the same file time.)
   const later = new Date(Date.now() + 60_000);
   utimesSync(join(BOTS_DIR, `${bot.id}.md`), later, later);
-  assert.throws(() => undoNotice(notice), /The notebook has changed since then/);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", "latest"), /Invalid notebook version/);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", 1.5), /Invalid notebook version/);
+  await assert.rejects(() => undoNotice(notice), /The notebook has changed since then/);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", "latest"), /Invalid notebook version/);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", 1.5), /Invalid notebook version/);
 });
 
 test("Undo on a notebook notice puts back what it replaced, also when that was an empty notebook", async () => {
@@ -581,13 +582,13 @@ test("Undo on a notebook notice puts back what it replaced, also when that was a
   // The bot's first lesson: there was no notebook before it.
   const first = await reviewedChat(bot, "SUMMARY: Skip Acme newsletters.\nNOTEBOOK:\n- Skip Acme newsletters.");
   assert.equal(bots.readNotebook(bot.id), "- Skip Acme newsletters.");
-  assert.equal(undoNotice(first).bots[0].notebook, "");
+  assert.equal((await undoNotice(first)).bots[0].notebook, "");
   assert.equal(bots.notebookVersion(bot.id), 0);
   // The undo can be undone from the bot's page.
   assert.equal(bots.notebookInfo(bot.id).hasPrevious, true);
   assert.equal(bots.restorePreviousNotebook(bot.id), "- Skip Acme newsletters.");
   // A later lesson, undone while it is still the current notebook.
   const second = await reviewedChat(bot, "SUMMARY: Flag client mail.\nNOTEBOOK:\n- Skip Acme newsletters.\n- Flag client mail.");
-  assert.equal(undoNotice(second).bots[0].notebook, "- Skip Acme newsletters.");
-  assert.throws(() => undoNotice(second), /The notebook has changed since then/, "an undone notice cannot be undone a second time");
+  assert.equal((await undoNotice(second)).bots[0].notebook, "- Skip Acme newsletters.");
+  await assert.rejects(() => undoNotice(second), /The notebook has changed since then/, "an undone notice cannot be undone a second time");
 });

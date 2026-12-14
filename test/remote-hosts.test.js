@@ -13,6 +13,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
@@ -51,7 +52,7 @@ const sessions = [];
 after(async () => {
   await Promise.allSettled(sessions.map((session) => session.dispose()));
   disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 const winHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, ...extra });
@@ -287,10 +288,12 @@ test("credential prompt: the renderer gets no secret back and only answerCredent
   ui.cancelModal();
   assert.equal(await cancelled, null);
 
-  // The preload, main handler and chat manager all expose the narrow channel.
-  const preload = readFileSync(new URL("../src/desktop/preload.cjs", import.meta.url), "utf8");
-  assert.match(preload, /answerCredential: \(chatId, requestId, value\) =>/);
-  assert.match(preload, /chats:answer-credential/);
+  // The bridge's table, main handler and chat manager all expose the narrow channel.
+  const { methodForChannel } = await import("../src/desktop/ipc/index.js");
+  const declared = methodForChannel("chats:answer-credential");
+  assert.equal(declared.path, "chats.answerCredential");
+  assert.deepEqual(declared.params.map((param) => param.name), ["chatId", "requestId", "value"]);
+  assert.deepEqual(declared.params[2].check, ["credential"], "only { username, password } or null leaves the window");
   const main = readFileSync(new URL("../src/desktop/main.js", import.meta.url), "utf8");
   assert.match(main, /handle\('chats:answer-credential'/);
 });
@@ -1037,12 +1040,22 @@ test("real WinRM to localhost (only when WinRM is already enabled here)", { skip
   assert.equal(tested.ok, true, JSON.stringify(tested));
 });
 
-test("remote collection wrapper runs the same scripts through Invoke-Command (in-process loopback)", { skip: !windows, timeout: 240_000 }, async () => {
+// On GitHub's Windows runners, Windows PowerShell 5.1's in-process
+// Invoke-Command hangs at random (since 2026-12-12; #875). It still runs here
+// with 5.1 and on CI with PowerShell 7.
+const { powerShellHost } = await import("../src/windows-system.js");
+const loopbackSkip = !windows ? true
+  : process.env.GITHUB_ACTIONS === "true" && !powerShellHost().path.toLowerCase().endsWith("pwsh.exe") ? "hangs at random on CI runners in Windows PowerShell 5.1 (#875)" : false;
+
+test("remote collection wrapper runs the same scripts through Invoke-Command (in-process loopback)", { skip: loopbackSkip, timeout: 240_000 }, async () => {
   // An empty connection splat makes Invoke-Command run the script block in
   // the local process: the remote wrapper (temp folder, result and file
   // return) runs for real without WinRM.
   const loopback = { name: "loopback", connect: "$__connect = @{}" };
-  const query = events.normalizeQuery({ log: "System", since_hours: 72, max_events: 20 });
+  // Only the event log service's own start and uptime events: what the
+  // test checks is the wrapper, and rendering a whole System log's messages
+  // in Windows PowerShell 5.1 outran the time limit on CI runners.
+  const query = events.normalizeQuery({ log: "System", since_hours: 72, max_events: 20, event_ids: [6005, 6013] });
   const fetched = await events.fetchEvents(query, { remote: loopback });
   assert.equal(fetched.error, undefined, fetched.error);
   assert.ok(Array.isArray(fetched.events));
@@ -1197,6 +1210,15 @@ test("host facts record the PowerShell edition and endpoint, and PowerShell 7 ne
   assert.deepEqual(gathered.facts, { computer_name: "WEB01", ps_version: "7.4.6", ps_edition: "Core", ps_endpoint: "PowerShell.7" });
   assert.equal(gathered.roles_unavailable, "not read under PowerShell 7");
   assert.equal(gathered.facts.roles, undefined, "roles stored earlier are kept, not replaced by an empty list");
+});
+
+test("host facts wait for server roles only so long, and say so when Windows takes longer (#875)", () => {
+  // Measured 72-90 s on freshly started servers: the rest of the facts must not wait for it.
+  assert.ok(facts.FEATURE_WAIT_SECONDS * 1000 + 30_000 < 120_000, "the roles' wait leaves the other sections time within the facts limit");
+  assert.match(facts.FACTS_SCRIPT, /\$featureCall\.AsyncWaitHandle\.WaitOne\(45000\)/);
+  assert.match(facts.FACTS_SCRIPT, /\$f\.roles_unavailable = 'Windows took longer than 45 seconds to list server roles/);
+  assert.doesNotMatch(facts.FACTS_SCRIPT, /__FEATURE_WAIT_/);
+  assert.doesNotMatch(facts.FACTS_SCRIPT, /Start-Job|Start-Process/i, "no other PowerShell process is started for the wait");
 });
 
 test("host facts: a section that failed leaves its fact as it was, not as an empty list", async () => {

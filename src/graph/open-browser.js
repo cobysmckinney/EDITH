@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { windowsSystemTool } from "../windows-system.js";
 
 const OPENERS = {
-  win32: (url, env) => [windowsSystemTool("rundll32.exe", env), ["url.dll,FileProtocolHandler", url]],
+  win32: (url) => [windowsSystemTool("rundll32.exe"), ["url.dll,FileProtocolHandler", url]],
   darwin: (url) => ["open", [url]],
   linux: (url) => ["xdg-open", [url]],
 };

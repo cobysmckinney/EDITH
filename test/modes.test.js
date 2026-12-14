@@ -128,7 +128,7 @@ test("plan mode refuses a subagent that can make changes; a researcher may still
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
-  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: plan/);
+  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: Plans first \(plan\)\. Wingman only reads/);
   await agent.submit("Hello");
   assert.equal(agent.sessionSnapshot().approvalMode, "plan");
   await agent.submit("/save");
@@ -138,22 +138,4 @@ test("the mode is saved with the conversation and restored by /resume; /mode rep
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(agent.approvalMode, "plan");
   agent.quit();
-});
-
-test("/foreground turns foreground control on and off at once, and every chat's meta follows", async () => {
-  const { cuaForegroundAllowed, setCuaForegroundAllowed } = await import("../src/computer/cua.js");
-  setCuaForegroundAllowed(false);
-  const first = await agentWith(async () => final());
-  const second = await agentWith(async () => final());
-  await first.agent.submit("/foreground on");
-  assert.equal(cuaForegroundAllowed(), true);
-  for (const { ui } of [first, second]) {
-    assert.equal(ui.events.filter((event) => event[0] === "meta").at(-1)[1].foreground, true, "every chat shows the change");
-  }
-  await second.agent.submit("/foreground off");
-  assert.equal(cuaForegroundAllowed(), false);
-  assert.equal(first.ui.events.filter((event) => event[0] === "meta").at(-1)[1].foreground, false);
-  await first.agent.submit("/foreground maybe");
-  assert.equal(cuaForegroundAllowed(), false);
-  first.agent.quit(); second.agent.quit();
 });

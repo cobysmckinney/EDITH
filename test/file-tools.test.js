@@ -61,7 +61,7 @@ function mockFs(t, name, implementation) {
 function failing(code) {
   return () => { throw Object.assign(new Error(`${code}: link refused`), { code }); };
 }
-const leftovers = (directory) => readdirSync(directory).filter((name) => name.includes(".edith-"));
+const leftovers = (directory) => readdirSync(directory).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name));
 
 // --- New files where hard links are unavailable (exFAT, FAT32) ---------------
 
@@ -353,30 +353,41 @@ test("guidance in the folders above the chat's folder is protected too", () => {
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules.\n");
 });
 
-test("the total AGENTS.md limit leaves out a parent's file, by name, and keeps the chat folder's (#650)", () => {
+test("the total AGENTS.md limit keeps the chat folder's file and outlines a parent's, by name (#650, #799)", () => {
   const project = folder("project");
   const packages = join(project, "packages");
   const chosen = join(packages, "app");
   mkdirSync(chosen, { recursive: true });
   // Each file is within the limit for one file; together they pass the total.
-  writeFileSync(join(project, "AGENTS.md"), `Project rules.\n${"p".repeat(60_000)}\n`);
+  writeFileSync(join(project, "AGENTS.md"), `# Project rules\n${"p".repeat(30_000)}\n## Releases\nShip on Fridays.\n`);
   writeFileSync(join(packages, "AGENTS.md"), "Package rules.\n");
-  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(40_000)}\n`);
-  // The files a request is given, in order, read from the text's "From <path> (...)" lines.
+  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(15_000)}\n`);
+  // The files a request is given whole, in order, read from the text's "From <path> (...)" lines.
   const sentFiles = (context) => [...context.text.matchAll(/^From (.+) \((?:workspace|parent scope [^)]*), applied (?:last|earlier)\):$/gm)]
     .map((match) => match[1]).filter((path) => path.startsWith(project));
   const guidance = readAgentsContext(chosen);
-  const sent = sentFiles(guidance);
-  assert.deepEqual(sent, [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
-  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("Project rules."));
-  assert.ok(guidance.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last)`));
+  assert.ok(guidance.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${guidance.text.length} characters`);
+  assert.deepEqual(sentFiles(guidance), [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
+  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("pppp"));
+  // The parent beyond the limit is listed by its headings, with where to read it.
+  assert.ok(guidance.text.includes(`Outline of ${join(project, "AGENTS.md")} (parent scope`));
+  assert.match(guidance.text, /# Project rules\n## Releases/);
   const warnings = guidance.warnings.filter((warning) => warning.includes(project));
   assert.equal(warnings.length, 1);
-  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} was left out`), warnings[0]);
-  assert.match(warnings[0], /96,000/);
+  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} is not sent whole`), warnings[0]);
+  assert.match(warnings[0], /20,000/);
 
-  // Within the limit nothing is left out or reported.
+  // A closest file longer than the limit keeps its opening lines and lists the rest by heading.
+  writeFileSync(join(chosen, "AGENTS.md"), Array.from({ length: 50 }, (_, index) => `## Rule ${index}\n${"r".repeat(999)}\n`).join(""));
+  const long = readAgentsContext(chosen);
+  assert.ok(long.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${long.text.length} characters`);
+  assert.ok(long.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last; shortened`));
+  assert.ok(long.text.includes("## Rule 0\n") && long.text.includes("## Rule 49"));
+  assert.match(long.text, /Read them with read_file when the task needs them/);
+
+  // Within the limit nothing is shortened or reported.
   writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
+  writeFileSync(join(chosen, "AGENTS.md"), "App rules.\n");
   const all = readAgentsContext(chosen);
   assert.equal(sentFiles(all).length, 3);
   assert.deepEqual(all.warnings.filter((warning) => warning.includes(project)), []);
@@ -711,7 +722,7 @@ test("atomicWriteFile creates new files without hard links when linking is unsup
   const restore = mockFs(t, "linkSync", () => { const error = new Error("operation not permitted"); error.code = "EPERM"; throw error; });
   try { atomicWriteFile(target, "on exfat"); } finally { restore(); }
   assert.equal(readFileSync(target, "utf8"), "on exfat");
-  assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-")), []);
+  assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
   assert.throws(() => atomicWriteFile(target, "again"), /EEXIST|exist/);
 });
 
@@ -722,7 +733,7 @@ test("atomicWriteFile reports the original failure, not a cleanup error", (t) =>
   try {
     assert.throws(() => atomicWriteFile(target, "x"), /disk full/);
   } finally { restoreUnlink(); restoreWrite(); }
-  for (const name of readdirSync(workspace).filter((entry) => entry.includes(".edith-"))) rmSync(join(workspace, name));
+  for (const name of readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name))) rmSync(join(workspace, name));
 });
 
 // 16. Attachment notes point to extract_document.
@@ -760,6 +771,14 @@ test("missing search roots and large paged reads report explicit limits", () => 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+// Removes a link or junction, never what it points to. rmSync on a junction
+// fails on the desktop runtime's Node (EISDIR); unlink, else rmdir, removes
+// only the link.
+function removeLink(path) {
+  try { fs.unlinkSync(path); }
+  catch (error) { if (error.code !== "ENOENT") fs.rmdirSync(path); }
+}
+
 test("a link inside Wingman's folder is protected wherever it points, and workspace links still work", (t) => {
   const dotfiles = join(fixture, "dotfiles");
   mkdirSync(dotfiles, { recursive: true });
@@ -770,7 +789,7 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
   // A junction needs no rights on Windows; elsewhere it is a symlink.
   const linkedFolder = join(skills, "shared");
   fs.symlinkSync(dotfiles, linkedFolder, "junction");
-  t.after(() => rmSync(linkedFolder, { force: true }));
+  t.after(() => removeLink(linkedFolder));
   const throughFolder = join(linkedFolder, "inside.md");
   assert.match(deletePathTool({ path: throughFolder }).error, /user-managed/);
   assert.match(deletePathTool({ path: linkedFolder }).error, /user-managed/);
@@ -781,7 +800,7 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
 
   const workspaceLink = join(workspace, "dotfiles-link");
   fs.symlinkSync(dotfiles, workspaceLink, "junction");
-  t.after(() => rmSync(workspaceLink, { force: true }));
+  t.after(() => removeLink(workspaceLink));
   assert.equal(editFileTool({ path: join(workspaceLink, "linked.md"), old_str: "skill", new_str: "edited" }).error, undefined, "a workspace link to an ordinary folder");
   assert.equal(readFileSync(join(dotfiles, "linked.md"), "utf8"), "edited");
 

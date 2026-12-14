@@ -1,0 +1,10 @@
+From: CloudNest Billing <billing@cloudnest.example>
+Date: 2026-12-01
+Subject: Invoice CN-2291 for November
+
+Hello,
+
+Your invoice CN-2291 for November hosting is ready. Amount due: 48.00 EUR, payable by 2026-12-20.
+It will be charged to the card on file.
+
+CloudNest Billing

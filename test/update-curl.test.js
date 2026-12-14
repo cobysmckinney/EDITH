@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { curlArgs, curlDownload, curlDownloadBuffer, curlError, findCurl } from "../src/update/curl.js";
 import { downloadRelease } from "../src/update/updater.js";
 import { updateDownloads } from "../src/desktop/updates.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 
 const curl = findCurl();
 const usable = Boolean(curl) && spawnSync(curl, ["--version"]).status === 0;
@@ -26,8 +27,8 @@ async function server(files) {
 }
 
 test("curl.exe comes from System32 only, and HTTPS may only redirect to HTTPS", () => {
-  assert.equal(findCurl({ platform: "win32", env: { SystemRoot: "C:\\Windows" }, exists: () => true }), "C:\\Windows\\System32\\curl.exe");
-  assert.equal(findCurl({ platform: "win32", env: { SystemRoot: "C:\\Windows" }, exists: () => false }), null);
+  assert.equal(findCurl({ platform: "win32", exists: () => true }), windowsSystemTool("curl.exe"));
+  assert.equal(findCurl({ platform: "win32", exists: () => false }), null);
   const secure = curlArgs("https://ftp.example/pub/edith/latest.json", "out", { maxBytes: 100, platform: "win32" });
   assert.deepEqual(secure.slice(secure.indexOf("--proto-redir"), secure.indexOf("--proto-redir") + 2), ["--proto-redir", "=https"]);
   assert.deepEqual(secure.slice(secure.indexOf("--proto"), secure.indexOf("--proto") + 2), ["--proto", "=https,http"], "never FTP");
@@ -59,7 +60,7 @@ test("a release downloaded with curl is checked against the signed size and SHA-
   const zip = Buffer.alloc(300_000, 7);
   const site = await server({ "/pub/edith/Wingman-4.4.0-abc.zip": zip });
   const directory = mkdtempSync(join(tmpdir(), "edith-curl-release-"));
-  t.after(() => { site.close(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(() => { site.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   const manifest = { file: "Wingman-4.4.0-abc.zip", size: zip.length, sha256: createHash("sha256").update(zip).digest("hex") };
   const progress = [];
   const downloadFile = (url, path, options) => curlDownload(url, path, { ...options, curl });
@@ -91,7 +92,7 @@ async function flakyServer(t, body, { drops = 1, ranges = true } = {}) {
 test("a curl download that is reset part way continues where it stopped", { skip: !usable && "curl is not available" }, async (t) => {
   const body = Buffer.from(Array.from({ length: 400_000 }, (_, index) => index % 251));
   const directory = mkdtempSync(join(tmpdir(), "edith-curl-resume-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const site = await flakyServer(t, body, { drops: 2 });
   await curlDownload(site.url, join(directory, "a"), { curl, maxBytes: body.length, delays: [0] });
   assert.deepEqual(readFileSync(join(directory, "a")), body);

@@ -72,6 +72,21 @@ const PARSED_CASES = [
     ["Test-ComputerSecureChannel", "-repair"], ["Test-Something", "-Fix"], ["Get-Thing", "-Remediate"], ["Get-Thing", "-Reset"],
     ["Get-Thing", "-Remove"], ["Get-Thing", "-Rem"], ["Get-Thing", "-Delete"], ["Get-Thing", "-Purge"], ["Test-Thing", "-Restart"], ["Get-Thing", "-Kill"],
     ["Test-ComputerSecureChannel", "@p"], ["Get-WinEvent", "@query"]].map((words) => [...words, false]),
+  // #902: a reading verb that writes the file it is given, or always writes one.
+  ...[["Get-WindowsUpdateLog", "-LogPath", "C:\\Users\\me\\Documents\\thesis.docx"], ["Get-WindowsUpdateLog", "-Log", "C:\\x.txt"],
+    ["Get-WindowsUpdateLog"], ["Get-WindowsUpdateLog", "C:\\etl", "C:\\x.txt"],
+    ["ConvertFrom-CIPolicy", "-XmlFilePath", "p.xml", "-BinaryFilePath", "victim.txt"], ["ConvertFrom-CIPolicy", "p.xml", "victim.txt"],
+    ["Get-WindowsCapability", "-Online", "-LogPath", "C:\\x.log"], ["Get-WindowsImage", "-ImagePath", "C:\\i.wim", "-ScratchDirectory", "C:\\x"],
+    ["Get-Thing", "-OutFile", "C:\\x"], ["Get-Thing", "-OutputDirectory", "C:\\x"], ["Get-Thing", "-Destination", "C:\\x"],
+    ["Get-Thing", "-DestinationPath", "C:\\x"], ["Get-Thing", "-Dest", "C:\\x"], ["Get-Thing", "-Out", "C:\\x"], ["Get-Thing", "-ReportFile", "C:\\x"],
+    ["Test-Thing", "-ExportFolder", "C:\\x"], ["ConvertTo-Thing", "-FilePath", "C:\\x"], ["Get-ClusterLog", "-Destination", "C:\\x"],
+    ["Get-Certificate", "-Template", "User"]].map((words) => [...words, false]),
+  ...[["Get-Content", "-Path", "app.log"], ["Get-Content", "-LiteralPath", "app.log", "-Tail", "5"], ["Get-ChildItem", "-Path", "C:\\x", "-File"],
+    ["Get-ChildItem", "-Directory"], ["Select-String", "-Path", "*.log", "-Pattern", "error"], ["Test-Path", "-Path", "C:\\x", "-PathType", "Leaf"],
+    ["Get-FileHash", "-Path", "C:\\x"], ["Get-Item", "-LiteralPath", "C:\\x"], ["Get-WinEvent", "-LogName", "System"], ["Get-WinEvent", "-ListLog", "*"],
+    ["Get-WinEvent", "-Path", "C:\\x.evtx", "-FilterXPath", "*"], ["Select-Xml", "-Path", "a.xml", "-XPath", "/a"], ["Join-Path", "-Path", "C:\\a", "-ChildPath", "b"],
+    ["Get-AuthenticodeSignature", "-FilePath", "C:\\x.exe"], ["Get-ScheduledTask", "-TaskPath", "\\Microsoft\\"], ["Get-WindowsImage", "-ImagePath", "C:\\i.wim"],
+    ["Get-Process", "-FileVersionInfo"], ["Get-Date", "-OutVariable", "now"]].map((words) => [...words, true]),
   // From the run_remote and health tests: native programs.
   ...[["ipconfig", "/all", "$x"], ["ipconfig", "$x"], ["ipconfig", "@a"], ["dcdiag", "$f"], ["dcdiag", "/test:dns", "@more"],
     ["sort", "$o", "out.txt"], ["nltest", "/dsgetdc:corp", "$y"], ["w32tm", "/query", "$z"],
@@ -212,13 +227,19 @@ const COMMAND_TABLE = [
   ["[IO.FileStream]::new('C:\\x.txt', 'Create')", false], ["[IO.StreamWriter]'C:\\x.txt'", false], ["Import-Module C:\\tools\\x.psm1", false],
   ["New-Object PSObject -Property @{ a = 1 }", true], ["Import-Module ActiveDirectory; Get-ADUser -Filter *", true],
   // #632: a function of the script counts only where the call is sure to reach it ...
-  ["function uptime { (Get-Date).ToString('o') }; uptime", true], ["function report { uptime }\nfunction uptime { (Get-Date).ToString('o') }\nreport", true],
+  // (bootstamp: a name no command or program on PATH has, so defining it shadows nothing (#903).)
+  ["function bootstamp { (Get-Date).ToString('o') }; bootstamp", true], ["function report { bootstamp }\nfunction bootstamp { (Get-Date).ToString('o') }\nreport", true],
   ["net stop w3svc\nfunction net { }", false], ["if ($false) { function net { } }; net stop w3svc", false], ["& { function net { } }; net stop w3svc", false],
   ["function report { net stop w3svc }\nreport\nfunction net { }", false], ["function sc { }; sc C:\\x.txt hi", false],
   // ... an assignment only when it sets a variable of the session, and a longer name of a mutating parameter.
   ["$n = 3; Get-Process | Select-Object -First $n", true], ["${C:\\Users\\Public\\x.txt} = 'hello'", false],
   ["(Get-Item 'C:\\inetpub\\wwwroot\\web.config').IsReadOnly = $true", false], ["$f = Get-Item C:\\x.txt; $f.IsReadOnly = $true", false],
   ["$env:Path = 'C:\\tools;' + $env:Path; hostname", false], ["Search-Mailbox -Identity bob -SearchQuery 'subject:x' -DeleteContent -Force", false],
+  // #902: reading verbs that write the file they are given.
+  ["Get-WindowsUpdateLog -LogPath C:\\Users\\me\\Documents\\thesis.docx", false], ["Get-WindowsUpdateLog", false],
+  ["ConvertFrom-CIPolicy -XmlFilePath C:\\p.xml -BinaryFilePath C:\\victim.txt", false], ["Get-WindowsOptionalFeature -Online -LogPath:C:\\x.log", false],
+  ["Get-Content -Path C:\\app.log -Tail 20", true], ["Get-ChildItem -Path C:\\Logs -File -Recurse | Select-String -Pattern error", true],
+  ["Test-Path -Path C:\\x -PathType Container", true],
 ];
 
 test("the same command gets the same read-only verdict in a health check and on a read-only host", { skip: !windows, timeout: 600_000 }, async () => {
@@ -441,7 +462,8 @@ test("the PowerShell read-only gate judges assignments, longer parameter names a
   // $PSDefaultParameterValues adds parameters to commands that do not show them.
   for (const refused of ["$PSDefaultParameterValues = @{ 'Test-ComputerSecureChannel:Repair' = $true }; Test-ComputerSecureChannel",
     "Set-Variable psdefaultparametervalues @{ 'Get-Thing:Remove' = $true }", "param($PSDefaultParameterValues) Get-Thing"]) {
-    assert.match(readOnlyCommandProblem(refused), /^Refused: the command names \$PSDefaultParameterValues/, refused);
+    // The safety classifier refuses it first (#903).
+    assert.match(readOnlyCommandProblem(refused), /^Refused: .*\$PSDefaultParameterValues/, refused);
   }
   assert.match(problem({ commands: [{ name: "report", resolved: "report", kind: "script-function", elements: ["-pv", "$name"].map(element) }] }), /report -pv \(write the variable's name out\)/);
   for (const words of [

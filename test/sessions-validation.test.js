@@ -180,21 +180,24 @@ test('160 verified actions archive through atomic session save and recovery with
   await agent.quit();
 });
 
-test('Cua evidence resumes as unresolved metadata and never replays a saved native action', async () => {
-  const { createTaskEvidence } = await import('../src/task-evidence.js');
-  const ledger = createTaskEvidence('cua-resume');
-  const action = ledger.begin('computer', { operation: 'click', arguments: { window: 'w_abcdefgh' } });
-  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'read-only');
-  const saved = sessions.saveSession({ ...state(), taskEvidence: ledger.snapshot() });
+// The computer tool is gone (27.1, #828); a task 6.4 saved with one still
+// resumes, and its action is never replayed.
+test('a 6.4 task with an unresolved computer action resumes as metadata and never replays it', async () => {
+  const at = (minute) => `2026-12-01T10:0${minute}:00.000Z`;
+  const actionId = 'cua-resume:1';
+  const taskEvidence = { version: 1, taskId: 'cua-resume', nextSerial: 1, verifiedCount: 0,
+    actions: [{ id: actionId, name: 'computer', target: 'window:w_abcdefgh', state: 'outcome_unknown', expectedRevision: null, observedAt: at(1), operation: 'click' }],
+    observations: [{ target: 'window:w_abcdefgh', revision: null, observedAt: at(2), kind: 'computer_state', actionId }] };
+  const saved = sessions.saveSession({ ...state(), taskEvidence });
   let requests = 0;
   const { agent, ui } = await agentWith(async () => { requests++; return final(); });
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(requests, 0);
-  await agent.submit(`/continue ${action.id.split(':')[0]} inspect prior work`);
+  await agent.submit(`/continue ${actionId.split(':')[0]} inspect prior work`);
   const current = sessions.loadSession(sessions.listSessions().find(entry => entry.recovery && entry.conversationId === sessions.loadSession(saved.id).conversationId).id);
-  assert.equal(current.taskEvidence.actions[0].id, action.id);
+  assert.equal(current.taskEvidence.actions[0].id, actionId);
   assert.equal(current.taskEvidence.actions[0].state, 'outcome_unknown');
-  assert.equal(current.taskEvidence.observations[0].actionId, action.id);
+  assert.equal(current.taskEvidence.observations[0].actionId, actionId);
   assert(ui.events.some(e => e[0] === 'message' && /^Effect unknown: /.test(String(e[2]))));
   agent.quit();
 });
@@ -368,6 +371,44 @@ test("a conversation keeps the name it was given and its Keep, and only records 
   assert.equal(resumed.kept, true);
   // A name that cannot be used falls back to the first message.
   assert.equal(sessions.serializeSession({ ...state(), title: "\n", customTitle: true }).customTitle, undefined);
+});
+
+test("renaming, keeping and releasing a record keep the fields a newer release wrote and add no listing defaults (#909)", () => {
+  const readRaw = (id) => JSON.parse(fs.readFileSync(sessions.sessionPath(id), "utf8"));
+  const future = (payload) => ({ ...payload, futureTopLevel: { from: "newer" },
+    messages: payload.messages.map((message) => ({ ...message, futureMessageField: 7 })) });
+  rawSession("future-manual", future(sessions.serializeSession({ ...state(), kept: false })));
+  assert.deepEqual(sessions.updateSavedConversation(["future-manual"], { title: "Renamed" }), { updated: 1, held: 0 });
+  assert.deepEqual(sessions.updateSavedConversation(["future-manual"], { kept: true }), { updated: 1, held: 0 });
+  const renamed = readRaw("future-manual");
+  assert.deepEqual(renamed.futureTopLevel, { from: "newer" });
+  assert.equal(renamed.messages[0].futureMessageField, 7);
+  assert.equal(renamed.title, "Renamed");
+  assert.equal(renamed.customTitle, true);
+  assert.equal(renamed.kept, true);
+  for (const field of ["owner", "recovery"]) assert.ok(!Object.hasOwn(renamed, field), `${field} is not written`);
+  const listed = sessions.listSessions().find((entry) => entry.id === "future-manual");
+  assert.equal(listed.title, "Renamed");
+  assert.equal(listed.kept, true);
+
+  // A file without savedAt keeps the date it was listed under.
+  const { savedAt: _dropped, ...undated } = sessions.serializeSession(state());
+  rawSession("future-undated", undated);
+  const listedAt = sessions.loadSession("future-undated").savedAt;
+  assert.deepEqual(sessions.updateSavedConversation(["future-undated"], { title: "Dated" }), { updated: 1, held: 0 });
+  assert.equal(readRaw("future-undated").savedAt, listedAt);
+  assert.ok(!Object.hasOwn(readRaw("future-undated"), "owner"));
+
+  // A chat letting go of its record keeps the newer fields too.
+  sessions.saveRecovery(state(), "future-recovery", "owner");
+  rawSession("future-recovery", future(readRaw("future-recovery")));
+  sessions.releaseRecovery("future-recovery", "owner");
+  const released = readRaw("future-recovery");
+  assert.equal(released.owner, null);
+  assert.equal(released.recovery, true);
+  assert.deepEqual(released.futureTopLevel, { from: "newer" });
+  assert.equal(released.messages[0].futureMessageField, 7);
+  assert.ok(!Object.hasOwn(released, "kept"));
 });
 
 test("an automatic save made redundant by a newer record of its conversation is removed; a save the user made stays", () => {
@@ -590,6 +631,21 @@ test("recovery opt-out skips automatic writes while explicit save/list/delete re
   agent.quit();
 });
 
+test("/sessions says how many conversations could not be read, in History's words (#778)", async () => {
+  config("");
+  const { agent, ui } = await agentWith(async () => final(), []);
+  const kept = sessions.saveSession(state([{ role: "user", content: "kept fixture" }]));
+  const damaged = sessions.saveSession(state([{ role: "user", content: "damaged fixture" }]));
+  fs.writeFileSync(damaged.file, "{ \"version\": ");
+  await agent.submit("/sessions");
+  const shown = ui.events.map((event) => String(event[2] ?? "")).find((text) => text.includes(kept.id));
+  assert.ok(shown, "the readable conversation is listed");
+  assert.ok(shown.startsWith("1 conversation could not be read (kept in "), shown);
+  assert.match(shown, /sessions\/unreadable\)\./);
+  assert.ok(!shown.includes(damaged.id), "the damaged one is not listed");
+  agent.quit();
+});
+
 test("saved session content is not exposed through built-in file content tools", async () => {
   const saved = sessions.saveSession(state([{ role: "user", content: "sensitive-fixture-marker" }]));
   const read = await TOOL_REGISTRY.read_file({ filename: saved.file });
@@ -761,4 +817,17 @@ test("two saves in the same millisecond keep their order in the listing (#450)",
     assert.deepEqual(listed, ids.toReversed(), "newest save first, whatever the random part of its id");
     assert.equal(sessions.groupSessionsByConversation(sessions.listSessions()).find((group) => group.conversationId === conversationId).id, ids.at(-1));
   } finally { clock.mock.restore(); }
+});
+
+// #789: a user message records the tool groups its turn loaded, so a
+// request can send their tools after it; 6.4 drops the field.
+test("a user message keeps the tool groups its turn loaded, and nothing else under that name", () => {
+  const [kept, mixed, other] = sessions.validateSessionMessages([
+    { role: "user", content: "Open example.com", tool_groups: ["browser", "bots"] },
+    { role: "user", content: "x", tool_groups: ["ok", "Bad Id", 7, "../x"] },
+    { role: "assistant", content: "y", tool_groups: ["browser"] },
+  ]);
+  assert.deepEqual(kept.tool_groups, ["browser", "bots"]);
+  assert.deepEqual(mixed.tool_groups, ["ok"]);
+  assert.equal("tool_groups" in other, false);
 });

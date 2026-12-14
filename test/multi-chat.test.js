@@ -19,7 +19,6 @@ const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
-const { withComputerLease, authorizeComputerRequest } = await import("../src/agent/computer-lease.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
@@ -61,10 +60,10 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 // A manager whose model replies through `reply(messages, signal)`; every
 // event the renderer would receive is kept in `events`.
 // `more` is passed to the manager as it is (now, onExitRequest, ...).
-async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null, ...more } = {}) {
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, bots = null, ...more } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots, ...more,
+    createAgent, send: (event) => events.push(event), store, maxWorking, bots, ...more,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -210,22 +209,17 @@ test("the working-chat limit is enforced and global settings wait for every chat
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the Cua session is reset only when no other chat is working", async () => {
+test("a chat whose first task is still running is already in the saved list, with its recovery record (#774)", async () => {
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
   const gate = deferred();
-  let resets = 0;
-  const { manager, first } = await managerWith(async (messages, signal) => {
-    if (userSaid(messages, "hold the computer")) await abortable(gate.promise, signal);
-    return final("ok");
-  }, { resetComputer: async () => { resets++; } });
-  const second = await newChat(manager);
-  const run = manager.submit(first, "hold the computer").done;
-  await until(() => manager.get(first).agent.busy, "first busy");
-  await manager.command(second, "/new");
-  assert.equal(resets, 0, "the reset is skipped while the first chat works");
+  const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("reply"); }, { store });
+  assert.equal(saved, null, "nothing has changed yet");
+  const run = manager.submit(first, "a long first task").done;
+  await until(() => manager.get(first).agent.busy && saved !== null, "first task saved");
+  assert.deepEqual(saved.chats.map((chat) => [chat.id, chat.sessionId]), [[first, manager.get(first).agent.recoveryId]]);
   gate.resolve();
   await run;
-  await manager.command(second, "/new");
-  assert.equal(resets, 1);
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
@@ -288,19 +282,6 @@ test("chat input is validated and the replay buffer is ordered and bounded", asy
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the Foreground switch reaches the host's setter", async () => {
-  const calls = [];
-  const manager = createChatManager({ createAgent, send: () => {}, setForeground: (allowed) => { calls.push(allowed); return allowed; },
-    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] } });
-  const first = manager.start();
-  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
-  assert.equal(manager.setForeground(true), true);
-  assert.equal(manager.setForeground(false), false);
-  assert.deepEqual(calls, [true, false]);
-  assert.throws(() => manager.setForeground("on"), /Invalid foreground/);
-  await manager.quitAll({ timeoutMs: 2000 });
-});
-
 test("closing the shown chat shows the next one at once", async () => {
   const { manager, first } = await managerWith(async () => final("hello"));
   const second = await newChat(manager);
@@ -311,42 +292,7 @@ test("closing the shown chat shows the next one at once", async () => {
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("computer calls from different chats never overlap, and Cua authorization reaches the chat holding the lease", async () => {
-  const asked = [];
-  const agentCtx = (name) => ({ name, closed: false, ui: { confirmTool: () => {} },
-    confirmSerially: async (tool) => { asked.push([name, tool.args.summary]); return true; } });
-  const a = agentCtx("a"), b = agentCtx("b");
-  const order = [];
-  const release = deferred();
-  const first = withComputerLease(a, undefined, async () => {
-    order.push("a start");
-    assert.equal(await authorizeComputerRequest("click in a", undefined), true);
-    await release.promise;
-    order.push("a end");
-  });
-  const second = withComputerLease(b, undefined, async () => {
-    order.push("b start");
-    await authorizeComputerRequest("click in b", undefined);
-    order.push("b end");
-  });
-  await until(() => order.length === 1, "first call");
-  release.resolve();
-  await Promise.all([first, second]);
-  assert.deepEqual(order, ["a start", "a end", "b start", "b end"]);
-  assert.deepEqual(asked, [["a", "click in a"], ["b", "click in b"]]);
-  // A waiting call can be cancelled without running.
-  const hold = deferred();
-  const holding = withComputerLease(a, undefined, () => hold.promise);
-  const controller = new AbortController();
-  let ran = false;
-  const waiting = withComputerLease(b, controller.signal, async () => { ran = true; });
-  controller.abort(new DOMException("Cancelled.", "AbortError"));
-  await assert.rejects(waiting, /Cancelled/);
-  hold.resolve(); await holding;
-  assert.equal(ran, false);
-});
-
-test("settling a chat saves it, shows the most recent open chat without creating one, persists, and a new message reopens it", async () => {
+test("Done saves a chat, shows a new chat, persists, and a new message or Undo brings it back (#748)", async () => {
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
   const gate = deferred();
@@ -354,33 +300,35 @@ test("settling a chat saves it, shows the most recent open chat without creating
     if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
     return final("done");
   }, { store });
-  assert.throws(() => manager.settle(first), /no conversation to settle/);
+  assert.throws(() => manager.settle(first), /no conversation to mark Done/);
   await manager.submit(first, "first task").done;
   const result = manager.settle(first);
   assert.equal(result.settled, true);
-  assert.equal(result.activeChatId, first, "with no other open chat, the settled chat stays shown");
-  assert.equal(manager.list().chats.length, 1, "no chat is opened automatically");
+  assert.notEqual(result.activeChatId, first, "Done shows a new chat");
+  const fresh = result.activeChatId;
+  assert.equal(manager.list().chats.length, 2, "one new chat was made for it");
   const summary = manager.list().chats.find((chat) => chat.id === first);
   assert.equal(summary.settled, true); assert.ok(Number.isFinite(summary.settledAt));
+  assert.equal(summary.settledAuto, false, "made Done by the user");
   assert.ok(existsSync(join(SESSION_DIR, `${manager.get(first).agent.recoveryId}.json`)), "the conversation is in History");
   assert.equal(saved.chats.find((chat) => chat.id === first).settled, true, "the open-chat list keeps the flag");
-  // New chats come from the New chat button.
-  const next = manager.create({ activate: false }).id;
-  await manager.whenStarted(next);
-  const slow = manager.submit(next, "slow task").done;
-  await until(() => statusOf(manager, next) === "working", "second chat working");
-  assert.throws(() => manager.settle(next), /Finish or stop/);
-  gate.resolve(); await slow;
-  // Writing in a settled chat reopens it.
-  await manager.submit(first, "follow-up").done;
+  assert.equal("settledAuto" in saved.chats.find((chat) => chat.id === first), false, "only an automatic Done is marked");
+  // Undo brings it back; Done again reuses the empty chat already in Chats.
+  manager.settle(first, false);
   assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
   manager.activate(first);
-  manager.settle(first);
-  assert.equal(manager.activeChatId, next, "settling the shown chat moves to the most recent open chat");
-  manager.settle(next);
-  assert.equal(await manager.clearSettled(), 2);
-  assert.ok(manager.list().chats.every((chat) => !chat.settled));
+  assert.equal(manager.settle(first).activeChatId, fresh, "an empty chat already in Chats is shown, not another new one");
+  assert.equal(manager.list().chats.length, 2);
+  await manager.whenStarted(fresh);
+  const slow = manager.submit(fresh, "slow task").done;
+  await until(() => statusOf(manager, fresh) === "working", "second chat working");
+  assert.throws(() => manager.settle(fresh), /Finish or stop/);
+  gate.resolve(); await slow;
+  // Writing in a Done chat brings it back.
+  await manager.submit(first, "follow-up").done;
+  assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
   assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);
+  await manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("each bot has one chat: bound to the bot, reported to by its runs, and reopened with its conversation", async () => {
@@ -417,7 +365,9 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   assert.match(reports()[0], /^\*\*Unattended run: Finished\*\* · .*\n\nTwo new orders\.$/);
   assert.equal(statusOf(manager, opened.id), "done");
   assert.equal(manager.get(opened.id).agent.conversation.at(-1).content, reports()[0]);
-  assert.equal(botStore.unreportedRunCount(bot.id), 0, "the chat has been given the report");
+  // The marker is saved without holding up the window; the chat itself
+  // remembers the report at once (a placed report is never repeated).
+  await until(() => botStore.unreportedRunCount(bot.id) === 0, "the chat has been given the report");
   assert.equal(manager.deliverBotReports(), 0, "a report is placed once");
   // A run that crashed left no record: the open chat still says so.
   manager.botRunFinished(bot.id, { outcome: "Crashed", report: "", recorded: false });
@@ -476,6 +426,21 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await restarted.manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("a bot deleted during a run in its own chat leaves that chat an ordinary one at once (#920)", async () => {
+  const botStore = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = botStore.createBot({ name: "Short lived", mission: "Be deleted." });
+  const deleteDuringRun = custom("fixture_delete_bot", () => { botStore.deleteBot(bot.id); return { ok: true }; });
+  const { manager } = await managerWith(async (messages) => (messages.some((message) => message.role === "tool") ? final("deleted") : call("fixture_delete_bot")),
+    { tools: [deleteDuringRun], bots: botChatDirectory });
+  const opened = manager.openBot(bot.id);
+  await manager.whenStarted(opened.id);
+  await manager.submit(opened.id, "delete yourself").done;
+  assert.equal(manager.list().chats.find((chat) => chat.id === opened.id).botId, null, "no visit to the Bots page needed");
+  assert.equal((await manager.deleteChat(opened.id)).deleted, true, "Delete is no longer refused as a bot's chat");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("a run report that arrives while the bot's chat works is placed after the reply", async () => {
   const botStore = await import("../src/bots.js");
   const { botChatDirectory } = await import("../src/desktop/bots-data.js");
@@ -500,7 +465,7 @@ test("a run report that arrives while the bot's chat works is placed after the r
   assert.equal(messages().at(-1).role, "RUN REPORT");
   assert.deepEqual(manager.get(opened.id).agent.conversation.slice(-3).map((message) => message.role), ["assistant", "user", "assistant"]);
   assert.match(manager.get(opened.id).agent.conversation.at(-1).content, /Unattended run: Partial.*\n\nThe site was slow\./);
-  assert.equal(botStore.unreportedRunCount(bot.id), 0);
+  await until(() => botStore.unreportedRunCount(bot.id) === 0, "the report is marked as given");
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
@@ -555,7 +520,7 @@ test("a restart keeps each chat's creation and last-activity times, and lists sa
   await older.manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the chat shown after the shown one is settled or closed is no longer unseen (#667)", async () => {
+test("the chat shown after the shown one is made Done or closed is no longer unseen (#667)", async () => {
   const gate = deferred();
   const { manager, first } = await managerWith(async (messages) => {
     // A request that does not stop when asked: closing its chat takes a while.
@@ -569,7 +534,12 @@ test("the chat shown after the shown one is settled or closed is no longer unsee
   await manager.submit(second, "finishes while not shown").done;
   assert.deepEqual(view(second), { status: "done", unseen: true, active: false });
   manager.settle(first);
-  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true }, "settling the shown chat shows the next one, which is then seen");
+  const fresh = manager.activeChatId;
+  assert.notEqual(fresh, second, "Done shows a new chat");
+  assert.deepEqual(view(second), { status: "done", unseen: true, active: false }, "a chat not shown stays unread");
+  // Closing the shown chat shows the next one in Chats, which is then seen.
+  await manager.close(fresh);
+  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true });
 
   // Closing the only chat finds no successor at first. One that finishes
   // unseen while the close is still under way is shown when it ends.
@@ -616,21 +586,183 @@ test("/exit asks the app to close and leaves the chat working when the close is 
   const { createDesktopUI } = await import("../src/desktop/ui.js");
   let closes = 0;
   const ui = createDesktopUI(() => {}, () => { closes++; });
-  const agent = createAgent(ui, { processHooks: false, computerSession: { reset: async () => {}, shutdown: async () => {} } });
+  const agent = createAgent(ui, { processHooks: false });
   await agent.submit("/exit");
   assert.deepEqual([ui.closed, closes], [true, 1]);
 });
 
-test("Clear settled asked twice closes each settled chat once and neither call fails (#669)", async () => {
+test("there is no Clear: at the limit the chat made Done longest ago closes to make room (#748)", async () => {
+  const { MAX_OPEN_CHATS } = await import("../src/desktop/chats/chat-list-store.js");
   const { manager, first } = await managerWith(async () => final("done"));
-  const ids = [first, await newChat(manager), await newChat(manager)];
-  for (const id of ids) await manager.submit(id, "work to settle").done;
-  const open = await newChat(manager);
-  for (const id of ids) manager.settle(id);
-  const results = await Promise.allSettled([manager.clearSettled(), manager.clearSettled()]);
-  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"]);
-  assert.equal(results[0].value + results[1].value, 3, "each call counts the chats it closed");
-  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [open]);
+  await manager.submit(first, "work to finish").done;
+  const done = [first];
+  manager.settle(first);
+  const second = manager.activeChatId;
+  await manager.whenStarted(second);
+  await manager.submit(second, "more work").done;
+  manager.settle(second);
+  done.push(second);
+  while (manager.list().chats.length < MAX_OPEN_CHATS) manager.create({ activate: false });
+  const before = manager.list().chats.map((chat) => chat.id);
+  const extra = manager.create({ activate: false }).id;
+  const after = manager.list().chats.map((chat) => chat.id);
+  assert.equal(after.length, MAX_OPEN_CHATS, "the list stays within the limit");
+  assert.ok(!after.includes(first) && after.includes(second), "the chat made Done first made room");
+  assert.deepEqual(after.filter((id) => !before.includes(id)), [extra]);
+  await until(() => { try { manager.get(first); return false; } catch { return true; } }, "the Done chat closed");
+  // With every chat in Chats and none Done, a new chat is refused.
+  manager.settle(second, false);
+  assert.throws(() => manager.create({ activate: false }), /Mark one Done first/);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("chats idle long enough become Done by themselves, never while working, waiting (in the chat or its browser), unread, pinned or shown (#748, #809)", async () => {
+  config("CONFIRM_TOOLS=1\n");
+  let clock = Date.parse("2026-12-01T09:00:00.000Z");
+  let saved = null;
+  const store = { load: () => null, save: (data) => { saved = data; } };
+  const gate = deferred();
+  const tool = custom("fixture_write", () => ({ ok: true }));
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (messages.some((message) => message.role === "tool")) return final("written");
+    if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
+    if (userSaid(messages, "needs approval")) return call("fixture_write");
+    return final("done");
+  }, { store, tools: [tool], now: () => clock });
+  const chat = async (text) => { const id = await newChat(manager); manager.activate(id); await manager.submit(id, text).done; return id; };
+  const idle = await chat("plain work");
+  const pinned = await chat("pinned work");
+  manager.keep(pinned, true);
+  // Idle, but its browser waits on the user (a hand-off, a page dialog or a certificate).
+  const inBrowser = await chat("browser work");
+  const unread = await chat("unread work");
+  const empty = await newChat(manager);
+  const working = await newChat(manager);
+  manager.activate(working);
+  const slow = manager.submit(working, "slow task").done;
+  await until(() => statusOf(manager, working) === "working", "a chat at work");
+  const waiting = await newChat(manager);
+  manager.activate(waiting);
+  const approval = manager.submit(waiting, "needs approval").done;
+  await until(() => statusOf(manager, waiting) === "awaiting_approval", "a chat waiting on the user");
+  manager.activate(first);
+  await manager.submit(first, "shown work").done;
+  // The unread chat finishes again while another chat is shown.
+  await manager.submit(unread, "more unread work").done;
+  assert.equal(statusOf(manager, unread), "done");
+
+  assert.deepEqual(manager.autoDone(7), [], "nothing has been idle for seven days");
+  clock += 8 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(manager.autoDone(0), [], "0 means never");
+  assert.deepEqual(manager.autoDone(7, { browserWaiting: [inBrowser] }), [idle], "only the idle chat with nothing pending");
+  const summary = manager.list().chats.find((item) => item.id === idle);
+  assert.deepEqual([summary.settled, summary.settledAuto], [true, true]);
+  assert.equal(saved.chats.find((item) => item.id === idle).settledAuto, true, "the list remembers it was automatic");
+  for (const id of [pinned, inBrowser, unread, empty, working, waiting, first]) {
+    assert.equal(manager.list().chats.find((item) => item.id === id).settled, false, `${id} stays in Chats`);
+  }
+  assert.deepEqual(manager.autoDone(7), [inBrowser], "once its browser no longer waits");
+  assert.equal(manager.activeChatId, first, "the shown chat stays shown");
+  // A message brings it back, and it is no longer marked automatic.
+  await manager.submit(idle, "back again").done;
+  assert.deepEqual(["settled", "settledAuto"].map((key) => manager.list().chats.find((item) => item.id === idle)[key]), [false, false]);
+  gate.resolve(); await slow;
+  await manager.quitAll({ timeoutMs: 2000 });
+  await approval.catch(() => {});
+});
+
+test("Delete closes the chat without saving it and deletes every record of its conversation (#748)", async () => {
+  const { listSessions } = await import("../src/sessions.js");
+  const history = () => listSessions().map((item) => ({ id: item.id, ids: [item.id] }));
+  const { manager, first } = await managerWith(async () => final("done"), { conversations: { history } });
+  await manager.submit(first, "a conversation to delete").done;
+  const record = manager.get(first).agent.recoveryId;
+  assert.ok(existsSync(join(SESSION_DIR, `${record}.json`)));
+  const result = await manager.deleteChat(first);
+  assert.equal(result.deleted, true);
+  assert.notEqual(result.activeChatId, first, "a new chat is shown");
+  assert.equal(existsSync(join(SESSION_DIR, `${record}.json`)), false, "its record is gone");
+  assert.ok(!manager.list().chats.some((chat) => chat.id === first));
+  await assert.rejects(manager.deleteChat(first), /closed/);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("with recovery off, Delete also deletes the conversation's /save from History (#908)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
+  // History as the desktop lists it: grouped, without the conversation id.
+  const history = () => groupSessionsByConversation(listSessions()).map(({ id, ids }) => ({ id, ids }));
+  const { manager, first } = await managerWith(async () => final("done"), { conversations: { history } });
+  await manager.submit(first, "a private conversation").done;
+  await manager.command(first, "/save");
+  const { conversationId } = manager.get(first).agent;
+  const records = () => listSessions().filter((item) => item.conversationId === conversationId).map((item) => item.id);
+  assert.equal(records().length, 1, "the /save is in History");
+  assert.equal((await manager.deleteChat(first)).deleted, true);
+  assert.deepEqual(records(), [], "nothing of the conversation is left in History");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const { manager, first } = await managerWith(async () => final("noted"), { store });
+  await manager.submit(first, "a long unsaved conversation").done;
+  const { recoveryId } = manager.get(first).agent;
+  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), false, "nothing written while recovery was off");
+  config("RECOVERY_ENABLED=1\n");
+  await manager.quitAll({ timeoutMs: 2000 });
+  const listed = saved.chats.find((chat) => chat.id === first).sessionId;
+  assert.ok(listed && existsSync(join(SESSION_DIR, `${listed}.json`)), "the open-chat list names a session that exists");
+  const restarted = await managerWith(async () => final("noted"), { store });
+  await restarted.manager.whenStarted(first);
+  assert.ok(restarted.manager.get(first).agent.conversation.some((message) => userSaid([message], "a long unsaved conversation")));
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("whenStarted waits until a reopened chat's conversation is restored, so a message sent at once is taken (#913)", async () => {
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const { manager, first } = await managerWith(async () => final("reply"), { store });
+  await manager.submit(first, "a conversation to reopen").done;
+  await manager.quitAll({ timeoutMs: 2000 });
+  // The agent is ready before its conversation is restored: hold the restore.
+  const restore = deferred();
+  let restoring = false;
+  const slowRestore = (ui, dependencies) => {
+    const agent = createAgent(ui, dependencies);
+    const submit = agent.submit;
+    agent.submit = async (text, options) => {
+      if (String(text).startsWith("/resume")) { restoring = true; await restore.promise; }
+      return submit(text, options);
+    };
+    return agent;
+  };
+  const restarted = await managerWith(async () => final("reply"), { store, createAgent: slowRestore });
+  await until(() => restoring, "restore started");
+  let started = false;
+  const waiting = restarted.manager.whenStarted(first).then(() => { started = true; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(started, false, "still restoring the conversation");
+  restore.resolve();
+  await waiting;
+  await restarted.manager.submit(first, "sent straight away").done;
+  const conversation = restarted.manager.get(first).agent.conversation;
+  assert.ok(userSaid(conversation, "a conversation to reopen") && userSaid(conversation, "sent straight away"));
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a working chat's provider is reported in use; one on the default is too (#901)", async () => {
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("done"); });
+  assert.deepEqual(manager.providersInUse(), { ids: new Set(), usesDefault: false }, "nothing while idle");
+  const run = manager.submit(first, "hold").done;
+  await until(() => manager.get(first).agent.busy, "first chat working");
+  assert.deepEqual(manager.providersInUse(), { ids: new Set(), usesDefault: true });
+  assert.deepEqual(manager.providersInUse({ except: first }), { ids: new Set(), usesDefault: false });
+  gate.resolve();
+  await run;
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
@@ -680,4 +812,32 @@ test("the working-chat limit is read when a message is sent and after a settings
   manager.afterSettingsChange();
   assert.equal(manager.list().maxWorking, 3);
   await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("each chat's tool calls carry its own chat id, and settling or closing a chat ends what it kept open (#808, #810)", async () => {
+  const seen = [];
+  const ended = [];
+  const tool = custom("fixture_chat", (_args, context) => { seen.push(context.chatId); return { ok: true }; });
+  const { manager, events, first } = await managerWith(async (messages) => {
+    if (messages.some((message) => message.role === "tool")) return final("finished");
+    return call("fixture_chat");
+  }, { tools: [tool], onChatEnd: (chatId) => ended.push(chatId) });
+  const second = await newChat(manager);
+  for (const id of [first, second]) {
+    const done = manager.submit(id, "use the tool").done;
+    assert.equal(manager.busy(id), true, "a chat at work is busy");
+    await until(() => statusOf(manager, id) !== "working", "tool call or approval");
+    const prompt = chatEvents(events, id).findLast((event) => event.type === "prompt");
+    if (statusOf(manager, id) === "awaiting_approval") manager.answer(id, prompt.id, "approve");
+    await done;
+    assert.equal(manager.busy(id), false);
+  }
+  assert.deepEqual(seen, [first, second], "each call names the chat that made it");
+  assert.equal(manager.busy("chat-000000000000"), false);
+  manager.settle(first);
+  assert.deepEqual(ended, [first]);
+  manager.settle(first, false);
+  assert.deepEqual(ended, [first], "reopening a chat ends nothing");
+  await manager.close(second);
+  assert.deepEqual(ended, [first, second]);
 });

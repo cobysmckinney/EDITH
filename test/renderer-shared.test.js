@@ -7,40 +7,62 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings-tabs.js";
-import { readStoredFlag, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
+import { readStoredFlag, readStoredText, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
+import { legacyStorageKey } from "../src/legacy-names.js";
 import { filterByWords, searchWords, offeredFilter } from "../src/desktop/renderer/search-view.js";
 import { filterChanges, statusesOf } from "../src/desktop/renderer/changes-view.js";
 import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
 import { filterSkills } from "../src/desktop/renderer/learning-view.js";
-import { filterJobs, healthTagClass } from "../src/desktop/renderer/schedule-view.js";
-import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
+import { healthTagClass, describeSchedule } from "../src/desktop/renderer/schedule-view.js";
+import { botStatus, botListEntries, filterEntries } from "../src/desktop/renderer/bots-view.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system", "updates"]);
-  assert.equal(settingsPointer("models"), "Settings, Models");
-  assert.equal(settingsPointer("system"), "Settings, System");
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "safety", "models", "connections", "updates",
+    "model-details", "subagents", "web", "permissions", "system", "usage", "learning"]);
+  // Five plain tabs, then Advanced (#756, board M6).
+  assert.deepEqual(SETTINGS_TABS.filter((entry) => entry[3] === "plain").map(([, label]) => label),
+    ["General", "Asking and safety", "AI model", "Accounts", "Updates"]);
+  assert.equal(settingsPointer("connections"), "Settings, Accounts");
+  assert.equal(settingsPointer("permissions"), "Settings, Rules");
+  assert.equal(settingsPointer("models"), "Settings, AI model");
+  assert.equal(settingsPointer("system"), "Settings, Tools and folders");
   assert.equal(settingsPointer("updates"), "Settings, Updates");
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
   const panel = readFileSync(join(root, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
-  assert.match(panel, /import \{ SETTINGS_TABS \} from '\.\/settings-tabs\.js';/);
+  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey \} from '\.\/settings-tabs\.js';/);
 });
 
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {
   const saved = new Map();
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("edith.x", true, storage), true, "nothing saved: the fallback");
-  writeStoredFlag("edith.x", false, storage);
-  assert.equal(saved.get("edith.x"), "0");
-  assert.equal(readStoredFlag("edith.x", true, storage), false);
-  writeStoredFlag("edith.x", "yes", storage);
-  assert.equal(readStoredFlag("edith.x", false, storage), true);
-  assert.equal(readStoredFlag("edith.x", null, undefined), null);
+  assert.equal(readStoredFlag("wingman.x", true, storage), true, "nothing saved: the fallback");
+  writeStoredFlag("wingman.x", false, storage);
+  assert.equal(saved.get("wingman.x"), "0");
+  assert.equal(readStoredFlag("wingman.x", true, storage), false);
+  writeStoredFlag("wingman.x", "yes", storage);
+  assert.equal(readStoredFlag("wingman.x", false, storage), true);
+  assert.equal(readStoredFlag("wingman.x", null, undefined), null);
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
-  assert.equal(readStoredFlag("edith.x", false, broken), false);
-  assert.doesNotThrow(() => writeStoredFlag("edith.x", true, broken));
+  assert.equal(readStoredFlag("wingman.x", false, broken), false);
+  assert.doesNotThrow(() => writeStoredFlag("wingman.x", true, broken));
+});
+
+test("a wingman.* key falls back to the edith.* key releases before 27.1 saved, and writes only the new one", () => {
+  const saved = new Map([["edith.sidebarCollapsed", "1"], ["edith.panel", "old"]]);
+  const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
+  assert.equal(readStoredFlag("wingman.sidebarCollapsed", false, storage), true, "the old value is read");
+  writeStoredFlag("wingman.sidebarCollapsed", false, storage);
+  assert.equal(readStoredFlag("wingman.sidebarCollapsed", true, storage), false, "the new value wins");
+  assert.equal(saved.get("edith.sidebarCollapsed"), "1", "the old key is left as it was");
+  assert.equal(readStoredText("wingman.panel", null, storage), "old");
+  assert.equal(readStoredText("wingman.missing", "fallback", storage), "fallback");
+  // Only wingman.* keys have an older name.
+  assert.equal(readStoredText("panel", "fallback", storage), "fallback");
+  assert.equal(legacyStorageKey("wingman.tabs"), "edith.tabs");
+  assert.equal(legacyStorageKey("other.tabs"), null);
 });
 
 // Every source file outside the built output.
@@ -54,7 +76,7 @@ function sources(folder) {
 
 test("no user-facing text names a Settings tab that does not exist", () => {
   const labels = SETTINGS_TABS.map(([, label]) => label);
-  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Storage and updates)\b/;
+  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Storage and updates|Models|Connections|Permissions|System|Storage|Guidance)\b/;
   const found = [];
   for (const file of sources(join(root, "src"))) {
     readFileSync(file, "utf8").split(/\r?\n/).forEach((line, index) => {
@@ -63,7 +85,7 @@ test("no user-facing text names a Settings tab that does not exist", () => {
     });
   }
   assert.deepEqual(found, []);
-  assert.ok(labels.includes("Models") && labels.includes("General"));
+  assert.ok(labels.includes("AI model") && labels.includes("General"));
 });
 
 test("pointers in the renderer are SettingsLinks to real tabs", () => {
@@ -111,7 +133,7 @@ test("a filter whose value is no longer offered applies as All, and the pages us
   }
 });
 
-test("Skills, Schedule and Bots search their own words", () => {
+test("Skills and Bots search their own words", () => {
   const skills = [
     { name: "browser-research", description: "Research on the web", content: "1. Search\n2. Cite sources" },
     { name: "inbox-triage", description: "", example: "sort my unread mail", content: "1. Open the inbox" },
@@ -123,13 +145,18 @@ test("Skills, Schedule and Bots search their own words", () => {
     { id: "1", name: "Morning brief", prompt: "Summarize my unread email", schedule: "0 8 * * 1-5" },
     { id: "2", name: "Disk check", kind: "health", health: { checks: ["disk_space"], notify: "always" }, schedule: "every 1h", prompt: "" },
   ];
-  assert.deepEqual(filterJobs(jobs, "unread").map((job) => job.id), ["1"]);
-  assert.deepEqual(filterJobs(jobs, "weekdays").map((job) => job.id), ["1"], "the schedule as shown, in words");
-  assert.deepEqual(filterJobs(jobs, "disk_space").map((job) => job.id), ["2"], "a health check by its checks");
   const bots = [{ id: "a", name: "Supplier portal bot", mission: "Check new orders", schedule: null }, { id: "b", name: "Price watch", mission: "Report the price", schedule: "every 1h" }];
-  assert.deepEqual(filterBots(bots, "orders").map((bot) => bot.id), ["a"]);
-  assert.deepEqual(filterBots(bots, "on demand").map((bot) => bot.id), ["a"]);
-  assert.deepEqual(filterBots(bots, "hourly", () => "Every hour, hourly").map((bot) => bot.id), ["b"]);
+  // The Bots page searches bots and scheduled tasks as one list (#757).
+  const entries = botListEntries(bots, jobs);
+  const found = (query, describe = describeSchedule) => filterEntries(entries, query, describe).map((entry) => entry.id);
+  assert.deepEqual(found("unread"), ["1"]);
+  assert.deepEqual(found("weekdays"), ["1"], "the schedule as shown, in words");
+  assert.deepEqual(found("disk_space"), ["2"], "a health check by its checks");
+  assert.deepEqual(found("orders"), ["a"]);
+  assert.deepEqual(found("on demand"), ["a"]);
+  assert.deepEqual(found("hourly", (spec) => (spec === "every 1h" ? "Every hour, hourly" : spec)), ["b", "2"]);
+  assert.deepEqual(found("scheduled task"), ["1"], "what each is: a health check is not a scheduled task by name");
+  assert.deepEqual(found("learns from each run"), ["a", "b", "1"]);
 });
 
 test("every page tags an outcome from one map", () => {
@@ -176,7 +203,7 @@ test("list rows, search boxes and delete confirmations each have one implementat
   assert.ok(uses.ExpandableRow >= 8, `ExpandableRow: ${uses.ExpandableRow}`);
   assert.ok(uses.SearchField >= 9, `SearchField: ${uses.SearchField}`);
   assert.match(readFileSync(join(folder, "HistoryPage.jsx"), "utf8"), /<ConfirmButton className="session-delete/);
-  for (const page of ["SkillsPage.jsx", "SchedulePage.jsx", "BotsPage.jsx"]) {
+  for (const page of ["SkillsPage.jsx", "BotsPage.jsx"]) {
     assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
   }
 });

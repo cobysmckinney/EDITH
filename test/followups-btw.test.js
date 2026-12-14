@@ -20,7 +20,7 @@ const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const sessions = await import("../src/sessions.js");
-const { historyEntries, replyProse, resumeSummary } = await import("../src/agent/history-view.js");
+const { historyEntries, interruptedOperations, replyProse, resumeSummary } = await import("../src/agent/history-view.js");
 const { sideQuestionMessage, MAX_SIDE_QUESTION_CHARS } = await import("../src/agent/side-question.js");
 const { createDesktopUI, APPEND_FLUSH_MS } = await import("../src/desktop/ui.js");
 const { createChatManager, createReplayBuffer } = await import("../src/desktop/chats.js");
@@ -79,8 +79,8 @@ test("a resumed history shows what was said and answered, not the host's own mes
   assert.deepEqual(entries.filter((entry) => entry.role !== "TOOL HISTORY"), [
     { role: "SYSTEM", text: "Earlier messages in this conversation were summarized to save space." },
     { role: "HISTORY", text: "List the invoices" },
-    { role: "EDITH", text: "Let me look." },
-    { role: "EDITH", text: "There are three invoices." },
+    { role: "WINGMAN", text: "Let me look." },
+    { role: "WINGMAN", text: "There are three invoices." },
   ]);
   // Host results, client notes and the summary text stay diagnostic detail.
   assert.equal(entries.filter((entry) => entry.role === "TOOL HISTORY").length, 3);
@@ -91,7 +91,7 @@ test("a resumed history shows what was said and answered, not the host's own mes
     { role: "tool", tool_call_id: "a", content: '{"ok":true}' },
     { role: "assistant", content: "tool: the hammer is in the shed" },
   ]);
-  assert.deepEqual(native.map((entry) => entry.role), ["HISTORY", "TOOL HISTORY", "EDITH"]);
+  assert.deepEqual(native.map((entry) => entry.role), ["HISTORY", "TOOL HISTORY", "WINGMAN"]);
   assert.equal(native.at(-1).text, "tool: the hammer is in the shed", "native replies are shown whole");
   assert.equal(replyProse("edith: list_files({})", true), "");
   assert.equal(replyProse(null, true), "");
@@ -109,6 +109,37 @@ test("the resume notice is one line unless the user needs to know more", () => {
   ]);
 });
 
+test("a resume names the operations still running when Wingman closed, by tool only (#774)", () => {
+  const boundary = (extra = {}) => JSON.stringify({ error: "Recovery boundary: execution outcome unconfirmed. This operation may or may not have run.", outcome_unknown: true, ...extra });
+  const conversation = [
+    { role: "user", content: "earlier task" },
+    { role: "assistant", content: null, tool_calls: [{ id: "old", type: "function", function: { name: "old_tool", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "old", content: boundary() },
+    { role: "assistant", content: "Earlier reply." },
+    { role: "user", content: "the task that was cut short" },
+    { role: "assistant", content: null, tool_calls: [
+      { id: "a", type: "function", function: { name: "run_shell", arguments: JSON.stringify({ command: "secret-argument" }) } },
+      { id: "b", type: "function", function: { name: "write_file", arguments: "{}" } },
+      { id: "c", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "a", content: boundary() },
+    { role: "tool", tool_call_id: "b", content: boundary() },
+    { role: "tool", tool_call_id: "c", content: JSON.stringify({ error: "timed out", outcome_unknown: true }) },
+  ];
+  assert.deepEqual(interruptedOperations(conversation), ["run_shell", "write_file"], "only the last turn's, only at the recovery boundary");
+  const bridge = [{ role: "user", content: "task" },
+    { role: "user", content: `WINGMAN HOST RESULT
+Requested operation: run_shell
+Arguments: {}
+Result: ${boundary()}` }];
+  assert.deepEqual(interruptedOperations(bridge), ["run_shell"]);
+  assert.deepEqual(interruptedOperations([{ role: "user", content: "task" }, { role: "tool", tool_call_id: "x", content: boundary() }]), ["an operation"]);
+  const same = { savedModel: "fixture", currentModel: "fixture", savedWorkspace: "/w", foreignWorkspace: false, toolMode: "native", previousToolMode: "native" };
+  assert.deepEqual(resumeSummary({ ...same, interrupted: ["run_shell"] }).split("\n"), ["Conversation resumed. Nothing from it was run again.",
+    "Outcome unknown: run_shell was still running when Wingman closed. Check before trying again; Wingman does not repeat it."]);
+  assert.match(resumeSummary({ ...same, interrupted: ["run_shell", "write_file"] }), /run_shell and write_file were still running .* repeat them\.$/);
+  assert.doesNotMatch(resumeSummary({ ...same, interrupted: interruptedOperations(conversation) }), /secret-argument/);
+});
+
 test("/resume leaves one short notice and keeps the model's caution out of the conversation", async () => {
   const saved = sessions.saveSession({ model: "fixture", toolMode: "native", workspace: process.cwd(), messages: [
     { role: "user", content: "fixture task" },
@@ -121,7 +152,7 @@ test("/resume leaves one short notice and keeps the model's caution out of the c
   assert.equal(agent.conversation.length, 4);
   assert.deepEqual(messagesOf(ui, "SESSION"), ["Conversation resumed. Nothing from it was run again."]);
   assert.deepEqual(messagesOf(ui, "HISTORY"), ["fixture task"]);
-  assert.deepEqual(messagesOf(ui, "EDITH"), ["All done."]);
+  assert.deepEqual(messagesOf(ui, "WINGMAN"), ["All done."]);
   assert(!ui.events.some((e) => e[0] === "message" && String(e[2]).includes("Historical native tool requests")));
   // The model is still told the history was resumed, not executed.
   await agent.submit("carry on");

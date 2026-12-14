@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M7 · Update line · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, header, composer, updateLine, icon } = K;
+
+// The foot of the sidebar on its own, as wide as the sidebar.
+const foot = state => `<div style="width:280px;max-width:100%;background:var(--rail)"><div class="u-foot" style="border-top:0">
+  <div class="u-foot-row"><button class="u-place">${icon('help', 16)}<span>Help</span></button><button class="u-place">${icon('settings', 16)}<span>Settings</span></button></div>
+  ${state ? updateLine(state) : ''}</div></div>`;
+
+board({
+  id: 'M7',
+  title: 'One update line that waits, and What\'s new',
+  issues: [736, 728, 731],
+  lead: 'Today a full-width bar sits above the conversation and, once dismissed, never comes back. In 27 one quiet line at the foot of the sidebar says an update is ready, never takes focus, and becomes more insistent after two and seven days. With a window open Wingman never restarts without a click (decision D4). Versions read "Wingman 27.2".',
+  scenes: [
+    {
+      title: 'The window with an update ready',
+      html: () => windowFrame({ sidebar: { selected: 'invoices', update: 'ready' }, main: K.chat({ header: { title: 'Rename the invoices' }, messages: K.user('Rename the PDF invoices in Downloads\\Invoices.') + K.reply({ fold: '14 steps, 38 seconds', html: '<p>I renamed 23 of 25 invoices.</p>' }) }) }),
+    },
+    {
+      title: 'Its states',
+      cols: 3,
+      tiles: [
+        { label: '1 · Ready', html: () => foot('ready') },
+        { label: '2 · Dismissed (×): hidden for 3 days', html: () => foot(null) },
+        { label: '3 · Ready for 2 days: amber, still dismissible', html: () => foot('insist') },
+        { label: '4 · Ready for 7 days: no × any more', html: () => foot('insist2') },
+        { label: '5 · Needs an administrator (#728)', html: () => foot('admin') },
+        { label: '6 · Downloading on request', html: () => foot('working') },
+      ],
+    },
+    {
+      title: 'After the restart: What\'s new, once',
+      lead: 'Three or four lines from the release notes (#730) on the welcome screen. Dismissed for good with ×. The chat, the draft and the panels come back as they were.',
+      html: () => windowFrame({
+        sidebar: { selected: 'new', needs: [], chats: [{ id: 'new', title: 'New chat', sub: 'now', status: 'idle' }, ...K.DATA.chats] },
+        main: `<section class="chat">${header({ title: 'New chat', done: false })}<div class="u-conv" style="justify-content:flex-start"><div class="welcome">
+          <p class="welcome-date">Friday, December 11</p><h1>Good afternoon</h1>
+          <div class="u-whatsnew"><h2>What's new in Wingman 27.2</h2><ul><li>Each chat has its own browser; the panel shows the chat you are in.</li><li>Approvals say what will happen, where, and whether it can be undone.</li><li>Done and Pin replace Settle and Keep.</li><li>Theme and text size in Settings, General.</li></ul>
+          <div class="u-whatsnew-foot"><button class="text-button small-button">All release notes</button></div><button class="icon-button" aria-label="Dismiss">×</button></div></div></div>${composer({})}</section>`,
+      }),
+    },
+  ],
+  questions: [
+    { q: 'Snooze 3 days on ×; amber after 2 days; no × after 7 days. Never restart by itself with a window open.', rec: 'yes, as drawn (owner question 4 and decision D4).' },
+    { q: 'What\'s new as a card on the welcome screen instead of an automatic tour?', rec: 'yes.' },
+  ],
+});
+</script>
+</body>
+</html>

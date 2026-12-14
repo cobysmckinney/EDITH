@@ -9,7 +9,8 @@
 import { fetchAvailableModels, executeLlmCall } from "./api.js";
 import { runtimeKind } from "./model-runtimes/common.js";
 import { probeToolCalls, probeRequestOptions } from "./tool-probe.js";
-import { classifyRequestFailure, explainRequestFailure, providerLabel, redactKey } from "./request-failure.js";
+import { classifyRequestFailure, explainRequestFailure, providerLabel, redactKey, refusesInstructionRole } from "./request-failure.js";
+import { modelProfile } from "./model-profiles.js";
 import { readProviders, sameEndpoint, keyNeededMessage } from "./providers.js";
 import { normalizeConfigValue } from "./config.js";
 
@@ -61,9 +62,32 @@ async function listStep(endpoint, { listModels, signal }) {
   }
 }
 
-// The native tool-call step: { nativeTools, kind, message, auth? }.
+// What the probe sends where Wingman's requests carry their instructions.
+const CHECK_INSTRUCTIONS = "You are Wingman, a general-purpose AI agent. This request checks the connection to this provider.";
+
+// The native tool-call step: { nativeTools, kind, message, auth?,
+// instructionRole? }. The probe carries a system (or developer) message, as
+// native requests do (#791); a provider that refuses it is probed again
+// without, and instructionRole "user" says Wingman should send its
+// instructions as user text ("" when the message was taken).
 async function toolStep(endpoint, { callModel, signal }) {
-  const send = (history, step) => callModel(history, () => {}, signal, {
+  const { role } = modelProfile({ kind: "api", apiUrl: endpoint.apiUrl, model: endpoint.model }, { toolMode: "native" }).layout;
+  if (role === "user") return probeStep(endpoint, { callModel, signal, instructions: [] });
+  try {
+    const step = await probeStep(endpoint, { callModel, signal, instructions: [{ role, content: CHECK_INSTRUCTIONS }], rethrowRefusal: true });
+    return step.nativeTools === "unknown" ? step : { ...step, instructionRole: "" };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    const step = await probeStep(endpoint, { callModel, signal, instructions: [] });
+    return step.nativeTools === "unknown" ? step
+      : { ...step, instructionRole: "user", message: `${step.message} ${providerLabel(endpoint)} refuses a ${role} message, so Wingman sends its instructions as user text.` };
+  }
+}
+
+// One run of the native tool-call probe. rethrowRefusal: a refused system
+// or developer message is thrown, for toolStep to probe again without it.
+async function probeStep(endpoint, { callModel, signal, instructions, rethrowRefusal = false }) {
+  const send = (history, step) => callModel([...instructions, ...history], () => {}, signal, {
     endpoint: { ...endpoint, toolMode: "native" }, mode: "native", retries: 0, timeoutMs: PROBE_TIMEOUT_MS,
     ...probeRequestOptions("native", step),
   });
@@ -75,6 +99,7 @@ async function toolStep(endpoint, { callModel, signal }) {
       : `${endpoint.model} returned a tool call but did not answer after its result, so Wingman uses the text bridge.` };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
+    if (rethrowRefusal && refusesInstructionRole(error)) throw error;
     const failure = failureOf(error);
     const described = describe(failure, error, endpoint);
     if (failure.kind === "bad_request") {
@@ -93,11 +118,15 @@ function listedSummary(endpoint, models) {
 
 // fields: { kind, name, apiUrl, apiKey, model } (the key already resolved by
 //   the caller: entered, or the saved one for the same address).
-// Returns { reachable, auth, models, nativeTools, toolMode, kind, message }:
+// Returns { reachable, auth, models, nativeTools, toolMode, kind, message,
+//   instructionRole? }:
 //   reachable: true, false or "unknown"; auth: "ok", "rejected" or "unknown";
 //   nativeTools: "pass", "fail" or "unknown" (no model, a local sign-in, or
 //   a failure that says nothing about tools); toolMode: the mode the check
-//   suggests, or null; kind: the failure kind, "" when none; message: words.
+//   suggests, or null; kind: the failure kind, "" when none; message: words;
+//   instructionRole: "user" when the provider refused a system or developer
+//   message and took the probe without it, "" when it took one (#791),
+//   absent when the check could not tell.
 export async function checkProvider(fields, { listModels = fetchAvailableModels, callModel = executeLlmCall, signal = null } = {}) {
   const kind = runtimeKind(fields?.kind ?? "api");
   const endpoint = {
@@ -118,6 +147,7 @@ export async function checkProvider(fields, { listModels = fetchAvailableModels,
     result.toolMode = tools.nativeTools === "pass" ? "native" : tools.nativeTools === "fail" ? "bridge" : null;
     if (tools.auth) result.auth = tools.auth;
     if (tools.kind) result.kind = tools.kind;
+    if (typeof tools.instructionRole === "string") result.instructionRole = tools.instructionRole;
     // A model request that worked shows the address and key work too.
     if (tools.nativeTools !== "unknown" && result.reachable !== true) { result.reachable = true; result.auth = "ok"; }
     notes.push(tools.message);

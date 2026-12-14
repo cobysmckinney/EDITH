@@ -23,7 +23,8 @@
 // as -EncodedCommand to pwsh or powershell (Windows OpenSSH; the host's
 // `shell`, "auto" preferring pwsh).
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -402,7 +403,7 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
   return async function runWinRm({ hosts, command, data, timeoutMs, parallel, signal, state }) {
     const session = sessionFor?.(state);
     if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Wingman running on Windows." }));
-    const directory = mkdtempSync(join(tmpdir(), "edith-remote-"));
+    const directory = mkdtempSync(join(tmpdir(), "wingman-remote-"));
     try {
       const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_dir: directory };
       const budget = winRmRunBudget(hosts.length, parallel, timeoutMs);
@@ -415,7 +416,7 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
       const reason = run.error || String(run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" ") || "The WinRM run reported no results.";
       return hosts.map((host) => ({ host: host.name, error: reason.slice(0, 500), ...(run.timed_out ? { timed_out: true } : {}), ...(run.cancelled ? { cancelled: true } : {}) }));
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      removeTreeSync(directory);
     }
   };
 }
@@ -691,7 +692,7 @@ param($__edithData)
 $ErrorActionPreference = 'Stop'
 ${PS_JSON_READER}
 $__d = ConvertFrom-EdithJson $__edithData
-$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('edith-' + [guid]::NewGuid().ToString('N'))
+$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('wingman-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $__dir -Force | Out-Null
 try {
   foreach ($__f in @($__d.files.PSObject.Properties)) {

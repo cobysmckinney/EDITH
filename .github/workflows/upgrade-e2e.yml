@@ -1,0 +1,93 @@
+name: Upgrade test
+
+# The 6.4 → 27.1 upgrade, end to end (#826, scripts/upgrade-e2e.js): install
+# Wingman 6.4.0 with its own installer, update it to this commit, check the
+# move of ~/.edith to ~/.wingman, force a failed start and check that 6.4
+# runs on the moved data, update forward, uninstall. Per user and under
+# Program Files, each on a fresh windows-2025 runner. Every release is built
+# here and signed with a key made for the run; the release key is never used.
+# release.yml runs the same test on each release before it is published.
+#   gh workflow run upgrade-e2e.yml
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [next, master]
+    paths:
+      - 'src/update/**'
+      - 'src/data-folder-move.js'
+      - 'src/data-dir.js'
+      - 'src/desktop/launch.js'
+      - 'src/main.js'
+      - 'scripts/upgrade-e2e*.js'
+      - '.github/workflows/upgrade-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    name: 6.4 → 27.1 (${{ matrix.mode }}, windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [per-user, per-machine]
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 6.4.0 is rebuilt from its commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Restore the desktop runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Prepare the desktop runtime
+        run: |
+          node src/desktop/launch.js --check --every-percent
+          echo "RUNTIME=$(node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))")" >> "$GITHUB_ENV"
+      - name: Restore the dependencies archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release/cache/modules
+          key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: release-modules-${{ runner.os }}-${{ runner.arch }}-
+      # The candidate: this commit as a release, its scripts unsigned (the
+      # test signs only manifests, with its own key), stamped 27.1.0.
+      - name: Build the candidate
+        run: |
+          node scripts/release-build.js --stage --channel beta --tag "upgrade-test-$GITHUB_RUN_ID" --platform win32-x64 --state release/state --override-version 27.1.0 --out "$RUNNER_TEMP/build"
+          node scripts/release-build.js --seal --no-sign --out "$RUNNER_TEMP/build"
+      - name: Upgrade test
+        env:
+          # Only this job may install under Program Files (scripts/upgrade-e2e.js refuses otherwise).
+          WINGMAN_E2E_MACHINE: ${{ matrix.mode == 'per-machine' && '1' || '' }}
+        run: node scripts/upgrade-e2e.js --mode "$MODE" --release "$RUNNER_TEMP/build/release" --deps "$RUNNER_TEMP/build/deps" --runtime "$RUNTIME" --work "$RUNNER_TEMP/upgrade-$MODE" --report "$RUNNER_TEMP/upgrade-$MODE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: upgrade-report-${{ matrix.mode }}
+          path: ${{ runner.temp }}/upgrade-${{ matrix.mode }}.json
+          if-no-files-found: warn
+          retention-days: 14

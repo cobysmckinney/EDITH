@@ -28,6 +28,10 @@ function run(home, script, args = [], env = {}) {
 }
 
 const lines = (text) => text.trim().split(/\r?\n/);
+// --version's first line (src/cli-usage.js versionLine): "Wingman 6.4.0" before
+// 27, else the name people see and the stored version, such as "Wingman 27.1
+// (27.1.0)" or, in a checkout of a beta line, "Wingman 27.1 dev (abc1234) (27.1.0-beta)".
+const VERSION_LINE = /^Wingman (?:\d+\.\d+\.\d+|\d+\.\d+\S* .*\(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\))$/;
 
 test("--version and --help print and end without opening the terminal interface or setup", (t) => {
   const home = folder(t);
@@ -36,7 +40,7 @@ test("--version and --help print and end without opening the terminal interface 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
     const [name, commit, copy, node, ...rest] = lines(result.stdout);
-    assert.match(name, /^Wingman \d+\.\d+\.\d+/);
+    assert.match(name, VERSION_LINE);
     assert.match(commit, /^Commit:   ([0-9a-f]{7,40}, committed \d{4}-\d{2}-\d{2}|unknown)$/);
     assert.match(copy, /^Copy:     git checkout in .+ \(updated with git\)$/);
     assert.equal(node, `Node.js:  ${process.version}`);
@@ -130,7 +134,7 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
     assert.equal(read.status, 0, read.stderr);
     const text = lines(read.stdout);
     assert.equal(text[0], path);
-    assert.equal(text[1], "Wingman debug pack (edith-debug-v2)");
+    assert.equal(text[1], "Wingman debug pack (wingman-debug-v3)");
     assert.ok(text.includes(`Version:   Wingman ${version}, terminal interface, run ${parseDebugPackFile(readFileSync(path, "utf8")).run}`), read.stdout);
     assert.ok(text.includes("Trigger:   manual"));
     assert.ok(text.some((line) => line.startsWith("Scope:     Metadata only.")));
@@ -139,7 +143,7 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
   // npm run debug stays: src/debug.js run directly takes the same options.
   const direct = run(home, join(repo, "src", "debug.js"), ["--read", path]);
   assert.equal(direct.status, 0, direct.stderr);
-  assert.equal(lines(direct.stdout)[1], "Wingman debug pack (edith-debug-v2)");
+  assert.equal(lines(direct.stdout)[1], "Wingman debug pack (wingman-debug-v3)");
   const printed = run(home, mainJs, ["debug", "--print"]);
   assert.ok(printed.stdout.includes(PACK_BEGIN));
   assert.equal(readdirSync(join(home, ".edith", "debug")).length, 2);
@@ -305,7 +309,9 @@ test("a file that is too large or not a pack is refused with a plain message", (
 });
 
 test("--version describes a git checkout and an installed copy", (t) => {
-  assert.match(versionText(repo), /^Wingman \d+\.\d+\.\d+\nCommit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
+  const [name, ...rest] = versionText(repo).split("\n");
+  assert.match(name, VERSION_LINE);
+  assert.match(rest.join("\n"), /^Commit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
   const installed = join(folder(t), "EDITH");
   mkdirSync(join(installed, "versions"), { recursive: true });
   writeFileSync(join(installed, "package.json"), JSON.stringify({ version: "5.0.0" }));
@@ -332,7 +338,7 @@ function installedCopyWithUpdate(t) {
     if (!existsSync(join(release, "node_modules"))) rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
   mkdirSync(join(root, "src", "update"), { recursive: true });
-  for (const file of ["main.js", "entry-point.js", join("update", "versions.js")]) cpSync(join(repo, "src", file), join(root, "src", file));
+  for (const file of ["main.js", "entry-point.js", "data-dir.js", join("update", "versions.js"), join("update", "boot-guard.js")]) cpSync(join(repo, "src", file), join(root, "src", file));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module", version: "5.0.0" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "5.0.0", commit: "1111111aaaaaa", releasedAt: "2026-11-01T10:00:00.000Z", channel: "stable" }));

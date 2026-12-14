@@ -9,7 +9,7 @@
 //   chats, background (src/desktop/background.js registry), pollMs, now, loadSession
 //   isWorking(chat), hasTask(chat), titleOf(chat)
 //   reportRun(event), recordChat(action), persistList(), emitStatus(),
-//   keepIdleConversations(), shutdownComputer()
+//   keepIdleConversations()
 //   ensureStarted(chat), run(chat, work), restoreConversation(chat)
 //   isConfigured(), activeChatId(), markQuitting()
 import { HEARTBEAT_MS } from "../background.js";
@@ -24,7 +24,7 @@ export const BACKGROUND_NOTES = {
 
 export function createBackgroundHandoff({
   chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,
-  persistList, emitStatus, keepIdleConversations, shutdownComputer, ensureStarted, run, restoreConversation,
+  persistList, emitStatus, keepIdleConversations, ensureStarted, run, restoreConversation,
   isConfigured, activeChatId, markQuitting,
 }) {
   // draining: this process finishes chats after its window closed.
@@ -99,7 +99,6 @@ export function createBackgroundHandoff({
     draining.finished = true;
     clearInterval(draining.timer);
     recordChat("background_done");
-    await bounded(shutdownComputer(), 5000);
     draining.onDone();
   }
 

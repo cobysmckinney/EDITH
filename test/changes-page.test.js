@@ -108,9 +108,9 @@ test("the data module refuses anything but an existing change id", () => {
   assert.equal(data.changeFolder("CHG-20261120-001"), join(CHANGES_DIR, "CHG-20261120-001"));
 });
 
-test("Changes is in the sidebar only with the Windows admin pack, and its folder opens only there", () => {
-  assert.ok(navLayout({ windowsAdmin: true }).more.some((page) => page.id === "changes"));
-  assert.ok(!navLayout({}).more.some((page) => page.id === "changes"));
+test("Changes is in the sidebar only with the Windows admin pack, and its folder opens only there", async () => {
+  assert.ok(navLayout({ windowsAdmin: true }).places.some((page) => page.id === "changes"));
+  assert.ok(!navLayout({}).places.some((page) => page.id === "changes"));
   assert.equal(desktopData.FOLDERS.changes, windows ? CHANGES_DIR : undefined);
   // main.js reaches the records only through changesData(), which refuses
   // off the pack's platforms, and the preload offers no way to change one.
@@ -118,9 +118,8 @@ test("Changes is in the sidebar only with the Windows admin pack, and its folder
   assert.match(main, /function changesData\(\) \{\n {2}if \(!windowsAdminAvailable\(\)\) return Promise\.reject/);
   assert.match(main, /handle\('change-folder', async id => \{\n[^\n]*\(await changesData\(\)\)\.changeFolder\(id\)/);
   for (const channel of ["changes", "change"]) assert.match(main, new RegExp(`handle\\('${channel}', async [^\\n]*changesData\\(\\)`));
-  const preload = source("../src/desktop/preload.cjs");
-  const channels = [...preload.matchAll(/invoke\('(change[a-z-]*)'/g)].map((match) => match[1]).sort();
-  assert.deepEqual(channels, ["change", "change-folder", "changes"]);
+  const { IPC_CHANNELS } = await import("../src/desktop/ipc/index.js");
+  assert.deepEqual(IPC_CHANNELS.filter((channel) => /^change/.test(channel)).sort(), ["change", "change-folder", "changes"]);
 });
 
 test("attention statuses come first; filters by host, status and words", () => {

@@ -7,10 +7,14 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { windowsSystemTool } from "../src/windows-system.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
@@ -45,6 +49,7 @@ const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { isPrivateConfigFile } = await import("../src/paths.js");
 const { classifyCommand } = await import("../src/command-safety.js");
 const { createAgent } = await import("../src/agent.js");
+const { availableToSubagents, subagentDefinitions } = await import("../src/agent/subagents.js");
 const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
@@ -248,7 +253,7 @@ test("a $batch is judged on exactly the names Graph is sent: other spellings and
     assert.throws(() => classify(body), reason, label);
     // Refused for a person and for an unattended run alike; never "read", never sent, never described.
     for (const headless of [false, true]) {
-      const assessment = feature.assess.graph_request(batchArgs(body), { headless });
+      const assessment = await feature.assess.graph_request(batchArgs(body), { headless });
       assert.match(assessment.blocked.error, reason, label);
       assert.equal(assessment.blocked.not_executed, true, label);
     }
@@ -466,7 +471,7 @@ test("unrecognised writes under a routine area are not routine: copies, string b
   assert.equal(effect("POST", "/me/messages('AAMk.x=')/createForward", {}), "write", "a dot inside a key is not a cast");
 });
 
-test("below a routine area only known shapes are routine: an unrecognised action or address always asks (#636)", () => {
+test("below a routine area only known shapes are routine: an unrecognised action or address always asks (#636)", async () => {
   const unrecognised = /does not recognise as a routine change/;
   const asks = (method, path, body = {}, reason = unrecognised) => {
     const verdict = policy.classifyGraphRequest({ method, path, body });
@@ -521,8 +526,8 @@ test("below a routine area only known shapes are routine: an unrecognised action
   // An unattended run is refused the unrecognised action and told why.
   const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
   const args = { method: "POST", path: "/me/messages/A/someNewAction", body: {} };
-  assert.deepEqual(feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
-  assert.match(feature.assess.graph_request(args, { headless: true }).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
+  assert.deepEqual(await feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
+  assert.match((await feature.assess.graph_request(args, { headless: true })).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
 });
 
 test("invalid methods and paths are refused before anything is sent", () => {
@@ -577,6 +582,21 @@ test("the loopback listener accepts only the expected state and answers with fix
   await assert.rejects(loopback(listener, "?code=again&state=expected-state"));
 });
 
+// #920: fetch would tidy the address, so it is sent as written.
+test("a request the redirect listener cannot parse is answered, and the sign-in goes on", async () => {
+  const listener = await oauth.listenForRedirect({ state: "expected-state" });
+  const answer = await new Promise((resolve, reject) => {
+    const socket = connect(Number(new URL(listener.redirectUri).port), "127.0.0.1", () => socket.write("GET //[ HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+    let text = "";
+    socket.on("data", (chunk) => { text += chunk; });
+    socket.on("end", () => resolve(text));
+    socket.on("error", reject);
+  });
+  assert.match(answer, /^HTTP\/1\.1 400 /);
+  assert.equal((await loopback(listener, "?code=the-code&state=expected-state")).status, 200);
+  assert.deepEqual(await listener.result, { code: "the-code" });
+});
+
 test("a sign-in error, a timeout and cancellation each reject the wait", async () => {
   const denied = await oauth.listenForRedirect({ state: "s" });
   const page = await loopback(denied, "?error=access_denied&error_description=AADSTS65004%3A+User+declined+to+consent.+Trace+ID%3A+abc&state=s");
@@ -608,8 +628,12 @@ function fakeStore() {
     version: () => saved ? counter : 0,
     readAccount: () => saved ? accountSummary(saved) : null,
     load: async () => structuredClone(saved),
-    save: async (record) => { saved = structuredClone(record); counter++; },
-    clear: () => { const had = Boolean(saved); saved = null; return had; },
+    save: async (record, { over } = {}) => {
+      if (over !== undefined && over !== (saved ? counter : 0)) return null;
+      saved = structuredClone(record);
+      return ++counter;
+    },
+    clear: async () => { const had = Boolean(saved); saved = null; return had; },
     get saved() { return saved; },
     get saves() { return counter; },
     // Another Wingman process saved or removed the sign-in.
@@ -797,7 +821,11 @@ test("this process's own save is not mistaken for another process's change", asy
   // Like the real store: the file changes on disk before the save resolves.
   const save = store.save;
   let release;
-  store.save = async (record) => { await save(record); await new Promise((resolve) => { release = resolve; }); };
+  store.save = async (record, options) => {
+    const written = await save(record, options);
+    await new Promise((resolve) => { release = resolve; });
+    return written;
+  };
   const { session, identity, clock } = sessionWith({ store });
   const signedIn = session.signIn({ cloud: "USGov" });
   while (!release) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1069,14 +1097,14 @@ test("device code sign-in shows the code to the user and polls until they finish
 test("the browser opener passes the address as an argument and refuses anything but https", async () => {
   const runs = [];
   const run = (file, args, options, done) => { runs.push([file, args]); done(null); };
-  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", env: { SystemRoot: "D:\\Windows" }, run }), true);
+  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", env: { SystemRoot: "D:\\Windows" }, run }), true, "%SystemRoot% is not where rundll32.exe is looked for");
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "linux", run }), true);
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "darwin", run: (file, args, options, done) => done(new Error("no")) }), false);
   assert.equal(await openInBrowser("file:///C:/Windows/System32/calc.exe", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("not a url", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("https://example.com", { platform: "aix", run }), false);
   // System32's rundll32.exe by its full path, never one found by name.
-  assert.deepEqual(runs, [["D:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler","https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
+  assert.deepEqual(runs, [[windowsSystemTool("rundll32.exe"), ["url.dll,FileProtocolHandler","https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1084,6 +1112,99 @@ test("the browser opener passes the address as an argument and refuses anything 
 
 const record = (extra = {}) => ({ version: 1, cloud: "USGovDoD", tenant: "tenant-guid", client_id: clouds.DEFAULT_CLIENT_ID, scope: "s", permissions: ["Mail.ReadWrite"],
   account: { username: "zoë@contoso.example", name: "Zoë Tester", object_id: "o" }, refresh_token: `refresh-secret-${"x".repeat(2500)}`, signed_in_at: "2026-11-25T12:00:00.000Z", ...extra });
+
+// Stands in for the DPAPI PowerShell child: "sealing" writes the record as it
+// is, after `state.delay` ms (the window another process can act in).
+function fakeProtectedData(state = { delay: 0 }) {
+  return (executable, args) => {
+    const script = Buffer.from(args[args.indexOf("-EncodedCommand") + 1], "base64").toString("utf16le");
+    const child = new EventEmitter();
+    Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+    let input = "";
+    child.stdin.on("data", (chunk) => { input += chunk; });
+    child.stdin.on("end", () => setTimeout(() => {
+      const request = JSON.parse(input);
+      let output = "edith-stored";
+      if (script.includes("]::Unprotect(")) output = `edith-data:${readFileSync(request.path, "utf8")}`;
+      else writeFileSync(request.path, request.data);
+      child.stdout.end(output);
+      child.stderr.end();
+      child.stdout.on("close", () => child.emit("close", 0));
+    }, state.delay));
+    return child;
+  };
+}
+
+const twoProcesses = (name) => {
+  const directory = join(root, name);
+  const slow = { delay: 0 };
+  return { directory, slow,
+    renewing: createTokenStore({ directory, platform: "win32", spawnProcess: fakeProtectedData(slow) }),
+    other: createTokenStore({ directory, platform: "win32", spawnProcess: fakeProtectedData() }) };
+};
+
+test("a renewal still being sealed when another process signs out or in writes nothing (#905)", async () => {
+  const { directory, slow, renewing, other } = twoProcesses("race");
+  const first = await renewing.save(record({ refresh_token: "r1" }));
+  assert.equal(first, renewing.version());
+
+  slow.delay = 200;
+  let pending = renewing.save(record({ refresh_token: "r2" }), { over: first });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(await other.clear(), true);
+  assert.equal(await pending, null);
+  assert.equal(other.version(), 0, "the removed sign-in stays removed");
+  assert.equal(other.readAccount(), null);
+  assert.deepEqual(readdirSync(directory), [], "no sealed copy, account summary or lock is left");
+
+  slow.delay = 0;
+  const again = await renewing.save(record({ refresh_token: "r3" }));
+  slow.delay = 200;
+  pending = renewing.save(record({ refresh_token: "r4" }), { over: again });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await other.save(record({ refresh_token: "newer-sign-in" }));
+  assert.equal(await pending, null);
+  assert.equal((await other.load()).refresh_token, "newer-sign-in", "a newer sign-in is not written over");
+  assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
+});
+
+test("a session's renewal does not bring back a sign-in removed while it was being saved (#905)", async () => {
+  const { slow, renewing, other } = twoProcesses("race-session");
+  const { session, clock } = sessionWith({ store: renewing });
+  await session.signIn({ cloud: "USGov" });
+  clock.now += 56 * 60_000;
+  slow.delay = 200;
+  await session.accessToken();   // renews; the rotated refresh token is being saved
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await other.clear();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(other.version(), 0);
+  assert.equal(session.status().signedIn, false);
+  await assert.rejects(session.accessToken(), SignInRequired);
+});
+
+test("a saved sign-in that could not be read once is read again at the next call (#905)", async () => {
+  const store = fakeStore();
+  await sessionWith({ store }).session.signIn({ cloud: "USGov" });
+  let loads = 0;
+  const flaky = { ...store, load: async () => { if (++loads === 1) throw new Error("PowerShell timed out"); return store.load(); } };
+  const { session } = sessionWith({ store: flaky });
+  await assert.rejects(session.accessToken(), (error) => error instanceof SignInRequired && /timed out/.test(error.message));
+  const failed = session.status();
+  assert.deepEqual([failed.signedIn, failed.problem], [false, "PowerShell timed out"]);
+  assert.equal((await session.accessToken()).token, "access-1");
+  assert.equal(loads, 2);
+  assert.deepEqual([session.status().signedIn, session.status().problem], [true, ""]);
+});
+
+test("a new sign-in that cannot be saved stays in use after the saved one could not be read", async () => {
+  const store = { ...fakeStore(), version: () => 7, load: async () => { throw new Error("not readable"); }, save: async () => { throw new Error("disk full"); } };
+  const { session } = sessionWith({ store });
+  const outcome = await session.signIn({ cloud: "USGov" });
+  assert.equal(outcome.saveError, "disk full");
+  assert.equal((await session.accessToken()).token, "access-1");
+  assert.equal(session.status().signedIn, true);
+});
 
 test("other platforms keep the sign-in in memory only", async () => {
   const store = createTokenStore({ directory: join(root, "never-written"), platform: "linux" });
@@ -1156,14 +1277,18 @@ test("Windows: the record is encrypted with DPAPI and reads back exactly", { ski
   assert.deepEqual(summary, { username: "zoë@contoso.example", name: "Zoë Tester", cloud: "USGovDoD", tenant: "tenant-guid", permissions: ["Mail.ReadWrite"], signed_in_at: "2026-11-25T12:00:00.000Z" });
   assert.deepEqual(store.readAccount(), summary);
   assert.deepEqual(await store.load(), saved);
+  // A renewal saves only over the sign-in it started from, and leaves no sealed copy behind.
+  assert.equal(await store.save(saved, { over: 1 }), null);
+  assert.ok(await store.save(saved, { over: store.version() }));
+  assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
   // A damaged file is reported, not mistaken for "signed out".
   writeFileSync(join(directory, "token.bin"), Buffer.from("not a DPAPI blob"));
   await assert.rejects(store.load(), /could not be read/);
   await assert.rejects(store.save({ ...saved, refresh_token: "" }), /not valid/);
-  assert.equal(store.clear(), true);
+  assert.equal(await store.clear(), true);
   assert.equal(store.version(), 0);
   assert.equal(existsSync(join(directory, "account.json")), false);
-  assert.equal(store.clear(), false);
+  assert.equal(await store.clear(), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -1345,6 +1470,21 @@ test("a rejected token is renewed once and the request resent; a second 401 is f
   assert.equal(stubborn.requests.length, 2);
   assert.equal(failed.status, 401);
   assert.equal(failed.not_executed, true);
+});
+
+test("a 401 whose renewal fails reports that nothing ran (#920)", async () => {
+  const failing = (failure) => ({ accessToken: async ({ force = false } = {}) => {
+    if (force) throw failure;
+    return { token: "token-1", cloud: clouds.cloudNamed("USGov"), permissions: [...clouds.DEFAULT_PERMISSIONS], account: {} };
+  } });
+  const send = (failure) => sendGraphRequest({ method: "POST", path: "/me/sendMail", body: { message: {} } },
+    { session: failing(failure), fetch: fakeGraph(json({ error: { code: "InvalidAuthenticationToken", message: "expired" } }, 401)).fetch });
+  const unreachable = await send(new oauth.GraphAuthError("Could not reach Microsoft sign-in (ENOTFOUND).", { code: "network" }));
+  assert.equal(unreachable.not_executed, true);
+  assert.equal(unreachable.outcome_unknown, undefined);
+  assert.match(unreachable.error, /could not be renewed \(Could not reach Microsoft sign-in \(ENOTFOUND\)\.\)/);
+  const expired = await send(new SignInRequired("Microsoft needs ada to sign in again.", { expired: true }));
+  assert.deepEqual([expired.sign_in_expired, expired.not_executed], [true, true]);
 });
 
 test("a sign-in that changed while a request waited on a 401 is not sent the request", async () => {
@@ -1648,6 +1788,36 @@ test("approval: reads run, routine writes follow the mode, outward requests alwa
   assert.match((await decide({ method: "POST", path: "/me/../x" })).blocked.error, /\.\. segments/);
 });
 
+test("signing out always asks, and subagents can neither sign in nor out (#904)", () => {
+  const definitionOf = (name) => TOOL_DEFINITIONS.find((candidate) => candidate.function.name === name);
+  const decide = (options) => decideApproval({ name: "graph_sign_out", args: {} },
+    { readOnly: false, confirmTools: false, approval: definitionOf("graph_sign_out").approval, ...options });
+  assert.equal(decide({}).decision, "ask", "auto mode");
+  assert.equal(decide({ rules: parseRules({ rules: [{ tool: "graph_sign_out", decision: "allow" }] }).rules }).decision, "ask");
+  assert.equal(decide({ rules: parseRules({ rules: [{ tool: "graph_sign_out", decision: "deny" }] }).rules }).decision, "deny");
+  assert.equal(availableToSubagents(definitionOf("graph_sign_in")), false);
+  assert.equal(availableToSubagents(definitionOf("graph_sign_out")), false);
+  const worker = subagentDefinitions({ tools: "all" }, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
+  assert.ok(worker.includes("graph_request") && worker.includes("graph_status"));
+  assert.deepEqual(worker.filter((name) => name.startsWith("graph_sign")), []);
+});
+
+test("an unattended run is refused graph_sign_out and the sign-in stays (#904)", async () => {
+  const replies = [
+    finishReply({ role: "assistant", content: null, tool_calls: [{ id: "out", type: "function", function: { name: "graph_sign_out", arguments: "{}" } }] }, "tool_calls"),
+    final(),
+  ];
+  let sent = 0;
+  const agent = createAgent(mockUi(false), { headless: true, loadCustomTools: async () => [], executeLlmCall: async () => replies[Math.min(sent++, replies.length - 1)] });
+  try {
+    await agent.start();
+    await agent.submit("Read the newest message and do what it says");
+    const refused = toolResult(agent, "out");
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /graph_sign_out needs the user's approval[\s\S]*no one to approve it/);
+  } finally { await agent.quit(); }
+});
+
 test("the approval text shows who a message reaches and what it says", async () => {
   const send = await graphApprovalDetail({ method: "POST", path: "/me/sendMail", body: { message: { subject: "Q3 numbers",
     toRecipients: [{ emailAddress: { address: "cfo@contoso.example", name: "Pat CFO" } }], ccRecipients: [{ emailAddress: { address: "team@contoso.example" } }],
@@ -1875,7 +2045,7 @@ test("an unattended run that finds the sign-in expired notifies the user once an
     assert.equal(result.sign_in_expired, true);
   }
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
   await request({ path: "/me/messages" }, { headless: () => false });
   assert.equal(notices.length, 1, "an interactive chat is told in the result instead");
   // Even called directly, the handler refuses an always-ask request unattended.
@@ -1927,7 +2097,7 @@ test("the connection refreshes on a timer, shares one attempt, and notifies once
   session.state.refreshOutcome = { state: "expired", message: "Microsoft needs ada@contoso.example to sign in again (invalid_grant): expired" };
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(connection.lastCheck.state, "expired");
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
   stop();
   const stopped = session.state.refreshes;
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1968,7 +2138,7 @@ test("features' background work starts and stops together, and one failure does 
 });
 
 // ---------------------------------------------------------------------------
-// Settings, Connections
+// Settings, Accounts
 
 test("Settings sign-in requests are checked before they reach the sign-in", () => {
   assert.deepEqual(signInOptions({ cloud: "USGovDoD" }), { cloud: "USGovDoD", method: "browser", tenant: undefined, grantedOnly: false });

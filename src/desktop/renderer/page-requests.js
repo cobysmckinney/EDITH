@@ -1,0 +1,101 @@
+// What a page is asked to show when it opens: Settings on a tab, the Bots
+// page on one bot or task or on its Upcoming view, the Memory and Help pages
+// on one item, History with its search taking the
+// keyboard, and for the chat a message to compose, a file to attach or a
+// search match to reveal. Each request is { ..., nonce } and lasts one visit.
+import { useCallback, useEffect, useState } from 'react';
+import { useStableCallback } from './ui.jsx';
+import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
+
+const api = window.wingman;
+
+const warningList = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+
+// page: what the window shows (useWorkspaceLayout); openPage shows a page;
+// closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
+export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
+  const [settings, setSettings] = useState(null);
+  const [settingsError, setSettingsError] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('general');
+  // Problems in the settings file (#756): from the settings Wingman read
+  // last, or from a chat's request that found them. The sidebar marks Settings.
+  const [configWarnings, setConfigWarnings] = useState([]);
+  const receiveSettings = useCallback(view => { setSettings(view); setConfigWarnings(warningList(view?.configWarnings)); }, []);
+  const [composeRequest, setComposeRequest] = useState(null);
+  const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
+  const [attachRequest, setAttachRequest] = useState(null);
+  const [botFocus, setBotFocus] = useState(null); // { target?: bot or task id | 'new', nonce }
+  // The Bots page's view: 'all', or 'upcoming' (what /schedule opens); the
+  // sidebar marks the link of the one shown.
+  const [botsView, setBotsView] = useState('all');
+  const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
+  const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
+  const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
+
+  // navigate(place) opens a place in the main area (useWorkspaceLayout).
+  // navigate('settings', tab) opens a Settings tab; without one, the last
+  // tab shown. Until setup is done Settings opens on Models (providers).
+  // Usage, a page before Wingman 27, is Settings, Usage; Schedule is the
+  // Bots page's Upcoming view.
+  const navigate = useCallback(async (requested, requestedTab) => {
+    if (requested === SCHEDULE_PLACE) { showBots(null, 'upcoming'); return; }
+    if (requested === 'bots') setBotsView('all');
+    const [target, tab] = requested === 'usage' ? ['settings', USAGE_SETTINGS_TAB] : [requested, requestedTab];
+    openPage(target);
+    closeSidebarIfNarrow();
+    if (target !== 'settings') return;
+    if (tab || storeRef.current.setupRequired) setSettingsTab(tab ?? 'models');
+    setSettingsError('');
+    try { receiveSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
+  }, []);
+  const saveSettings = useStableCallback(async values => {
+    setSavingSettings(true); setSettingsError('');
+    try {
+      receiveSettings(await api.saveSettings(values));
+      return true;
+    } catch (error) { setSettingsError(error.message); return false; }
+    finally { setSavingSettings(false); }
+  });
+
+  // A message drafted into the shown chat's message box.
+  const compose = useStableCallback(text => { setComposeRequest({ text, nonce: Date.now() }); openPage('chat'); });
+  const consumeCompose = useCallback(() => setComposeRequest(null), []);
+  // query: the words a History search found the chat by; it opens at them.
+  const revealIn = useCallback((chatId, query) => setRevealRequest(query ? { chatId, query, nonce: Date.now() } : null), []);
+  const consumeReveal = useCallback(nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)), []);
+  const requestAttach = useCallback(chatId => setAttachRequest({ chatId, nonce: Date.now() }), []);
+
+  // The Bots page, on one bot or task (or the new-bot form), or on a view
+  // of it ('upcoming').
+  const showBots = useCallback((target, view = 'all') => {
+    setBotFocus({ target, nonce: Date.now() });
+    navigate('bots');
+    setBotsView(view === 'upcoming' ? 'upcoming' : 'all');
+  }, []);
+  const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
+  // The Help page, on a topic (an id from its list) or searching for words.
+  const showHelp = useCallback((topic = null, query = '') => { setHelpRequest({ topic, query, nonce: Date.now() }); navigate('help'); }, []);
+  // History, with its search taking the keyboard.
+  const searchHistory = useCallback(() => { navigate('history'); setHistorySearch(Date.now()); }, []);
+
+  // A focus request applies to one visit of its page.
+  useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
+  useEffect(() => { if (page !== 'help') setHelpRequest(null); }, [page]);
+  useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
+  // /help and /docs in the shown chat open Help instead of filling the
+  // conversation; /schedule opens the Bots page's Upcoming view.
+  useEffect(() => { api.getSettings().then(view => setConfigWarnings(warningList(view?.configWarnings)), () => {}); }, []);
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type === 'config-warnings') { setConfigWarnings(warningList(event.warnings)); return; }
+    if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) { showBots(null, 'upcoming'); return; }
+    if (event?.type !== 'open-help' || event.chatId !== storeRef.current.selectedChatId) return;
+    showHelp(typeof event.topic === 'string' ? event.topic : null, typeof event.query === 'string' ? event.query.slice(0, 100) : '');
+  }), []);
+
+  return {
+    navigate, settings, settingsError, configWarnings, savingSettings, settingsTab, setSettingsTab, saveSettings,
+    composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
+    botFocus, showBots, botsView, setBotsView, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
+  };
+}

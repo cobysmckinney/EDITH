@@ -3,7 +3,7 @@
 // a plain message (#222), and the request's time budget (#224).
 import test, { after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -216,8 +216,6 @@ test("changes nothing can verify finish the task; failed, unknown and unread edi
 
   assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { exit_code: 1 }])), "Blocked");
   assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { outcome_unknown: true }])), "Unknown");
-  // A change on screen stays open until verify_state checks it.
-  assert.equal(taskOutcome(evidenceWith(["computer", { operation: "click", arguments: { window: "w1" } }, { ok: true }])), "Partial");
 });
 
 test("a failed step that a later call of the same tool carried out no longer blocks the task", () => {
@@ -579,20 +577,47 @@ test("an open ask_user does not stop the clock while a subagent beside it keeps 
   assert.deepEqual(endRuns(ui), ["Needs attention"]);
 });
 
-test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
+test("a config that cannot be read when a request starts is set aside, its last good copy used and the problem shown (#390, #773)", async () => {
   const ui = mockUi();
   let rounds = 0;
   const { agent } = await agentWith(async () => { rounds++; return final("Answered."); }, { ui });
   writeFileSync(CONFIG_PATH, baseConfig + "oops-no-equals\n");
   await agent.submit("Hello");
-  assert.equal(rounds, 0);
+  assert.equal(rounds, 1, "the request runs on the last good copy");
   assert.equal(agent.busy, false);
-  assert(ui.events.some((event) => event[0] === "notice" && event[1] === "Request error" && /oops-no-equals|config/i.test(String(event[2]))));
+  assert(ui.events.some((event) => event[0] === "activity" && /Configuration warning: .*could not be read \(Invalid configuration at .*:\d+\. Expected KEY=value\.\).*config\.unreadable-/.test(String(event[1]))),
+    "the hand edit's problem and where the file is kept are shown");
+  assert.doesNotMatch(readFileSync(CONFIG_PATH, "utf8"), /oops-no-equals/, "the good copy is back in place");
   config();
   await agent.submit("Hello again");
-  assert.equal(rounds, 1);
+  assert.equal(rounds, 2);
   assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
   assert.equal(endRuns(ui).at(-1), "Finished");
+});
+
+// The desktop lists the config's problems in Settings (#756) and the chat no
+// longer shows them; the terminal still says each once in the chat.
+test("a problem in the config: listed in Settings by the desktop, said once in a terminal chat", async () => {
+  config("CONTEXT_TOKENS=lots\n");
+  const terminal = mockUi();
+  const { agent: inTerminal } = await agentWith(async () => final("Answered."), { ui: terminal });
+  await inTerminal.submit("Hello");
+  await inTerminal.submit("Hello again");
+  const said = terminal.events.filter((event) => event[0] === "message" && event[1] === "SYSTEM" && /CONTEXT_TOKENS/.test(String(event[2])));
+  assert.equal(said.length, 1, "once, not on every request");
+
+  const desktop = mockUi();
+  const lists = [];
+  desktop.configWarnings = (warnings) => lists.push(warnings);
+  const { agent: inDesktop } = await agentWith(async () => final("Answered."), { ui: desktop });
+  await inDesktop.submit("Hello");
+  assert(desktop.events.some((event) => event[0] === "activity" && /Configuration warning: .*CONTEXT_TOKENS/.test(String(event[1]))), "still in the Activity log");
+  assert(!desktop.events.some((event) => event[0] === "message" && event[1] === "SYSTEM" && /CONTEXT_TOKENS/.test(String(event[2]))), "not in the chat");
+  assert(lists.length >= 1 && lists.at(-1).some((warning) => /CONTEXT_TOKENS/.test(warning)));
+  // Fixed: the next request sends a list without it.
+  config();
+  await inDesktop.submit("Hello again");
+  assert(!lists.at(-1).some((warning) => /CONTEXT_TOKENS/.test(warning)), lists.at(-1).join("\n"));
 });
 
 // ------------------------------------------- a record that stays saveable --

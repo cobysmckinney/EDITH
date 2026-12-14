@@ -101,3 +101,16 @@ export function watchTyping(target) {
   target.addEventListener("keydown", listener, true);
   return () => target.removeEventListener("keydown", listener, true);
 }
+
+// Arrow keys in a menu (#759): Down and Up move to the next or the previous
+// item, wrapping, Home and End to the first or the last. index: the item
+// with focus (-1 for none); count: the items that can take focus. Returns
+// the item to focus, or null for a key a menu does not use.
+export function menuStep(key, index, count) {
+  if (count <= 0) return null;
+  if (key === "ArrowDown") return index < 0 ? 0 : (index + 1) % count;
+  if (key === "ArrowUp") return index < 0 ? count - 1 : (index - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}

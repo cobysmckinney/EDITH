@@ -9,8 +9,7 @@
 //     unknown effect blocks a matching retry anywhere, and Wingman's outcome
 //     reflects them;
 //   - the approval prompt (labelled with the subagent's name), the request
-//     deadline, cancellation, /update (a correction stops every child), and
-//     the computer lease.
+//     deadline and cancellation, and /update (a correction stops every child).
 //   - recovery: before each of its batches the conversation's checkpoint is
 //     saved, so a crash leaves both the delegation and the child's in-flight
 //     actions recorded as outcome unknown.
@@ -19,7 +18,7 @@
 // (its run_shell calls are one-off processes), or further delegation.
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
-import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { isReadOnlyTool, readOnlyCheck, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
@@ -31,13 +30,13 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
 import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
-import { LEASED_TOOLS } from "./computer-lease.js";
+import { briefFields, briefSections, sendsGuidance } from "../subagents/brief.js";
 import { createToolset } from "./tool-groups.js";
 import { frameState } from "./turn-loop.js";
+import { unresolvedStepNotes } from "./unresolved-steps.js";
 
 // Subagents cannot start subagents of their own.
 export const MAX_SUBAGENT_DEPTH = 1;
-const MAX_TASK_CHARS = 20_000;
 
 // Subagents work on the task, never on Wingman itself: no changes to Wingman's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
@@ -65,7 +64,7 @@ export function subagentDefinitions(profile, rootDefinitions) {
   else if (profile.tools === "read-only") {
     // A tool whose effect depends on the call (the browser: looking or
     // acting) is included; the host refuses its changing calls one by one.
-    chosen = available.filter((definition) => nameOf(definition) === "computer" || typeof definition.effect === "function"
+    chosen = available.filter((definition) => typeof definition.effect === "function"
       || isReadOnlyTool(nameOf(definition), rootDefinitions));
   } else {
     const wanted = new Set(profile.tools);
@@ -91,13 +90,9 @@ export function resolveSubagentModel(model, read = readProviders) {
   return { selection: { providerId: provider.id, model: modelName }, mode: providerToolMode(provider), modelName };
 }
 
-function taskText(args) {
-  const clip = (value) => String(value ?? "").trim().slice(0, MAX_TASK_CHARS);
-  return { task: clip(args.task), context: clip(args.context) };
-}
-
-// The child's first message: who it is, the rules it works under, and the task.
-function briefing(profile, { task, context }, { mode }) {
+// The child's first message: who it is, the rules it works under, and its
+// brief (src/subagents/brief.js).
+function briefing(profile, brief, { mode }) {
   return [
     `WINGMAN SUBAGENT: ${profile.name}`,
     `You are the ${profile.name} subagent. Wingman, the user's personal assistant, delegated one task to you. You work on your own:`,
@@ -115,11 +110,9 @@ function briefing(profile, { task, context }, { mode }) {
     ...(process.platform === "win32" ? ["- run_shell runs each command in a fresh PowerShell process: nothing carries over between calls."] : []),
     `- Finish by calling ${SUBMIT_REPORT_NAME} once, alone in its reply: status, a short summary, findings (key, value, and refs: the exact`,
     "  file paths or URLs you read that show it) and gaps (anything unfinished, uncertain, or needing the user).",
-    ...(mode === "bridge" ? [`  In this protocol that is one line: edith: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
+    ...(mode === "bridge" ? [`  In this protocol that is one line: wingman: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
     "",
-    "TASK",
-    task,
-    ...(context ? ["", "CONTEXT FROM WINGMAN", context] : []),
+    ...briefSections(brief),
   ].join("\n");
 }
 
@@ -135,7 +128,7 @@ function stopOnUpdate(turn) {
 // when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
   const fits = (items, share = 1) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars * share;
-  const shrunk = fitActiveTurn(turn.history, fits);
+  const shrunk = fitActiveTurn(turn.history, fits, readOnlyCheck(turn.toolset.definitions));
   if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
   turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
@@ -209,10 +202,13 @@ export function installSubagents(ctx) {
     return ctx.checkpointAsync(parent.tunables);
   }
 
-  // The child's own request inputs. Guidance (AGENTS.md) applies to it; the
-  // skill index, plan and conversation-level notes do not.
+  // The child's own request inputs. Guidance (AGENTS.md) goes with it where
+  // it helps (child.guidance, src/subagents/brief.js); the skill index, plan
+  // and conversation-level notes do not. Its own unresolved steps do (#794).
   function childRequestContext(child) {
     const { mode, tunables, toolset } = child;
+    // A subagent on its own model is built for that model's provider.
+    const profile = child.modelProfile ??= ctx.requestProfile(mode, tunables, child.apiOverrides?.selection ?? ctx.selection);
     const categories = {
       "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
         : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
@@ -221,11 +217,12 @@ export function installSubagents(ctx) {
       // Read once per subagent, not every round (#532).
       ...(child.featureContext ??= featureContextCategories()),
     };
-    const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
+    const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups(),
+      notes: unresolvedStepNotes(child.taskEvidence, { mode }) };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
-      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: child.guidance ? ctx.guidanceText : "", guidanceEnabled: ctx.guidanceEnabled,
+      skills: [], toolDefinitions: toolset.definitions, categories, turnState, subagent: true }) };
   }
 
   // The child's decision points: stop on a task update, insist once on a
@@ -283,11 +280,11 @@ export function installSubagents(ctx) {
     };
   }
 
-  // Checked before approval: a read-only subagent's changes, an exhausted
-  // budget, and the desktop held by another subagent are refused outright.
+  // Checked before approval: a read-only subagent's changes and an exhausted
+  // budget are refused outright.
   function childAdmission(child) {
     return (tool) => {
-      const { agent, current } = child;
+      const { agent } = child;
       // Switching the chat to plan mode stops a subagent's changes too.
       const planned = ctx.admitInMode(tool, child);
       if (planned) return planned;
@@ -296,13 +293,6 @@ export function installSubagents(ctx) {
       }
       if (child.stats.tool_calls >= agent.maxToolCalls) {
         return { error: `Not executed: this subagent has used its budget of ${agent.maxToolCalls} tool calls. Finish now with ${SUBMIT_REPORT_NAME}.`, not_executed: true };
-      }
-      if (LEASED_TOOLS.has(tool.name)) {
-        const holder = current.desktopHolder;
-        if (holder && holder !== child) {
-          return { error: `Not executed: the desktop is in use by the ${holder.agent.label} subagent for this request. Work without the computer and clipboard, or report that this step needs them.`, not_executed: true };
-        }
-        current.desktopHolder = child;
       }
       child.stats.tool_calls++;
       return null;
@@ -318,12 +308,14 @@ export function installSubagents(ctx) {
     const mode = model?.mode ?? parent.mode;
     const { definitions, groups, missing } = subagentDefinitions(profile, parent.toolset.definitions);
     if (missing.length) sink.activity(`Tools not available to this subagent: ${missing.join(", ")}`, "warning");
+    const brief = briefFields(args);
     const child = {
       ...frameState(),
       current: parent.current,
       depth: parent.depth + 1,
       agent: { name: profile.name, label, readOnly: profile.readOnly, maxRounds: profile.maxRounds, maxToolCalls: profile.maxToolCalls },
-      history: [{ role: "user", content: briefing(profile, taskText(args), { mode }), sent_at: new Date().toISOString() }],
+      history: [{ role: "user", content: briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
+      guidance: sendsGuidance(profile, brief),
       mode,
       signal,
       // A subagent on its own model gets that model's budget (runSubagent).
@@ -399,7 +391,6 @@ export function installSubagents(ctx) {
     } finally {
       controller.abort();
       child.taskEvidence.close();
-      if (parent.current.desktopHolder === child) parent.current.desktopHolder = null;
     }
     const stats = { rounds: child.stats.rounds, tool_calls: child.stats.tool_calls, duration_ms: Date.now() - started };
     const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions),

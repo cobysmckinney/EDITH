@@ -1,5 +1,5 @@
 // Writes a zip of files held in memory, for the release's source archive
-// (scripts/release-ftp.js). The same files always give the same bytes:
+// (scripts/release-build.js). The same files always give the same bytes:
 // entries keep the given order and share one fixed timestamp, so rebuilding a
 // release (promoting a beta to stable) names the same archive and uploads
 // nothing new. Installs unpack it with tar.exe or unzip (src/update/updater.js,

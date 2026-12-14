@@ -26,9 +26,11 @@
 //   scope        request: read before each request; window: the desktop
 //                window's own behavior, changed while chats work; app: the
 //                rest of Wingman (scheduler, learning, sign-ins); provider: set
-//                with the provider flows (/model, Settings, Models), never
+//                with the provider flows (/model, Settings, AI model), never
 //                with /config
-//   env          an environment variable that overrides the saved value
+//   env          an environment variable that overrides the saved value, or
+//                its names in the order they are read ([WINGMAN_X, EDITH_X],
+//                src/env-names.js); the first is the one people are shown
 //   aliases      older names still read (the first key found wins)
 //   field        the desktop Settings field that shows and saves it
 //   invalid      what Settings says when its choice is not one of values
@@ -49,6 +51,8 @@ import {
   MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, TOOL_NAME_PATTERN, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
+import { envNames } from "./env-names.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -66,6 +70,7 @@ export const DEFAULT_MAX_WORKING = 4;
 export const HARD_MAX_WORKING = 16;
 export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
 export const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
+export const DEFAULT_SHELL_IDLE_MINUTES = 20;
 export const DEFAULT_REQUEST_DEADLINE_MS = 30 * 60 * 1000;
 const MIN_REQUEST_DEADLINE_MS = 60 * 1000;
 const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
@@ -80,17 +85,17 @@ export const SETTINGS = Object.freeze([
   // --- The model connection (the provider flows set these) -----------------
   { key: "MODEL_RUNTIME", type: "enum", values: RUNTIME_KINDS, default: "api", scope: "provider", env: "MODEL_RUNTIME",
     label: "Model runtime", description: "api (an OpenAI-compatible endpoint), codex or claude (a local CLI).",
-    group: "Model and provider", changedIn: "Settings, Models (Connection)",
+    group: "Model and provider", changedIn: "Settings, AI model (Connection)",
     docs: "api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on this computer instead, with MODEL naming one of their models; see [Providers and models](providers.md)." },
   { key: "API_URL", type: "url", default: null, scope: "provider", env: "API_URL",
     label: "Endpoint", description: "Base URL of the OpenAI-compatible endpoint, without /chat/completions.",
-    group: "Model and provider", changedIn: "Settings, Models",
+    group: "Model and provider", changedIn: "Settings, AI model",
     docs: "Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment." },
   { key: "API_KEY", type: "secret", default: null, scope: "provider", env: "API_KEY",
-    label: "API key", description: "The endpoint's key, stored in plaintext in this file.",
-    group: "Model and provider", changedIn: "Settings, Models",
+    label: "API key", description: "The endpoint's key, kept in the system's protected store where there is one.",
+    group: "Model and provider", changedIn: "Settings, AI model",
     docs: [
-      "The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.",
+      "The endpoint's API key. A key set in the environment is used for that process only and never saved; a key typed at a prompt or in Settings is kept in the system's protected store (see Saved API keys above), or here in plain text where there is none.",
       "A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.",
     ] },
   { key: "MODEL", type: "text", default: null, scope: "provider", env: "MODEL",
@@ -99,7 +104,7 @@ export const SETTINGS = Object.freeze([
     docs: "The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here." },
   { key: "TOOL_MODE", type: "enum", values: ["bridge", "native"], default: "bridge", scope: "provider", env: "TOOL_MODE",
     label: "Tool mode", description: "bridge (Wingman's text protocol, recommended) or native (the provider's function calling).", safeForDiagnostics: true,
-    group: "Model and provider", changedIn: "Settings, Models",
+    group: "Model and provider", changedIn: "Settings, AI model",
     docs: "How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes)." },
 
   // --- Each request ---------------------------------------------------------
@@ -111,10 +116,13 @@ export const SETTINGS = Object.freeze([
     label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Wingman wraps up after its step.", help: true,
     group: "Requests and context",
     docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
+  // The default stays 0 for configurations that do not set it, so existing
+  // installs keep their mode; a configuration Wingman creates is written with
+  // CONFIRM_TOOLS=1, so new installs start in Asks first (src/config.js, #751).
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
-    label: "Ask before changes", description: "1: chats without a mode of their own ask before every change (ask mode); 0: they run changes (auto).", help: true, safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, General",
-    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
+    label: "New chats start in Asks first", description: "1: chats without a mode of their own start in Asks first (ask before every change); 0: in Works on its own (changes run without asking).", help: true, safeForDiagnostics: true,
+    group: "Tools and approvals", changedIn: "Settings, Asking and safety (New chats start in)",
+    docs: "The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md)." },
   { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
@@ -136,7 +144,7 @@ export const SETTINGS = Object.freeze([
     ] },
   { key: "CONTEXT_TOKENS", type: "integer", min: 4_000, max: 2_000_000, default: null, field: "contextTokens", scope: "request",
     label: "Context window", description: "The context window in tokens for every model; replaces MAX_CONTEXT_CHARS and the detected window.", help: true, safeForDiagnostics: true,
-    group: "Requests and context", changedIn: "Settings, Models",
+    group: "Requests and context", changedIn: "Settings, Model details",
     docs: "The model's context window in tokens, for every model. Overrides MAX_CONTEXT_CHARS and the detected window. It becomes characters with the measured characters-per-token ratio (3.5 until measured, never more than 4), keeping 15% (at most 16000 tokens, or MAX_TOKENS) for the reply. /context window <tokens> sets one model's window instead." },
   { key: "KEEP_RECENT_MESSAGES", type: "integer", min: 1, max: 100, default: DEFAULT_KEEP_RECENT_MESSAGES, scope: "request",
     label: "Recent messages kept", description: "Recent messages kept whole when older turns are compacted.", safeForDiagnostics: true,
@@ -152,12 +160,12 @@ export const SETTINGS = Object.freeze([
   { key: "COMPACTION", type: "enum", values: ["model", "deterministic"], default: "model", field: "compaction", scope: "request",
     invalid: "Choose how older messages are summarized.",
     label: "Summarizing older messages", description: "model asks the model to summarize removed turns; deterministic keeps only Wingman's own record.", safeForDiagnostics: true,
-    group: "Requests and context", changedIn: "Settings, Models",
+    group: "Requests and context", changedIn: "Settings, Model details",
     docs: "When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used." },
   { key: "REQUEST_TIMEOUT_MS", type: "integer", min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, default: CHAT_TIMEOUT_MS, scope: "request",
     label: "Model reply timeout", description: "Milliseconds a model reply may take.", safeForDiagnostics: true,
     group: "Requests and context",
-    docs: "How long one model call may take, in milliseconds. A shell command's timeout is set per call instead." },
+    docs: "How long one model call may wait for the first part of its reply, in milliseconds. Once the reply is coming in, a pause of more than 90 seconds (or this, if shorter) ends it. A shell command's timeout is set per call instead." },
   { key: "REQUEST_RETRIES", type: "integer", min: 0, max: MAX_REQUEST_RETRIES, default: DEFAULT_REQUEST_RETRIES, scope: "request",
     label: "Retries", description: "Retries of a model request after a transient failure.", safeForDiagnostics: true,
     group: "Requests and context",
@@ -184,16 +192,16 @@ export const SETTINGS = Object.freeze([
     docs: "1 marks the unchanging start of each request (instructions and tools) as cacheable with Anthropic-style cache_control blocks. Only useful with a provider or gateway that understands them, so it is off unless you turn it on." },
   { key: "STREAM_USAGE", type: "boolean", default: (config, env) => isOpenAiEndpoint(env.API_URL || config.API_URL), field: "streamUsage", scope: "request",
     label: "Ask for token counts", description: "1 asks the endpoint for token counts at the end of streamed replies, 0 never; unset: only api.openai.com is asked.", safeForDiagnostics: true,
-    group: "Model and provider", changedIn: "Settings, Models", docsDefault: "1 for api.openai.com, else 0",
+    group: "Model and provider", changedIn: "Settings, Model details", docsDefault: "1 for api.openai.com, else 0",
     docs: "1 asks the endpoint for token counts at the end of streamed replies (stream_options.include_usage), 0 never does. Unset, each request decides by the endpoint it goes to, because some gateways reject the field." },
   price("PRICE_INPUT_PER_MTOK", "priceInput", "input", {
-    group: "Cost estimates", changedIn: "Settings, Models",
+    group: "Cost estimates", changedIn: "Settings, Model details",
     docs: "Price per million input tokens, for the cost estimates in /usage and the desktop. Estimates only." }),
   price("PRICE_CACHED_INPUT_PER_MTOK", "priceCachedInput", "cached input", {
-    group: "Cost estimates", changedIn: "Settings, Models",
+    group: "Cost estimates", changedIn: "Settings, Model details",
     docs: "Price per million cached input tokens." }),
   price("PRICE_OUTPUT_PER_MTOK", "priceOutput", "output", {
-    group: "Cost estimates", changedIn: "Settings, Models",
+    group: "Cost estimates", changedIn: "Settings, Model details",
     docs: "Price per million output tokens." }),
   { key: "SEARCH_PROVIDER", type: "enum", values: SEARCH_PROVIDERS, default: "duckduckgo", field: "searchProvider", scope: "request",
     invalid: "Choose a supported search provider.",
@@ -201,9 +209,9 @@ export const SETTINGS = Object.freeze([
     group: "Web search", changedIn: "Settings, Web search",
     docs: "Where web_search gets results: duckduckgo needs no key, brave and tavily need SEARCH_API_KEY, searxng needs SEARCH_URL." },
   { key: "SEARCH_API_KEY", type: "secret", default: null, field: "searchKey", scope: "request",
-    label: "Search key", description: "The brave or tavily key; it stays in this file and the main process.",
+    label: "Search key", description: "The brave or tavily key, kept in the system's protected store where there is one.",
     group: "Web search", changedIn: "Settings, Web search",
-    docs: "The key for brave or tavily. It stays in this file and Wingman's main process, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER)." },
+    docs: "The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Wingman's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER)." },
   { key: "SEARCH_KEY_PROVIDER", type: "enum", values: SEARCH_PROVIDERS, default: null, scope: "request",
     label: "Search key's provider", description: "The provider SEARCH_API_KEY was entered for; the key is sent to no other.",
     group: "Web search", changedIn: "Settings, Web search (saved with the key)",
@@ -218,10 +226,10 @@ export const SETTINGS = Object.freeze([
     label: "Chats working at once", description: "How many desktop chats may run a task at the same time.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
     docs: "How many desktop chats may run a task at once. A change applies to the next message, also while chats work." },
-  { key: "KEEP_AWAKE", type: "boolean", default: true, env: "EDITH_KEEP_AWAKE", field: "keepAwake", scope: "window",
+  { key: "KEEP_AWAKE", type: "boolean", default: true, env: envNames("KEEP_AWAKE"), field: "keepAwake", scope: "window",
     label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a chat or scheduled task works (the display may still lock).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it." },
+    docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
     label: "Notify when a chat needs you", description: "1: while Wingman is not in front, a chat that finishes or waits for you flashes the taskbar and notifies.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
@@ -240,7 +248,7 @@ export const SETTINGS = Object.freeze([
   { key: "LEARNING", type: "enum", values: LEARNING_MODES, default: "auto", field: "learningMode", scope: "app",
     invalid: "Choose how Wingman learns from your work.",
     label: "Learning", description: "auto applies learned skills and memories with undo, suggest queues them for review, off learns nothing.",
-    group: "Learning", changedIn: "Settings, General; the Skills page",
+    group: "Learning", changedIn: "Settings, Learning details",
     docs: "How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md)." },
   { key: "LEARNING_DAILY_LIMIT", type: "integer", min: 0, max: 500, default: 20, scope: "app",
     label: "Reflections per day", description: "How many finished tasks Wingman reflects on per day.",
@@ -266,17 +274,21 @@ export const SETTINGS = Object.freeze([
     label: "Administrator session idle time", description: "Minutes without commands before a chat's elevated PowerShell session closes (Windows).",
     group: "Tools and approvals",
     docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it." },
+  { key: "SHELL_IDLE_MINUTES", type: "integer", min: 0, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_SHELL_IDLE_MINUTES, scope: "app",
+    label: "Shell session idle time", description: "Minutes without commands before a chat's PowerShell session closes (Windows; 0: never).", safeForDiagnostics: true,
+    group: "Tools and approvals",
+    docs: "Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone." },
   { key: "GRAPH_CLIENT_ID", type: "text", default: null, scope: "app", env: "GRAPH_CLIENT_ID",
     label: "Microsoft 365 application", description: "An application registered in your own tenant, instead of the public Graph client.",
     group: "Microsoft 365", docsDefault: "Microsoft Graph Command Line Tools", docsValues: "an application (client) ID",
     docs: "Sign in with an application registered in your own tenant instead of the public client. It needs \"Allow public client flows\" and the redirect URI http://localhost." },
   { key: "GRAPH_CLOUD", type: "text", default: null, scope: "app", env: "GRAPH_CLOUD",
     label: "Microsoft 365 cloud", description: "The cloud a new Microsoft 365 sign-in starts with.",
-    group: "Microsoft 365", changedIn: "Settings, Connections", docsDefault: "Global", docsValues: "Global, USGov or USGovDoD",
+    group: "Microsoft 365", changedIn: "Settings, Accounts", docsDefault: "Global", docsValues: "Global, USGov or USGovDoD",
     docs: "The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md)." },
   { key: "GRAPH_TENANT", type: "text", default: null, scope: "app", env: "GRAPH_TENANT",
     label: "Microsoft 365 tenant", description: "The tenant a new Microsoft 365 sign-in starts with.",
-    group: "Microsoft 365", changedIn: "Settings, Connections (More options)", docsDefault: "common (Global), organizations (USGov, USGovDoD)", docsValues: "a tenant ID or verified domain",
+    group: "Microsoft 365", changedIn: "Settings, Accounts (More options)", docsDefault: "common (Global), organizations (USGov, USGovDoD)", docsValues: "a tenant ID or verified domain",
     docs: "The tenant to sign in to, for guest accounts." },
 ].map((entry) => Object.freeze(entry)));
 
@@ -307,14 +319,21 @@ export function settingDefault(keyOrEntry, config = {}, env = process.env) {
   return entry.default;
 }
 
+// The environment variables that override a setting, in the order they are
+// read; the first is the name people are shown. [] when none does.
+export function settingEnvNames(keyOrEntry) {
+  return [].concat(entryOf(keyOrEntry).env ?? []);
+}
+
 const present = (value) => value !== undefined && value !== null && String(value).trim() !== "";
 
 // Where a setting's value comes from: { source, raw, name }. source is
-// "environment" (env, naming the variable), "config" (naming the key or the
+// "environment" (env, naming the variable that is set), "config" (naming the key or the
 // older alias it was saved under) or "default".
 export function settingSource(keyOrEntry, config = {}, env = process.env) {
   const entry = entryOf(keyOrEntry);
-  if (entry.env && present(env[entry.env])) return { source: "environment", raw: env[entry.env], name: entry.env };
+  const variable = settingEnvNames(entry).find((name) => present(env[name]));
+  if (variable) return { source: "environment", raw: env[variable], name: variable };
   for (const name of [entry.key, ...(entry.aliases ?? [])]) {
     if (present(config[name])) return { source: "config", raw: config[name], name };
   }
@@ -431,8 +450,8 @@ export function unknownSettingKeys(config = {}) {
 
 export function unknownKeyWarning({ key, suggestion }) {
   return suggestion
-    ? `${key} in ~/.edith/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
-    : `${key} in ~/.edith/config is not a Wingman setting; it is ignored.`;
+    ? `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
+    : `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; it is ignored.`;
 }
 
 // Every setting's value ({ KEY: value }) and every problem in the config:

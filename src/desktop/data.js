@@ -3,15 +3,17 @@
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
-import { replaceStoreFile } from '../store-file.js';
+import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
-import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
+import { listMemories, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
+import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
-import { recentRuns, botFromScheduledTask } from '../bots.js';
-import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
+import { recentRuns, botFromScheduledTaskAsync } from '../bots.js';
+import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
-import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
+import { skillDisplay } from '../skill-display.js';
+import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
@@ -19,12 +21,13 @@ import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
 import { statsFor } from './learning-data.js';
-import { undoLearnedMemory } from '../learning/memory-undo.js';
+import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
+import { DATA_DIR_LABEL } from '../data-dir.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
 // A string no longer than limit: the check of every text field a page sends.
@@ -59,9 +62,9 @@ export function memoriesView(sessions = listSessions()) {
 }
 
 // Undo on a "Wingman saved a memory" notice: version is the notice's.
-export function undoLearnedMemoryFromDesktop(name, version) {
+export async function undoLearnedMemoryFromDesktop(name, version) {
   if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
-  const result = undoLearnedMemory(name, version);
+  const result = await undoLearnedMemoryAsync(name, version);
   recordDiagnostic('learning_undo', { action: result.action });
   return result;
 }
@@ -69,7 +72,9 @@ export function undoLearnedMemoryFromDesktop(name, version) {
 // fields.create: the page's Add form, whose name is made from what was typed.
 // A name that is taken is refused here, since the page's list can be stale;
 // without it the save is an edit of that memory.
-export function saveMemoryFromDesktop(fields, sessions) {
+// The writes below wait for another process's lock on their file without
+// holding up the window (the store layer's updateAsync, #915).
+export async function saveMemoryFromDesktop(fields, sessions) {
   if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000)) ||
       !['undefined', 'boolean'].includes(typeof fields.create)) {
     throw new Error('Invalid memory.');
@@ -81,13 +86,13 @@ export function saveMemoryFromDesktop(fields, sessions) {
   }
   // What the user types or corrects on the Memory page is their own statement:
   // it may edit a memory they stated, and a later inference cannot overwrite it.
-  saveMemory({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  await saveMemoryAsync({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
   return memoriesView(sessions);
 }
 
-export function deleteMemoryFromDesktop(name, sessions) {
+export async function deleteMemoryFromDesktop(name, sessions) {
   if (!shortText(name, 64)) throw new Error('Invalid memory name.');
-  deleteMemory(name);
+  await deleteMemoryAsync(name);
   return memoriesView(sessions);
 }
 
@@ -127,20 +132,38 @@ function markResultsSeen(id) {
   const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
-  replaceStoreFile(path, `${newest}\n`);
+  writeWholeFile(path, `${newest}\n`);
 }
 
 function taskRuns(id) {
   try { return recentRuns(id, 8).map(({ notebookVersion: _none, ...run }) => run); } catch { return []; }
 }
 
+// The approval mode a job's unattended runs work in, for the Bots page
+// editor: approvalMode is the job's own, or Works on its own for a job saved
+// before it had one (approvalModeOwn false; jobRunMode). Direct jobs run no
+// model and have none.
+export function jobModeView(job) {
+  if (job.kind && !isBotJob(job)) return {};
+  const own = jobApprovalMode(job);
+  return { approvalMode: jobRunMode(job), approvalModeOwn: Boolean(own) };
+}
+
+// A mode the editor sent: undefined (the field was not sent) or one of
+// JOB_APPROVAL_MODES. Anything else is refused.
+export function editorApprovalMode(value) {
+  if (value === undefined) return undefined;
+  if (!JOB_APPROVAL_MODES.includes(value)) throw new Error('Invalid approval mode.');
+  return value;
+}
+
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
-    enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
+    enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at, waitingForNetwork: isWaitingForNetwork(job),
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
-    ...(job.kind ? directJobView(job) : {}),
+    ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
   };
 }
 
@@ -159,58 +182,72 @@ function readJobViews() {
   catch (error) { return { jobs: [], error: error.message }; }
 }
 
+// A damaged schedule.json that was set aside (#778): { kept, at, folder },
+// the copy's file name, when it was set aside and the data folder's name,
+// or null. The Schedule and Bots pages show a quiet banner for it.
+function scheduleFileView() {
+  try {
+    const notice = scheduleFileNotice();
+    return notice ? { kept: notice.kept, at: notice.at, folder: DATA_DIR_LABEL } : null;
+  } catch { return null; }
+}
+
 // Whether the scheduler runs, and where. The Bots view needs only this part.
 export function schedulerView() {
   const status = schedulerStatus();
   return { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
-    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null };
+    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null, fileNotice: scheduleFileView() };
 }
 
 export function scheduleView() {
-  return { scheduler: schedulerView(), ...readJobViews() };
+  // The jobs first: reading them sets a damaged file aside, which the scheduler view then reports.
+  const jobs = readJobViews();
+  return { scheduler: schedulerView(), ...jobs };
 }
 
-export function createJobFromDesktop(fields, workspace) {
-  if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000) ||
-      typeof fields.allowComputer !== 'boolean') {
+export async function createJobFromDesktop(fields, workspace) {
+  if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, allowComputer: fields.allowComputer, workspace });
+  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return scheduleView();
 }
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
-// edit (payload: { name, schedule, prompt, allowComputer }, checked as on
+// edit (payload: { name, schedule, prompt, approvalMode? }, checked as on
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
-export function jobActionFromDesktop(id, action, payload = null) {
+export async function jobActionFromDesktop(id, action, payload = null) {
   if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
     const direct = Boolean(findJob(id).kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
-        (!direct && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
+        (!direct && !shortText(payload.prompt, 8_000))) {
       throw new Error('Invalid scheduled task.');
     }
-    updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
-      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, allowComputer: payload.allowComputer });
+    await updateJobAsync(id, direct ? { name: payload.name, schedule: payload.schedule }
+      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, approvalMode: editorApprovalMode(payload.approvalMode) });
     return scheduleView();
   }
-  if (action === 'make-bot') { botFromScheduledTask(id); return { ...scheduleView(), bot: id }; }
+  if (action === 'make-bot') { await botFromScheduledTaskAsync(id); return { ...scheduleView(), bot: id }; }
   if (action === 'seen') { markResultsSeen(id); return scheduleView(); }
-  if (action === 'pause') setJobEnabled(id, false);
-  else if (action === 'resume') setJobEnabled(id, true);
+  if (action === 'pause') await setJobEnabledAsync(id, false);
+  else if (action === 'resume') await setJobEnabledAsync(id, true);
   // A run in progress is stopped with the task.
-  else if (action === 'remove') removeScheduledJob(id);
+  else if (action === 'remove') await removeScheduledJobAsync(id);
   // A paused task runs once and stays paused.
-  else if (action === 'run') queueJobRun(id);
+  else if (action === 'run') await queueJobRunAsync(id);
   else throw new Error('Unknown scheduled task action.');
   return scheduleView();
 }
 
+// title and summary are for people (#753, src/skill-display.js); the model
+// reads the name, description and content.
 export function skillsView() {
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
-    name: skill.name, description: skill.description || '', builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
+    name: skill.name, description: skill.description || '', ...skillDisplay(skill),
+    builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
     // Learned (or learning-updated) skills: origin, version and usage counts,
     // and for a /learn skill the document or page it was learned from.
     learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
@@ -245,26 +282,25 @@ export function addPermissionFromDesktop(rule) {
   const clean = Object.fromEntries(Object.entries(rule).filter(([, value]) => value.trim() !== '').map(([key, value]) => [key, value.trim()]));
   const { warnings } = parseRules({ rules: [clean] });
   if (warnings.length) throw new Error(warnings[0].replace(/^approvals\.json rule 1 ignored: /, ''));
-  addApprovalRule({ ...clean, note: ruleNote('Added in Settings') });
-  return permissionsView();
+  // The request is checked at once; the save waits for another process's
+  // lock without holding up the window, and resolves the new view.
+  return addApprovalRuleAsync({ ...clean, note: ruleNote('Added in Settings') }).then(() => permissionsView());
 }
 
 // index and the rule's id as listed; a list that is out of date is refused
-// by removeApprovalRule.
+// by removeApprovalRule. Resolves the new view.
 export function removePermissionFromDesktop(index, id) {
   if (!Number.isSafeInteger(index) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) throw new Error('Invalid rule removal.');
-  removeApprovalRule(index, id);
-  return permissionsView();
+  return removeApprovalRuleAsync(index, id).then(() => permissionsView());
 }
 
 // index, direction (up or down) and the rule's id as listed; a list that is
-// out of date is refused by moveApprovalRule.
+// out of date is refused by moveApprovalRule. Resolves the new view.
 export function movePermissionFromDesktop(index, direction, id) {
   if (!Number.isSafeInteger(index) || !['up', 'down'].includes(direction) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) {
     throw new Error('Invalid rule move.');
   }
-  moveApprovalRule(index, direction, id);
-  return permissionsView();
+  return moveApprovalRuleAsync(index, direction, id).then(() => permissionsView());
 }
 
 function pricesConfigured() {
@@ -300,7 +336,7 @@ export async function loadedCustomToolDefinitions() {
 }
 
 export function diagnosticsView() {
-  return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR } };
+  return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR }, dataFolder: DATA_DIR_LABEL };
 }
 
 const RUNS_SINCE_SHOWN = 5;
@@ -335,7 +371,8 @@ export function overviewView(since = null, now = Date.now()) {
     recentRuns: runsSince(stored, after),
     newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
-    skills: readBuiltInSkills().length + readUserSkills().length,
+    // The user's own skills, which the welcome brief counts (#753).
+    personalSkills: readUserSkills().length,
     // Optional packs this platform has; the renderer shows their pages
     // (Scripts, Changes) only when present.
     featurePacks: { windowsAdmin: windowsAdminAvailable() },

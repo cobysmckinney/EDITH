@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
-import { NAV_PAGES, MORE_MENU, navLayout, menuIndexAfterKey } from "../src/desktop/renderer/nav-view.js";
+import { PLACES, FOOT_PLACES, BOT_PLACES, BOT_LINKS, SCHEDULE_PLACE, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
 
 const steps = [
@@ -23,12 +23,17 @@ test("versions compare numerically and ignore suffixes", () => {
   assert.equal(compareVersions("5.1.0-beta.1", "5.1.0"), 0);
 });
 
-test("first launch shows the whole tour without news-only steps", () => {
-  const tour = startupTour({ version: "5.0.1", seenVersion: null });
+test("first launch offers the tour and starts nothing; the tour is four steps (#755)", () => {
+  assert.deepEqual(startupTour({ version: "5.0.1", seenVersion: null }), { kind: "offer" });
+  const tour = fullTour();
   assert.equal(tour.kind, "tour");
-  assert.equal(tour.steps[0].id, "welcome");
-  assert.deepEqual(tour.steps.slice(1).map(step => step.id), TOUR_STEPS.filter(step => !step.newsOnly).map(step => step.id));
-  assert.deepEqual(fullTour(), tour);
+  assert.deepEqual(tour.steps.map(step => step.id), ["composer", "conversation", "answer", "sidebar"],
+    "the message box, watching it work, answering a request, the sidebar");
+  assert.deepEqual(tour.steps, TOUR_STEPS.filter(step => !step.newsOnly));
+  for (const step of tour.steps) {
+    assert.equal(step.since, BASELINE, `${step.id} is in the tour, never in What's new`);
+    assert.ok(step.target, `${step.id} points at something`);
+  }
 });
 
 test("an update shows only the steps added since the seen release, up to the installed one", () => {
@@ -66,38 +71,37 @@ test("every step has text, and every release step names a valid version", () => 
   }
 });
 
-test("the sidebar foot keeps a few icons and puts the other sections under More", () => {
+test("the sidebar lists Skills, Memory and History as rows, Help and Settings at its foot, and no More menu", () => {
   const everywhere = navLayout({});
-  assert.deepEqual(everywhere.pinned.map(page => page.id), ["history"]);
-  assert.deepEqual(everywhere.more.map(page => page.id), ["schedule", "skills", "memory", "usage", "help"]);
+  assert.deepEqual(everywhere.places.map(page => page.id), ["skills", "memory", "history"]);
+  assert.deepEqual(everywhere.foot.map(page => page.id), ["help", "settings"]);
   assert.deepEqual(navLayout(undefined), everywhere);
   const windows = navLayout({ windowsAdmin: true });
-  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "changes", "memory", "usage", "help"]);
-  assert.deepEqual([...windows.pinned, ...windows.more].map(page => page.id).sort(), NAV_PAGES.map(page => page.id).sort());
+  assert.deepEqual(windows.places.map(page => page.id), ["skills", "memory", "history", "scripts", "changes"]);
+  assert.ok([...windows.places, ...windows.foot].every(page => page.label && page.icon), "every row is labelled");
+  // Every place has a row or a link in the sidebar; Usage is a tab of Settings now.
+  assert.deepEqual([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(page => page.id).sort(), [...PLACE_IDS].sort());
+  assert.deepEqual([...PLACE_IDS].sort(), ["bots", "changes", "help", "history", "memory", "scripts", "settings", "skills"]);
+  assert.equal(isPlace("usage"), false);
+  // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
+  // but the request its link (and older callers) make.
+  assert.equal(isPlace(SCHEDULE_PLACE), false);
+  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "All bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
+  assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
+  assert.equal(USAGE_SETTINGS_TAB, "usage");
+  assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
+  assert.equal(placeOffered("scripts", undefined), true);
+  assert.equal(placeOffered("help", { windowsAdmin: false }), true);
 });
 
-test("arrow keys move through the More menu and wrap around", () => {
-  assert.equal(menuIndexAfterKey("ArrowDown", 0, 4), 1);
-  assert.equal(menuIndexAfterKey("ArrowDown", 3, 4), 0);
-  assert.equal(menuIndexAfterKey("ArrowUp", 0, 4), 3);
-  assert.equal(menuIndexAfterKey("ArrowDown", -1, 4), 0);
-  assert.equal(menuIndexAfterKey("ArrowUp", -1, 4), 3);
-  assert.equal(menuIndexAfterKey("Home", 2, 4), 0);
-  assert.equal(menuIndexAfterKey("End", 0, 4), 3);
-  assert.equal(menuIndexAfterKey("a", 2, 4), 2);
-  assert.equal(menuIndexAfterKey("ArrowDown", 0, 0), -1);
-});
-
-test("a tour step pointing into the More menu has it held open, and only such a step", () => {
-  let inMenu = 0;
+test("every tour step in the sidebar points at a row people can see, never into a menu", () => {
+  // Settings keeps its id, #settings; the other places are #nav-<id>.
+  const ids = new Set([...PLACE_IDS.filter(id => id !== "settings").map(id => `#nav-${id}`), ...BOT_LINKS.map(link => `#nav-${link.id}`), "#settings", "#places", "#new-chat", "#sidebar", ".bots-group", ".sidebar-top .brand"]);
   for (const step of TOUR_STEPS) {
-    const page = NAV_PAGES.find(item => step.target === `#nav-${item.id}`);
-    const menuTarget = step.target === "#nav-menu" || Boolean(page && !page.pinned);
-    assert.equal(step.reveal === MORE_MENU, menuTarget, step.id);
-    if (step.reveal !== undefined) assert.equal(step.reveal, MORE_MENU, step.id);
-    if (menuTarget) inMenu++;
+    assert.equal(step.reveal, undefined, step.id);
+    if (step.area === "sidebar") assert.ok(ids.has(step.target), `${step.id}: ${step.target}`);
+    assert.doesNotMatch(step.body, /\bunder More\b|in the More menu/, step.id);
   }
-  assert.ok(inMenu >= 3);
 });
 
 test("the card sits beside its target and inside the window", () => {
@@ -127,8 +131,8 @@ test("the tour store records the installed release and ignores a damaged file", 
   try {
     const path = join(directory, "desktop-tour.json");
     const store = createTourStore(path, "5.1.0");
-    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null });
-    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0" });
+    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
+    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
     writeFileSync(path, "{not json");
     assert.equal(store.view().seenVersion, null);

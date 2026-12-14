@@ -2,12 +2,15 @@
 import { resolve } from "node:path";
 import { PACKAGE_ROOT } from "./constants.js";
 import { currentRelease } from "./update/release.js";
+import { displayVersion } from "./update/version-scheme.js";
 import { installRoot, readActive } from "./update/versions.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
-// One line per mode. On Windows edith.cmd runs src\main.js with the desktop
-// runtime as Node (scripts/install-edith.ps1); the shortcuts take the same modes.
+// One line per mode. On Windows wingman.cmd (and edith.cmd) runs src\main.js
+// with the desktop runtime as Node (scripts/install-wingman.ps1); the shortcuts
+// take the same modes.
 export const USAGE = [
-  "Usage: edith [mode]    (or: node src/main.js [mode])",
+  "Usage: wingman [mode]    (or: node src/main.js [mode])",
   "",
   "  (no mode)              the terminal interface",
   "  desktop                the desktop app",
@@ -19,10 +22,14 @@ export const USAGE = [
   "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
   "  export <folder>        copy your data (no API keys unless --with-keys) to move it to another computer",
   "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
-  "  uninstall [--data]     remove this installed copy; --data also deletes ~/.edith",
+  "  data-folder            where your data is; --revert moves it back to its old name (support)",
+  `  uninstall [--data]     remove this installed copy; --data also deletes ${DATA_DIR_LABEL}`,
   "  update [--channel X]   bring this installed copy up to date now (stable or beta)",
+  "  update-task on|off     Windows installs updates by itself (a copy under Program Files; as an administrator)",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
+  "",
+  "The edith command, Wingman's name before, still works the same way.",
 ].join("\n");
 
 function commitLine(release) {
@@ -43,9 +50,16 @@ function copyLines(release, packageRoot) {
   return lines;
 }
 
+// "Wingman 27.1 (27.1.0)": the name people see, then the stored version
+// (src/update/version-scheme.js); "Wingman 6.4.0" before 27.
+function versionLine(release) {
+  const shown = displayVersion(release.version, release);
+  return shown === release.version ? `Wingman ${shown}` : `Wingman ${shown} (${release.version})`;
+}
+
 // The lines `--version` prints for the copy at packageRoot (the release the
 // launcher started, which in an updated install is not the install folder).
 export function versionText(packageRoot = PACKAGE_ROOT) {
   const release = currentRelease(packageRoot);
-  return [`Wingman ${release.version}`, commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
+  return [versionLine(release), commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
 }

@@ -7,8 +7,8 @@ import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillText, safetyReasonText } from "./safety.js";
 import { readSkillFile, saveLearnedSkill, archiveSkill, skillHasSource, SKILL_FILE_NAME } from "./skill-store.js";
 import { bodyDescription, lineDiff, renderSkillBody } from "./skill-file.js";
-import { listSuggestions, takeSuggestion } from "./state.js";
-import { reviewedTarget } from "./apply.js";
+import { listSuggestions } from "./state.js";
+import { reviewedTarget, removeApplied } from "./apply.js";
 
 // An edit that may not be saved. reasons are short codes (safety.js, or
 // built_in, missing_skill, skill_exists, learned_from_source, stale, unchanged,
@@ -74,8 +74,9 @@ export function suggestionProposal(suggestion) {
 }
 
 // Approves a queued skill suggestion (a new skill, an update or a merge) with
-// the text as the user edited it. The text is checked before the suggestion
-// leaves the queue, so a refused edit can be corrected and approved again.
+// the text as the user edited it. It leaves the queue only once it is applied,
+// like a plain approval: a refused edit can be corrected and approved again,
+// and a save that fails can be tried again.
 export function approveEditedSuggestion(id, text) {
   const suggestion = listSuggestions().find((item) => item.id === id);
   if (!suggestion) throw new Error("That suggestion is no longer pending.");
@@ -95,9 +96,9 @@ export function approveEditedSuggestion(id, text) {
     throw new SkillEditError("One of the skills to merge was learned from your documents (/learn) since this was suggested; reject this suggestion.", ["learned_from_source"]);
   }
   const body = checkedText(text, proposal.current ?? "");
-  takeSuggestion(id);
   const saved = saveLearnedSkill({ skill: { name, description: bodyDescription(body) || suggestion.skill.description }, text: body,
     sessionId: suggestion.sessionId ?? "", mode: proposal.current === null ? "create" : "update" });
   for (const other of merged) archiveSkill(other);
+  removeApplied(id);
   return { status: "applied", kind: suggestion.kind, ...saved, ...(merged.length ? { archived: merged } : {}) };
 }

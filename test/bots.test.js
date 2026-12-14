@@ -1,6 +1,6 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -52,7 +52,7 @@ function writeRun(id, started, outcome, report) {
     `# Bot\n\n- Started: ${started}\n- Finished: ${started}\n- Outcome: ${outcome}\n- Session: s-${outcome}\n\n## Report\n\n${report}\n`);
 }
 
-test("an on-demand bot has no schedule and stays out of the scheduled-task views", () => {
+test("an on-demand bot has no schedule and stays out of the scheduled-task views", async () => {
   const bot = bots.createBot({ name: "Inbox  triage", mission: "Sort my inbox." });
   assert.equal(bot.kind, "bot");
   assert.equal(bot.name, "Inbox triage");
@@ -63,7 +63,7 @@ test("an on-demand bot has no schedule and stays out of the scheduled-task views
   assert.deepEqual(schedule.listScheduledTasksTool().jobs.map((job) => job.name), ["Plain job"]);
   assert.deepEqual(data.scheduleView().jobs.map((job) => job.name), ["Plain job"]);
   assert.match(schedule.cancelScheduledTaskTool({ id: bot.id }).error, /is a bot/);
-  assert.throws(() => data.jobActionFromDesktop(bot.id, "remove"), /no longer exists/);
+  await assert.rejects(() => data.jobActionFromDesktop(bot.id, "remove"), /no longer exists/);
   assert.match(schedule.describeJob(bot), /\(bot\)\n  on demand/);
 });
 
@@ -196,12 +196,17 @@ test("unattended runs cannot manage bots, and a bot may write only its own noteb
   assert.equal(botsFeature.handlers.bot_get({ id: mine.id }).notebook, "learned");
 });
 
-test("bot tools are an on-demand group, notebook writes skip approval, and subagents cannot manage bots", () => {
+test("bot tools are an on-demand group, a bot run's own notebook write skips approval, and subagents cannot manage bots", () => {
   for (const name of ["bot_create", "bot_list", "bot_get", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) {
     assert.equal(toolGroupOf(name), "bots", name);
     assert.ok(TOOL_DEFINITIONS.some((definition) => definition.function.name === name), name);
   }
-  assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval, "never");
+  const notebookApproval = TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval;
+  const bot = bots.createBot({ name: "Approval", mission: "a" });
+  assert.equal(notebookApproval({ id: bot.id, notebook: "n" }), undefined, "outside the bot's run it follows the approval mode");
+  bots.setActiveBotRun(bot.id);
+  assert.equal(notebookApproval({ id: bot.id, notebook: "n" }), "never");
+  bots.setActiveBotRun(null);
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_list").effect, "read-only");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_create").effect, "mutating");
   const definitionOf = (name) => TOOL_DEFINITIONS.find((definition) => definition.function.name === name);
@@ -216,7 +221,7 @@ test("tool handlers create, list, update, run and delete bots", () => {
   assert.equal(created.schedule, "0 9 * * 1-5");
   assert.equal(handlers.bot_list().count, 1);
   assert.match(handlers.bot_create({ name: "Bad", mission: "x", schedule: "whenever" }).error, /cron|every/i);
-  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual", allow_computer: true }).schedule, "manual");
+  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual" }).schedule, "manual");
   assert.equal(handlers.bot_run({ id: created.id }).action, "bot_queued");
   assert.match(handlers.bot_get({ id: "nope" }).error, /Invalid bot id/);
   const job = schedule.addJob({ name: "Plain", schedule: "every 1h", prompt: "x" });
@@ -267,9 +272,9 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.deepEqual(notifications, [{ title: "Wingman · Price watch", message: "Widgets cost $4." }]);
 });
 
-test("desktop bot data validates input and reports bots with their notebook and runs", () => {
-  assert.throws(() => botsData.createBotFromDesktop({ name: "x" }, workspace), /Invalid bot/);
-  const view = botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null, allowComputer: false }, workspace);
+test("desktop bot data validates input and reports bots with their notebook and runs", async () => {
+  await assert.rejects(() => botsData.createBotFromDesktop({ name: "x" }, workspace), /Invalid bot/);
+  const view = await botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null }, workspace);
   const [bot] = view.bots;
   assert.equal(view.created, bot.id);
   assert.equal(bot.schedule, null);
@@ -277,16 +282,15 @@ test("desktop bot data validates input and reports bots with their notebook and 
   // Teaching happens in the bot's own chat, which already knows the bot.
   assert.match(bot.teachPrompt, /^Carry out your mission now with me watching\./);
   assert.equal(view.limits.notebook, bots.MAX_NOTEBOOK_CHARS);
-  botsData.botActionFromDesktop(bot.id, "notebook", "- Downloads is C:\\Users\\me\\Downloads");
-  const edited = botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d", allowComputer: true }).bots[0];
+  await botsData.botActionFromDesktop(bot.id, "notebook", "- Downloads is C:\\Users\\me\\Downloads");
+  const edited = (await botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d" })).bots[0];
   assert.equal(edited.name, "Desk tidy");
   assert.equal(edited.schedule, "every 1d");
-  assert.equal(edited.allowComputer, true);
   assert.match(edited.notebook, /Downloads/);
-  assert.equal(botsData.botActionFromDesktop(bot.id, "pause").bots[0].enabled, false);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "explode"), /Unknown bot action/);
-  assert.throws(() => botsData.botActionFromDesktop("../x", "run"), /no longer exists/);
-  assert.equal(botsData.botActionFromDesktop(bot.id, "remove").bots.length, 0);
+  assert.equal((await botsData.botActionFromDesktop(bot.id, "pause")).bots[0].enabled, false);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "explode"), /Unknown bot action/);
+  await assert.rejects(() => botsData.botActionFromDesktop("../x", "run"), /no longer exists/);
+  assert.equal((await botsData.botActionFromDesktop(bot.id, "remove")).bots.length, 0);
 });
 
 test("bots view helpers", () => {
@@ -396,7 +400,7 @@ test("a bound agent tells the model it is the bot and records the bot in its ses
 
 // --- Run reports in the bot's chat ------------------------------------------------
 
-test("a bot's chat is owed the report of every run it has not been given", () => {
+test("a bot's chat is owed the report of every run it has not been given", async () => {
   const bot = bots.createBot({ name: "Orders", mission: "List new orders." });
   assert.equal(bots.unreportedRunCount(bot.id), 0);
   assert.deepEqual(bots.unreportedRuns(bot.id), { runs: [], earlier: 0 });
@@ -415,7 +419,8 @@ test("a bot's chat is owed the report of every run it has not been given", () =>
   bots.markRunsReported(bot.id, "2026-03-01T08:00:00.000Z");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["Two orders.", "No orders."]);
   assert.equal(botsData.botChatDirectory.reports(bot.id).runs.length, 2);
-  botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z");
+  assert.equal(await botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z"), true);
+  assert.equal(await botsData.botChatDirectory.reported("ffffffff", "2026-03-03T08:00:00.000Z"), false, "an unknown bot has no marker");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["No orders."]);
   // A long absence: the newest few are given, the rest are counted.
   for (let day = 10; day < 10 + bots.MAX_REPORTS_AT_ONCE + 2; day++) writeRun(bot.id, `2026-03-${day}T08:00:00.000Z`, "Finished", `Day ${day}.`);
@@ -452,7 +457,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(postedLabel({ role: "assistant", content: note }), null);
   assert.deepEqual(historyEntries([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" },
     { role: "user", content: note }, { role: "assistant", content: "Two orders." }]),
-  [{ role: "HISTORY", text: "hi" }, { role: "EDITH", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
+  [{ role: "HISTORY", text: "hi" }, { role: "WINGMAN", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
 
   const requests = [];
   const events = [];
@@ -468,7 +473,9 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
   // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
   await agent.submit("Who are they from?");
-  const sent = requests.at(-1);
+  // Wingman's instructions lead as a system message (#791); the conversation follows.
+  const [instructions, ...sent] = requests.at(-1);
+  assert.equal(instructions.role, "system");
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
   assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
@@ -481,7 +488,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
   events.length = 0;
   await agent.submit(`/resume ${manual.id}`);
-  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "EDITH"]);
+  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "WINGMAN"]);
   await agent.quit();
 });
 
@@ -544,17 +551,20 @@ test("chat exchanges are queued per bot: bounded, redacted, cleared up to a poin
   assert.ok(!existsSync(join(BOTS_DIR, `${bot.id}.chat.json`)));
 });
 
-test("a bot's queued chat that cannot be read is left as it is: runs see none, changes are refused (#414)", () => {
+test("a bot's queued chat that cannot be read is set aside as it was, and a new queue starts (#414, #778)", () => {
   const bot = bots.createBot({ name: "Damaged queue", mission: "Do it." });
   const path = join(BOTS_DIR, `${bot.id}.chat.json`);
+  const damaged = '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"';
   mkdirSync(BOTS_DIR, { recursive: true });
-  writeFileSync(path, '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  writeFileSync(path, damaged);
   assert.deepEqual(bots.pendingChat(bot.id), []);
-  assert.throws(() => bots.recordChatExchange(bot.id, { user: "New", reply: "ok" }), /not valid JSON/);
-  assert.throws(() => bots.clearPendingChat(bot.id, "2026-03-02T09:00:00.000Z"), /not valid JSON/);
-  assert.equal(readFileSync(path, "utf8"), '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  const kept = readdirSync(BOTS_DIR).filter((name) => name.startsWith(`${bot.id}.chat.json.unreadable-`));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(BOTS_DIR, kept[0]), "utf8"), damaged, "kept byte for byte");
+  assert.equal(bots.recordChatExchange(bot.id, { user: "New", reply: "ok" }).length, 1);
   assert.ok(!existsSync(`${path}.lock`));
   bots.deleteBot(bot.id);
+  assert.deepEqual(readdirSync(BOTS_DIR).filter((name) => name.startsWith(`${bot.id}.`)), [], "deleting the bot takes its kept copies too");
 });
 
 test("an unattended run is shown what the chat said, and that is settled once the run rewrites the notebook", () => {

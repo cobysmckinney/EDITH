@@ -20,7 +20,8 @@
 // target whose files did not fit is taken again on its own), and rollback
 // sends them back. read_only hosts refuse apply/rollback; production hosts
 // are shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { classifyCommand, describeRisk, mergeFindings } from "./command-safety.js";
@@ -355,7 +356,7 @@ const replyError = (reply) => reply.connect_failed ? `not attempted: ${reply.err
 // Exported for tests, which pass their own runner.
 export async function takeSnapshot(record, phase, { signal, runner }) {
   const dir = join(recordDir(record.id), phase);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const elevated = runner.kind === "elevated" ? true : runner.kind === "remote" ? null : await isElevated(signal);
   const results = [];

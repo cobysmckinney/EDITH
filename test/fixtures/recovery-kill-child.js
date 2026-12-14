@@ -1,4 +1,4 @@
-// Isolated process fixture: only synthetic custom adapters, no network or Cua.
+// Isolated process fixture: only synthetic custom adapters, no network.
 import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 

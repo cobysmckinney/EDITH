@@ -1,21 +1,17 @@
-// Command-safety approval integration, headless refusal, approval display,
-// "work alongside the user" guidance and the Cua agent cursor.
-import test, { after, beforeEach } from "node:test";
+// Command-safety approval integration, headless refusal, approval display
+// and the base guidance.
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-alongside-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.EDITH_TEST_CUA = "1";
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+// HOME and the workspace are set before src/ is imported; the fixture quits
+// the agents and removes the folder (with retries: a PowerShell child can
+// still hold it for a moment on Windows) after the tests.
+const fixture = fixtureHome("alongside", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" } });
+const { workspace } = fixture;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -25,18 +21,10 @@ const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 const { buildRuntimeContext } = await import("../src/protocol.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
-const { COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } = await import("../src/computer-skill.js");
-const { applyAgentCursor, agentCursorWanted, installCuaTestDriver, resetCuaSession, shutdownCua, runCuaOperation, setCuaForegroundAllowed } = await import("../src/computer/cua.js");
 
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 // A risky command that is harmless if it ever ran: a recursive delete of a
 // folder that does not exist. "Marker" is created to prove execution.
@@ -68,11 +56,12 @@ function scripted(...replies) {
 }
 async function runShell(command, ui = mockUi(), deps = {}) {
   rmSync(marker, { force: true });
-  const agent = createAgent(ui, { executeLlmCall: scripted(callsWith("run_shell", { command }), final()), loadCustomTools: async () => [], ...deps });
+  const agent = fixture.quitAfter(createAgent(ui, { executeLlmCall: scripted(callsWith("run_shell", { command }), final()), loadCustomTools: async () => [], ...deps }));
   await agent.start();
   await agent.submit("do it");
   const results = agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
-  agent.quit();
+  // Waits for its shell session to end, so no PowerShell outlives the test.
+  await agent.quit();
   return { ui, result: results[0] };
 }
 
@@ -188,55 +177,8 @@ test("the headless UI identifies itself as headless", () => {
 
 // --- guidance ----------------------------------------------------------------
 
-test("base guidance and the computer skill tell the model to work alongside the user", () => {
+test("base guidance names risky commands and no desktop control (#828)", () => {
   const context = buildRuntimeContext("native", "", false, [], TOOL_DEFINITIONS, {});
-  assert.match(context, /work alongside the user/i);
-  assert.match(context, /Never launch, open or focus apps/);
-  assert.match(context, /ask the user with ask_user/);
   assert.match(context, /flags as risky/);
-  assert.match(COMPUTER_SKILL_TEXT, /Work alongside the user, not instead of them/);
-  assert.match(COMPUTER_SKILL_TEXT, /SendKeys/);
-  assert.match(COMPUTER_SKILL_TEXT, /ask the user with ask_user/);
-  assert.match(COMPUTER_SKILL_SUMMARY, /Never launch, focus or send input to apps through run_shell/);
-});
-
-// --- agent cursor ------------------------------------------------------------
-
-test("the agent cursor setting defaults on and accepts off values", () => {
-  assert.equal(agentCursorWanted({}), true);
-  assert.equal(agentCursorWanted({ EDITH_AGENT_CURSOR: "1" }), true);
-  for (const value of ["0", "false", "OFF", "no"]) assert.equal(agentCursorWanted({ EDITH_AGENT_CURSOR: value }), false);
-});
-
-test("applyAgentCursor enables the overlay for the session and degrades silently", async () => {
-  const calls = [];
-  const driver = { setAgentCursorEnabled: async (input) => { calls.push(input); return { isError: false }; } };
-  assert.equal(await applyAgentCursor(driver, "edith_x", {}), true);
-  assert.deepEqual(calls, [{ session: "edith_x", enabled: true }]);
-  assert.equal(await applyAgentCursor(driver, "edith_x", { EDITH_AGENT_CURSOR: "0" }), false);
-  assert.deepEqual(calls.at(-1), { session: "edith_x", enabled: false });
-  assert.equal(await applyAgentCursor({}, "edith_x", {}), false);
-  assert.equal(await applyAgentCursor({ setAgentCursorEnabled: async () => { throw new Error("unsupported"); } }, "edith_x", {}), false);
-  assert.equal(await applyAgentCursor({ setAgentCursorEnabled: async () => ({ isError: true, errorCode: "unsupported" }) }, "edith_x", {}), false);
-  const outcomes = diagnosticEvents().filter((event) => event.event === "cua_agent_cursor").map((event) => event.outcome);
-  assert.ok(outcomes.includes("enabled") && outcomes.includes("unsupported") && outcomes.includes("unavailable"));
-});
-
-test("a new Cua session re-enables the agent cursor; foreground operations stay refused", async () => {
-  const calls = [];
-  installCuaTestDriver({
-    startSession: async () => ({}), endSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {},
-    setAgentCursorEnabled: async (input) => { calls.push(input); return {}; },
-  });
-  await resetCuaSession();
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].session, /^edith_/);
-  assert.equal(calls[0].enabled, true);
-  setCuaForegroundAllowed(false);
-  for (const [operation, args] of [["launch_app", { name: "notepad" }], ["bring_to_front", { window: "w_0123456789" }]]) {
-    const result = await runCuaOperation(operation, args);
-    assert.equal(result.not_executed, true);
-    assert.match(result.error, /foreground control is off.*\/foreground on/);
-  }
-  await shutdownCua();
+  assert.doesNotMatch(context, /computer tool|Cua|- Desktop:/);
 });

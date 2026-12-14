@@ -25,7 +25,7 @@ const registry = await import("../src/settings-registry.js");
 const { readTunables, readSavedConfig, guidanceSharingEnabled, freshConfigWarnings } = await import("../src/config.js");
 const { readLearningConfig } = await import("../src/learning/state.js");
 const { normalizeMaxWorking } = await import("../src/desktop/chats.js");
-const { desktopSettingsChanges, changesNeedIdleChats } = await import("../src/desktop/settings.js");
+const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot } = await import("../src/desktop/settings.js");
 const { safeConfig } = await import("../src/debug.js");
 const { configCommandText } = await import("../src/agent/config-command.js");
 const { HELP_TEXT } = await import("../src/agent/command-catalog.js");
@@ -227,7 +227,7 @@ test("debug packs keep the same settings as before, from the registry", () => {
   assert.deepEqual(keys, ["AGENTS_ENABLED", "COMPACTION", "CONFIRM_TOOLS", "CONTEXT_TOKENS", "KEEP_AWAKE", "KEEP_RECENT_MESSAGES",
     "MAX_CONTEXT_CHARS", "MAX_TOKENS", "MAX_TOOL_ROUNDS", "MAX_WORKING_CHATS", "NOTIFY_CHATS", "OLD_RESULT_CHARS", "ON_CLOSE",
     "PROMPT_CACHING", "REASONING_EFFORT", "RECOVERY_ENABLED", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
-    "SEARCH_PROVIDER", "STREAM_USAGE", "TEMPERATURE", "TOOL_MODE", "TOP_P"]);
+    "SEARCH_PROVIDER", "SHELL_IDLE_MINUTES", "STREAM_USAGE", "TEMPERATURE", "TOOL_MODE", "TOP_P"]);
 });
 
 test("/help's tuning section comes from the registry", () => {
@@ -244,4 +244,12 @@ test("REQUEST_DEADLINE_MS is a validated tunable with a 30-minute default", () =
   const invalid = readTunables({ REQUEST_DEADLINE_MS: "5" });
   assert.equal(invalid.tunables.requestDeadlineMs, 30 * 60 * 1000);
   assert(invalid.warnings.some((warning) => warning.includes("REQUEST_DEADLINE_MS")));
+});
+
+// Settings lists the settings file's problems (#756) instead of the chat.
+test("the desktop Settings snapshot lists the settings file's problems", () => {
+  const warnings = desktopSettingsSnapshot({ CONTEXT_TOKENS: "lots", CONFRIM_TOOLS: "1" }, {}, true).configWarnings;
+  assert.ok(warnings.some((warning) => /CONTEXT_TOKENS/.test(warning)), warnings.join("\n"));
+  assert.ok(warnings.some((warning) => /CONFRIM_TOOLS/.test(warning)), warnings.join("\n"));
+  assert.deepEqual(desktopSettingsSnapshot({}, {}, true).configWarnings, []);
 });

@@ -18,7 +18,8 @@
 // - an inventory host (WinRM, Windows): every program and script runs there
 //   through the chat's cached PSSession (src/remote.js runRemoteChild), in a
 //   private temp folder.
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runPowerShellProcess, runPowerShellScript } from "./powershell-run.js";
@@ -50,12 +51,12 @@ const runTimeout = (ms) => ms ?? DEFAULT_PROGRAM_TIMEOUT_MS;
 // private temp file, and the command line only loads and runs it.
 export async function runLocalProgram(script, timeoutMs, signal, run = runPowerShellScript, options = {}) {
   if (fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(script))) return run(script, timeoutMs, signal, options);
-  const directory = mkdtempSync(join(tmpdir(), "edith-change-"));
+  const directory = mkdtempSync(join(tmpdir(), "wingman-change-"));
   try {
     const path = join(directory, "program.ps1");
     writeFileSync(path, `﻿${script}`, { mode: 0o600 });
     return await run(`& ([scriptblock]::Create([System.IO.File]::ReadAllText(${psEmbeddedText(path)}, [System.Text.Encoding]::UTF8)))`, timeoutMs, signal, options);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeTreeSync(directory); }
 }
 
 const localRunner = {

@@ -1,33 +1,36 @@
-import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
 import { warmExecutable } from './executable.js';
+import { requireClaudeCode } from './claude-code.js';
+import { recordDiagnostic } from '../diagnostics.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 
-// The native binary the SDK launches on Windows: EDITH_CLAUDE_PATH, or the
-// platform package installed beside the SDK (the SDK resolves it the same way).
-export function claudeExecutable(platform = process.platform, arch = process.arch, env = process.env) {
-  if (platform !== 'win32') return null;
-  if (env.EDITH_CLAUDE_PATH) return /\.exe$/i.test(env.EDITH_CLAUDE_PATH) ? env.EDITH_CLAUDE_PATH : null;
-  try { return createRequire(import.meta.resolve(SDK_PACKAGE)).resolve(`${SDK_PACKAGE}-win32-${arch}/claude.exe`); }
-  catch { return null; }
+// The Claude Agent SDK, without its bundled Claude Code (#811). Missing only
+// when its optional install failed.
+async function loadSdkQuery() {
+  try { return (await import(SDK_PACKAGE)).query; }
+  catch (error) {
+    if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    throw new Error('Wingman\'s Claude Agent SDK is not installed, so it cannot use Claude Code. Update Wingman, or choose another provider.', { cause: error });
+  }
 }
-
 
 // The SDK spawns Claude Code on the calling thread. Its first launch after an
 // install or a scanner update would freeze the window for seconds (see
-// warmExecutable), so that launch happens on a worker thread first.
-async function loadSdkQuery(signal) {
-  const { query } = await import(SDK_PACKAGE);
-  const executable = claudeExecutable();
-  if (executable) await orAborted(warmExecutable(executable), signal);
-  return query;
+// warmExecutable), so on Windows that launch happens on a worker thread first.
+async function prepareExecutable(executable, signal) {
+  if (process.platform === 'win32') await orAborted(warmExecutable(executable), signal);
 }
 
+// dependencies: { query, executable } in tests; otherwise the SDK and the
+// user's own Claude Code (claude-code.js), with a message people can act on
+// when it is not installed.
 async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   signal?.throwIfAborted();
-  const query = dependencies.query ?? await loadSdkQuery(signal);
+  const executable = dependencies.executable ?? requireClaudeCode();
+  const query = dependencies.query ?? await loadSdkQuery();
+  if (!dependencies.query) await prepareExecutable(executable, signal);
   signal?.throwIfAborted();
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason);
@@ -36,7 +39,9 @@ async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   try {
     session = query({ prompt, options: {
       abortController: controller, env: runtimeEnvironment('claude'),
-      ...(process.env.EDITH_CLAUDE_PATH ? { pathToClaudeCodeExecutable: process.env.EDITH_CLAUDE_PATH } : {}),
+      // The user's Claude Code may be older than this SDK: an empty server
+      // list on its command line works on every version, and holds nothing.
+      pathToClaudeCodeExecutable: executable, mcpServersDelivery: 'argv',
       tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
       persistSession: false, includePartialMessages: true, maxTurns: 1,
       permissionMode: 'dontAsk', canUseTool: async () => ({ behavior: 'deny', message: 'Use Wingman host operations.' }),
@@ -70,9 +75,42 @@ export function claudeEffort(setting) {
   return CLAUDE_REASONING_EFFORTS[setting];
 }
 
-export async function claudeReply(input, { model, signal, onText, onReasoning, tuning }, dependencies) {
+// A cache breakpoint at the end of the history the next request repeats
+// (runtimeInput's `cache` block, #790). Claude Code marks only its system
+// prompt and the last message, so without it each request reads back the
+// system prompt alone. Its breakpoints last an hour, and the API refuses a
+// shorter one before them, so this one lasts an hour too. A runtime that
+// refuses it anyway (another lifetime, too many breakpoints) is sent
+// requests without it for the rest of the process.
+const HISTORY_BREAKPOINT = Object.freeze({ type: 'ephemeral', ttl: '1h' });
+const breakpointState = { refused: false };
+
+const errorText = event => (Array.isArray(event.message?.content) ? event.message.content : [])
+  .map(part => typeof part?.text === 'string' ? part.text : '').join(' ');
+
+function claudeContent(input, marked) {
+  const blocks = input.blocks ?? [{ text: input.text }];
+  return [...blocks.map(block => ({ type: 'text', text: block.text, ...(marked && block.cache ? { cache_control: HISTORY_BREAKPOINT } : {}) })),
+    ...input.images.map(imagePart)];
+}
+
+export async function claudeReply(input, options, dependencies = {}) {
+  const state = dependencies.breakpointState ?? breakpointState;
+  const marked = !state.refused && Boolean(input.blocks?.some(block => block.cache));
+  try {
+    return await claudeAttempt(input, options, dependencies, marked);
+  } catch (error) {
+    // The SDK may also end the stream with the API's error as its message.
+    if (!marked || !(error?.breakpointRefused || /cache_control/.test(String(error?.message ?? '')))) throw error;
+    state.refused = true;
+    recordDiagnostic('runtime_cache_breakpoint', { provider: 'claude', phase: 'refused' });
+    return claudeAttempt(input, options, dependencies, false);
+  }
+}
+
+async function claudeAttempt(input, { model, signal, onText, onReasoning, tuning }, dependencies, marked) {
   const effort = claudeEffort(tuning?.reasoningEffort);
-  const content = [{ type: 'text', text: input.text }, ...input.images.map(imagePart)];
+  const content = claudeContent(input, marked);
   async function* prompt() { yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' }; }
   const { session, close } = await openQuery(prompt(), signal, { model, systemPrompt: input.instructions, ...(effort ? { effort } : {}) }, dependencies);
   let text = '', size = 0, result = null;
@@ -83,6 +121,9 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
         // rate_limit and billing_error mean the plan's usage is used up.
         if (['rate_limit', 'billing_error'].includes(event.error)) {
           throw Object.assign(new Error(`Claude Code reached its usage limit (${event.error}).`), { usageLimit: true });
+        }
+        if (marked && /cache_control/.test(errorText(event))) {
+          throw Object.assign(new Error('Claude Code refused the history cache breakpoint.'), { breakpointRefused: true });
         }
         throw new Error(`Claude request failed (${event.error}). Check claude auth status and model access.`);
       }
@@ -101,6 +142,9 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
           if (event.is_error && /usage limit|limit reached/i.test(String(event.result ?? ''))) {
             throw Object.assign(new Error('Claude Code reached its usage limit.'), { usageLimit: true });
           }
+          if (event.is_error && marked && /cache_control/.test(String(event.result ?? ''))) {
+            throw Object.assign(new Error('Claude Code refused the history cache breakpoint.'), { breakpointRefused: true });
+          }
           throw new Error('Claude did not complete the reply. Check sign-in, quota, and model access.');
         }
         if (typeof event.result !== 'string' || event.result.length > MAX_RESPONSE_CHARS) throw new Error('Invalid Claude result.');
@@ -108,10 +152,14 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
         if (!text) { text = event.result; onText(text); }
         const usage = event.usage;
         const cached = usage?.cache_read_input_tokens ?? 0;
+        const written = usage?.cache_creation_input_tokens ?? 0;
+        // prompt_tokens stays the whole input (fresh, read from the cache and
+        // written to it); reads and writes are also reported on their own, so
+        // "nothing cached" and "written every round, never read" differ.
         result = { text, usage: usage ? {
-          prompt_tokens: (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0),
+          prompt_tokens: (usage.input_tokens ?? 0) + cached + written,
           completion_tokens: usage.output_tokens ?? 0,
-          prompt_tokens_details: { cached_tokens: cached },
+          prompt_tokens_details: { cached_tokens: cached, cache_write_tokens: written },
         } : null };
       }
     }

@@ -22,7 +22,7 @@ after(() => {
 
 const { createRunBrowserHost, serveRunBrowser, browserRunServer, BROWSER_CHANNEL_ENV, NO_DESKTOP, MAX_PENDING_CALLS } = await import("../src/browser/run-channel.js");
 const { spawnJobProcess } = await import("../src/scheduler.js");
-const { addJob } = await import("../src/schedule.js");
+const { addJob, updateJobs } = await import("../src/schedule.js");
 
 const offered = { [BROWSER_CHANNEL_ENV]: "1" };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -236,10 +236,10 @@ test("a scheduled run uses the browser of the desktop app that started it, and s
     assert.ok(["Finished", "Partial", "Blocked"].includes(alone.outcome), JSON.stringify(alone));
     assert.match(alone.reply, /Report: no browser \(desktop app named\)\./);
 
-    // With approvals on, an unattended run's changes are refused by its own
-    // approval policy, as for every other tool: they never reach the desktop.
-    writeFileSync(join(fixture, ".edith", "config"),
-      `API_URL=http://127.0.0.1:${server.address().port}/v1\nAPI_KEY=fixture\nMODEL=fixture\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING_SCHEDULED=0\nCONFIRM_TOOLS=1\n`);
+    // A job that asks first: an unattended run's changes are refused by its
+    // own approval policy, as for every other tool: they never reach the
+    // desktop. (A job without a mode works on its own, #825.)
+    updateJobs((jobs) => jobs.map((entry) => (entry.id === job.id ? { ...entry, approval_mode: "ask" } : entry)));
     calls.length = 0;
     const asking = await spawnJobProcess(job, { serve: browserRunServer(() => browser), timeoutMs: 100_000 });
     assert.match(asking.reply, /Report: no browser \(needs approval\)\./, JSON.stringify(asking));

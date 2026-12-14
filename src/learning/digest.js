@@ -87,7 +87,6 @@ export function summarizeArgs(name, args = {}) {
   if (typeof args.command === "string") return flat(args.command, 300);
   if (name === "web_fetch" && typeof args.url === "string") return flat(urlWithoutQuery(args.url), 200);
   if (typeof args.query === "string") return flat(`query: ${args.query}`, 160);
-  if (name === "computer") return flat(`${args.operation ?? ""} ${Object.keys(args.arguments ?? {}).join(",")}`, 120);
   const path = args.path ?? args.filename ?? args.file_path;
   if (typeof path === "string") return flat(path, 200);
   if (name === "edit_file" || name === "write_file") return "file";

@@ -15,9 +15,11 @@ import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, ins
 import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
 import { zipFiles } from "../scripts/zip.js";
 import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powershells.js";
+import { withoutPowerShell7ModulePaths } from "../src/windows-system.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
+import { isReplyRole } from "../src/ui-roles.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
@@ -35,7 +37,9 @@ async function server(t, files) {
   const requests = [];
   const listener = http.createServer((request, response) => {
     const path = decodeURIComponent(request.url).replace(/^\/content\//, "");
-    requests.push(path);
+    // These releases are format 2 only: the format-3 envelope every reader
+    // asks for first (releases/<channel>.json) is missing, and not recorded.
+    if (!path.startsWith("releases/")) requests.push(path);
     if (files[path]) return response.end(files[path]);
     response.writeHead(404); response.end();
   });
@@ -77,7 +81,7 @@ test("the installer installs a release from its source archive, checked against 
   assert.ok(existsSync(join(target, "node_modules")), "dependencies installed");
   assert.deepEqual(JSON.parse(readFileSync(join(target, "release.json"), "utf8")),
     { version: "9.9.9", commit: "abcdef1234567", releasedAt: "2026-11-20T10:00:00.000Z", channel: "stable" });
-  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null });
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } });
   assert.deepEqual(site.requests.filter((path) => !path.startsWith("channels/")).map((path) => path.split("/")[0]), ["source"], "one download");
   assert.deepEqual(site.requests.filter((path) => path.startsWith("channels/")), ["channels/stable.json", "channels/stable.json.sig"],
     "the release's installer checks the manifest the bootstrap downloaded");
@@ -168,7 +172,7 @@ test("symbols follow what the terminal can draw", () => {
 test("the installer scripts are plain ASCII, however they are downloaded and read", () => {
   // irm, curl.exe and Windows PowerShell (a .ps1 without a byte-order mark)
   // each assume a different encoding for anything else.
-  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
+  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-wingman.ps1", "../scripts/install-wingman.sh", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
   }
 });
@@ -199,13 +203,14 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
     ["New-WebServiceProxy", /\bNew-WebServiceProxy\b/i],
     ["Add-PSSnapin", /\bAdd-PSSnapin\b/i],
   ];
-  for (const file of ["../site/public/install.ps1", "../scripts/install-edith.ps1"]) {
+  for (const file of ["../site/public/install.ps1", "../scripts/install-wingman.ps1", "../scripts/install-edith.ps1"]) {
     const code = readFileSync(new URL(file, import.meta.url), "utf8").replace(/<#[\s\S]*?#>/g, "")
       .split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
     for (const [what, pattern] of sevenOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which Windows PowerShell 5.1 does not have`);
     for (const [what, pattern] of fiveOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which PowerShell 7 does not have`);
     // pwsh 7 already drops its module folders; 5.1 started from pwsh must.
-    assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
+    // The forwarder runs install-wingman.ps1 in its own session, which does.
+    if (!file.endsWith("install-edith.ps1")) assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
   }
   // The check itself finds each of them.
   for (const sample of ["$a = $b ?? 'c'", "${a}?.Name", "$x = $y ? 1 : 2", "git pull && npm ci", "Get-Content $p -AsByteStream",
@@ -218,7 +223,7 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
 });
 
 // A node_modules archive made with this platform's own tool, as
-// scripts/release-ftp.js makes it; null when there is none.
+// scripts/release-build.js makes it; null when there is none.
 function modulesZip(directory) {
   mkdirSync(join(directory, "node_modules", "dep"), { recursive: true });
   writeFileSync(join(directory, "node_modules", "dep", "index.js"), "export default 1;");
@@ -263,7 +268,7 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
 test("the installer does not report a copy that lost a release file while its dependencies were added", async (t) => {
   const site = await server(t, release(FILES));
   const parent = folder(t);
-  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true }); mkdirSync(join(directory, "node_modules")); };
+  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true, maxRetries: 5, retryDelay: 100 }); mkdirSync(join(directory, "node_modules")); };
   await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet, install: losing }),
     /lost src\/.+ while its dependencies were added, so nothing was installed/);
   assert.deepEqual(readdirSync(parent), [], "nothing is left behind");
@@ -331,6 +336,29 @@ test("a beta install uses the other channel when one channel's release informati
   await assert.rejects(installed({ ...expiredStable, ...beta }, "stable"), /stable release information expired/, "a stable install has no other channel");
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
   await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Wingman release key/, "only expiry and absence are tolerated");
+});
+
+test("the installer reads a manifest whose signature does not match once more before refusing it", async () => {
+  const fresh = release(FILES, { commit: "2222222" });
+  const old = release(FILES, { commit: "1111111" });
+  // Mid-publish: the new manifest is up, its signature still the old one's.
+  const serve = (signatures) => {
+    const reads = [];
+    const fetchImpl = async (url) => {
+      if (url.includes("/releases/")) return new Response("missing", { status: 404 });
+      reads.push(url.split("/").pop());
+      if (!url.endsWith(".sig")) return new Response(fresh["channels/stable.json"]);
+      return new Response(signatures[Math.min(reads.filter((name) => name.endsWith(".sig")).length - 1, signatures.length - 1)]);
+    };
+    return { reads, options: { fetchImpl, curl: () => null, publicKeys: [keys.publicKey], signatureRetryMs: 1 } };
+  };
+  const once = serve([old["channels/stable.json.sig"], fresh["channels/stable.json.sig"]]);
+  assert.equal((await latestRelease("https://updates.invalid/", "stable", once.options)).commit, "2222222");
+  assert.equal(once.reads.length, 4);
+  const twice = serve([old["channels/stable.json.sig"]]);
+  await assert.rejects(latestRelease("https://updates.invalid/", "stable", twice.options),
+    /^Error: The stable release on updates\.invalid is not signed by the Wingman release key, so nothing was installed\.$/);
+  assert.equal(twice.reads.length, 4, "one retry only");
 });
 
 test("the installer reads from a signed manifest only what it needs to run the release's installer", () => {
@@ -470,17 +498,23 @@ async function runRuntimeDownload(t, host, { pin = (archive) => archive, env: ex
   const site = `http://127.0.0.1:${listener.address().port}`;
   const expected = pin({ size: archive.length, sha256: createHash("sha256").update(archive).digest("hex") });
   const directory = folder(t);
+  // Program Files is found through Windows (#945), never %ProgramFiles%: the
+  // test's folder goes in its place, so the installer never asks for an
+  // administrator.
+  const machineFolder = "$machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'";
+  assert.ok(installPs1.includes(machineFolder));
   const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = '${site}'`)
+    .replace(machineFolder, `$machineFolder = Join-Path ${psLiteral(join(directory, "Program Files"))} 'Wingman'`)
     .replace(/\$runtimePin = @\{[\s\S]*?\n\s*\}/, `$runtimePin = @{\r\n    Version = '1.2.3'\r\n    Url = '${site}/rt/electron-v1.2.3-win32-x64.zip'\r\n    Size = ${expected.size}\r\n    Sha256 = '${expected.sha256}'\r\n  }`);
-  writeFileSync(join(directory, "install.ps1"), local);
+  // No test asks Windows for an administrator: the local copy's elevated
+  // step fails instead of prompting, should the test's folder ever need one.
+  const runAs = /try \{ \$process = Start-Process -FilePath \$program\.Path [^\r\n]*-Verb RunAs[^\r\n]*\}/;
+  assert.match(local, runAs, "install.ps1 still asks for an administrator in Invoke-Elevated");
+  writeFileSync(join(directory, "install.ps1"), local.replace(runAs, "try { throw 'A test may not ask Windows for an administrator.' }"));
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
-    // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
-    // process, so both point at the test's folder; otherwise the installer
-    // would use the real Program Files and ask for an administrator.
-    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files"),
-      ProgramW6432: join(directory, "Program Files"),
+    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
@@ -527,18 +561,51 @@ test(`install.ps1 puts the desktop runtime under Program Files, or with EDITH_PE
 }
 
 // Where Program Files needs an administrator, an elevated PowerShell runs
-// the text of three of install.ps1's functions: they must stand on their own.
+// the text of some of install.ps1's functions: they must stand on their own.
 const psFunctionBody = (name) => new RegExp(`^( *)function ${name} \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\1\\}`, "m").exec(installPs1)?.[2] ?? "";
 test("the functions install.ps1 runs as an administrator use nothing else from it", () => {
-  for (const name of ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths", "Protect-RunningFolder"]) {
+  const elevated = ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths", "Protect-RunningFolder", "Test-UnderProgramFiles", "Remove-TreeNoFollow", "Lock-RunningFolder"];
+  for (const name of elevated) {
     assert.match(psFunctionBody(name), /^\s*param\(/, `${name} declares its parameters in its body, which is the text that is run`);
     assert.ok(installPs1.includes(`"function ${name} {\${function:${name}}}"`), `${name} is given to the elevated PowerShell`);
   }
-  for (const name of ["Install-RuntimeArchive", "Protect-RunningFolder"]) {
-    assert.doesNotMatch(psFunctionBody(name), /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes|\$directory\b/, name);
+  for (const name of elevated.filter((entry) => entry !== "Remove-PowerShell7ModulePaths")) {
+    assert.doesNotMatch(psFunctionBody(name), /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes|\$directory\b|\$machineFolder/, name);
   }
-  assert.doesNotMatch(psFunctionBody("Protect-RunningFolder"), /\$env:/, "it finds System32 through Windows, not the environment");
+  for (const name of ["Protect-RunningFolder", "Test-UnderProgramFiles", "Remove-TreeNoFollow", "Lock-RunningFolder"]) {
+    assert.doesNotMatch(psFunctionBody(name), /\$env:/, `${name} finds System32 and Program Files through Windows, not the environment`);
+  }
 });
+
+// The installers' own copies of the module folder filter, run under each
+// PowerShell, keep what src/windows-system.js keeps: Windows PowerShell
+// 5.1's folders stay, PowerShell 7's go, the Microsoft Store's included (#968).
+const inheritedModulePath = [
+  String.raw`C:\Users\someone\Documents\PowerShell\Modules`,
+  String.raw`C:\Program Files\PowerShell\Modules`,
+  String.raw`c:\program files\windowsapps\microsoft.powershell_7.7.1.0_x64__8wekyb3d8bbwe\Modules`,
+  String.raw`D:\WindowsApps\Microsoft.PowerShellPreview_7.8.0.0_x64__8wekyb3d8bbwe\Modules\ `,
+  String.raw`C:\Program Files\PowerShell\7\Modules`,
+  String.raw`C:\Users\someone\Documents\WindowsPowerShell\Modules`,
+  String.raw`C:\Program Files\WindowsPowerShell\Modules`,
+  String.raw`C:\Windows\system32\WindowsPowerShell\v1.0\Modules`,
+  String.raw`C:\Program Files (x86)\Microsoft SQL Server\150\Tools\PowerShell\Modules\ `,
+].join(";");
+for (const host of everyPowerShell()) {
+test(`the installers drop the same PowerShell 7 module folders as Wingman (${host.image})`, windowsOnly, () => {
+  const expected = withoutPowerShell7ModulePaths(inheritedModulePath);
+  assert.equal(expected.split(";").length, 4);
+  for (const file of ["site/public/install.ps1", "scripts/install-wingman.ps1"]) {
+    const definition = /^function Remove-PowerShell7ModulePaths\b[\s\S]*?^\}/m.exec(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"))?.[0];
+    assert.ok(definition, file);
+    const script = `${definition}\r\n[Console]::Out.Write((Remove-PowerShell7ModulePaths $env:WINGMAN_TEST_MODULE_PATH))\r\n`;
+    const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", env: { ...process.env, WINGMAN_TEST_MODULE_PATH: inheritedModulePath } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected, file);
+  }
+});
+}
 
 // The elevated steps' own text, run under each PowerShell on folders of this
 // user's (no administrator): Protect-RunningFolder (#924), and the lines
@@ -582,6 +649,72 @@ test(`Protect-RunningFolder undoes a junction, keeps the folder filled, and lets
   assert.notEqual(keepers()[0], before);
 });
 
+// Under Program Files no user may write in the install folder (#953): what
+// Lock-RunningFolder leaves at versions\running, in this PowerShell, on
+// folders of this user's.
+test(`Lock-RunningFolder leaves a file users cannot write where a folder of records or a junction was, following no link (${host.image})`, windowsOnly, (t) => {
+  const root = folder(t);
+  t.after(() => spawnSync(icaclsPath, [root, "/reset", "/T", "/C", "/Q"]));
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "active.json"), "{}");
+  const versions = join(root, "app", "versions");
+  const running = join(versions, "running");
+  mkdirSync(running, { recursive: true });
+  // As 6.4 left it: every user may change it; with a junction inside, and records.
+  assert.equal(spawnSync(icaclsPath, [running, "/grant", "*S-1-5-32-545:(OI)(CI)M"]).status, 0);
+  symlinkSync(victim, join(running, "planted"), "junction");
+  writeFileSync(join(running, "123.json"), JSON.stringify({ pid: 123, commit: "abcdef123456" }));
+  mkdirSync(join(running, "sub"));
+  writeFileSync(join(running, "sub", "program.exe"), "MZ");
+  const functions = ["Remove-TreeNoFollow", "Lock-RunningFolder"].map((name) => `function ${name} {\r\n${psFunctionBody(name)}\r\n}`).join("\r\n");
+  const lock = (options = "") => {
+    const result = runPowerShellText(host, `$ErrorActionPreference = 'Stop'\r\n${functions}\r\nLock-RunningFolder ${psLiteral(running)} ${options}\r\n`);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  };
+  lock("-LinksOnly");
+  assert.ok(lstatSync(running).isDirectory(), "-LinksOnly leaves a folder for the update task to move");
+  lock();
+  assert.ok(lstatSync(running).isFile(), "a file, which 6.4 cannot make a folder of");
+  assert.deepEqual(JSON.parse(readFileSync(running, "utf8")), { format: 1, folder: null, id: null });
+  // The folder of records is renamed aside, not walked: users could change
+  // it (#974). The release's update locks it, then removes it
+  // (src/update/running-folder.js).
+  const aside = readdirSync(versions).filter((name) => name !== "running");
+  assert.equal(aside.length, 1, readdirSync(versions).join());
+  assert.match(aside[0], /^\.running-old-[0-9a-f-]{36}$/);
+  assert.deepEqual(readdirSync(join(versions, aside[0])).sort(), ["123.json", "planted", "sub"], "nothing in it is touched");
+  assert.deepEqual(readdirSync(victim), ["active.json"], "what the junction pointed to is left as it was");
+  assert.doesNotMatch(savedAcl(running, root), /\(A;[^;]*;[^;]*;;;(?:BU|AU|WD|IU)\)/, "no grant of 6.4's left for users");
+  // A pointer the update task wrote stays as it is.
+  writeFileSync(running, '{"format":1,"folder":"C:\\\\ProgramData\\\\Wingman\\\\running","id":"1:2"}\n');
+  const pointer = readFileSync(running, "utf8");
+  lock();
+  assert.equal(readFileSync(running, "utf8"), pointer);
+  assert.equal(readdirSync(versions).length, 2, "nothing more set aside");
+  // A junction where the folder was: removed, never followed.
+  rmSync(running);
+  symlinkSync(victim, running, "junction");
+  lock("-LinksOnly");
+  assert.equal(existsSync(running), false);
+  symlinkSync(victim, running, "junction");
+  lock();
+  assert.ok(lstatSync(running).isFile());
+  assert.deepEqual(readdirSync(victim), ["active.json"]);
+});
+
+test(`Test-UnderProgramFiles finds Program Files as Windows names it, whatever the environment says (${host.image})`, windowsOnly, () => {
+  const script = [`function Test-UnderProgramFiles {\r\n${psFunctionBody("Test-UnderProgramFiles")}\r\n}`,
+    "$env:ProgramFiles = 'C:\\Users\\Public\\Planted'; $env:ProgramW6432 = $env:ProgramFiles",
+    "$pf = [Environment]::GetFolderPath('ProgramFiles')",
+    "Write-Output (Test-UnderProgramFiles (Join-Path $pf 'Wingman\\app'))",
+    "Write-Output (Test-UnderProgramFiles ($pf + ' Other\\app'))",
+    "Write-Output (Test-UnderProgramFiles 'C:\\Users\\Public\\Planted\\Wingman\\app')"].join("\r\n");
+  const result = runPowerShellText(host, script);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["True", "False", "False"]);
+});
+
 test(`the elevated output folder is new, and only administrators may change it (${host.image})`, windowsOnly, (t) => {
   const programFiles = mkdtempSync(join(tmpdir(), "wingman program files "));
   const wingman = join(programFiles, "Wingman");
@@ -593,6 +726,8 @@ test(`the elevated output folder is new, and only administrators may change it (
   mkdirSync(join(wingman, ".elevated-earlier"), { recursive: true });
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    // The elevated steps define Remove-TreeNoFollow before these lines.
+    `function Remove-TreeNoFollow {\r\n${psFunctionBody("Remove-TreeNoFollow")}\r\n}`,
     `function New-ElevatedOutput {\r\n${psFunctionBody("New-ElevatedOutput")}\r\n}`,
     "$made = New-ElevatedOutput",
     `$lines = $made.Lines | ForEach-Object { $_.Replace("[Environment]::GetFolderPath('ProgramFiles')", ${psLiteral(psLiteral(programFiles))}) }`,
@@ -647,7 +782,9 @@ test("install.ps1 runs as an administrator only a copy under Program Files with 
 test("install.ps1 installs under Program Files as an administrator, running only the install.mjs it checked", () => {
   const installer = /function Invoke-InstallerElevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   // All of Wingman in one folder: the copy in app, the runtime in electron, where the launcher looks.
-  assert.match(installPs1, /\$machineFolder = Join-Path \$env:ProgramFiles 'Wingman'/);
+  assert.match(installPs1, /\$machineFolder = Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'/, "Program Files through Windows, not the environment (#945)");
+  // Only Find-Node, which runs as the user (a release's setup from before #565), reads %ProgramFiles%.
+  assert.doesNotMatch(installPs1.replace(/function Find-Node \{[\s\S]*?\n  \}\r?\n/, ""), /\$env:Program(?:Files|W6432|Data)/);
   assert.match(installPs1, /\$default = if \(\$earlier\) \{ \$earlier \} elseif \(\$perUser\) \{ \$userCopy \} else \{ Join-Path \$machineFolder 'app' \}/);
   assert.match(installPs1, /\$machineRuntimes = Join-Path \$machineFolder 'electron'/);
   assert.match(installer, /Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'\) \('\.installer-'/);
@@ -655,16 +792,43 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
   assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);
   assert.doesNotMatch(installer, /elevatedStepsCopy|`\$copy\b/);
-  // Every user may record the release they run in versions\running, made
-  // safe before install.mjs reads it and after it installed (#924).
-  assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',"), installer);
-  assert.ok(installer.includes("'    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',"), installer);
-  assert.ok(installer.indexOf("Protect-RunningFolder $running } catch") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  // Every Wingman records the release it runs. Outside Program Files in
+  // versions\running, made safe before install.mjs reads it and after it
+  // installed (#924); under Program Files no user may write there (#953): a
+  // link is removed before, and after the update task moved the records to
+  // ProgramData, no folder is left.
+  assert.ok(installer.includes("\"    `$lockRunning = Test-UnderProgramFiles $(ConvertTo-Literal $directory)\","), installer);
+  assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { if ($lockRunning) { Lock-RunningFolder $running -LinksOnly } else { Protect-RunningFolder $running } } catch { } }',"), installer);
+  assert.match(installer, /'    if \(\$process\.ExitCode -eq 0 -or \$process\.ExitCode -eq 3\) \{',\r?\n\s+'      if \(-not \$lockRunning\) \{ try \{ Protect-RunningFolder \$running \} catch \{ \} \}',/, installer);
+  assert.ok(installer.indexOf("Lock-RunningFolder $running -LinksOnly") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  assert.ok(installer.indexOf("'      if ($lockRunning) { try { Lock-RunningFolder $running } catch { } }',") > installer.indexOf("$task.WaitForExit()"), "after update-task on moved the records");
+  // Then the Wingman Update task (#729): the installed copy's own launcher on
+  // the runtime under Program Files, only after install.mjs succeeded.
+  assert.match(installer, /\$taskLauncher = Join-Path \$directory 'src\\main\.js'\r?\n\s+\$taskArguments = \(@\(\$taskLauncher, 'update-task', 'on', '--runtime-dir', \$runtimes\)/);
+  assert.ok(installer.includes("\"      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\\src\\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\\*\\electron.exe'))) {\","),
+    "only the launcher and runtime under the Program Files Windows names");
+  assert.ok(installer.includes("\"        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru"), installer);
+  assert.ok(installer.indexOf("$task = Start-Process") > installer.indexOf("$process.WaitForExit()"), "after install.mjs");
   const protect = /function Protect-RunningFolder \{[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   assert.ok(protect.includes("& (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q"), protect);
   assert.ok(protect.includes("& (Join-Path $system 'fsutil.exe') reparsepoint delete $Folder"), "a junction is undone, never followed");
   assert.match(protect, /\$system = \[Environment\]::GetFolderPath\('System'\)/, "System32 through Windows, not the environment");
   assert.doesNotMatch(installPs1, /\(OI\)\(CI\)M/, "never Modify for every user");
+});
+
+// #983: run as an administrator (asked for, or already), or for a copy
+// under Program Files, install.mjs is told the runtime folder under Program
+// Files: the release's installer otherwise prepares and prunes runtimes in
+// the user's own %LOCALAPPDATA%\edith-electron, where any program running as
+// the user could swap a folder for a junction.
+test("install.ps1 gives install.mjs the runtime folder under Program Files whenever it runs as an administrator", () => {
+  const line = "if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }";
+  assert.ok(installPs1.includes(line), "the --runtime-dir argument");
+  const start = installPs1.indexOf("$arguments = @('--dir', $directory)");
+  assert.ok(start > 0 && installPs1.indexOf(line) > start && installPs1.indexOf(line) < installPs1.indexOf("if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }"),
+    "before install.mjs runs, elevated or not");
+  assert.ok(installPs1.indexOf("function Test-UnderProgramFiles") < start, "defined before it is used");
+  assert.match(readFileSync(new URL("../site/public/install.mjs", import.meta.url), "utf8"), /argument\(argv, "--runtime-dir"\)/, "install.mjs reads it");
 });
 
 // #923: an administrator's temporary folder is still the user's own, where
@@ -699,11 +863,28 @@ test("install.ps1's elevated steps write and unpack only in a new folder under P
 // or installed, and the launcher it writes is what is checked.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+// #816: Node.js 24 is the minimum. Node.js is never installed for you: the
+// script names the version needed and where to get it, and downloads nothing.
+test("install.sh stops on Node.js 22 and says which version is needed", unixOnly, (t) => {
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
   writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), `#!/usr/bin/env bash\necho called > "${join(directory, "curl-called")}"\nexit 1\n`, { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin") } });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /Wingman needs Node\.js 24 or newer \(found 22\.13\.0\)\./);
+  assert.match(result.stdout + result.stderr, /https:\/\/nodejs\.org|brew install node/);
+  assert.equal(existsSync(join(directory, "curl-called")), false, "nothing is downloaded");
+  assert.equal(existsSync(join(directory, "bin", "edith")), false);
+});
+
+test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 24.11.0; fi\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
     env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: "./edith", EDITH_BIN_DIR: "bin" } });
@@ -783,7 +964,7 @@ test("every demo scenario replays into the renderer's store and finishes", async
     const turn = Object.values(chat.turns).at(-1);
     assert.ok(turn.finishedAt, `${scenario.id} turn closed`);
     assert.equal(chat.entries.find((entry) => entry.role === "YOU").text, scenario.request);
-    assert.ok(chat.entries.some((entry) => entry.role === "EDITH" && entry.text.length > 20), `${scenario.id} answered`);
+    assert.ok(chat.entries.some((entry) => isReplyRole(entry.role) && entry.text.length > 20), `${scenario.id} answered`);
     assert.ok(chat.entries.filter((entry) => entry.role === "STEP").every((step) => step.status === "done"), `${scenario.id} steps done`);
     assert.equal(store.list[0].status, "idle");
   }
@@ -798,10 +979,10 @@ test("a demo approval follows the user's choice", async () => {
   assert.equal(await waiting.api.chats.answer(waiting.chat.id, waiting.chat.prompt.id, null), true);
   for (let i = 0; i < 20_000 && waiting.backend.isWorking(); i++) await new Promise((resolve) => setImmediate(resolve));
   const denied = waiting.store().chats[waiting.chat.id];
-  assert.match(denied.entries.findLast((entry) => entry.role === "EDITH").text, /Nothing was deleted/);
+  assert.match(denied.entries.findLast((entry) => isReplyRole(entry.role)).text, /Nothing was deleted/);
   assert.equal(denied.entries.find((entry) => entry.role === "STEP").status, "failed");
   const approved = await play(request, "approve");
-  assert.match(approved.chat.entries.findLast((entry) => entry.role === "EDITH").text, /Deleted/);
+  assert.match(approved.chat.entries.findLast((entry) => isReplyRole(entry.role)).text, /Deleted/);
 });
 
 test("a demo bot opens one chat of its own", async () => {
@@ -838,7 +1019,7 @@ test("a demo side question fills the side panel and leaves the conversation alon
 
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {
   const { chat, api } = await play("What's the weather in Lisbon?");
-  assert.match(chat.entries.findLast((entry) => entry.role === "EDITH").text, /replays a few recorded tasks/);
+  assert.match(chat.entries.findLast((entry) => entry.role === "WINGMAN").text, /replays a few recorded tasks/);
   await assert.rejects(api.saveMemory({ name: "x" }), /demo/);
   await assert.rejects(api.learning.undo("x"), /demo/);
   assert.equal(matchScenario("please remember my seat preference")?.id, "remember");
@@ -848,9 +1029,56 @@ test("the demo answers requests it has no recording for, and refuses what it can
   assert.equal(shiftDates({ at: "2026-01-01T00:00:00.000Z", name: "x" }, DAY).at, "2026-01-02T00:00:00.000Z");
 });
 
+// The damaged-file notices (#778) are part of the renderer the demo bundles;
+// the demo's pages get the fields they are drawn from, as the app gives
+// them, and nothing in the demo is damaged, so neither notice shows.
+test("the demo's History, Schedule and Bots pages get the app's damaged-file notice fields, with nothing to report", async () => {
+  const { unreadableSessionsText } = await import("../src/desktop/renderer/history-view.js");
+  const { scheduleFileNoticeText } = await import("../src/desktop/renderer/schedule-view.js");
+  const { api } = createDemoBackend(recording);
+  const storage = await api.historyStorage();
+  assert.deepEqual(Object.keys(storage.unreadable).sort(), ["count", "folder"]);
+  assert.equal(unreadableSessionsText(storage.unreadable), "");
+  assert.equal(unreadableSessionsText({ ...storage.unreadable, count: 2 }), "2 conversations could not be read (kept in sessions/unreadable)");
+  for (const view of [await api.schedule(), await api.bots.view()]) {
+    assert.ok("fileNotice" in view.scheduler, "recorded from the app");
+    assert.equal(scheduleFileNoticeText(view.scheduler.fileNotice), "");
+  }
+});
+
 // The home page's demo buttons name the recorded scenarios by id (#577).
 test("every demo button on the home page names a scenario, and every scenario has a button", () => {
   const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
   const buttons = [...page.matchAll(/data-scenario="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual([...buttons].sort(), SCENARIOS.map((scenario) => scenario.id).sort());
+});
+
+// The website goes live with 27.1 (#999): it describes what 27.1 does, not 6.4.
+test("the landing page describes 27.1: no desktop-app control, Node.js 24, the wingman command, today's mode names", () => {
+  const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../site/public/site.js", import.meta.url), "utf8");
+  for (const text of [page, script]) {
+    assert.doesNotMatch(text, /desktop apps|your apps|one exact window/i, "27.1 does not control desktop apps (#828)");
+    assert.doesNotMatch(text, /Node\.js 22/, "the installers need Node.js 24");
+    assert.doesNotMatch(text, /(?:the|an) (?:<code>)?edith(?:<\/code>)? command/i, "the command is wingman, with edith beside it");
+  }
+  assert.doesNotMatch(page, /Ask, Auto or Plan/);
+  assert.match(page, /Asks first, Works on its own or Plans first/);
+  assert.match(page, /Node\.js 24 or newer/);
+  assert.match(page, /<code>wingman<\/code> command/);
+});
+
+// 27.1 keeps its data in ~/.wingman (#765). The recording's only ~/.edith is
+// text a built-in skill itself says.
+test("the demo shows the data folder as ~/.wingman", async () => {
+  const text = JSON.stringify(recording);
+  assert.doesNotMatch(text, /\\\\\.edith\\\\/, "no C:\\Users\\alex\\.edith path");
+  const skills = readdirSync(new URL("../src/skills/", import.meta.url)).filter((name) => name.endsWith(".md"))
+    .map((name) => readFileSync(new URL(`../src/skills/${name}`, import.meta.url), "utf8")).join("\n");
+  for (const [mention] of JSON.stringify(recording).matchAll(/[^"\\]{0,40}~\/\.edith[^"\\]{0,20}/g)) {
+    assert.ok(skills.includes(mention), `a ~/.edith that no built-in skill says: ${mention}`);
+  }
+  assert.match(text, /\\\\alex\\\\\.wingman\\\\config/);
+  const { api } = createDemoBackend(recording);
+  assert.equal((await api.customTools()).folder, "~/.wingman/tools");
 });

@@ -354,7 +354,7 @@ test("bridge replies that contain a request in the wrong shape are correctable e
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), BridgeProtocolError);
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), /last lines of the reply/);
   assert.throws(() => extractToolInvocations(`edith: read_file({"filename":a})\n${read}`), /not valid JSON/);
-  assert.throws(() => extractToolInvocations("edith: read_file"), /expected edith: NAME/);
+  assert.throws(() => extractToolInvocations("edith: read_file"), /expected wingman: NAME/);
 });
 
 test("bridge requests alternate roles, echo short arguments and carry one footer per result batch", () => {
@@ -433,7 +433,6 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
     "I do not have direct access to your computer.",
     "I'm Gemini Enterprise and can't control your computer",
     "I cannot control your computer.",
-    "I can’t directly interact with your desktop.",
     "As an AI, I'm running in the cloud and can't see your files.",
     "I can't access your local filesystem.",
   ]) assert.ok(looksLikeDetachedToolRefusal(text), text);
@@ -443,6 +442,8 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
     "The service account has access to the shared drive.",
     "The remote app cannot control your computer.",
     "I cannot help you steal credentials from your computer.",
+    // Wingman does not control desktop apps, so this may be true.
+    "I can’t directly interact with your desktop.",
   ]) assert.ok(!looksLikeDetachedToolRefusal(text), text);
 });
 
@@ -582,7 +583,7 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.equal(readFileSync(path, "utf8"), "before\n");
   const directory = join(workspace, "atomic-directory"); mkdirSync(directory);
   assert.throws(() => atomicWriteFile(directory, "replacement", previous), /changed during edit/);
-  assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-") && name.endsWith(".tmp")), []);
+  assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
 
@@ -593,7 +594,7 @@ test("mocked ownership/rename failures leave originals and no temporary files", 
   const previous = { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev, revision: fileRevision(original) };
   const checkUnchanged = () => {
     assert.deepEqual(readFileSync(path), original);
-    assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-") && name.endsWith(".tmp")), []);
+    assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
   };
   try {
     t.mock.method(fs, "renameSync", () => { throw new Error("mocked rename failure (open target)"); });

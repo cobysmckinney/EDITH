@@ -50,6 +50,16 @@ function providerText(error) {
   return parts.join(" ");
 }
 
+// Whether a request was refused (400, 422) for its system or developer
+// message (#791), in the provider's own words: "Unsupported value:
+// 'messages[0].role' does not support 'system' with this model",
+// "developer messages are not supported".
+const INSTRUCTION_ROLE_TEXT = /\b(?:system|developer)\b[^]{0,80}\b(?:role|messages?)\b|\brole\b[^]{0,80}\b(?:system|developer)\b/i;
+export function refusesInstructionRole(error) {
+  const failure = classifyRequestFailure(error);
+  return failure.kind === "bad_request" && INSTRUCTION_ROLE_TEXT.test(providerText(error.cause ?? error));
+}
+
 // The window a context-overflow reply states, in tokens, or null.
 export function statedContextLimit(text) {
   for (const pattern of LIMIT_PATTERNS) {
@@ -131,7 +141,7 @@ export function describeRequestFailure(failure, error, target = {}) {
   const http = failure.status ? ` (HTTP ${failure.status})` : "";
   switch (failure.kind) {
     case "authentication":
-      return `${provider} rejected the API key${http}. Open Settings → Models to update the key.`;
+      return `${provider} rejected the API key${http}. Open Settings, AI model to update the key.`;
     case "permission_denied":
       return `${provider} refused access${http}: the key may not be allowed to use ${model}. Check the key's permissions, or choose another model with the model picker.`;
     case "payment_required":
@@ -139,7 +149,7 @@ export function describeRequestFailure(failure, error, target = {}) {
     case "model_not_found":
       return `${provider} does not serve the model ${model}${http}. Choose another model with the model picker.`;
     case "not_found":
-      return `${provider} has no chat endpoint at ${target.apiUrl || host}${http}. Check the address in Settings → Models; most servers expect it to end in /v1.`;
+      return `${provider} has no chat endpoint at ${target.apiUrl || host}${http}. Check the address in Settings, AI model; most servers expect it to end in /v1.`;
     case "context_overflow":
       return `The request is larger than ${model}'s context window on ${provider}${failure.limit ? ` (${failure.limit.toLocaleString("en-US")} tokens)` : ""}. ` +
         "Start a new chat with /new, or set the model's context window with /context window <tokens>.";
@@ -154,7 +164,7 @@ export function describeRequestFailure(failure, error, target = {}) {
     case "connection_refused":
       return `Nothing is answering at ${host} (connection refused). Check that the server at ${host} is running.`;
     case "dns_failure":
-      return `The address ${host} could not be found (${failure.code || "DNS"}). Check the address in Settings → Models and your network connection.`;
+      return `The address ${host} could not be found (${failure.code || "DNS"}). Check the address in Settings, AI model and your network connection.`;
     case "tls_failure":
       return `The secure connection to ${host} failed: its certificate is not trusted (${failure.code}). Check the address, or install the certificate your network uses.`;
     case "connection_error":

@@ -1,5 +1,6 @@
 // Writes the generated parts of docs/: docs/commands.md from the command
-// catalog (src/agent/command-catalog.js) and the key reference in
+// catalog (src/agent/command-catalog.js) and the command line's modes
+// (src/cli-usage.js, src/data-folder-cli.js), and the key reference in
 // docs/configuration.md from the settings registry (src/settings-registry.js).
 // Nothing in them is written by hand, so a command or key is described in
 // exactly one place.
@@ -9,11 +10,14 @@
 //
 // test/docs.test.js runs the same check, so the suite fails until the
 // generated files are rebuilt after a catalog or key change.
+import "./docs-home.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS } from "../src/agent/command-catalog.js";
-import { SETTINGS, SETTING_GROUPS, describeSettingRange, formatSettingValue } from "../src/settings-registry.js";
+import { USAGE } from "../src/cli-usage.js";
+import { dataFolderHelp } from "../src/data-folder-cli.js";
+import { SETTINGS, SETTING_GROUPS, describeSettingRange, formatSettingValue, settingEnvNames } from "../src/settings-registry.js";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const BEGIN_MARK = "<!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->";
@@ -54,7 +58,20 @@ export function commandsMarkdown(commands = COMMANDS) {
     "Type a command in a chat's message box (desktop) or at the prompt (terminal). In the desktop app, " +
       "type `/` to see them, everyday ones first, with what each takes. `/help` shows this list in the app.",
     ...sections,
+    commandLineMarkdown(),
   ].join("\n\n") + "\n";
+}
+
+// The command line's modes: what `wingman --help` prints, and the data
+// folder's support command.
+export function commandLineMarkdown(usage = USAGE) {
+  return [
+    "# Command line",
+    "The `wingman` command (and `edith`, its name before) runs Wingman from a terminal; in a checkout, `node src/main.js` does the same. `wingman --help` prints:",
+    ["```", usage, "```"].join("\n"),
+    "## `wingman data-folder [--revert | --move]`",
+    dataFolderHelp(),
+  ].join("\n\n");
 }
 
 const cell = (text) => String(text || "none").replace(/\|/g, "\\|");
@@ -76,7 +93,9 @@ export function settingDocs(settings = SETTINGS) {
     values: setting.docsValues ?? describeSettingRange(setting),
     settings: setting.changedIn ?? "",
     aliases: setting.aliases ?? [],
-    env: setting.env ?? "",
+    // The name people are shown; the older EDITH_ one is one note in the
+    // reference's introduction (docs/configuration.md).
+    env: settingEnvNames(setting)[0] ?? "",
     text: [].concat(setting.docs ?? []),
   }));
 }

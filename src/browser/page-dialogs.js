@@ -20,7 +20,13 @@
 // opens no color window (on Windows, the system's): its click and showPicker()
 // do nothing, and Wingman is told the page asked, as for print (#396).
 
-export const DIALOG_PATH = "/__edith_dialog__/";
+import { randomBytes } from "node:crypto";
+
+// The page can see this path (in its own dialog functions' source, and in
+// the requests they make), so it names no program: a site cannot tell
+// Wingman's browser by it (#768). It is drawn anew for each process, so no
+// fixed name gives it away either, and a site's own path is never taken for it.
+export const DIALOG_PATH = `/_${randomBytes(8).toString("hex")}/`;
 export const DIALOG_URL_PATTERN = `*${DIALOG_PATH}*`;
 const TYPES = new Set(["alert", "confirm", "prompt"]);
 // Asked the same way, but never held: the page only says that it happened.

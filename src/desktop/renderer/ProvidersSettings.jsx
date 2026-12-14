@@ -1,19 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl } from '../../provider-presets.js';
+import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
+import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { profileView } from '../../model-profiles.js';
 
-const api = window.edith;
+const api = window.wingman;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
-const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '' };
+const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
 function initialValues(provider) {
   if (!provider) return BLANK;
   const model = provider.models[0] ?? '';
-  return { ...BLANK, ...provider, service: (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET,
-    apiKey: '', model, contextTokens: windowOf(provider, model) };
+  const service = (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET;
+  return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
+    apiKey: '', model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
 }
 
 function windowOf(provider, model) {
@@ -22,7 +24,7 @@ function windowOf(provider, model) {
 }
 
 // What the connection check found, in one line.
-function CheckResult({ check }) {
+export function CheckResult({ check }) {
   if (!check) return null;
   if (check.running) return <p className="check-result" role="status">{check.running}</p>;
   const failed = check.error || check.reachable === false || check.auth === 'rejected';
@@ -30,7 +32,7 @@ function CheckResult({ check }) {
 }
 
 // The models a check listed, filtered by what the model field holds.
-function ModelChoices({ models, filter, onPick }) {
+export function ModelChoices({ models, filter, onPick }) {
   const needle = filter.trim().toLowerCase();
   const matching = needle ? models.filter(model => model.toLowerCase().includes(needle)) : models;
   if (!models.length) return null;
@@ -41,26 +43,43 @@ function ModelChoices({ models, filter, onPick }) {
   </div>;
 }
 
-function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
+// Claude Code is the user's own install (#811): the editor says whether it
+// was found and, when not, how to get it.
+export function ClaudeCodeNote({ status }) {
+  if (status && !status.installed) return <div className="wide" role="status">
+    <p className="form-error">{status.problem}</p>
+    {status.setupUrl && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</button>}
+  </div>;
+  return <p className="wide">Wingman uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>;
+}
+
+function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode }) {
   const [values, setValues] = useState(() => initialValues(provider));
   const [models, setModels] = useState(null);
   const [check, setCheck] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // The person chose the tool mode: saving keeps it, with no check first.
+  const [modeChosen, setModeChosen] = useState(false);
   const checks = useRef(0);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => { change(key, value); setCheck(null); setModels(null); };
-  const chooseService = service => {
-    const next = findPreset(service);
-    setValues(previous => ({ ...previous, service, apiUrl: next ? next.apiUrl : previous.service === OTHER_PRESET ? previous.apiUrl : '',
-      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: '', contextTokens: '' }));
+  // An Azure resource's name is part of its address.
+  const changeResource = resource => {
+    setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
     setCheck(null); setModels(null);
   };
+  const chooseService = service => {
+    const next = findPreset(service);
+    setValues(previous => ({ ...previous, service, apiUrl: next ? presetAddress(next, previous.resource) : previous.service === OTHER_PRESET ? previous.apiUrl : '',
+      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: '', contextTokens: '' }));
+    setCheck(null); setModels(null); setModeChosen(false);
+  };
   const chooseKind = kind => {
-    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
-    setCheck(null); setModels(null);
+    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
+    setCheck(null); setModels(null); setModeChosen(false);
   };
   // A keyless local server is sent a placeholder; a saved key is kept by
   // leaving it blank, while the address is still the one it was saved for.
@@ -72,18 +91,21 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     return fields;
   };
   // Lists the models (and, with a model, tries a native tool call). The
-  // newest check wins; an older one's answer is dropped.
+  // newest check wins; an older one's answer is dropped. Returns the result,
+  // or null when it failed or a newer check replaced it.
   const runCheck = async (model = values.model.trim()) => {
     const number = ++checks.current;
     setCheck({ running: model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
     try {
       const result = await api.checkProvider(connectionFields(model));
-      if (number !== checks.current) return;
-      setCheck(result);
+      if (number !== checks.current) return null;
+      setCheck({ ...result, model });
       if (result.models.length) setModels(result.models);
-      if (result.toolMode) change('toolMode', result.toolMode);
+      if (result.toolMode) { change('toolMode', result.toolMode); setModeChosen(false); }
+      return result;
     } catch (problem) {
       if (number === checks.current) setCheck({ error: problem.message });
+      return null;
     }
   };
   const pickModel = model => {
@@ -95,8 +117,19 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     event.preventDefault();
     setError(''); setSaving(true);
     try {
-      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode: values.toolMode, model: values.model.trim() };
-      if (values.kind === 'api') fields.contextTokens = values.contextTokens.trim();
+      // A local server being added: native mode when the check finds native
+      // tool calls get through; otherwise it keeps the text bridge.
+      let toolMode = values.toolMode;
+      // What the newest check of this model found about system messages
+      // goes with the save (#791).
+      let checked = check?.model === values.model.trim() ? check : null;
+      if (values.kind === 'api' && needsToolCheck({ preset, provider, model: values.model, check, modeChosen })) {
+        checked = await runCheck(values.model.trim());
+        toolMode = checked?.toolMode ?? toolMode;
+      }
+      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode, model: values.model.trim() };
+      if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
+      if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
       if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
       const view = await api.saveProvider(fields);
@@ -106,6 +139,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     finally { setSaving(false); }
   };
   const checking = Boolean(check?.running);
+  // The model profile (src/model-profiles.js): detected from the address
+  // as typed, unless one is chosen.
+  const profiles = profileView({ kind: values.kind, apiUrl: values.apiUrl, profile: values.profile || null });
   const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
   return <form className="editor" onSubmit={submit} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}>
     <h2>{provider ? `Edit ${provider.name}` : 'Add a provider'}</h2>
@@ -121,7 +157,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
           <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
         </select>
       </Field>}
-      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
+      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
+      {values.kind === 'claude' && <ClaudeCodeNote status={claudeCode} />}
       <Field label="Name" hint="How it appears in the model picker.">
         <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
@@ -129,7 +166,11 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
       {!preset && <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions. Most end in /v1.">
         <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" required />
       </Field></div>}
-      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your .edith folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
+      {hasResource(preset) && <div className="wide"><Field label="Resource name" hint={values.apiUrl ? `Endpoint: ${values.apiUrl}` : `The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
+        <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
+          pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,62}[A-Za-z0-9]" title="2 to 64 letters, digits and hyphens, starting and ending with a letter or digit." required />
+      </Field></div>}
+      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
         <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
           placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>
@@ -148,12 +189,18 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
       </div>
       {values.kind === 'api' && <>
       <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
-        <select value={values.toolMode} onChange={event => change('toolMode', event.target.value)}>
+        <select value={values.toolMode} onChange={event => { change('toolMode', event.target.value); setModeChosen(true); }}>
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
       </Field>
       <Field label="Context window" hint="Tokens this model takes. Blank: what the server reports, else 32,000 assumed.">
         <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
+      </Field>
+      <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
+        <select id="provider-profile" value={values.profile} onChange={event => change('profile', event.target.value)}>
+          <option value="">Detected: {profiles.detectedLabel}</option>
+          {profiles.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+        </select>
       </Field>
       </>}
     </div>
@@ -219,17 +266,19 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
     description="The services Wingman can send your messages to. Switch between them from the model picker in the chat.">
       {view.providers.map(provider => editing === provider.id
-        ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} />
+        ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} claudeCode={view.claudeCode} />
         : <div key={provider.id} className="provider-row">
           <div className="row-main">
             <div className="row-title"><span>{provider.name}</span>
               {provider.id === view.active && <span className="tag tag-sage">In use</span>}
               {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
+              {provider.modelProfile && <span className="tag" title={`Model profile${provider.modelProfile.chosen ? ', chosen in Edit' : ', detected'}: ${provider.modelProfile.description}`}>{provider.modelProfile.label}</span>}
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
+              {provider.kind === 'claude' && view.claudeCode && !view.claudeCode.installed && <span className="tag tag-rose" title={view.claudeCode.problem}>Claude Code not installed</span>}
               {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
-            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
+            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
             {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"
@@ -239,7 +288,45 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
             {provider.id !== view.active && <ConfirmButton className="text-button small-button" confirmLabel="Confirm delete" onConfirm={() => remove(provider.id)}>Delete</ConfirmButton>}
           </div>
         </div>)}
-    {editing === 'new' && <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
+    {editing === 'new' && <ProviderEditor claudeCode={view.claudeCode} onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
     <BalancingSettings view={view} onChanged={onChanged} onError={onError} />
+  </SettingsGroup>;
+}
+
+// One model whose server does not report its context window: the window in
+// tokens, saved for that model in its provider.
+function WindowRow({ item, onChanged, onError }) {
+  const [tokens, setTokens] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const save = async event => {
+    event.preventDefault();
+    const value = Number(tokens.replace(/[\s,._]/g, ''));
+    if (!Number.isSafeInteger(value) || value <= 0) { setProblem('Enter the window in tokens, for example 131072.'); return; }
+    setSaving(true); setProblem('');
+    try { onChanged(await api.setModelWindow(item.providerId, item.model, value)); }
+    catch (error) { setProblem(error.message); onError?.(error); }
+    finally { setSaving(false); }
+  };
+  const assumed = (item.assumedTokens ?? 32_000).toLocaleString('en-US');
+  return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Wingman assumes ${assumed} tokens.`}>
+    <form className="window-form" onSubmit={save}>
+      <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
+        aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
+      <button type="submit" className="outline-button small-button" disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</button>
+    </form>
+    {problem && <p className="form-error" role="alert">{problem}</p>}
+  </SettingRow>;
+}
+
+// Context window (#742, board M6): the models the open chats found without a
+// reported window. Never a message in the chat; the model picker marks them
+// and links here.
+export function ContextWindowSettings({ unknown = [], view, onChanged, onError }) {
+  const open = unknown.filter(item => !savedWindow(view, item));
+  if (!open.length) return null;
+  return <SettingsGroup id="settings-context-window" title="Context window"
+    description="How many tokens a model takes. A larger window lets Wingman keep more of a long conversation before it shortens it.">
+    {open.map(item => <WindowRow key={`${item.providerId}\n${item.model}`} item={item} onChanged={onChanged} onError={onError} />)}
   </SettingsGroup>;
 }

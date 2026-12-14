@@ -1,0 +1,134 @@
+// CI (#803): what a pull request runs on Windows (scripts/ci-changes.js),
+// the nightly's verdict (scripts/nightly-verdict.js), the gate the nightly
+// beta waits on (scripts/nightly-gate.js), and ci.yml and nightly.yml as text.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { classifyChanges, FULL_LABEL } from "../scripts/ci-changes.js";
+import { flakyText, readReports, summaryText, verdict } from "../scripts/nightly-verdict.js";
+import { nightlyGate } from "../scripts/nightly-gate.js";
+import { POWERSHELL_LANE } from "./helpers/lanes.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
+
+const root = new URL("../", import.meta.url);
+const read = (name) => readFileSync(new URL(`.github/workflows/${name}`, root), "utf8").replace(/\r\n/g, "\n");
+
+test("a documentation-only pull request runs nothing on Windows", () => {
+  assert.deepEqual(classifyChanges(["docs/providers.md", "README.md", "design/ui27/board.png", "docs/releases/unreleased/x.md", "site/index.html"]),
+    { windows: false, powershell: false });
+});
+
+test("a renderer-only pull request runs the Windows tests but not the 5.1 lane", () => {
+  assert.deepEqual(classifyChanges(["src/desktop/renderer/App.jsx", "src/desktop/styles.css"]), { windows: true, powershell: false });
+  assert.deepEqual(classifyChanges(["src/agent/turn-loop.js"]), { windows: true, powershell: false });
+});
+
+test("what starts PowerShell, updates or installs runs the 5.1 lane", () => {
+  for (const path of ["src/ps-session.js", "src/shell.js", "src/powershell-run.js", "src/script-check-worker.ps1", "src/windows-system.js",
+    "src/features/remote-hosts.js", "src/features/windows-admin.js", "src/update/updater.js", "src/desktop/launch.js", "scripts/install-wingman.ps1", "scripts/install-edith.ps1",
+    "site/public/install.ps1", "site/public/install.mjs", "test/helpers/lanes.js", "package-lock.json", ".github/workflows/ci.yml",
+    ...POWERSHELL_LANE.map((name) => `test/${name}`)]) {
+    assert.deepEqual(classifyChanges([path]), { windows: true, powershell: true }, path);
+  }
+  assert.deepEqual(classifyChanges(["src\\update\\versions.js"]), { windows: true, powershell: true }, "Windows separators");
+});
+
+test("the windows-full label, or a change list that could not be read, runs everything", () => {
+  assert.deepEqual(classifyChanges(["docs/a.md"], [FULL_LABEL]), { windows: true, powershell: true });
+  assert.deepEqual(classifyChanges(null), { windows: true, powershell: true });
+  assert.equal(FULL_LABEL, "windows-full");
+});
+
+const report = (failed = [], lanes = { main: { passed: !failed.length, complete: true }, process: { passed: true, complete: true } }) =>
+  ({ passed: !failed.length, lanes, files: {}, failed: failed.map((name) => ({ lane: "main", file: "test/a.test.js", name })) });
+
+test("the nightly: a test failing in every run is broken, in some runs flaky", () => {
+  const result = verdict({
+    "powershell-7": [report(["always", "once"]), report(["always"]), report(["always", "twice"])],
+    "powershell-5.1": [report(), report(["twice"]), report()],
+  });
+  assert.equal(result.red, true);
+  assert.deepEqual(result.broken.map((entry) => `${entry.edition} ${entry.test}`), ["powershell-7 test/a.test.js › always"]);
+  assert.deepEqual(result.flaky.map((entry) => `${entry.edition} ${entry.test} ${entry.failures}/${entry.runs}`),
+    ["powershell-7 test/a.test.js › once 1/3", "powershell-5.1 test/a.test.js › twice 1/3", "powershell-7 test/a.test.js › twice 1/3"]);
+  assert.match(summaryText(result), /## Nightly: red[\s\S]*Failed in every run:[\s\S]*Failed only sometimes/);
+  assert.match(flakyText(result, { commit: "abc", date: "2026-12-12" }), /^Nightly 2026-12-12 at abc: these tests failed only in some runs\.\n\n- `test\/a\.test\.js › once`/);
+});
+
+test("the nightly: flaky tests alone stay green; a run that did not finish is red", () => {
+  const flakyOnly = verdict({ "powershell-7": [report(["once"]), report(), report()] });
+  assert.equal(flakyOnly.red, false);
+  assert.equal(flakyOnly.flaky.length, 1);
+  assert.equal(verdict({ "powershell-7": [report(), report(), report()] }).red, false);
+  assert.equal(flakyText(verdict({ "powershell-7": [report()] })), "");
+  const missing = verdict({ "powershell-7": [report(), null, report()] });
+  assert.equal(missing.red, true);
+  assert.match(missing.incomplete[0].reason, /did not finish/);
+  const crashed = verdict({ "powershell-7": [report([], { main: { passed: false, complete: false } }), report(), report()] });
+  assert.equal(crashed.red, true);
+  const unnamed = verdict({ "powershell-7": [report([], { main: { passed: false, complete: true } }), report(), report()] });
+  assert.match(unnamed.incomplete[0].reason, /failed without a named test/);
+});
+
+test("the nightly reads each run's report, as artifacts download them", (t) => {
+  const folder = temporaryFolder("edith-nightly-", t);
+  mkdirSync(join(folder, "powershell-7-1"));
+  writeFileSync(join(folder, "powershell-7-1", "powershell-7-1.json"), JSON.stringify(report(["x"])));
+  writeFileSync(join(folder, "powershell-7-2.json"), "not json");
+  const reports = readReports(folder, 2, ["powershell-7"]);
+  assert.equal(reports["powershell-7"][0].failed[0].name, "x");
+  assert.equal(reports["powershell-7"][1], null);
+});
+
+test("the nightly beta waits for a green scheduled nightly of the last day, and takes its commit", () => {
+  const now = Date.parse("2026-12-12T11:17:00Z");
+  const run = { status: "completed", conclusion: "success", head_sha: "a".repeat(40), created_at: "2026-12-12T08:17:00Z", html_url: "https://example.test/run" };
+  assert.deepEqual(nightlyGate({ workflow_runs: [run] }, now), { green: true, sha: "a".repeat(40), reason: "the nightly (https://example.test/run) passed" });
+  assert.match(nightlyGate({ workflow_runs: [{ ...run, conclusion: "failure" }] }, now).reason, /finished failure/);
+  assert.match(nightlyGate({ workflow_runs: [{ ...run, status: "in_progress", conclusion: null }] }, now).reason, /still in_progress/);
+  assert.match(nightlyGate({ workflow_runs: [{ ...run, created_at: "2026-12-10T08:17:00Z" }] }, now).reason, /older than 24 hours/);
+  assert.match(nightlyGate({ workflow_runs: [{ ...run, head_sha: "next" }] }, now).reason, /no commit/);
+  assert.equal(nightlyGate({ workflow_runs: [] }, now).green, false);
+  assert.equal(nightlyGate(null, now).green, false);
+});
+
+test("ci.yml: Windows runs on the desktop runtime's Node, and only what the changes job asks for", () => {
+  const ci = read("ci.yml");
+  assert.match(ci, /needs: \[changes, test-linux\]\n\s+if: needs\.changes\.outputs\.windows == 'true'/);
+  assert.match(ci, /node scripts\/ci-changes\.js --files "\$RUNNER_TEMP\/changed\.txt" --labels "\$labels"/);
+  assert.match(ci, /ELECTRON_RUN_AS_NODE: '1'\n\s+run: \|\n\s+& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(ci, /if: needs\.changes\.outputs\.powershell == 'true'\n\s+env:\n\s+ELECTRON_RUN_AS_NODE: '1'\n\s+ProgramW6432: .*\n\s+run: \|\n.*\n\s+& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js --lane powershell \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\)/);
+  assert.doesNotMatch(ci.slice(ci.indexOf("  test-windows:")), /- run: npm test\n/, "Windows does not run the tests on setup-node's Node");
+});
+
+// electron.exe is a Windows GUI program: PowerShell starts one without waiting
+// for it or reading its exit code unless its output is piped, so an unpiped
+// test step passes after the first few tests (wave 8's first Windows run).
+test("every workflow pipes electron.exe, so PowerShell waits for the tests and reads their exit code", () => {
+  let steps = 0;
+  for (const file of ["ci.yml", "nightly.yml", "release.yml"]) {
+    for (const line of read(file).split("\n").filter((text) => /^\s*(run: '?)?& \$env:WINGMAN_TEST_ELECTRON\b/.test(text))) {
+      steps += 1;
+      assert.match(line, /\| Out-Host'?$/, `${file}: ${line.trim()}`);
+    }
+  }
+  assert.ok(steps >= 4, `found ${steps} electron.exe test steps`);
+});
+
+test("nightly.yml: three runs on each PowerShell edition, a verdict, and the flaky-tests issue", () => {
+  const nightly = read("nightly.yml");
+  assert.match(nightly, /schedule:\n\s+# .*\n\s+- cron: '17 8 \* \* \*'/);
+  assert.match(nightly, /edition: \[powershell-7, powershell-5\.1\]\n\s+run: \[1, 2, 3\]/);
+  assert.match(nightly, /scripts\/run-tests\.js @lane --report/);
+  assert.match(nightly, /node scripts\/nightly-verdict\.js --reports reports --runs 3/);
+  assert.match(nightly, /--title "Flaky tests \(nightly\)" --label flaky/);
+  assert.match(nightly, /\npermissions:\n {2}contents: read\n/);
+  // Only the verdict may write issues.
+  assert.equal((nightly.match(/issues: write/g) ?? []).length, 1);
+  assert.doesNotMatch(nightly, /pull_request|workflow_run|secrets\./);
+  for (const [, action, comment] of nightly.matchAll(/uses:\s*(\S+)(.*)$/gm)) {
+    assert.match(action, /^actions\/[a-z-]+@[0-9a-f]{40}$/, action);
+    assert.match(comment, /^ # v\d+\.\d+\.\d+$/, action);
+  }
+});

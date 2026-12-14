@@ -277,3 +277,65 @@ test('a provider that drops its stream is rested and the next provider answers',
   assert.equal(balancer.snapshot().a.strikes, 1);
   assert.equal(balancer.isAvailable(routes[0]), false, 'A rests after the reset');
 });
+
+// #777: until the first output the reply may take idleMs (a reasoning model
+// thinks first); once it streams, a pause may last gapMs. A chunk with only
+// the role does not count as output. Silence is reported every noticeMs.
+test("stream deadline: a long wait for the first output, a short one between chunks, and silence notices", async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const notices = [];
+  const thinking = streamDeadline(undefined, 600, 10_000, { gapMs: 150, noticeMs: 100, onSilence: (ms) => notices.push(ms) });
+  thinking.touch(false); // a role-only chunk
+  await wait(350);
+  assert.equal(thinking.signal.aborted, false, "before the first output the long limit applies");
+  assert.ok(notices.length >= 2 && notices[0] === 100 && notices[1] === 200, `silence reported: ${notices}`);
+  thinking.touch(true);
+  assert.equal(notices.at(-1), null, "heard from again");
+  await wait(400);
+  assert.equal(thinking.signal.aborted, true, "a stalled stream ends at the between-chunk limit");
+  assert.match(thinking.signal.reason.message, /The model sent nothing for/);
+  const afterAbort = notices.length;
+  await wait(150);
+  assert.equal(notices.length, afterAbort, "no notices after the reply ended");
+  thinking.dispose();
+});
+
+function stallingResponse(signal, events) {
+  const bytes = new TextEncoder().encode(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''));
+  return new Response(new ReadableStream({ start(controller) {
+    controller.enqueue(bytes);
+    const fail = () => controller.error(signal.reason);
+    if (signal.aborted) fail(); else signal.addEventListener('abort', fail, { once: true });
+  } }), { headers: { 'content-type': 'text/event-stream' } });
+}
+
+test('a provider that stops sending is named on the status line after 30 s and fails at the 90 s between-chunk limit, without a retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0; const silences = [], retries = []; let text = '';
+  globalThis.fetch = async (_url, request) => { calls++; return stallingResponse(request.signal, [chunk({ role: 'assistant', content: 'Working on it' })]); };
+  const failure = executeLlmCall([], delta => { text += delta; }, undefined,
+    { ...options, timeoutMs: 300_000, retries: 1, onSilence: silence => silences.push(silence), onRetry: retry => retries.push(retry) })
+    .then(() => null, error => error);
+  // Let the response open and the first chunk arrive.
+  for (let i = 0; i < 50 && !text; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(text, 'Working on it');
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(silences, [{ provider: 'sdk-fixture.invalid', seconds: 30 }]);
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(silences.at(-1), { provider: 'sdk-fixture.invalid', seconds: 60 });
+  t.mock.timers.tick(30_000);
+  const error = await failure;
+  assert.equal(error?.name, 'TimeoutError');
+  assert.match(error.message, /sent nothing for 90 seconds/);
+  assert.equal(calls, 1, 'one request: a stall is not retried');
+  assert.deepEqual(retries, []);
+});
+
+test('a connection failure still uses the one retry budget, and only it', async () => {
+  let calls = 0; const retries = [];
+  globalThis.fetch = async () => { calls++; throw new TypeError('fetch failed'); };
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { ...options, retries: 1, onRetry: retry => retries.push(retry), onSilence: () => {} }));
+  assert.equal(calls, 2, 'the first try and the one retry');
+  assert.equal(retries.length, 1);
+  assert.equal(retries[0].reason, 'Connection error');
+});

@@ -60,7 +60,7 @@ const standInSession = {
 };
 const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__edithStandInElectron = {
+globalThis.__wingmanStandInElectron = {
   app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
   WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
   session: { fromPath: () => standInSession },
@@ -72,7 +72,7 @@ if (canStandIn) {
   module.registerHooks({
     resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
     load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__edithStandInElectron;" }
+      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
       : next(url, context)),
   });
 }
@@ -225,5 +225,383 @@ test("a refusal for another caller's tab names the tab that was asked for (#660)
     assert.match((await browser.run("read", { tab: chats }, { run: "run-660" })).error, refusal(chats));
     // The same words as for a tab that does not exist: the refusal does not say the tab is another's.
     assert.match((await browser.run("read", { tab: "t999" }, {})).error, refusal("t999"));
+  } finally { browser.dispose(); }
+});
+
+// --- Each chat's own browser (#808) and its limits (#810) -------------------
+
+test("two chats each see, list and act on only their own tabs; the other's id is refused unsent (#808)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-808") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tabA = (await browser.run("open", { url: "https://bank.example/" }, a)).tab;
+    const tabB = (await browser.run("open", { url: "https://mail.example/" }, b)).tab;
+    assert.deepEqual((await browser.run("tabs", {}, a)).tabs.map((tab) => tab.tab), [tabA]);
+    assert.deepEqual((await browser.run("tabs", {}, b)).tabs.map((tab) => tab.tab), [tabB]);
+    assert.equal((await browser.run("status", {}, a)).tabs, 1);
+    assert.equal((await browser.run("status", {}, a)).max_tabs, 8);
+    // Neither sees the other's, and a caller without a chat sees neither.
+    assert.deepEqual((await browser.run("tabs", {})).tabs, []);
+    // Chat B asks for chat A's tab: refused before anything reaches the page.
+    const bank = contentsOf("https://bank.example/");
+    const sent = [];
+    bank.onCommand = async (method) => { sent.push(method); return {}; };
+    for (const [operation, args] of [["read", {}], ["click", { x: 5, y: 5 }], ["type", { ref: "e1", text: "secret" }], ["close_tab", {}], ["show", {}]]) {
+      const refused = await browser.run(operation, { ...args, tab: tabA }, b);
+      assert.equal(refused.not_executed, true, operation);
+      assert.match(refused.error, new RegExp(`^There is no tab ${tabA}\\.`), operation);
+    }
+    assert.deepEqual(sent, [], "nothing was sent to chat A's page");
+    assert.equal(bank.isDestroyed(), false);
+    // An approval prompt in chat B never names chat A's page.
+    assert.equal(await browser.describe("click", { tab: tabA, ref: "e1" }, b), "Click e1 (not on the page now)");
+    assert.match(await browser.describe("close_tab", { tab: tabA }, a), /Page: Page — https:\/\/bank\.example\//);
+    // Runs still see only their own tabs, and close them when they end.
+    const runTab = (await browser.run("open", { url: "https://run.example/" }, { run: "run-808" })).tab;
+    assert.deepEqual((await browser.run("tabs", {}, { run: "run-808" })).tabs.map((tab) => tab.tab), [runTab]);
+    assert.equal((await browser.run("read", { tab: tabA }, { run: "run-808" })).not_executed, true);
+    assert.equal((await browser.run("read", { tab: runTab }, a)).not_executed, true);
+    browser.endRun("run-808");
+    assert.equal(contentsOf("https://run.example/").isDestroyed(), true);
+    assert.deepEqual((await browser.run("tabs", {}, a)).tabs.map((tab) => tab.tab), [tabA]);
+  } finally { browser.dispose(); }
+});
+
+test("a page's popup belongs to its opener's chat, and an open in a chat out of view does not take the panel (#808)", { skip }, async () => {
+  const events = [];
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-808-popup"), send: (event) => events.push(event) });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    browser.showChat(a.chat);
+    const tabA = (await browser.run("open", { url: "https://sso.example/start" }, a)).tab;
+    await browser.run("press", { tab: tabA, key: "Enter" }, a);
+    await pageOpens(contentsOf("https://sso.example/start"), "https://sso.example/popup");
+    const listedA = (await browser.run("tabs", {}, a)).tabs;
+    assert.equal(listedA.length, 2, "the popup is chat A's");
+    assert.equal((await browser.run("tabs", {}, b)).tabs.length, 0, "chat B does not see it");
+    // Chat B opens a page while the user looks at chat A: no browser-show, and the panel keeps chat A's tabs.
+    const shownBefore = events.filter((event) => event.type === "browser-show").length;
+    const panelBefore = browser.view().activeTabId;
+    const opened = await browser.run("open", { url: "https://other.example/" }, b);
+    assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore);
+    assert.equal(browser.view().activeTabId, panelBefore);
+    assert.deepEqual(browser.view().tabs.map((tab) => tab.id).sort(), listedA.map((tab) => tab.tab).sort());
+    const shown = await browser.run("show", { tab: opened.tab }, b);
+    assert.equal(shown.ok, true);
+    assert.match(shown.note, /when the user views this chat/);
+    assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "show does not take the panel from chat A");
+    // The user switches to chat B: the panel has chat B's tab, shown.
+    browser.showChat(b.chat);
+    assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [opened.tab]);
+    assert.equal(browser.view().activeTabId, opened.tab);
+  } finally { browser.dispose(); }
+});
+
+test("the user's tabs belong to the chat in view, and the panel cannot act on another chat's tab (#808)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-808-user") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    browser.showChat(a.chat);
+    const mine = browser.user.open("https://news-808.example/");
+    for (let i = 0; i < 50 && !contentsOf("https://news-808.example/"); i++) await settle();
+    assert.deepEqual((await browser.run("tabs", {}, a)).tabs.map((tab) => [tab.tab, tab.opened_by]), [[mine, "the user"]]);
+    assert.deepEqual((await browser.run("tabs", {}, b)).tabs, []);
+    browser.showChat(b.chat);
+    assert.deepEqual(browser.view().tabs, [], "chat B's panel is empty");
+    assert.equal(browser.view().activeTabId, null);
+    for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open in this chat/, action);
+    assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open in this chat/);
+    assert.equal(contentsOf("https://news-808.example/").isDestroyed(), false);
+    // A tab closed in chat A is not reopened in chat B.
+    browser.showChat(a.chat);
+    browser.user.close(mine);
+    browser.showChat(b.chat);
+    assert.equal(browser.user.reopen(), null);
+    browser.showChat(a.chat);
+    assert.ok(browser.user.reopen());
+  } finally { browser.dispose(); }
+});
+
+test("a chat out of view whose browser needs the user is listed as waiting, the panel stays, and only that chat in view can answer (#809)", { skip }, async () => {
+  const events = [];
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event) });
+  const lastState = () => events.findLast((event) => event.type === "browser-state")?.view;
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    browser.showChat(a.chat);
+    const tabA = (await browser.run("open", { url: "https://news-809.example/" }, a)).tab;
+    const tabB = (await browser.run("open", { url: "https://portal-809.example/" }, b)).tab;
+    assert.deepEqual(browser.view().waiting, [], "nothing waits yet");
+    // Chat B hands its tab to the user while chat A is in view: B is listed, nothing moves.
+    const shownBefore = events.filter((event) => event.type === "browser-show").length;
+    const handOff = browser.run("show", { tab: tabB, reason: "Sign in", wait: true }, b);
+    await settle();
+    assert.deepEqual(lastState().waiting, [{ chat: b.chat, kind: "handoff" }]);
+    assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "the panel does not jump to chat B");
+    assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [tabA], "the panel keeps chat A's tabs");
+    // A certificate request in chat B: listed too (the hand-off comes first for that chat).
+    const portal = contentsOf("https://portal-809.example/");
+    let answered = null;
+    app.emit("select-client-certificate", { preventDefault() {} }, portal, "https://portal-809.example/", [{ subjectName: "Card", issuerName: "CA" }], (chosen) => { answered = chosen ?? "none"; });
+    assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
+    // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
+    assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
+    assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);
+    assert.throws(() => browser.user.handBack(tabB, ""), /not open in this chat/);
+    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open in this chat/);
+    await assert.rejects(browser.user.answerDialog(tabB, true), /not open in this chat/);
+    assert.equal(answered, null, "no certificate was chosen for the user");
+    // The user views chat B: its tab is the panel's, with the request; they answer there.
+    browser.showChat(b.chat);
+    const shown = browser.view().tabs.find((tab) => tab.id === tabB);
+    assert.equal(browser.view().activeTabId, tabB);
+    assert.ok(shown.certificate, "the panel shows the certificate request");
+    browser.user.chooseCertificate(tabB, shown.certificate.id, null);
+    assert.equal(answered, "none");
+    assert.equal(browser.user.handoff(tabB, true), true);
+    assert.equal((await handOff).handed_back, true);
+    assert.deepEqual(browser.view().waiting, [], "nothing waits any more");
+  } finally { browser.dispose(); }
+});
+
+test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-cap"), maxChatTabs: 2 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const first = (await browser.run("open", { url: "https://one.example/" }, a)).tab;
+    const second = (await browser.run("open", { url: "https://two.example/" }, a)).tab;
+    const before = created.length;
+    const refused = await browser.run("open", { url: "https://three.example/" }, a);
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /Wingman has 2 tabs open in this chat, the most allowed\..*close_tab.*Nothing was opened/);
+    assert.deepEqual(refused.tabs.map((tab) => tab.tab), [first, second]);
+    assert.equal(created.length, before, "no page was made");
+    assert.equal((await browser.run("status", {}, a)).max_tabs, 2);
+    // Another chat still has room of its own.
+    assert.equal((await browser.run("open", { url: "https://four.example/" }, b)).ok, true);
+    // A page in the full chat cannot open a tab either; the next result says why.
+    const answer = contentsOf("https://one.example/").openHandler({ url: "https://popup.example/" });
+    assert.equal(answer.action, "deny");
+    const next = await browser.run("press", { tab: first, key: "Tab" }, a);
+    assert.match(next.page_requests_refused.join(" "), /Wingman already has 2 tabs open in this chat/);
+  } finally { browser.dispose(); }
+});
+
+test("the user's own tabs are never refused by the chat's limit and do not count toward Wingman's (#810)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-user-cap") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    browser.showChat(a.chat);
+    // The user opens 9 tabs by hand: every one opens.
+    const users = Array.from({ length: 9 }, (_, index) => browser.user.open(`https://user-${index}.example/`));
+    assert.equal(new Set(users).size, 9);
+    let status = await browser.run("status", {}, a);
+    assert.deepEqual([status.tabs, status.opened_by_wingman, status.max_tabs], [9, 0, 8]);
+    // Wingman still opens its own 8 beside them; its 9th is refused, with every tab of the chat listed.
+    for (let index = 0; index < 8; index++) assert.equal((await browser.run("open", { url: `https://agent-${index}.example/` }, a)).ok, true, `Wingman's tab ${index + 1}`);
+    const refused = await browser.run("open", { url: "https://agent-8.example/" }, a);
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /Wingman has 8 tabs open in this chat/);
+    assert.equal(refused.tabs.length, 17);
+    // The user can still open a tab of their own.
+    assert.ok(browser.user.open("https://user-9.example/"));
+    status = await browser.run("status", {}, a);
+    assert.deepEqual([status.tabs, status.opened_by_wingman], [18, 8]);
+  } finally { browser.dispose(); }
+});
+
+test("past the loaded limit an idle chat's least recently used tab out of view is unloaded, and loads again when viewed (#810)", { skip }, async () => {
+  const working = new Set();
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-unload"), maxLoadedTabs: 3, chatWorking: (id) => working.has(id) });
+  try {
+    const idle = { chat: "chat-aaaaaaaaaaaa" }, busy = { chat: "chat-bbbbbbbbbbbb" }, shown = { chat: "chat-cccccccccccc" };
+    working.add(busy.chat);
+    browser.showChat(shown.chat);
+    const old = (await browser.run("open", { url: "https://old.example/" }, idle)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://newer.example/" }, idle));
+    const busyTab = (await browser.run("open", { url: "https://busy.example/" }, busy)).tab;
+    const oldPage = contentsOf("https://old.example/");
+    // The 4th loaded page: the idle chat's oldest tab goes, not the working chat's.
+    await later(2_000, () => browser.run("open", { url: "https://mine.example/" }, shown));
+    assert.equal(oldPage.isDestroyed(), true, "the idle chat's least recently used page is unloaded");
+    assert.equal(contentsOf("https://newer.example/").isDestroyed(), false);
+    assert.equal(contentsOf("https://busy.example/").isDestroyed(), false, "a working chat's tabs are never unloaded");
+    // The tab is still the idle chat's, with its address.
+    const listed = (await browser.run("tabs", {}, idle)).tabs.find((tab) => tab.tab === old);
+    assert.deepEqual([listed.url, listed.unloaded], ["https://old.example/", true]);
+    assert.equal((await browser.run("status", {}, idle)).tabs, 2);
+    // Viewing the idle chat loads it again at its address.
+    browser.showChat(idle.chat);
+    await settle(); await settle();
+    const reloaded = contentsOf("https://old.example/");
+    assert.notEqual(reloaded, oldPage);
+    assert.equal(reloaded.isDestroyed(), false);
+    assert.equal(browser.view().tabs.find((tab) => tab.id === old).url, "https://old.example/");
+    // Nothing idle out of view is left to unload: the busy chat and the chat in view keep theirs.
+    working.add(shown.chat);
+    browser.showChat(busy.chat);
+    assert.equal(contentsOf("https://busy.example/").isDestroyed(), false);
+    assert.ok(busyTab);
+  } finally { browser.dispose(); }
+});
+
+test("an agent's call on an unloaded tab loads it first, and a held dialog keeps a tab loaded (#810)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-wake"), maxLoadedTabs: 1 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tab = (await browser.run("open", { url: "https://a.example/" }, a)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://b.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const read = await later(2_000, () => browser.run("press", { tab, key: "Tab" }, a));
+    assert.equal(read.ok, true);
+    assert.equal(contentsOf("https://a.example/").isDestroyed(), false, "the call loaded its tab again");
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, undefined);
+  } finally { browser.dispose(); }
+});
+
+test("bookmarking an unloaded tab saves its address without loading it (#995)", { skip }, async () => {
+  const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
+  const bookmarks = createBookmarkStore({ path: join(fixture, "bookmarks-995.json") });
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-995-bookmark"), maxLoadedTabs: 1, bookmarks });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tab = (await browser.run("open", { url: "https://a-995.example/page" }, a)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://b-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const pages = created.length;
+    const saved = await later(2_000, () => browser.run("bookmark", { tab }, a));
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.bookmark.url, "https://a-995.example/page");
+    assert.equal(bookmarks.list()[0].url, "https://a-995.example/page");
+    assert.equal(created.length, pages, "no page was made for it");
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true, "the tab stays unloaded");
+    // Loading again, before its reload lands: the address it kept, not the blank page's.
+    bookmarks.remove(bookmarks.list()[0].id);
+    browser.showChat(a.chat);
+    const again = await browser.run("bookmark", { tab }, a);
+    assert.equal(again.ok, true, JSON.stringify(again));
+    assert.equal(again.bookmark.url, "https://a-995.example/page");
+  } finally { browser.dispose(); }
+});
+
+test("showing an unloaded tab waits for its page before saying where it is (#995)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-995-show"), maxLoadedTabs: 1 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tab = (await browser.run("open", { url: "https://a-995.example/show" }, a)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://b-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const shown = await later(2_000, () => browser.run("show", { tab }, a));
+    assert.equal(shown.ok, true, JSON.stringify(shown));
+    assert.equal(shown.url, "https://a-995.example/show");
+
+    // With wait: the reload is not the user navigating.
+    await later(3_000, () => browser.run("open", { url: "https://c-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const handOff = later(4_000, () => browser.run("show", { tab, reason: "Sign in", wait: true }, a));
+    await settle(); await settle(); await settle();
+    browser.showChat(a.chat);
+    assert.equal(browser.user.handoff(tab, true), true);
+    const back = await handOff;
+    assert.equal(back.handed_back, true, JSON.stringify(back));
+    assert.equal(back.url, "https://a-995.example/show");
+    assert.equal(back.navigated, false);
+
+    // Stopped while the page loads again: the call is cancelled.
+    browser.showChat(b.chat);
+    await later(5_000, () => browser.run("open", { url: "https://d-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const controller = new AbortController();
+    const stopped = browser.run("show", { tab }, { ...a, signal: controller.signal });
+    created.at(-1).slow.add("https://a-995.example/show");
+    await settle(); await settle();
+    controller.abort(new Error("stopped"));
+    await assert.rejects(stopped, /stopped/);
+  } finally { browser.dispose(); }
+});
+
+test("settling or closing a chat closes its tabs, loaded or not, with no page left (#810)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-end"), maxLoadedTabs: 2 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    browser.showChat(a.chat);
+    const userTab = browser.user.open("https://user.example/");
+    for (let i = 0; i < 50 && !contentsOf("https://user.example/"); i++) await settle();
+    await later(1_000, () => browser.run("open", { url: "https://agent.example/" }, a));
+    browser.showChat(b.chat);
+    await later(2_000, () => browser.run("open", { url: "https://b-end.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs.filter((tab) => tab.unloaded).length, 1, "one of chat A's tabs is unloaded");
+    browser.endChat(a.chat);
+    assert.deepEqual((await browser.run("tabs", {}, a)).tabs, []);
+    assert.equal(contentsOf("https://user.example/")?.isDestroyed() ?? true, true);
+    assert.equal(contentsOf("https://agent.example/").isDestroyed(), true);
+    assert.equal(contentsOf("https://b-end.example/").isDestroyed(), false, "chat B's tab stays");
+    browser.showChat(a.chat);
+    assert.deepEqual(browser.view().tabs, []);
+    assert.equal(browser.user.reopen(), null, "a settled chat's tabs are not offered to reopen");
+    assert.ok(userTab);
+  } finally { browser.dispose(); }
+});
+
+test("a certificate request from anything but a live tab gets no certificate, also while its pages close (#907)", { skip }, async () => {
+  const listeners = () => app.listenerCount("select-client-certificate");
+  const before = listeners();
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-certificates") });
+  const card = [{ subjectName: "Card", issuerName: "CA" }];
+  const ask = (contents) => {
+    const asked = { prevented: false, answers: [] };
+    app.emit("select-client-certificate", { preventDefault() { asked.prevented = true; } }, contents, "https://portal-907.example/", card,
+      (...chosen) => asked.answers.push(chosen));
+    return asked;
+  };
+  const none = { prevented: true, answers: [[]] };
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    const closedTab = (await browser.run("open", { url: "https://closed-907.example/" }, a)).tab;
+    await browser.run("open", { url: "https://open-907.example/" }, a);
+    const closing = contentsOf("https://closed-907.example/"), open = contentsOf("https://open-907.example/");
+    // Pages close in their own time, as Electron's do.
+    const finish = [];
+    for (const contents of [closing, open]) contents.close = () => finish.push(() => { contents.destroyed = true; contents.emit("destroyed"); });
+    await browser.run("close_tab", { tab: closedTab }, a);
+    assert.deepEqual(ask(closing), none, "a tab just closed");
+    assert.deepEqual(ask({}), none, "contents that are not the browser's");
+    browser.dispose();
+    assert.deepEqual(ask(open), none, "while Wingman quits");
+    finish.shift()();
+    assert.deepEqual(ask(open), none, "a page is still closing");
+    finish.shift()();
+    assert.equal(listeners(), before, "the listener goes once every page is gone");
+  } finally { browser.dispose(); }
+});
+
+test("an upload's approval names every file by its full path (#907)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-upload") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    const tab = (await browser.run("open", { url: "https://upload-907.example/" }, a)).tab;
+    const files = [join(fixture, ".aws", "credentials"), join(fixture, "project", "credentials")];
+    const text = await browser.describe("upload", { tab, ref: "e2", files }, a);
+    assert.match(text, /^Attach 2 files to /);
+    for (const file of files) assert.ok(text.split("\n").includes(file), `${file} is on its own line`);
+  } finally { browser.dispose(); }
+});
+
+test("the page of an unloaded tab gets no certificate while it closes (#907)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-unloaded"), maxLoadedTabs: 1 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    await browser.run("open", { url: "https://unloaded-907.example/" }, a);
+    const contents = contentsOf("https://unloaded-907.example/");
+    contents.close = () => {};
+    browser.showChat(b.chat);
+    await browser.run("open", { url: "https://other-907.example/" }, b);
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const answers = [];
+    app.emit("select-client-certificate", { preventDefault() {} }, contents, "https://unloaded-907.example/", [{ subjectName: "Card", issuerName: "CA" }],
+      (...chosen) => answers.push(chosen));
+    assert.deepEqual(answers, [[]]);
+    assert.equal(browser.view().waiting.length, 0, "nothing waits on the user for it");
+    contents.destroyed = true; contents.emit("destroyed");
   } finally { browser.dispose(); }
 });

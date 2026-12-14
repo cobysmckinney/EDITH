@@ -1,12 +1,13 @@
 // Feature module: Wingman's own browser. The desktop app embeds a browser the
 // user can open in the Browser panel, sign in to sites in, and watch; the
 // `browser` tool lets Wingman work in the same tabs directly (page outline with
-// refs, clicks, typing, reading) instead of steering the user's own browser
-// through the computer tool.
+// refs, clicks, typing, reading); Wingman never steers the user's own browser.
 //
 // The browser itself lives in the desktop app (src/desktop/browser-view.js)
 // and registers as the browser host (src/browser/host.js). The terminal and
 // scheduled runs have no embedded browser, so the feature is left out there.
+import { readEnv } from "../env-names.js";
+import { insideElectronMain } from "../launcher-executable.js";
 import { browserHost } from "../browser/host.js";
 import { mentionsWebWork } from "../web-routing.js";
 import { notExecuted } from "../tool-results.js";
@@ -14,6 +15,7 @@ import {
   BROWSER_OPERATIONS, BROWSER_FIELDS, browserOperationEffect, browserOperationGuide, validateBrowserCall, KEY_NAMES,
   MAX_READ_CHARS, MAX_SNAPSHOT_ITEMS, MAX_WAIT_MS, MAX_FILL_FIELDS, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS,
 } from "../browser/operations.js";
+import { uploadEffect, UPLOAD_RISK } from "../browser/upload-approval.js";
 
 export const BROWSER_TOOL_NAME = "browser";
 const UNAVAILABLE = "Wingman's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
@@ -30,6 +32,7 @@ const definition = {
     description:
       "Work in Wingman's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
+      "Each chat has its own tabs; the sign-ins and bookmarks are shared by every chat, so signing out of a site here signs the other chats out too. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
       "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
       "An action's result comes once the page has stopped changing for a moment. Frames from other sites (sign-in, payment, embedded apps) are " +
@@ -119,17 +122,57 @@ export async function browserTool(args = {}, context = {}) {
   // request's time budget (src/agent/request.js).
   const handoff = call.operation === "show" && call.args.wait === true;
   const release = handoff ? context.holdDeadline?.() : null;
-  try { return await host.run(call.operation, call.args, { signal: context.signal, unattended: context.headless?.() === true }); }
+  // The chat asking is the one the host created this agent for (chatId),
+  // never anything in the call: each chat has its own tabs.
+  try { return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null, unattended: context.headless?.() === true }); }
   finally { release?.(); }
 }
 
-// What an approval prompt shows: the control and page behind the ids.
-async function approvalDetail(args = {}) {
+// What an approval prompt shows: the control and page behind the ids, and
+// for a form that is filled in or sent, or files that leave the computer,
+// what that does in plain words.
+async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
-  const text = await browserHost()?.describe?.(operation, checked);
-  return { approval_text: String(text || operation) };
+  const host = browserHost();
+  const chat = context?.chatId ?? null;
+  const text = await host?.describe?.(operation, checked, { chat });
+  const site = () => String(host?.pageSite?.(checked, { chat }) ?? "");
+  const upload = operation === "upload";
+  const effect = upload ? uploadEffect(checked, site()) : formEffect(operation, checked, site);
+  return { approval_text: String(text || operation), ...(effect ? { effect } : {}), ...(upload ? { risk: UPLOAD_RISK } : {}) };
+}
+
+// A fill or typed text that is sent (submit_ref, submit), or a fill that is
+// not: the number of fields and the site, never what is typed into them.
+export function formEffect(operation, args, site) {
+  const sends = (operation === "fill" && typeof args.submit_ref === "string") || (operation === "type" && args.submit === true);
+  if (!sends && operation !== "fill") return null;
+  const count = operation === "fill" ? args.fields.length : 1;
+  const fields = `${count} field${count === 1 ? "" : "s"}`;
+  const where = site() || "A page in Wingman's browser";
+  return sends
+    ? { kind: "submit_form", what: `Fill in ${fields} and send the form`, where, count, undo: "Cannot be undone from Wingman: the site receives it", undoable: "no" }
+    : { kind: "fill_form", what: `Fill in ${fields} without sending`, where, count, undo: "Can be undone: change the fields back", undoable: "yes" };
 }
 definition.approvalDetail = approvalDetail;
+
+// What a call looked at, for the stubs of stale observations: the outline
+// of a tab (snapshot, or an action with snapshot: true) or its text (read),
+// with the same view (query, offset, ref, format). null for anything else
+// and for a call that did not succeed.
+export function browserObservation(args = {}, result) {
+  const tab = typeof result?.tab === "string" ? result.tab : typeof args.tab === "string" ? args.tab : "";
+  if (!tab || !result || typeof result !== "object") return null;
+  const matching = args.query ? ` matching "${String(args.query).slice(0, 60)}"` : "";
+  if (args.operation === "snapshot") return result.ok === true ? `browser tab ${tab} outline${matching}${args.offset ? ` from ${args.offset}` : ""}` : null;
+  if (args.operation === "read") {
+    if (result.ok !== true) return null;
+    const part = [args.ref ? `of ${args.ref}` : "", args.format === "table" ? "as a table" : "", args.offset ? `from ${args.offset}` : ""].filter(Boolean).join(" ");
+    return `browser tab ${tab} text${part ? ` ${part}` : ""}`;
+  }
+  // An action's own outline (snapshot: true) is always the first page.
+  return args.snapshot === true && typeof result.page?.content === "string" ? `browser tab ${tab} outline${matching}` : null;
+}
 
 // Step labels by operation. Typed text is never part of a label.
 const BROWSER_LABELS = {
@@ -157,7 +200,9 @@ export default {
   present: { [BROWSER_TOOL_NAME]: { label: (args) => BROWSER_LABELS[args.operation] || "Using browser" } },
   // Only the desktop app has the embedded browser.
   // A scheduled or bot run asks the desktop app that started it (src/browser/run-channel.js).
-  available: () => Boolean(process.versions.electron) || process.env.EDITH_SCHEDULED_CHILD === "1",
+  // The desktop's main process, or a scheduled run it hands the browser to.
+  // Electron run as Node (the edith command on Windows) has no window.
+  available: () => insideElectronMain() || readEnv(process.env, "SCHEDULED_CHILD") === "1",
   definitions: [definition],
   handlers: { [BROWSER_TOOL_NAME]: browserTool },
   // A malformed call is refused before the user is asked to approve it.
@@ -167,18 +212,20 @@ export default {
       catch (error) { return { blocked: true, message: `${error.message} Nothing was done.`, errors: [], diagnostic: "browser_call_invalid" }; }
     },
   },
-  // Websites that need a sign-in or interaction go here, not to the user's
-  // browser through the computer tool; a message about website work has the
-  // tools loaded from its first request.
+  // Websites that need a sign-in or interaction go here, never to the user's
+  // own browser; a message about website work has the tools loaded from its
+  // first request.
   webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (Wingman's own browser)", group: "browser" },
   requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
   resultImage: { [BROWSER_TOOL_NAME]: (args, result) => (args.operation === "screenshot" && result?.ok ? result.image?.path ?? null : null) },
+  // A newer look at the same tab supersedes an older one (#795).
+  observation: { [BROWSER_TOOL_NAME]: browserObservation },
   group: {
     id: "browser",
     title: "Wingman's browser",
     summary: "Wingman's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
-      "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing. Prefer it over the computer tool for web pages.",
+      "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing.",
   },
   guidance:
     "Browser: work on websites with the browser tool (Wingman's own browser), not the user's browser. Snapshot before acting and act on its refs; " +

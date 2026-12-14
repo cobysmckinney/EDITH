@@ -1,4 +1,4 @@
-// Pure view logic for Settings, Connections, kept out of JSX so it can be tested in Node.
+// Pure view logic for Settings, Accounts, kept out of JSX so it can be tested in Node.
 
 export const CLOUD_LABELS = {
   Global: 'Microsoft 365 (commercial)',
@@ -76,5 +76,5 @@ export function waitingText(view) {
 }
 
 export const storageNote = view => (view?.saved
-  ? 'The sign-in is saved encrypted for your Windows account and stays after a restart.'
+  ? 'The sign-in is saved encrypted for your account on this computer and stays after a restart.'
   : 'On this computer the sign-in is kept only until Wingman closes.');

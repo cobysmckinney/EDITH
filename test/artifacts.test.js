@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { EventEmitter } from "node:events";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-artifacts-"));
+const fixture = mkdtempSync(join(tmpdir(), "wingman-artifacts-"));
 const originalEnv = { ...process.env };
 process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {
@@ -27,7 +27,7 @@ const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writ
 const { imageInfo } = await import("../src/artifacts/package.js");
 const { parseWorkbook } = await import("../src/artifacts/xlsx-preview.js");
 const { parsePresentation, presentationOutline, chartOf } = await import("../src/artifacts/pptx-preview.js");
-const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml } = await import("../src/artifacts/preview-html.js");
+const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml, MAX_PREVIEW_CELLS, MAX_PREVIEW_GRID_CHARS } = await import("../src/artifacts/preview-html.js");
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
 const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
@@ -43,9 +43,10 @@ const { zipParts } = await import("../src/ooxml-package.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { createDesktopUI, artifactNotice } = await import("../src/desktop/ui.js");
 const chatStore = await import("../src/desktop/renderer/chat-store.js");
-const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel, artifactToOpen, shownArtifact, opensInOwnApp: panelOffersOpen, openLabel } = await import("../src/desktop/renderer/artifact-view.js");
+const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel, artifactToOpen, opensInOwnApp: panelOffersOpen, openLabel } = await import("../src/desktop/renderer/artifact-view.js");
 const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js");
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
+const { filesArtifact, pickedKey } = await import("../src/desktop/renderer/panel-view.js");
 const { default: JSZip } = await import("jszip");
 
 // A small solid PNG, built by hand.
@@ -304,6 +305,34 @@ test("overlapping merged ranges cost no more than the grid they are drawn on (#3
   assert.match(normal, /<th class="n">1<\/th><td colspan="2" rowspan="2">Top<\/td><td colspan="2">Side<\/td><td><\/td>/);
   assert.match(normal, /<th class="n">2<\/th><td><\/td><td><\/td><td><\/td>/);
   assert.match(normal, /<th class="n">4<\/th><td>Low<\/td><td><\/td>/, "a range whose last row is above its first is skipped");
+});
+
+test("a workbook's preview page stays within one budget, however sparse its sheets or long its cells (#919)", () => {
+  const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
+  const sheet = (name, rows) => ({ name, columns: [], rows, merges: [], frozenRows: 0, lastRow: rows.at(-1).index,
+    lastColumn: Math.max(...rows.map((row) => row.cells.at(-1).column)), truncated: false, defaultWidth: null });
+  const render = (sheets) => renderWorkbookHtml({ sheets, warnings: [] });
+  const count = (html, pattern) => (html.match(pattern) ?? []).length;
+  const withinBudget = (html) => {
+    assert.ok(html.length < MAX_PREVIEW_GRID_CHARS + 500_000, `${html.length} characters`);
+    assert.ok(count(html, /<td/g) <= MAX_PREVIEW_CELLS, `${count(html, /<td/g)} cells`);
+  };
+
+  // 50 sheets, each with one cell at CV2000.
+  withinBudget(render(Array.from({ length: 50 }, (_unused, at) => sheet(`S${at}`, [{ index: 2_000, cells: [cell(100, "x")] }]))));
+
+  // Full sheets of long text, beside a small one that is still shown whole.
+  const long = "&".repeat(2_000);
+  const full = Array.from({ length: 2_000 }, (_unused, at) => ({ index: at + 1, cells: Array.from({ length: 100 }, (_none, column) => cell(column + 1, long)) }));
+  const big = render([sheet("Big", full), sheet("Also big", full), sheet("Small", [{ index: 1, cells: [cell(1, "Total")] }])]);
+  withinBudget(big);
+  assert.match(big, /shows the first [\d,]+ rows and 100 columns of this sheet/);
+  assert.match(big, /<th class="n">1<\/th><td>Total<\/td>/);
+
+  // A grid that is cut ends at the last row and column with something in them.
+  const used = Array.from({ length: 10 }, (_unused, at) => ({ index: at + 1, cells: [cell(3, "x")] }));
+  const cut = render(Array.from({ length: 5 }, (_unused, at) => sheet(`C${at}`, [...used, { index: 2_000, cells: [cell(100, "far")] }])));
+  assert.match(cut, /shows the first 10 rows and 3 columns of this sheet/);
 });
 
 test("a workbook's column widths are read only within the preview, whatever range the file states (#383)", async () => {
@@ -634,7 +663,7 @@ test("an interface without a panel is told so, and a PDF comes from whichever Ch
   mkdirSync(folder);
   const page = await createArtifactTool({ type: "html", title: "Plain", path: folder, html: "<p>x</p>" }, { state, ui: {} });
   assert.equal(page.shown_to_user, false);
-  assert.match(page.note, /no artifact panel: tell the user where the file is/);
+  assert.match(page.note, /no Files panel: tell the user where the file is/);
 
   assert.throws(() => setArtifactHost({}), /needs a printPdf function/);
   const printed = [];
@@ -693,7 +722,7 @@ test("a file too large for the panel is not reported as shown", async () => {
     const huge = await createArtifactTool({ type: "pdf", title: "Huge", path: folder, html: "<p>x</p>" }, context);
     assert.equal(huge.ok, true);
     assert.equal(huge.shown_to_user, false);
-    assert.match(huge.note, /larger than 64 MB, too large for the Artifacts panel/);
+    assert.match(huge.note, /larger than 64 MB, too large for the Files panel/);
   } finally { setArtifactHost(null); rmSync(folder, { recursive: true, force: true }); }
 });
 
@@ -833,20 +862,21 @@ test("the panel never shows another conversation's artifact under a reused id (#
   const id = "chat-000000000001";
   const listed = (chat, fields) => applyChatEvent(chat, { type: "artifact", artifact: { id: "a1", kind: "pdf", name: "x.pdf", version: 1, updatedAt: 1, ...fields }, show: false, card: false });
   let chat = listed({ ...createChat(id), hydrated: true }, { title: "Q3 report" });
-  const opened = { chatId: id, artifactId: "a1", conversation: chat.conversation };
-  assert.equal(shownArtifact(opened, chat).title, "Q3 report");
+  // The Files panel remembers the document picked per chat and conversation (panel-view.js).
+  const picked = new Map([[pickedKey(chat), "a1"]]);
+  const shown = (current) => filesArtifact(current, picked.get(pickedKey(current)) ?? null);
+  assert.equal(shown(chat).title, "Q3 report");
   // /resume: the resumed conversation's a1 is another document, listed without asking to be shown.
   chat = listed(applyChatEvent(chat, { type: "reset" }), { title: "Trip plan" });
   assert.equal(chat.conversation, 1);
   assert.equal(chat.artifactRequest, null);
-  assert.equal(shownArtifact(opened, chat), null, "the panel closes rather than show Trip plan");
-  assert.equal(shownArtifact({ chatId: id, artifactId: "a1", conversation: 1 }, chat).title, "Trip plan", "opened in this conversation, it shows");
-  assert.equal(shownArtifact({ chatId: "chat-000000000002", artifactId: "a1", conversation: 1 }, chat), null, "another chat's tab");
+  assert.equal(picked.get(pickedKey(chat)), undefined, "the pick of the earlier conversation is not this one's");
+  assert.equal(shown(chat).title, "Trip plan", "this conversation's newest document");
+  assert.equal(shown({ ...chat, artifacts: [] }), null, "none: the panel says so");
   // A snapshot rebuilt later keeps counting from where the chat was.
   assert.equal(hydrateChat(chat, { seq: 0, events: [] }).conversation, 1);
   assert.equal(hydrateChat(chat, { seq: 2, events: [{ type: "reset", seq: 2 }] }).conversation, 2);
-  assert.equal(shownArtifact({}, chat), null);
-  assert.equal(shownArtifact(opened, null), null);
+  assert.equal(shown(null), null);
 });
 
 test("artifact labels, and links a page asks to open", () => {
@@ -869,4 +899,14 @@ test("an HTML artifact is never opened in its own app; other kinds are, and the 
   // The renderer's button follows the same rule.
   for (const kind of ARTIFACT_TYPES) assert.equal(panelOffersOpen(kind), opensInOwnApp(kind), kind);
   assert.equal(openLabel("pdf"), "Open in your PDF reader");
+});
+
+// The panel is called Files (#754): what the model reads names it so (#1000).
+test("the artifact tools name the Files panel, never the Artifacts panel", () => {
+  const texts = feature.definitions.map((definition) => definition.function.description);
+  assert.ok(texts.every((text) => /Files panel/.test(text)));
+  assert.throws(() => checkShowRequest({ path: join(tmpdir(), "notes.txt") }), /in its Files panel; notes\.txt/);
+  const sources = ["../src/features/artifacts.js", "../src/artifacts/create.js"]
+    .map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
+  for (const source of sources) assert.doesNotMatch(source, /artifacts? panel/i);
 });

@@ -1,6 +1,7 @@
 import { normalizeConfigValue, readTunables } from '../config.js';
-import { SETTINGS, readSettings, validateSettingText } from '../settings-registry.js';
+import { SETTINGS, readSettings, settingSource, validateSettingText } from '../settings-registry.js';
 import { searchKeyConfigured } from '../search-key.js';
+import { configWarningList } from './config-warnings.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
@@ -16,7 +17,7 @@ const WHOLE_NUMBER_FIELDS = FIELDS.filter(entry => entry.type === 'integer' && e
 // What the renderer may see: values and whether secrets are configured,
 // never the secrets themselves.
 export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
-  const tunables = readTunables(saved).tunables;
+  const { tunables, warnings } = readTunables(saved);
   const { values } = readSettings(saved, process.env);
   const snapshot = {
     apiUrl: env.API_URL || saved.API_URL || '',
@@ -33,8 +34,13 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
   // STREAM_USAGE default as this process's requests use it.
   snapshot.agentsEnabled = agentsEnabled;
   snapshot.streamUsage = tunables.streamUsage;
-  // EDITH_KEEP_AWAKE in the environment wins over the saved value.
-  snapshot.keepAwakeFromEnvironment = env.EDITH_KEEP_AWAKE !== undefined;
+  // WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
+  // the saved value; Settings names the one that is set.
+  const keepAwake = settingSource('KEEP_AWAKE', saved, env);
+  snapshot.keepAwakeFromEnvironment = keepAwake.source === 'environment';
+  snapshot.keepAwakeVariable = snapshot.keepAwakeFromEnvironment ? keepAwake.name : '';
+  // Problems in the settings file, which Settings lists (#756).
+  snapshot.configWarnings = configWarningList(warnings);
   return snapshot;
 }
 

@@ -1,0 +1,5 @@
+Invoice INV-106
+Customer: Riverside Climbing
+Issued: 2026-11-12
+Amount: 1010.00 EUR
+Status: open

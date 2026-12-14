@@ -1,9 +1,7 @@
 // Built-in tool declarations and their host-side effect metadata. Kept apart
-// from constants.js so plain configuration values do not pull in the computer,
+// from constants.js so plain configuration values do not pull in the
 // clipboard and notification modules (the search worker imports constants).
 import { SHELL_TOOL_NAME, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
-import { computerDefinition } from "./computer.js";
-import { computerOperationEffect } from "./computer/operations.js";
 import { CLIPBOARD_TOOL_DEFINITIONS, READ_CLIPBOARD_TOOL_NAME } from "./clipboard.js";
 import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
 import { webToolDefinitions } from "./web.js";
@@ -12,6 +10,7 @@ import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 import { ASK_USER_DEFINITION, ASK_USER_NAME } from "./agent/ask-user.js";
+import { MARK_DONE_DEFINITION, MARK_DONE_NAME } from "./agent/mark-done.js";
 import { sourceSkillApprovalText } from "./learning/from-source.js";
 import { overwriteApprovalDetail, deleteApprovalDetail } from "./file-change-preview.js";
 
@@ -37,6 +36,7 @@ export const READ_ONLY_TOOLS = new Set([
   "view_image",
   LOAD_TOOLS_NAME,
   ASK_USER_NAME,
+  MARK_DONE_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
@@ -45,9 +45,6 @@ export const READ_ONLY_TOOLS = new Set([
 // definition may compute its effect from the call's arguments (delegate_task:
 // the chosen subagent's access); anything but "read-only" is mutating.
 export function getToolEffect(name, definitions = TOOL_DEFINITIONS, args) {
-  if (name === "computer" && args?.operation) {
-    try { return computerOperationEffect(args.operation); } catch { return "mutating"; }
-  }
   const definition = definitions.find((tool) => tool.function?.name === name);
   let effect = definition?.effect;
   if (typeof effect === "function") {
@@ -58,6 +55,12 @@ export function getToolEffect(name, definitions = TOOL_DEFINITIONS, args) {
 
 export function isReadOnlyTool(name, definitions = TOOL_DEFINITIONS, args) {
   return getToolEffect(name, definitions, args) === "read-only";
+}
+
+// isReadOnlyTool bound to one toolset: (name, args) => boolean. Context
+// management takes it to word the notes of shortened results.
+export function readOnlyCheck(definitions = TOOL_DEFINITIONS) {
+  return (name, args) => isReadOnlyTool(name, definitions, args);
 }
 
 export function providerToolDefinitions(definitions = TOOL_DEFINITIONS) {
@@ -428,9 +431,12 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   ...AGENT_TOOL_DEFINITIONS,
   // A question to the user mid-task (src/agent/ask-user.js).
   ASK_USER_DEFINITION,
+  // The model's sign that the chat's work is finished (src/agent/mark-done.js):
+  // offered only to desktop chats.
+  MARK_DONE_DEFINITION,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
-  computerDefinition,
+  // The desktop app's clipboard (src/clipboard.js): left out where there is none.
   ...CLIPBOARD_TOOL_DEFINITIONS,
   // Electron's or a Windows PowerShell 5.1 toast on Windows (src/notify.js),
   // notify-send on Linux, osascript on macOS.

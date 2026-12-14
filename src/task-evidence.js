@@ -1,41 +1,29 @@
-import { canonicalPath, resolveAbsPath } from './paths.js';
+import { canonicalPath, currentCanonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
-import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
-import { canonicalJson, toolOperationKey } from './tool-results.js';
-
-// Canonical digest, not an expected value: session evidence and diagnostics must
-// never serialize the predicate's raw text. Session metadata is still private.
-function predicateHash(expect) {
-  return createHash('sha256').update(canonicalJson(expect)).digest('hex');
-}
+import { toolOperationKey } from './tool-results.js';
 
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
-const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
+// Actions of the computer tool (removed in 27.1) and their screen observations
+// (kind computer_state or computer_verified) are only ever restored from a
+// task saved by 6.4 or earlier: nothing records new ones.
 // Read-only calls that keep Wingman's own notes and look at nothing.
 export const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
-function computerTarget(args = {}) {
-  const inner = args.arguments ?? {};
-  if (inner.target_id && inner.tab_id) return `browser:${inner.target_id}:${inner.tab_id}`;
-  if (inner.window) return `window:${inner.window}`;
-  if (args.operation?.startsWith('clipboard_')) return 'clipboard';
-  return null;
-}
 function actionTarget(name, args) {
-  return name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
+  return FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
 }
 // Untargeted actions (run_shell, custom tools, memory_save, ...) are matched
 // by their exact operation. Only a digest is kept: sessions never store arguments.
 const operationHash = (name, args) => createHash('sha256').update(toolOperationKey({ name, args })).digest('hex');
 
 // Whether a host check can ever verify this action: a file write with a
-// returned revision, or a Cua action bound to an expected predicate.
+// returned revision. A computer action from a 6.4 task cannot be checked
+// any more.
 export function isVerifiable(action) {
-  return action?.name === 'computer' ? Boolean(action.expectedPredicateHash)
-    : FILE_MUTATIONS.has(action?.name) && Boolean(action.expectedRevision);
+  return FILE_MUTATIONS.has(action?.name) && Boolean(action.expectedRevision);
 }
 const revision = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
 const safeFileUri = uri => typeof uri === 'string' && uri.length <= 4096 && isAbsolute(uri) &&
@@ -88,10 +76,9 @@ const countOf = value => Number.isSafeInteger(value) && value >= 0;
 //   unchecked   it ran successfully and nothing can verify it (a shell
 //               command, memory_save, notify, a custom tool, a delete or
 //               move): done, but not independently checked;
-// (verified actions are resolved). A change on screen (computer) stays open
-// until verified: verify_state can always check one. Only open actions keep
-// a task from finishing; unchecked ones never make it Verified.
-export const isUnchecked = action => action.state === 'submitted' && action.name !== 'computer' && !isVerifiable(action);
+// (verified actions are resolved). Only open actions keep a task from
+// finishing; unchecked ones never make it Verified.
+export const isUnchecked = action => action.state === 'submitted' && !isVerifiable(action);
 
 // A failed or refused action that a later call of the same tool on the same
 // target then carried out (a shell script fixed and run again, an edit
@@ -155,6 +142,16 @@ export function taskOutcome(evidence) {
   if (records.some(record => record.droppedUnresolved?.() > 0)) return 'Finished';
   return records.some(record => record.actions.some(action => action.state === 'verified') || record.snapshot?.().verifiedCount > 0)
     ? 'Verified' : 'Finished';
+}
+
+// How a changing call's result ended, in Wingman's words, from the result
+// itself (never from the model's reply): denied, did not run, effect
+// unknown, failed with its exit code, or null when it ran.
+function resultEnding(result, state) {
+  if (state === 'not_executed') return result.denied ? 'denied, nothing ran' : 'did not run';
+  if (state === 'outcome_unknown') return 'effect unknown';
+  if (state !== 'failed') return null;
+  return typeof result.exit_code === 'number' && result.exit_code !== 0 ? `failed (exit ${result.exit_code})` : 'failed';
 }
 
 // What an action was, for the user: its tool and target, never its arguments.
@@ -311,8 +308,24 @@ export function validTaskEvidence(value) {
 // keeps its own actions; a look at a target is noted in all of them, and an
 // action whose effect is unknown (or still running) in any of them holds back
 // the same change everywhere.
+// A saved record's file targets in today's canonical spelling: one saved
+// before the data folder moved names it by its old real path (#765).
+// Every copy of a target maps the same way, so what the record ties together
+// stays tied.
+function withCurrentTargets(record) {
+  if (!record) return record;
+  const map = (target) => {
+    const next = currentCanonicalPath(target);
+    return typeof next === 'string' && next.length <= MAX_TARGET_CHARS ? next : target;
+  };
+  const retarget = (item) => ({ ...item, target: map(item.target),
+    ...(item.verification?.observation ? { verification: { ...item.verification, observation: { ...item.verification.observation, target: map(item.verification.observation.target) } } } : {}) });
+  return { ...record, actions: record.actions.map(retarget), observations: record.observations.map(retarget),
+    ...(record.archived ? { archived: record.archived.map(retarget) } : {}) };
+}
+
 export function createTaskEvidence(taskId, saved = null, objective = undefined, family = null) {
-  const restored = validTaskEvidence(saved);
+  const restored = withCurrentTargets(validTaskEvidence(saved));
   const own = restored?.taskId === taskId ? restored : null;
   const actions = own ? own.actions : [];
   const observations = own ? own.observations : [];
@@ -328,6 +341,11 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   // The time a result is recorded. Never the same twice within one task, so
   // results in different records of it can be put in order (cameAfter).
   const stamp = () => new Date(family.clock = Math.max(Date.now(), family.clock + 1)).toISOString();
+  // What the host saw of each action's call, for the turn context's list of
+  // unresolved steps (src/agent/unresolved-steps.js): the call's id and how
+  // its result ended. Kept in memory only, never in the saved record, so a
+  // record restored from a checkpoint lists its actions without them.
+  const callNotes = new Map();
   function compact() {
     // Retain unresolved obligations, not unbounded completed history. A count
     // records retired verified receipts without pretending they can be replayed.
@@ -381,6 +399,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     const [action] = actions.splice(index, 1);
     const excluded = excludedActionIds.indexOf(action.id);
     if (excluded >= 0) excludedActionIds.splice(excluded, 1);
+    callNotes.delete(action.id);
     // A verified action compact() could not archive (one verified after it
     // was dropped from scope) is still a verified receipt.
     if (action.state === 'verified') verifiedCount++;
@@ -453,9 +472,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       const target = actionTarget(name, args);
       const action = { id: `${taskId}:${++serial}`, name, target,
         state: 'outcome_unknown', expectedRevision: null, observedAt: stamp(),
-        ...(target === null ? { operationHash: operationHash(name, args) } : {}),
-        ...(name === 'computer' && args.expect !== undefined ? {
-          operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
+        ...(target === null ? { operationHash: operationHash(name, args) } : {}) };
       actions.push(action);
       inFlight.add(action.id);
       return action;
@@ -464,26 +481,6 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     // verify the task's change, and the other way round.
     observe(name, args = {}, result = {}, observedAt = stamp()) {
       {
-        if (name === 'computer' && CUA_OBSERVING_OPERATIONS.has(args.operation) &&
-            !NON_TARGET_OBSERVATIONS.has(args.operation) && result.ok === true && result.complete !== false) {
-          const target = computerTarget(args);
-          if (target) {
-            const action = [...actions].reverse().find(item => item.name === 'computer' && item.target === target);
-            if (args.operation === 'verify_state' && result.verified === true && action?.state === 'submitted' &&
-                action.expectedPredicateHash && action.expectedPredicateHash === predicateHash(args.arguments.expect) &&
-                observedAt >= action.observedAt) {
-              const observation = { target, revision: null, observedAt, kind: 'computer_verified', actionId: action.id,
-                predicateHash: action.expectedPredicateHash };
-              action.state = 'verified';
-              action.verification = { predicate: 'cua_verify_state', observation };
-              observations.push(observation);
-            } else {
-              observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
-            }
-            trimObservations();
-            noteInspection(item => item.name === 'computer' && item.target === target, observedAt);
-          }
-        }
         if (FILE_OBSERVATIONS.has(name) && result.complete !== false && (!result.error || confirmsAbsence(result))) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
           if (target) noteInspection(item => FILE_MUTATIONS.has(item.name) && item.target === target, observedAt);
@@ -513,13 +510,14 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
         return null;
       }
     },
-    record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
+    // callId: the model's id of the call, when it has one (callNotes).
+    record(name, args = {}, result = {}, effect = 'read-only', actionId = null, callId = null) {
       const observedAt = stamp();
       if (effect === 'read-only') {
         for (const record of familyRecords()) record.observe(name, args, result, observedAt);
         return null;
       }
-      const target = name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
+      const target = FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
       const state = result.not_executed || result.denied ? 'not_executed'
         : result.outcome_unknown || result.cancelled || result.timeout || result.timed_out ? 'outcome_unknown'
         : result.error || result.ok === false || (typeof result.exit_code === 'number' && result.exit_code !== 0) ? 'failed' : 'submitted';
@@ -543,13 +541,20 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
             revision: result.artifact.revision, observedAt, privacy: 'private' } : null;
         if (candidate && validArtifact(candidate, action)) action.artifact = candidate;
       }
-      if (!existing && name === 'computer' && args.expect !== undefined) {
-        action.operation = args.operation;
-        action.expectedPredicateHash = predicateHash(args.expect);
-      }
       if (!existing) actions.push(action);
+      callNotes.set(action.id, { callId: typeof callId === 'string' ? callId.slice(0, 64) : null, ending: resultEnding(result, state) });
       return action;
     },
+    // What the host saw of an action's call (callNotes), in any record of
+    // the task; null for one restored from a saved record.
+    callNote(actionId) {
+      for (const record of familyRecords()) {
+        const note = record.ownCallNote(actionId);
+        if (note) return note;
+      }
+      return null;
+    },
+    ownCallNote(actionId) { return callNotes.get(actionId) ?? null; },
     ownUnresolved() { return actions.filter(action => action.state !== 'verified' && !wroteNothing(action) && !excludedActionIds.includes(action.id)); },
     unresolved() { return ledger.records().flatMap(record => record.ownUnresolved()); },
     // An earlier matching action, in any record of the task, whose effect is

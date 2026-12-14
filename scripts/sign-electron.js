@@ -4,30 +4,36 @@
 // (scripts/code-signing.js), so policies that allow only signed programs
 // (Smart App Control, App Control, AppLocker publisher rules) run it.
 //
-// Usage: node scripts/sign-electron.js [--upload ftp://agent.ascii.computer:2121/content/]
+// Usage: node scripts/sign-electron.js [--new-approval]
 //   Reads src/desktop/electron-runtime.json; its "source" names the official
 //   archive (until the first signed build, the manifest's own archive is the
 //   official one). Downloads and verifies that archive, signs, repacks, checks
 //   the repacked archive unpacks to the same bytes and starts, writes it to
 //   release/electron/signed-<sha256, 12>/<archive> and rewrites the manifest
-//   to point there. --upload (EDITH_FTP_USER / EDITH_FTP_PASSWORD) uploads it
-//   to electron/signed-<sha256, 12>/ under that address and downloads it back
-//   over HTTPS to check it. Commit the manifest after the upload. When the
-//   manifest already names a signed build that is in release/electron/,
-//   --upload sends that one instead of signing again.
+//   to name it in its own GitHub release,
+//   runtime-electron-v<version>-signed-<sha256, 12> (docs/maintaining.md,
+//   "Fixed-asset releases"). Publish the archive there before committing the
+//   manifest; the script prints the command.
+//
+// Signing again moves electron.exe (#827): installs unpack each build into a
+// folder named after its archive's SHA-256, and on the owner's managed
+// computers application whitelisting allows only the approved electron.exe
+// at its path. So while the manifest names a signed build, building another
+// needs --new-approval: pass it only once the owner has arranged approval of
+// the new runtime (AGENTS.md; docs/maintaining.md).
 // The archive keeps the official file name, which the manifest requires (and
 // installed copies check new releases' manifests with that rule); the folder
 // tells builds apart, and installs unpack each one into its own folder.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureElectronArchive, sha256File } from "./bundle.js";
 import { hasValidSignature, signFilesInPlace, signingSetup } from "./code-signing.js";
-import { uploadCredentials, uploadFile } from "./release-ftp.js";
-import { defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, unpackElectronArchive } from "../src/desktop/launch.js";
-import { updateBaseUrl } from "../src/update/updater.js";
+import { defaultManifestPath, hashFileSync, readRuntimeManifest, unpackElectronArchive } from "../src/desktop/launch.js";
+import { RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { windowsSystemTool } from "../src/windows-system.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -45,11 +51,26 @@ export function officialSource(manifest) {
 
 export const signedFolder = (sha256) => `signed-${sha256.slice(0, 12)}`;
 
+// The GitHub release that holds a signed build (scripts/release-assets.js
+// names it the same way).
+export const runtimeReleaseTag = (version, sha256) => `runtime-electron-v${version}-${signedFolder(sha256)}`;
+
+export const NEW_APPROVAL_FLAG = "--new-approval";
+
+// Throws unless building a signed runtime from this manifest is allowed:
+// it names no signed build yet, or the new one is approved (see above).
+export function checkSigningAllowed(manifest, argv = process.argv) {
+  if (!manifest.signedFiles || argv.includes(NEW_APPROVAL_FLAG)) return;
+  throw new Error(`src/desktop/electron-runtime.json already names the approved signed runtime (Electron ${manifest.version}, ${signedFolder(manifest.sha256)}). ` +
+    "Signing again would change its SHA-256 and the folder electron.exe is installed in, which application whitelisting does not allow. " +
+    `Pass ${NEW_APPROVAL_FLAG} only once a new runtime is approved (AGENTS.md, docs/maintaining.md).`);
+}
+
 // The manifest for a signed build: same runtime, new archive bytes, and the
 // official archive and signed files it came from.
-export function signedRuntimeManifest(manifest, { size, sha256, signedFiles, baseUrl = updateBaseUrl() }) {
+export function signedRuntimeManifest(manifest, { size, sha256, signedFiles, releaseBase = RELEASE_ASSET_URL }) {
   const { version, platform, arch, archive } = manifest;
-  return { version, platform, arch, archive, url: `${baseUrl}electron/${signedFolder(sha256)}/${archive}`, size, sha256,
+  return { version, platform, arch, archive, url: `${releaseBase}${runtimeReleaseTag(version, sha256)}/${archive}`, size, sha256,
     source: officialSource(manifest), signedFiles: [...signedFiles].sort() };
 }
 
@@ -126,44 +147,22 @@ async function buildSignedRuntime(manifest, setup, work) {
   return { manifest: result, output };
 }
 
-async function uploadSignedRuntime(manifest, output, target) {
-  const base = target.endsWith("/") ? target : `${target}/`;
-  const remote = `${base}electron/${signedFolder(manifest.sha256)}/${manifest.archive}`;
-  console.log(`Uploading ${remote}...`);
-  uploadFile(output, remote, uploadCredentials());
-  const work = mkdtempSync(join(tmpdir(), "edith-electron-check-"));
-  try {
-    console.log(`Downloading ${manifest.url} to check it...`);
-    await downloadElectronArchive(manifest, join(work, manifest.archive));
-  } finally { rmSync(work, { recursive: true, force: true }); }
-}
-
 async function main() {
-  const index = process.argv.indexOf("--upload");
-  const target = index > 0 ? process.argv[index + 1] ?? "" : null;
-  if (target === "") throw new Error("--upload needs the upload address of content/.");
-  if (target !== null) uploadCredentials();
   const current = readRuntimeManifest(defaultManifestPath);
-  // The manifest already names a signed build that is here: upload it as it
-  // is (signing again would change its bytes).
-  const built = current.signedFiles && join(outputDirectory, signedFolder(current.sha256), current.archive);
-  if (built && target !== null && existsSync(built) && statSync(built).size === current.size && await sha256File(built) === current.sha256) {
-    console.log(`${relative(root, built)} is the signed build the manifest names; uploading it.`);
-    await uploadSignedRuntime(current, built, target);
-    console.log(`Uploaded and checked. Commit ${relative(root, defaultManifestPath)}.`);
-    return;
-  }
+  checkSigningAllowed(current);
   const setup = signingSetup();
   if (setup.missing) throw new Error(`Cannot sign: ${setup.missing}.`);
-  const work = mkdtempSync(join(tmpdir(), "edith-electron-sign-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-electron-sign-"));
   try {
     const { manifest, output } = await buildSignedRuntime(current, setup, work);
     readRuntimeManifest(writeManifest(join(work, "electron-runtime.json"), manifest));
     console.log(`Signed runtime: ${relative(root, output)} (${manifest.size} bytes, SHA-256 ${manifest.sha256})`);
-    if (target !== null) await uploadSignedRuntime(manifest, output, target);
     writeManifest(defaultManifestPath, manifest);
-    console.log(`Wrote ${relative(root, defaultManifestPath)}${target === null ? "; upload the archive (--upload) before committing it" : "; commit it"}.`);
-  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    const tag = runtimeReleaseTag(manifest.version, manifest.sha256);
+    console.log(`Wrote ${relative(root, defaultManifestPath)}. Before committing it, publish the archive as the pre-release ${tag}:`);
+    console.log(`  gh release create ${tag} "${output}" --prerelease --latest=false --title "Desktop runtime: Electron ${manifest.version} ${manifest.platform}-${manifest.arch}, signed"`);
+    console.log(`then check it downloads from ${manifest.url}.`);
+  } finally { removeTreeSync(work, { maxRetries: 5, retryDelay: 200 }); }
 }
 
 function writeManifest(path, manifest) {

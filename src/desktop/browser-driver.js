@@ -50,7 +50,9 @@ const DEFAULT_WAIT_MS = 5_000;
 const FILL_STEP_MS = 30;
 // How long a clicked checkbox may take to show its new state.
 const CHECK_WAIT_MS = 1_000;
-const WORLD_NAME = "edith-browser";
+// The isolated world's name. Page scripts cannot reach an isolated world or
+// list it (only DevTools can), but it names no program all the same (#768).
+export const WORLD_NAME = "page-tools";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
@@ -147,9 +149,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   let targetClosed = false;
   const tabClosed = () => targetClosed || webContents.isDestroyed();
   // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
-  // first; `dialog` is the one to answer next, in the tool's words.
+  // first; `dialog` is the one to answer next, in the tool's words. Each held
+  // dialog has an id of its own in this tab, so a page that asks the same
+  // thing twice asks anew (the panel's card starts over, #997).
   let heldDialogs = [];
   let dialog = null;
+  let dialogsHeld = 0;
   let dialogWaiters = [];
 
   function dialogsChanged() {
@@ -244,7 +249,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
         return;
       }
-      heldDialogs.push({ requestId: params.requestId, ...asked });
+      heldDialogs.push({ id: ++dialogsHeld, requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
       pageReplaced();
@@ -1022,7 +1027,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     navigate: (url, signal, view) => carryOut(async () => withOutline(await navigate(url, signal), view), signal),
     travel: (direction, signal, view) => carryOut(async () => withOutline(await travel(direction, signal), view), signal),
     location,
-    pendingDialog: () => (dialog ? { ...dialog } : null),
+    // The dialog to answer next, with its id (for the panel; not the model's).
+    pendingDialog: () => (dialog ? { ...dialog, id: heldDialogs[0].id } : null),
     dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },
   };
 }

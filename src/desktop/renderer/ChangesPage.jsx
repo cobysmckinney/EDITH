@@ -6,7 +6,7 @@ import {
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
 } from './changes-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Everything here is rendered as text: scripts, diffs and titles never
 // become HTML. The page only reads records; verify and roll back are chat

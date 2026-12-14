@@ -1,0 +1,302 @@
+// The accessibility check (#759). Run with npm run test:a11y after
+// npm run build:site; CI runs it on Windows after the desktop smoke test.
+//
+// It shows the built website demo (site/public/demo), which is the desktop
+// renderer unchanged with the demo backend in place of the bridge, in a
+// window of the pinned desktop runtime, and on each screen:
+//   - runs axe-core (WCAG 2.0, 2.1 and 2.2 A and AA, and axe's best
+//     practices) in the dark and the light theme, and fails on any serious
+//     or critical issue;
+//   - runs axe's naming rules again with every title attribute taken away:
+//     a control's name must not come from its tooltip;
+//   - at 200% zoom, checks that the page does not scroll sideways (reflow);
+//   - tabs through the screen and checks that each stop is on screen and
+//     visibly marked.
+// Screens: the chat with a finished reply, a risky approval, every place in
+// the sidebar (Settings with each of its tabs, Help, History, Memory,
+// Skills, Bots, Upcoming), the Browser panel, and first-run setup's screens.
+//
+// Why the demo and not the desktop app: the demo replays recorded runs, so
+// every screen looks the same on every run, with no model, network or
+// timing in the way. It is served from this checkout on 127.0.0.1; any
+// other request is refused, so the check runs offline. A preload
+// (test/helpers/demo-a11y-preload.cjs) only lets it reach first-run setup.
+import { app, BrowserWindow, nativeTheme, session } from 'electron';
+import os from 'node:os';
+import { createServer } from 'node:http';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import './helpers/machine-guard.js';
+
+const ROOT = fileURLToPath(new URL('../site/public/demo/', import.meta.url));
+const PRELOAD = fileURLToPath(new URL('./helpers/demo-a11y-preload.cjs', import.meta.url));
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+// The rules that check a name: run again with the title attributes removed.
+const NAME_RULES = ['button-name', 'link-name', 'input-button-name', 'label', 'select-name', 'aria-command-name', 'aria-input-field-name',
+  'aria-toggle-field-name', 'aria-meter-name', 'aria-progressbar-name', 'aria-dialog-name', 'aria-treeitem-name', 'image-alt', 'svg-img-alt', 'role-img-alt'];
+const FAILING = new Set(['serious', 'critical']);
+const MAX_TAB_STOPS = 80;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon' };
+
+const fixture = mkdtempSync(join(os.tmpdir(), 'wingman-a11y-'));
+app.setPath('userData', join(fixture, 'electron'));
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const failures = [];
+const notes = [];
+let window;
+let screens = 0;
+
+// The demo's files, and nothing else.
+function serveDemo() {
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+    const file = resolve(ROOT, `.${path.endsWith('/') ? `${path}index.html` : path}`);
+    if (!file.startsWith(ROOT.endsWith(sep) ? ROOT : ROOT + sep) || !existsSync(file) || !statSync(file).isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
+    response.end(readFileSync(file));
+  });
+  return new Promise(done => server.listen(0, '127.0.0.1', () => done(server)));
+}
+
+const js = code => window.webContents.executeJavaScript(code, true);
+async function until(code, what = code, tries = 400) {
+  if (process.env.A11Y_TRACE) console.log(`[${process.uptime().toFixed(1)}s] ${what.slice(0, 90)}`);
+  for (let i = 0; i < tries; i++) { if (await js(code)) return; await pause(25); }
+  throw new Error(`Timed out: ${what}`);
+}
+// The page is drawn and nothing in it is still loading.
+async function settle() {
+  await until("!document.querySelector('[aria-busy=true], .page-loading, .splash')", 'the page settles', 200).catch(() => {});
+  await pause(250);
+}
+
+function describe(violation) {
+  const targets = violation.nodes.slice(0, 4).map(node => node.target.join(' ')).join('; ');
+  return `${violation.id} (${violation.impact}): ${violation.help} [${violation.nodes.length}: ${targets}]`;
+}
+
+async function axe(options) {
+  return js(`axe.run(document, ${JSON.stringify(options)}).then(result => result.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help,
+    nodes: v.nodes.map(node => ({ target: node.target })) })))`);
+}
+
+// axe in this theme: serious and critical issues fail, the rest are noted.
+async function audit(screen, theme) {
+  const violations = await axe({ runOnly: { type: 'tag', values: TAGS }, resultTypes: ['violations'] });
+  for (const violation of violations) {
+    (FAILING.has(violation.impact) ? failures : notes).push(`${screen} (${theme}): ${describe(violation)}`);
+  }
+}
+
+// The naming rules with every title attribute removed, then put back.
+async function namesWithoutTitles(screen) {
+  await js("window.a11yTitles = [...document.querySelectorAll('[title]')].filter(node => node.tagName !== 'IFRAME').map(node => [node, node.getAttribute('title')]);"
+    + " for (const [node] of window.a11yTitles) node.removeAttribute('title'); true");
+  try {
+    const violations = await axe({ runOnly: { type: 'rule', values: NAME_RULES }, resultTypes: ['violations'] });
+    for (const violation of violations) failures.push(`${screen}: name only in a tooltip: ${describe(violation)}`);
+  } finally {
+    await js("for (const [node, title] of window.a11yTitles) node.setAttribute('title', title); delete window.a11yTitles; true");
+  }
+}
+
+// Reflow at 200%: the page does not scroll sideways.
+async function reflow(screen) {
+  window.webContents.setZoomFactor(2);
+  try {
+    await pause(300);
+    const overflow = await js(`(() => {
+      const root = document.documentElement;
+      if (root.scrollWidth <= root.clientWidth + 1) return '';
+      const wide = [...document.querySelectorAll('body *')].filter(node => node.getBoundingClientRect().right > root.clientWidth + 1 && node.getClientRects().length)
+        .slice(0, 3).map(node => node.id ? '#' + node.id : node.tagName.toLowerCase() + '.' + [...node.classList].join('.'));
+      return root.scrollWidth + ' > ' + root.clientWidth + ' (' + wide.join(', ') + ')';
+    })()`);
+    if (overflow) failures.push(`${screen}: scrolls sideways at 200% zoom: ${overflow}`);
+  } finally {
+    window.webContents.setZoomFactor(1);
+    await pause(150);
+  }
+}
+
+// A key press the page takes as the user's own (trusted).
+async function press(key, code = 9) {
+  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: code });
+  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+}
+
+// Tab through the screen: each stop is on screen and visibly marked (an
+// outline or a ring), and the order never stalls. What is found is noted;
+// a stop that cannot be seen at all fails.
+async function keyboard(screen) {
+  await js("document.activeElement?.blur(); window.scrollTo(0, 0); true");
+  const seen = new Set();
+  for (let stop = 0; stop < MAX_TAB_STOPS; stop++) {
+    await press('Tab');
+    const at = await js(`(() => {
+      const node = document.activeElement;
+      if (!node || node === document.body) return null;
+      const name = node.id ? '#' + node.id : node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.trim().split(/\\s+/).join('.') : '');
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const ring = item => { const look = getComputedStyle(item); return (look.outlineStyle !== 'none' && parseFloat(look.outlineWidth) > 0) || look.boxShadow !== 'none'; };
+      // A field's ring may be drawn on the box around it (:focus-within).
+      let marked = ring(node);
+      for (let around = node.parentElement, up = 0; !marked && around && up < 3; around = around.parentElement, up++) marked = around.matches(':focus-within') && ring(around);
+      const shown = box.width > 0 && box.height > 0 && style.visibility !== 'hidden';
+      return { name, marked, shown, path: name + '@' + Math.round(box.left) + ',' + Math.round(box.top) };
+    })()`);
+    if (!at) break;
+    if (seen.has(at.path)) break;
+    seen.add(at.path);
+    if (!at.shown) failures.push(`${screen}: keyboard focus on something not shown: ${at.name}`);
+    else if (!at.marked) notes.push(`${screen}: focus not marked by an outline or ring: ${at.name}`);
+  }
+  if (seen.size === 0) notes.push(`${screen}: Tab reaches nothing`);
+}
+
+async function check(screen, { keys = true } = {}) {
+  screens++;
+  await settle();
+  for (const theme of ['dark', 'light']) {
+    nativeTheme.themeSource = theme;
+    await pause(150);
+    await audit(screen, theme);
+  }
+  nativeTheme.themeSource = 'dark';
+  await namesWithoutTitles(screen);
+  await reflow(screen);
+  if (keys) await keyboard(screen);
+  console.log(`checked: ${screen}`);
+}
+
+// Types a request into the composer and sends it, as the demo's driver does.
+async function send(text) {
+  await js(`(() => { const input = document.getElementById('input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
+}
+const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
+
+async function newChat() {
+  await js("document.getElementById('new-chat').click()");
+  await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'a new chat');
+}
+
+async function run() {
+  const server = await serveDemo();
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const demoSession = session.fromPartition('a11y-demo');
+  // Offline: the demo's own files only.
+  demoSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(`${origin}/`) && !details.url.startsWith('data:') && !details.url.startsWith('devtools:') }));
+  demoSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window = new BrowserWindow({ show: false, width: 1280, height: 860, backgroundColor: '#000000',
+    webPreferences: { session: demoSession, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
+  window.webContents.debugger.attach('1.3');
+  await window.loadURL(`${origin}/index.html`);
+  // Reduced motion, which the app supports: nothing is part way through a
+  // transition (a theme change, a panel sliding in) when axe measures it.
+  // (Sent once the page is there: before that the command never answers.)
+  await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await until("!!document.getElementById('input') && !document.getElementById('input').disabled && !document.querySelector('.splash')", 'the demo starts');
+  await js(`${AXE}\n;true`);
+
+  // The chat, with a finished reply.
+  await send("Remember that I prefer morning meetings and never before 9:00.");
+  await until(`${idle} && !!document.querySelector('#messages .turn .answer')`, 'a finished reply');
+  await check('chat');
+  // The chat's menus open over it, and the Activity drawer beside it.
+  for (const [toggle, item, screen] of [['chat-menu-toggle', 'copy-conversation', 'chat: its menu'], ['attach', 'folder-pick', 'chat: the attach menu']]) {
+    await js(`document.getElementById('${toggle}').click()`);
+    await until(`!!document.getElementById('${item}')`, screen);
+    await check(screen, { keys: false });
+    // Its items move with the arrow keys, as a menu's do.
+    await js(`document.getElementById('${item}').focus(); true`);
+    await press('ArrowDown', 40);
+    const moved = await js(`[document.activeElement?.id !== '${item}', document.activeElement?.getAttribute('role') ?? '']`);
+    if (!moved[0] || !moved[1].startsWith('menuitem')) failures.push(`${screen}: ArrowDown does not move to the next item`);
+    await js(`document.getElementById('${toggle}').click()`);
+    await until(`document.getElementById('${toggle}').getAttribute('aria-expanded') !== 'true'`, `${screen} closes`);
+  }
+  await js("document.getElementById('chat-menu-toggle').click()");
+  await until("!!document.getElementById('activity-toggle')", 'the menu');
+  await js("document.getElementById('activity-toggle').click()");
+  await until("document.getElementById('activity')?.hidden === false", 'the Activity drawer');
+  await check('activity', { keys: false });
+  await js("document.querySelector('#activity [aria-label=\"Close activity\"]').click()");
+  await until("document.getElementById('activity')?.hidden !== false", 'the Activity drawer closes');
+
+  // A risky approval, waiting in the chat.
+  await newChat();
+  await send("Clear out last year's build folders under builds.");
+  await until("!!document.getElementById('prompt')", 'the approval');
+  await check('approval', { keys: false });
+  await keyboard('approval');
+  await js("document.getElementById('cancel').click()");
+  await until(idle, 'the denied run ends');
+
+  // The Browser panel, empty in the demo.
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!!document.getElementById('browser-panel')", 'the Browser panel');
+  await check('browser panel');
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
+
+  // Every place in the sidebar; Settings tab by tab.
+  const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
+  if (places.length < 6) failures.push(`only ${places.length} places in the sidebar: ${places.join(', ')}`);
+  for (const id of places) {
+    await js(`document.getElementById(${JSON.stringify(id)}).click()`);
+    await until(`document.getElementById(${JSON.stringify(id)})?.getAttribute('aria-current') === 'page'`, `${id} opens`);
+    if (id !== 'settings') { await check(id.replace(/^nav-/, '')); continue; }
+    const tabs = await js("[...document.querySelectorAll('.settings-tabs [role=tab]')].map(tab => tab.id)");
+    for (const tab of tabs) {
+      await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
+      await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
+      await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
+    }
+  }
+
+  // First-run setup: its screens, as a new install shows them.
+  await window.webContents.executeJavaScript("window.a11yDemo.deliver({ type: 'setup-required' }); true");
+  await until("document.querySelector('.first-run')?.dataset.screen === 'welcome'", 'first-run setup');
+  await check('first run: welcome');
+  await js("document.getElementById('first-run-start').click()");
+  await until("document.querySelector('.first-run')?.dataset.screen === 'connect'", 'the Connect screen');
+  await check('first run: connect');
+  await js("document.getElementById('first-run-no-key')?.click(); true");
+  await until("document.querySelector('.first-run')?.dataset.screen === 'no-key'", 'the no-key screen');
+  await check('first run: no key');
+  await js("[...document.querySelectorAll('.first-run button')].find(button => button.textContent === 'Back').click()");
+  await until("document.querySelector('.first-run')?.dataset.screen === 'connect'", 'back to Connect');
+  await js("document.querySelector('.first-run-service[data-service=codex]').click()");
+  await js(`(() => { const input = document.getElementById('first-run-model');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a11y-model');
+    input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await js("document.getElementById('first-run-continue').click()");
+  await until("document.querySelector('.first-run')?.dataset.screen === 'ask'", 'the last screen');
+  await check('first run: ask');
+  server.close();
+}
+
+let code = 0;
+// A step that never answers fails the check rather than holding up CI.
+setTimeout(() => { console.error('Accessibility check: timed out after 5 minutes.'); app.exit(1); }, 5 * 60_000).unref();
+app.whenReady().then(run).catch(error => { failures.push(`the check stopped: ${error.stack ?? error.message}`); }).finally(() => {
+  if (notes.length) console.log(`\nNoted (moderate or minor, not failing): ${notes.length}\n  ${[...new Set(notes)].join('\n  ')}`);
+  if (failures.length) {
+    console.error(`\nAccessibility check failed: ${failures.length}\n  ${[...new Set(failures)].join('\n  ')}`);
+    code = 1;
+  } else {
+    console.log(`\nAccessibility check passed: ${screens} screens, no serious or critical issue.`);
+  }
+  try { rmSync(fixture, { recursive: true, force: true }); } catch { /* the runtime may still hold a file */ }
+  app.exit(code);
+});

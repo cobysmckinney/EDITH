@@ -1,23 +1,13 @@
 // Windows acceptance cases for how run_shell reports PowerShell failures.
 // They run wherever the suite runs on Windows, CI's Windows job included.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const enabled = process.platform === "win32";
-const fixture = mkdtempSync(join(tmpdir(), "edith-runtime-windows-"));
-const oldHome = process.env.HOME;
-const oldProfile = process.env.USERPROFILE;
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-const workspace = join(fixture, "workspace"); mkdirSync(workspace);
+// HOME is set before src/ is imported; the folder is removed with retries.
+const { workspace } = fixtureHome("runtime-windows", { workspace: true });
 const { runShellTool } = await import("../src/shell.js");
-after(() => {
-  if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
-  if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
-  rmSync(fixture, { recursive: true, force: true });
-});
 for (const [name, command, expected] of [
   ["native benign stderr remains successful", "& $env:ComSpec /d /c 'echo fixture-warning 1>&2 & exit /b 0'", 0],
   ["native exit 7 is preserved", "& $env:ComSpec /d /c 'exit /b 7'", 7],

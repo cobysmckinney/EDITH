@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs, zipDirectory } from '../scripts/release-ftp.js';
-import { zipFiles } from '../scripts/zip.js';
+import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
+import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ function electronManifest(bytes = ARCHIVE_BYTES) {
 // bundle script never goes to the network.
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'src/desktop'), { recursive: true });
   mkdirSync(join(root, 'release/cache/electron'), { recursive: true });
@@ -48,19 +49,19 @@ test('vendored release contains committed source and runtime, never untracked lo
   assert.equal(result.status, 0, result.stderr);
   const directory = join(root, 'release/vendored');
   const [name] = readdirSync(directory);
-  assert.match(name, /^EDITH-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
+  assert.match(name, /^Wingman-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
   const archive = readFileSync(join(directory, name));
   assert.ok(archive.includes(Buffer.from('committed-source-fixture')));
   assert.ok(archive.includes(Buffer.from('vendored-electron-fixture')));
-  assert.ok(archive.includes(Buffer.from(`EDITH/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
-  assert.ok(archive.includes(Buffer.from('EDITH/src/desktop/electron-runtime.json')));
-  assert.ok(!archive.includes(Buffer.from('EDITH/release/')), 'the download cache itself is not bundled');
+  assert.ok(archive.includes(Buffer.from(`Wingman/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
+  assert.ok(archive.includes(Buffer.from('Wingman/src/desktop/electron-runtime.json')));
+  assert.ok(!archive.includes(Buffer.from('Wingman/release/')), 'the download cache itself is not bundled');
   assert.ok(!archive.includes(Buffer.from('untracked-secret-fixture')));
   assert.match(result.stdout, /SHA-256: [a-f0-9]{64}/);
   // The commands it prints can be pasted into PowerShell as they are.
   assert.ok(result.stdout.includes(`(Get-FileHash .\\${name} -Algorithm SHA256).Hash`), result.stdout);
   assert.ok(result.stdout.includes(`Expand-Archive .\\${name} -DestinationPath .`), result.stdout);
-  assert.ok(result.stdout.includes('.\\EDITH\\scripts\\install-edith.cmd'), result.stdout);
+  assert.ok(result.stdout.includes('.\\Wingman\\scripts\\install-wingman.cmd'), result.stdout);
 });
 
 test('vendored release rejects edits that would be silently omitted', t => {
@@ -93,7 +94,7 @@ test('the vendored release downloads the Electron archive into its cache only wh
 
 test('the channel release reads every file from git archive, long paths and CRLF endings included', t => {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-tar-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   const long = `${'nested-directory-name/'.repeat(6)}file-with-a-long-name.js`;
   mkdirSync(join(root, long, '..'), { recursive: true });
   writeFileSync(join(root, long), 'long\n');
@@ -117,7 +118,7 @@ test('a release checks the desktop runtime it names is on the server, whole, bef
   const answer = (status, length) => async (url) => { asked.push(url); return new Response(null, { status, headers: length === undefined ? {} : { 'content-length': String(length) } }); };
   await assertRuntimePublished(runtime, { head: answer(200, runtime.size) });
   assert.deepEqual(asked, [runtime.url]);
-  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Upload it/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Publish it/);
   await assert.rejects(assertRuntimePublished(runtime, { head: answer(200, runtime.size - 1) }), new RegExp(`is ${runtime.size - 1} bytes, not the ${runtime.size}`));
   await assert.rejects(assertRuntimePublished(runtime, { head: answer(200) }), /did not say its size/);
   await assert.rejects(assertRuntimePublished(runtime, { head: async () => { throw new Error('getaddrinfo ENOTFOUND'); } }), /Could not check .*ENOTFOUND.*Nothing was uploaded/);
@@ -128,24 +129,27 @@ test('a release checks the desktop runtime it names is on the server, whole, bef
 // Windows script needs it.
 test("a release does not depend on the clone's line endings", () => {
   const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
-    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-wingman.ps1', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
   const crlf = archived('true'), lf = archived('false');
   for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
     assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
     assert.ok(crlf.get(path).equals(lf.get(path)), path);
   }
-  assert.match(crlf.get('scripts/install-edith.ps1').toString(), /^<#\r\n/);
+  for (const script of ['scripts/install-wingman.ps1', 'scripts/install-edith.ps1']) assert.match(crlf.get(script).toString(), /^<#\r\n/, script);
   assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
 });
 
 // Installed copies never run the tests, and network filters refuse to deliver
-// the ones that quote malicious commands (test/command-safety.test.js).
-test('a release holds every tracked file except the tests', () => {
+// the ones that quote malicious commands (test/command-safety.test.js). The
+// design boards (design/, mostly screenshots) are not read by an installed
+// copy either: shipped, they made the source archive about ten times larger.
+test('a release holds every tracked file except the tests and the design boards', () => {
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD'], { encoding: 'utf8', maxBuffer: 100_000_000 }).split('\0').filter(Boolean);
   const released = releaseFiles().map(file => file.path);
+  const left = (path) => path.startsWith('test/') || path.startsWith('design/');
   assert.ok(tracked.some(path => path.startsWith('test/')), 'the tests are tracked');
-  assert.deepEqual(released.filter(path => path.startsWith('test/')), []);
-  assert.deepEqual([...released].sort(), tracked.filter(path => !path.startsWith('test/')).sort());
+  assert.deepEqual(released.filter(left), []);
+  assert.deepEqual([...released].sort(), tracked.filter(path => !left(path)).sort());
   assert.ok(released.includes('src/main.js') && released.includes('package-lock.json'));
 });
 
@@ -175,7 +179,7 @@ test('a dependencies archive is used only when it is a zip', t => {
   assert.equal(isZipFile(tar), false);
   assert.equal(isZipFile(short), false);
   assert.equal(isZipFile(join(directory, 'missing.zip')), false);
-  const script = readFileSync(new URL('../scripts/release-ftp.js', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
   assert.match(script, /const building = join\(modulesCache, `building-\$\{name\}`\);/, 'the name it is built under ends in .zip');
   assert.match(script, /zipDirectory\(work, "node_modules", building,[^\n]*\n\s*if \(!isZipFile\(building\)\) throw/);
   assert.equal(script.includes('`${cached}.part`'), false);
@@ -198,8 +202,8 @@ test('the tool that builds the dependencies archive writes a zip the installs un
   assert.equal(readFileSync(join(directory, 'out', 'node_modules', 'dep', 'index.js'), 'utf8'), 'export default 1;');
 });
 
-// The release server is Linux and builds the Windows dependencies with npm's
-// platform selection; the publishing computer's own platform installs as before.
+// A Linux computer builds the Windows dependencies with npm's platform
+// selection; the building computer's own platform installs as before.
 test('dependencies are built for the platforms asked for', () => {
   assert.deepEqual(parsePlatforms('win32-x64, linux-x64,win32-x64'), ['win32-x64', 'linux-x64']);
   assert.deepEqual(parsePlatforms(undefined), [`${process.platform}-${process.arch}`]);
@@ -209,27 +213,24 @@ test('dependencies are built for the platforms asked for', () => {
 });
 
 // What the release script publishes as source/<sha256>.zip unpacks, with the
-// installs' own tool, to exactly the files the manifest lists.
-test('the source archive holds every release file, byte for byte, and the same files give the same archive', async t => {
+// installs' own tool, to exactly the files the manifest lists. Its entries
+// carry one constant time, not the commit's or the release's (#725), so the
+// same tree always gives the same archive, whichever commit it is built from.
+test('the source archive holds every release file, byte for byte, and the same tree gives the same archive', async t => {
   const files = releaseFiles();
-  const releasedAt = '2026-11-30T12:00:00-08:00';
-  const archive = sourceArchive(files, releasedAt);
+  const archive = sourceArchive(files);
   assert.equal(archive.file, `source/${archive.sha256}.zip`);
   assert.equal(archive.size, archive.bytes.length);
   assert.ok(archive.size < files.reduce((sum, file) => sum + file.content.length, 0), 'compressed');
-  assert.deepEqual(sourceArchive(files, releasedAt).bytes, archive.bytes, 'rebuilding the commit names the same archive');
+  assert.ok(sourceArchive(releaseFiles()).bytes.equals(archive.bytes), 'building the same tree again gives byte-identical bytes');
+  const { time, date } = dosDateTime(SOURCE_ARCHIVE_TIME);
+  assert.deepEqual([archive.bytes.readUInt16LE(10), archive.bytes.readUInt16LE(12)], [time, date], 'the first entry carries the constant time');
+  const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
+  assert.equal(script.includes('sourceArchive(files, '), false, 'nothing passes a release time to the archive');
   const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, 'source.zip'), archive.bytes);
   extractZip(join(directory, 'source.zip'), join(directory, 'release'));
   const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
   await checkReleaseTree(join(directory, 'release'), files.map(file => ({ path: file.path, size: file.content.length, sha256: sha(file.content) })));
-});
-
-test('release uploads require TLS and never put the password on the command line', () => {
-  const args = uploadArgs('release/ftp/edith/channels/stable.json', 'ftp://agent.ascii.computer:2121/content/channels/stable.json');
-  assert.ok(args.includes('--ssl-reqd'));
-  assert.deepEqual(args.slice(args.indexOf('--tls-max'), args.indexOf('--tls-max') + 2), ['--tls-max', '1.2'], 'the server drops TLS 1.3 uploads');
-  assert.deepEqual(args.slice(args.indexOf('-K'), args.indexOf('-K') + 2), ['-K', '-'], 'the account comes from stdin');
-  assert.ok(!args.some(arg => /^(-u|--user)$/.test(arg)));
 });

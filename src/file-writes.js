@@ -51,7 +51,9 @@ function installNewFile(temporary, target, content) {
 }
 
 export function atomicWriteFile(target, content, previous = null) {
-  const temporary = join(dirname(target), `.${basename(target)}.edith-${randomUUID()}.tmp`);
+  // Beside the user's own file: a neutral name, so one an interrupted write
+  // leaves behind names no program (#768).
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
   let fd;
   let succeeded = false;
   try {

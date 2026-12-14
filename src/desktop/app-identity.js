@@ -8,24 +8,26 @@
 // node.exe with --detach (the Node console closed once the window was up).
 // Windows shows a notification from an app without a package only when a
 // Start Menu shortcut carries the app's AppUserModelID.
-// scripts/install-edith.ps1 makes the shortcuts; the desktop adds the ID and
+// scripts/install-wingman.ps1 makes the shortcuts; the desktop adds the ID and
 // the icon to the current user's shortcuts that run this install, and points
-// them, the `edith` command and the installer's .cmd launchers, at the
-// runtime it runs on (a node.exe shortcut, or a runtime an update replaced).
-// It changes nothing else.
+// them, the `wingman` and `edith` commands and the installer's .cmd
+// launchers, at the runtime it runs on (a node.exe shortcut, or a runtime an
+// update replaced). Beside an `edith` command that runs this install it adds
+// `wingman` (#762), unless that name is taken. It changes nothing else.
 //
-// Wingman was called EDITH before 5.5. The AppUserModelID, the icon files'
-// names and ~/.edith keep the old name so existing installs, pins and
-// notification settings carry on; a shortcut an earlier version made
+// Wingman was called EDITH before 5.5. The AppUserModelID and the data
+// folder keep the old name so existing installs, pins and notification
+// settings carry on (src/legacy-names.js); a shortcut an earlier version made
 // (EDITH.lnk) is renamed to Wingman.lnk and gets the new icon.
-import { copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { copyFileSync, existsSync, lstatSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isElectronExecutable, samePath } from "../launcher-executable.js";
+import { readEnv } from "../env-names.js";
 
 export const APP_USER_MODEL_ID = "EDITH.Desktop";
-export const ICON_ICO = fileURLToPath(new URL("./icons/edith.ico", import.meta.url));
-export const ICON_PNG = fileURLToPath(new URL("./icons/edith.png", import.meta.url));
+export const ICON_ICO = fileURLToPath(new URL("./icons/wingman.ico", import.meta.url));
+export const ICON_PNG = fileURLToPath(new URL("./icons/wingman.png", import.meta.url));
 const SHORTCUT = "Wingman.lnk";
 // The name versions before 5.5 gave their shortcuts.
 const OLD_SHORTCUT = "EDITH.lnk";
@@ -83,6 +85,14 @@ export function startsThisInstall(link, launcherRoot) {
   return Boolean(match) && samePath(match[1] ?? match[2], join(launcherRoot, "src", "main.js"));
 }
 
+// Whether a file's path reaches it through a link: its folder is a link or
+// junction, as ~/.edith is after the data folder's move (#765). Such an icon
+// path is the same file today, but is re-pointed at the folder itself, so the
+// shortcut keeps its icon if the link is ever removed.
+function reachedThroughLink(path) {
+  try { return lstatSync(dirname(String(path))).isSymbolicLink(); } catch { return false; }
+}
+
 // The changes that bring one of this install's shortcuts up to date, or null:
 // the ID, the icon, --detach for node and a description that still says
 // EDITH. Its script stays this install's src\main.js. launcher (Windows: the
@@ -99,7 +109,7 @@ export function shortcutUpdate(link, { launcherRoot, icon, appId = APP_USER_MODE
     update.args = launcherArguments(launcherRoot, link.target).map(quoteWindowsArgument).join(" ");
   }
   if (link.appUserModelId !== appId) update.appUserModelId = appId;
-  if (icon && (!link.icon || !samePath(link.icon, icon))) Object.assign(update, { icon, iconIndex: 0 });
+  if (icon && (!link.icon || !samePath(link.icon, icon) || reachedThroughLink(link.icon))) Object.assign(update, { icon, iconIndex: 0 });
   return Object.keys(update).length ? update : null;
 }
 
@@ -172,7 +182,7 @@ export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolder
   return { registered, updated };
 }
 
-// Windows: where scripts/install-edith.ps1 may not create a .lnk it writes a
+// Windows: where scripts/install-wingman.ps1 may not create a .lnk it writes a
 // launcher file in its place (Wingman.cmd; EDITH.cmd before 5.5). Its one
 // line that starts the desktop names the program by full path.
 const LAUNCHER_COMMANDS = ["Wingman.cmd", "EDITH.cmd"];
@@ -202,24 +212,37 @@ export function refreshLauncherCommands({ folders, launcherRoot, executable }) {
   return updated;
 }
 
-// Where the Windows `edith` command is: EDITH_BIN_DIR, else the per-user
-// WindowsApps folder, which Windows puts on every user's PATH.
-export function terminalCommandPath(env = process.env) {
-  const directory = env.EDITH_BIN_DIR?.trim() || (env.LOCALAPPDATA?.trim() ? join(env.LOCALAPPDATA.trim(), "Microsoft", "WindowsApps") : null);
-  return directory ? join(directory, "edith.cmd") : null;
+// The terminal command's names: `wingman`, and `edith`, which every install
+// before 27.1 made and which keeps working.
+export const TERMINAL_COMMAND_NAMES = Object.freeze(["wingman", "edith"]);
+
+// Where a Windows terminal command is (name: wingman or edith):
+// WINGMAN_BIN_DIR (or EDITH_BIN_DIR), else the per-user WindowsApps folder,
+// which Windows puts on every user's PATH.
+export function terminalCommandPath(env = process.env, name = "edith") {
+  const directory = readEnv(env, "BIN_DIR")?.trim() || (env.LOCALAPPDATA?.trim() ? join(env.LOCALAPPDATA.trim(), "Microsoft", "WindowsApps") : null);
+  return directory ? join(directory, `${name}.cmd`) : null;
 }
 
-// Windows: the `edith` command scripts/install-edith.ps1 writes (edith.cmd in
-// a folder on PATH). It runs the launcher with the desktop runtime as Node,
-// and a console waits for it there (it would not for a windowed program run
-// by hand).
+// Where the macOS and Linux terminal commands are: WINGMAN_BIN_DIR (or
+// EDITH_BIN_DIR), else ~/.local/bin, as the website's install.sh puts them.
+export function posixCommandPath(env, home, name = "edith") {
+  return join(readEnv(env, "BIN_DIR")?.trim() || join(home, ".local", "bin"), name);
+}
+
+// Windows: the terminal commands scripts/install-wingman.ps1 writes
+// (wingman.cmd and edith.cmd in a folder on PATH, with this one text). It
+// runs the launcher with the desktop runtime as Node, and a console waits
+// for it there (it would not for a windowed program run by hand). Its
+// mark names the installer by its name before 27.1: every release's
+// installer knows its own command by that exact line (src/legacy-names.js).
 export function terminalCommandText({ executable, launcherRoot }) {
   return ["@echo off", "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\\install-edith.ps1).",
     "setlocal", "set ELECTRON_RUN_AS_NODE=1", `"${executable}" "${join(launcherRoot, "src", "main.js")}" %*`, "exit /b %ERRORLEVEL%", ""].join("\r\n");
 }
 
-// Points this install's `edith` command at executable (the runtime this
-// desktop runs on). Only a command that runs this install is changed; returns
+// Points one of this install's terminal commands at executable (the runtime
+// this desktop runs on). Only a command that runs this install is changed; returns
 // true when it was rewritten.
 export function refreshTerminalCommand({ path, launcherRoot, executable }) {
   let text;
@@ -230,7 +253,38 @@ export function refreshTerminalCommand({ path, launcherRoot, executable }) {
   try { writeFileSync(path, next); return true; } catch { return false; }
 }
 
-// Linux: the applications-menu entry scripts/install-edith.sh wrote
+// Whether a terminal command's text runs the launcher at launcherRoot. On
+// Windows paths are compared without case; install.sh writes them with
+// printf %q, so a backslash before a character is read away first.
+export function commandRunsInstall(text, launcherRoot, platform = process.platform) {
+  const main = join(launcherRoot, "src", "main.js");
+  if (platform === "win32") return String(text).toLowerCase().includes(`"${main}"`.toLowerCase());
+  return String(text).includes(main) || String(text).replace(/\\(.)/g, "$1").includes(main);
+}
+
+// Adds the `wingman` command beside an `edith` command that runs this
+// install: a copy an installer before 27.1 set up gets the new name too.
+// Nothing is written when `wingman` is already there (this install's, kept
+// current by refreshTerminalCommand, or another program's, left alone), or
+// when `edith` is missing or another install's. paths: { wingman, edith }.
+// text: the new command's text on Windows (terminalCommandText; skipped when
+// a .cmd file cannot hold its characters); elsewhere `edith`'s own text.
+// Returns true when it was written.
+export function addWingmanCommand({ paths, launcherRoot, text = null, platform = process.platform }) {
+  if (!paths?.wingman || !paths?.edith || existsSync(paths.wingman)) return false;
+  let edithText;
+  try { edithText = readFileSync(paths.edith, "utf8"); } catch { return false; }
+  if (!commandRunsInstall(edithText, launcherRoot, platform)) return false;
+  const next = text ?? edithText;
+  if (platform === "win32" && /[^\x20-\x7E\r\n]/.test(next)) return false;
+  try {
+    // wx: never over a file that appeared meanwhile.
+    writeFileSync(paths.wingman, next, { flag: "wx", mode: statSync(paths.edith).mode & 0o777 });
+    return true;
+  } catch { return false; }
+}
+
+// Linux: the applications-menu entry scripts/install-wingman.sh writes
 // (edith.desktop; the file name stays, it is the entry's ID) shows the new
 // name and icon. Only an entry that runs this install is changed. Returns
 // true when it was rewritten.

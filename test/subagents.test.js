@@ -5,7 +5,7 @@
 // cancellation.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,7 +75,7 @@ const reports = (agent) => toolResults(agent).filter((result) => result.action =
 function subagentOf(messages) {
   const text = JSON.stringify(messages);
   const name = /WINGMAN SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
-  const task = /\\nTASK\\n(.*?)\\n/.exec(text)?.[1] ?? null;
+  const task = /\\nGOAL\\n(.*?)\\n/.exec(text)?.[1] ?? null;
   const rounds = messages.filter((message) => message.role === "assistant").length;
   return name ? { name, task, rounds, text } : null;
 }
@@ -351,7 +351,88 @@ test("a denied change stops that line of work and the report is not complete", a
   assert.match(childResult.content, /User denied/);
   const [result] = reports(agent);
   assert.equal(result.status, "blocked");
+  // The subagent's next request lists its own denied call (#794), and so
+  // does the conversation's answer, as the subagent's.
+  const tail = (entry) => JSON.stringify(entry.messages.at(-1));
+  assert.match(tail(sent.filter((entry) => entry.sub).at(-1)), /UNRESOLVED IN THIS TASK[^"]*make_directory on denied: denied, nothing ran/);
+  assert.match(tail(sent.filter((entry) => !entry.sub).at(-1)), /make_directory on denied \(by a subagent\): denied, nothing ran/);
   agent.quit();
+});
+
+// ----------------------------------------------------- briefs (#799) --
+
+test("a brief's fields reach the subagent in their own sections", async () => {
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Find the opening hours", context: "The depot is in Eastfield.",
+      constraints: "Official pages only.", report: "Hours per weekday." }]),
+    child: () => report({}),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("When is the depot open?");
+  const brief = sent.find((entry) => entry.sub).messages.find((message) => message.role === "user").content;
+  assert.match(brief, /\nGOAL\nFind the opening hours\n/);
+  assert.match(brief, /\nCONTEXT FROM WINGMAN \(known facts, paths, what is ruled out\)\nThe depot is in Eastfield\./);
+  assert.match(brief, /\nCONSTRAINTS\nOfficial pages only\./);
+  assert.match(brief, /\nEXPECTED REPORT\nHours per weekday\./);
+  agent.quit();
+});
+
+test("AGENTS.md goes to a worker, and to a read-only subagent only when its brief names a workspace file", async () => {
+  const guidance = "# Project rules\nAlways use tabs.\n";
+  writeFileSync(join(workspace, "AGENTS.md"), guidance);
+  writeFileSync(join(workspace, "notes.md"), "notes\n");
+  try {
+    const { api, sent } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Look up the release date of the product on the web" }],
+        ["delegate_task", { agent: "researcher", task: "Summarize the open questions", context: "They are in notes.md." }],
+        ["delegate_task", { agent: "verifier", task: "Check https://example.com/page.html says 42" }],
+        ["delegate_task", { agent: "worker", task: "Tidy the folder" }]),
+      child: () => report({}),
+    });
+    const { agent } = await agentWith(api);
+    await agent.submit("Several things");
+    const firstRequest = (task) => sent.find((entry) => entry.sub?.task === task).sub.text;
+    assert.doesNotMatch(firstRequest("Look up the release date of the product on the web"), /PROJECT GUIDANCE FROM AGENTS.md/);
+    assert.match(firstRequest("Summarize the open questions"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    assert.doesNotMatch(firstRequest("Check https://example.com/page.html says 42"), /PROJECT GUIDANCE FROM AGENTS.md/);
+    assert.match(firstRequest("Tidy the folder"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    // The conversation itself still has it.
+    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
+    agent.quit();
+  } finally {
+    rmSync(join(workspace, "AGENTS.md"), { force: true });
+    rmSync(join(workspace, "notes.md"), { force: true });
+  }
+});
+
+test("with this repository's AGENTS.md, a researcher's round is at least 4,000 tokens (16,000 characters) smaller than a worker's", async () => {
+  const repository = new URL("../AGENTS.md", import.meta.url);
+  writeFileSync(join(workspace, "AGENTS.md"), readFileSync(repository, "utf8"));
+  try {
+    const { api, sent } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web" }]),
+      child: () => report({}),
+    });
+    const { agent } = await agentWith(api);
+    await agent.submit("Research it");
+    const researcher = sent.find((entry) => entry.sub);
+    const size = (entry) => JSON.stringify(entry.messages).length + JSON.stringify(entry.options?.tools ?? []).length;
+    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /PROJECT GUIDANCE FROM AGENTS.md/, "the conversation carries the guidance");
+    assert.doesNotMatch(researcher.sub.text, /PROJECT GUIDANCE FROM AGENTS.md/);
+    // The same researcher brief, naming a workspace file, carries it: the difference is the guidance.
+    const { api: api2, sent: sent2 } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web", context: "See AGENTS.md" }]),
+      child: () => report({}),
+    });
+    const { agent: agent2 } = await agentWith(api2);
+    await agent2.submit("Research it");
+    const withGuidance = sent2.find((entry) => entry.sub);
+    assert.ok(size(withGuidance) - size(researcher) >= 16_000, `${size(withGuidance) - size(researcher)} characters saved`);
+    agent.quit();
+    agent2.quit();
+  } finally {
+    rmSync(join(workspace, "AGENTS.md"), { force: true });
+  }
 });
 
 test("a read-only subagent's change is refused before anyone is asked", async () => {
@@ -430,10 +511,11 @@ test("subagents never get delegation, conversation tools or Wingman's own config
   for (const excluded of ["delegate_task", "update_plan", "use_skill", "memory_save", "save_skill", "schedule_task", "run_shell_elevated", "shell_session", "host_credential_set"]) {
     assert.ok(!names.includes(excluded), excluded);
   }
-  for (const kept of ["run_shell", "edit_file", "computer", "web_fetch", "submit_report", "load_tools"]) assert.ok(names.includes(kept), kept);
+  for (const kept of ["run_shell", "edit_file", "web_fetch", "submit_report", "load_tools"]) assert.ok(names.includes(kept), kept);
   const verifier = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "verifier");
   const verifierNames = subagentDefinitions(verifier, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
-  assert.ok(verifierNames.includes("computer") && verifierNames.includes("read_file"));
+  assert.ok(verifierNames.includes("web_fetch") && verifierNames.includes("read_file"));
+  for (const list of [names, verifierNames]) assert.ok(!list.includes("computer"));
   assert.ok(!verifierNames.includes("edit_file") && !verifierNames.includes("run_shell"));
 });
 
@@ -589,7 +671,7 @@ test("a custom tool that declares itself read-only keeps a personal subagent rea
   const shown = (view, name) => { const profile = view.profiles.find((entry) => entry.name === name); return [profile.readOnly, profile.defaultMaxRounds]; };
   assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
   assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crmwriter"), [false, 30]);
-  assert.deepEqual(shown(saveSubagentsFromDesktop({ enabled: true, profiles: {} }, SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
+  assert.deepEqual(shown(await saveSubagentsFromDesktop({ enabled: true, profiles: {} }, SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
 });
 
 test("a personal subagent file that starts with a byte order mark loads (#648)", () => {
@@ -649,17 +731,17 @@ test("delegation switched off in settings removes delegate_task from the next re
   agent.quit();
 });
 
-test("the desktop saves only overrides that differ from defaults, and creates and deletes personal subagents", () => {
+test("the desktop saves only overrides that differ from defaults, and creates and deletes personal subagents", async () => {
   let view = subagentsView();
   assert.deepEqual(view.profiles.map((profile) => profile.name), ["researcher", "verifier", "worker"]);
-  view = saveSubagentsFromDesktop({ enabled: true, profiles: {
+  view = await saveSubagentsFromDesktop({ enabled: true, profiles: {
     researcher: { enabled: true, model: null, maxRounds: 10, maxToolCalls: 30 },
     worker: { enabled: false, model: "fast", maxRounds: 30, maxToolCalls: 100 } } });
   assert.deepEqual(readSubagentSettings().settings.profiles, { worker: { enabled: false, model: "fast" } });
   assert.deepEqual(view.profiles.find((profile) => profile.name === "worker"), { name: "worker", description: BUILT_IN_SUBAGENTS[2].description,
     builtIn: true, readOnly: false, tools: "All tools", enabled: false, model: "fast", defaultModel: "", maxRounds: 30, maxToolCalls: 100,
     defaultMaxRounds: 30, defaultMaxToolCalls: 100 });
-  assert.throws(() => saveSubagentsFromDesktop({ enabled: "yes" }), /true or false/);
+  await assert.rejects(() => saveSubagentsFromDesktop({ enabled: "yes" }), /true or false/);
 
   view = createSubagentFromDesktop({ name: "Drafter", description: "Drafts replies", access: "read-only", tools: "list", toolList: "web_search, read_file", instructions: "Draft." });
   const drafter = view.profiles.find((profile) => profile.name === "drafter");
@@ -668,11 +750,17 @@ test("the desktop saves only overrides that differ from defaults, and creates an
   assert.throws(() => createSubagentFromDesktop({ name: "drafter", description: "x", access: "read-only", tools: "all", instructions: "x" }), /already exists/);
   assert.throws(() => createSubagentFromDesktop({ name: "worker", description: "x", access: "act", tools: "all", instructions: "x" }), /built-in/);
   assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x", access: "act", tools: "list", toolList: "no_such_tool", instructions: "x" }), /Unknown tool/);
+  // A loaded custom tool may be listed (#920).
+  const lookupTicket = { type: "function", function: { name: "lookup_ticket", description: "Looks up a ticket", parameters: { type: "object", properties: {} } } };
+  view = createSubagentFromDesktop({ name: "triage", description: "Triage", access: "act", tools: "list", toolList: "lookup_ticket, read_file", instructions: "Triage." },
+    undefined, [lookupTicket]);
+  assert.equal(view.profiles.find((profile) => profile.name === "triage").tools, "lookup_ticket, read_file");
+  rmSync(join(SUBAGENTS_DIR, "triage.md"));
   assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x\ntools: all", access: "admin", tools: "all", instructions: "x" }), /Invalid subagent/);
 
-  saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });
-  assert.throws(() => deleteSubagentFromDesktop("worker"), /cannot be deleted/);
-  view = deleteSubagentFromDesktop("drafter");
+  await saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });
+  await assert.rejects(() => deleteSubagentFromDesktop("worker"), /cannot be deleted/);
+  view = await deleteSubagentFromDesktop("drafter");
   assert.equal(view.profiles.some((profile) => profile.name === "drafter"), false);
   assert.equal(existsSync(join(SUBAGENTS_DIR, "drafter.md")), false);
   assert.equal(readSubagentSettings().settings.profiles.drafter, undefined);
@@ -790,18 +878,19 @@ test("a subagent's last reply is steered to submit_report, so its findings survi
 
 test("a subagent over its context budget shortens earlier results as valid tool results and still reports", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}MAX_CONTEXT_CHARS=60000\nOLD_RESULT_CHARS=0\n`);
-  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `big${index}.txt`), `${index}`.repeat(25_000));
+  // Five files, each within what a request carries of one result (#793).
+  for (let index = 1; index <= 5; index++) writeFileSync(join(workspace, `big${index}.txt`), `${index}`.repeat(11_000));
   let reads = 0;
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "researcher", task: "Read the big files" }]),
-    child: () => (++reads <= 3 ? callsWith(["read_file", { path: `big${reads}.txt` }]) : report({ summary: "Read all three." })),
+    child: () => (++reads <= 5 ? callsWith(["read_file", { path: `big${reads}.txt` }]) : report({ summary: "Read all five." })),
   });
   const { agent } = await agentWith(api);
   await agent.submit("Read the big files");
   const [result] = reports(agent);
   assert.equal(result.status, "complete");
   const last = sent.filter((entry) => entry.sub).at(-1).messages;
-  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("edith_truncated"));
+  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("wingman_truncated"));
   assert.ok(shortened.length >= 1);
   for (const message of shortened) assert.doesNotThrow(() => JSON.parse(message.content));
   agent.quit();

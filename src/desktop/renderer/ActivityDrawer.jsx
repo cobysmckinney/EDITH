@@ -1,10 +1,12 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
+import { trappedTabTarget } from './focus-policy.js';
+import { escapeClosesDrawer } from './place-keys.js';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.
@@ -60,7 +62,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
         {data.priced && <td>{formatCost(period.total.cost)}</td>}
       </tr>)}
     </tbody></table>
-    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="models" /> to see cost estimates.</p>}
+    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
   </section>;
 }
 
@@ -87,8 +89,8 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
   const chip = (id, label, count) => <button type="button" className="chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>
     {label}{count > 0 && <span className="chip-count">{count}</span>}
   </button>;
-  return <section className="drawer-section" aria-label="Log">
-    <h3>Log<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
+  return <section className="drawer-section" aria-label="What Wingman did">
+    <h3>What Wingman did<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
     {view.lines.length ? <ol id="activity-log" className="log-list">{view.lines.map(entry => <LogLine key={entry.id} entry={entry} />)}</ol>
       : <p className="drawer-note">{filter === 'problems' ? 'No warnings or errors.' : 'Retries, warnings and changes appear here while Wingman works.'}</p>}
     {view.details.length > 0 && <details className="log-fold">
@@ -112,17 +114,26 @@ function PackRow({ pack, viewing, onView, onError }) {
 }
 
 // Debug packs stay one click away at the foot of the drawer; the list of
-// saved packs opens above the buttons.
-function DiagnosticsBar({ refresh, onError }) {
+// saved packs opens above the buttons. packRequest ({ name, nonce }) opens
+// the list on that pack's contents (the unclean-exit notice's Details);
+// onPackShown() then forgets the request.
+function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(null);
   const packs = data?.packs ?? [];
   const snapshot = () => api.debug().then(reload).then(() => setOpen(true)).catch(onError);
+  const show = name => api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
   const view = name => {
     if (shown?.name === name) { setShown(null); return; }
-    api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
+    show(name);
   };
+  useEffect(() => {
+    if (!packRequest) return;
+    setOpen(true);
+    show(packRequest.name);
+    onPackShown();
+  }, [packRequest]);
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
       {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
@@ -140,19 +151,56 @@ function DiagnosticsBar({ refresh, onError }) {
   </section>;
 }
 
-export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, onError }) {
-  return <aside id="activity" className="drawer" hidden={!open} aria-label="Activity">
+// The widths at which style.css lays the drawer over the window.
+const OVERLAY_QUERY = '(max-width: 1100px)';
+const TABBABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex]:not([tabindex="-1"])';
+
+// Tab goes round the drawer while it covers the window.
+function trapOverlayTab(event, drawer) {
+  if (event.key !== 'Tab' || !window.matchMedia(OVERLAY_QUERY).matches) return;
+  const focusable = [...drawer.querySelectorAll(TABBABLE)];
+  const active = document.activeElement;
+  // Something else that takes Tab (a scrolling box) goes on as it would.
+  if (active !== drawer && !focusable.includes(active)) return;
+  const target = trappedTabTarget(focusable, active, event.shiftKey);
+  if (target) { event.preventDefault(); target.focus(); }
+}
+
+// Opening the drawer moves the keyboard into it (the menu item that opened it
+// is gone), and Escape closes it.
+function useDrawerKeys(open, drawer, first, onClose) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!open) return undefined;
+    first.current?.focus();
+    const onKey = event => {
+      if (!escapeClosesDrawer(event, drawer.current, document)) return;
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+}
+
+export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, packRequest, onPackShown, onError }) {
+  const drawer = useRef(null);
+  const closeButton = useRef(null);
+  useDrawerKeys(open, drawer, closeButton, onClose);
+  return <aside ref={drawer} id="activity" className="drawer" hidden={!open} tabIndex={-1} aria-label="Activity" onKeyDown={event => trapOverlayTab(event, drawer.current)}>
     <div className="drawer-head">
       <h2>Activity</h2>
-      <button className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
+      <button ref={closeButton} className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
     </div>
     {open && <>
       <div className="drawer-body">
+        {/* What Wingman did first; the context and usage figures last (#749). */}
+        <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
         <ContextSection chatId={chatId} refresh={refresh} />
         <UsageSection chatId={chatId} refresh={refresh} onOpenUsage={onOpenUsage} />
-        <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
       </div>
-      <DiagnosticsBar refresh={refresh} onError={onError} />
+      <DiagnosticsBar refresh={refresh} packRequest={packRequest} onPackShown={onPackShown} onError={onError} />
     </>}
   </aside>;
 });

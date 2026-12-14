@@ -1,9 +1,8 @@
 // Full tool output saved to files so nothing is lost to result truncation.
 // Files live under ~/.edith/outputs/<YYYY-MM-DD>/ and the model reads or
 // searches them with read_file / search_files. Old days are pruned.
-import {
-  closeSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
-} from "node:fs";
+import { closeSync, mkdirSync, openSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
@@ -33,7 +32,7 @@ export function pruneOutputFiles({ root = OUTPUT_DIR, now = new Date(), days = O
   for (const entry of entries) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry)) continue;
     try {
-      if (statSync(join(root, entry)).mtimeMs < cutoff) rmSync(join(root, entry), { recursive: true, force: true });
+      if (statSync(join(root, entry)).mtimeMs < cutoff) removeTreeSync(join(root, entry));
     } catch { /* best effort */ }
   }
 }

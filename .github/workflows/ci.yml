@@ -1,22 +1,28 @@
 name: CI
 
-# Runs on pull requests, in two jobs:
+# Runs on pull requests (#803):
+#   - changes: what the pull request touches decides what Windows runs
+#     (scripts/ci-changes.js). Documentation, designs and the website's pages
+#     run nothing on Windows; the Windows PowerShell 5.1 lane runs only for
+#     what starts PowerShell (shell, PowerShell, update, install and Windows
+#     admin code, and how the tests run), or with the windows-full label
+#     (add it, then re-run the jobs).
 #   - Linux: the test suite, then a check that the committed builds of the
 #     renderer (src/desktop/dist) and of the website's live demo
 #     (site/public/demo) match the source,
-#   - Windows (the primary platform), after Linux passes: the test suite, then
-#     the desktop smoke test: the real Electron window with an isolated home
-#     and a local fake provider (test/desktop-smoke.js).
+#   - Windows (the primary platform), after Linux passes: the test suite on
+#     the desktop runtime's own Node (ELECTRON_RUN_AS_NODE=1 electron.exe),
+#     as Wingman runs on Windows, then the desktop smoke test: the real
+#     Electron window with an isolated home and a local fake provider
+#     (test/desktop-smoke.js).
 #
-# Kept lean on Actions minutes (Windows minutes bill at 2x on private repos):
-# - One job per platform, so each pull request runs checkout, setup-node and
-#   npm ci once on Linux and once on Windows.
 # - Pushes to next and master are not re-tested: each merge was tested on its
-#   pull request. Releases are published by the release server, which runs
-#   the suite first (publish.yml is its manual fallback).
+#   pull request. Every night the nightly (nightly.yml) runs the whole Windows
+#   suite on next three times, on both PowerShell editions, and a green
+#   nightly starts the nightly beta (release.yml).
 # - Draft pull requests and changes that only touch Markdown are skipped.
 # - The Windows job waits for the Linux job, so a failing change does not
-#   also spend Windows minutes.
+#   also start Windows.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -32,17 +38,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: What changed
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      windows: ${{ steps.classify.outputs.windows }}
+      powershell: ${{ steps.classify.outputs.powershell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # The labels are read now, not from the event, so a re-run after adding
+      # windows-full runs everything. A list that cannot be read runs everything.
+      - id: classify
+        name: Decide what runs on Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then node scripts/ci-changes.js; exit 0; fi
+          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt" \
+            || rm -f "$RUNNER_TEMP/changed.txt"
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '[.[].name] | join(",")') || labels=windows-full
+          node scripts/ci-changes.js --files "$RUNNER_TEMP/changed.txt" --labels "$labels"
+
   test-linux:
     name: Tests (ubuntu-latest)
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22'
+          persist-credentials: false
+          # The pull request's merge commit and its first parent, the base:
+          # what the release-note check compares.
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
           cache: npm
+      # A warning only: a change people notice should add a release-note
+      # fragment (docs/releases/unreleased/, scripts/release-notes.js).
+      - name: Release note
+        run: node scripts/release-notes.js pr-check HEAD^1 HEAD
       - run: npm ci
       - run: npm test
       # Builds src/desktop/dist and site/public/demo, both from the renderer.
@@ -62,68 +110,99 @@ jobs:
 
   test-windows:
     name: Tests and desktop smoke test (windows-latest)
-    needs: test-linux
+    needs: [changes, test-linux]
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22'
+          persist-credentials: false
+      # Node.js for npm ci and the runtime check; the tests run on the
+      # desktop runtime's own Node, as Wingman does on Windows.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
           cache: npm
       - run: npm ci
-      # The runner has PowerShell 7 and Windows PowerShell 5.1. Wingman starts
-      # PowerShell 7 from Program Files when it is installed
-      # (src/windows-system.js, powerShellHost), so `npm test` runs its
-      # PowerShell children, and the installer tests run in both. Windows
-      # steps start from pwsh 7, as a user's terminal might.
-      - run: npm test
-      # Machines without PowerShell 7 fall back to Windows PowerShell 5.1: the
-      # files that start PowerShell, again with PowerShell 7 hidden from the
-      # resolver: it looks in %ProgramW6432%\PowerShell\7 (else
-      # %ProgramFiles%), here an empty folder (Windows may give 64-bit
-      # children the same folder as ProgramFiles; the tests that use Program
-      # Files pass their own). Nothing in production reads an override: the
-      # resolver only ever looks where PowerShell 7's installer puts it. This
-      # step starts from pwsh 7 too, so it also covers dropping pwsh 7's
-      # module folders for the 5.1 children.
-      - name: Tests that start PowerShell, on Windows PowerShell 5.1
-        env:
-          ProgramW6432: ${{ runner.temp }}\no-powershell-7
-        run: |
-          New-Item -ItemType Directory -Force -Path $env:ProgramW6432 | Out-Null
-          node --test test/shell-platform.test.js test/shell-session.test.js test/ps-session.test.js test/powershell-run.test.js `
-            test/powershell-reply.test.js test/script-check.test.js test/elevation.test.js test/health.test.js `
-            test/change-snapshots.test.js test/changes.test.js test/remote-hosts.test.js test/windows-system.test.js `
-            test/launch.test.js test/uninstall.test.js test/update-elevate.test.js test/install-shortcut.test.js `
-            test/installer-update.test.js test/site.test.js
       # The pinned desktop runtime (158 MB) is downloaded from Wingman's release
       # server and checked against the size and SHA-256 in
       # electron-runtime.json. Keep the unpacked copy between runs.
       - name: Restore the desktop runtime
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~\AppData\Local\edith-electron
           key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
       - name: Prepare the desktop runtime
         run: node src/desktop/launch.js --check --every-percent
+      - name: Find the desktop runtime
+        run: |
+          $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
+          if (-not $electron) { throw 'The desktop runtime is not prepared.' }
+          "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+      # The runner has PowerShell 7 and Windows PowerShell 5.1. Wingman starts
+      # PowerShell 7 from Program Files when it is installed
+      # (src/windows-system.js, powerShellHost), so these tests run its
+      # PowerShell children, and the installer tests run in both. Windows
+      # steps start from pwsh 7, as a user's terminal might.
+      # electron.exe is a Windows GUI program: PowerShell runs one without
+      # waiting, and without its exit code, unless its output is piped.
+      - name: Tests on the desktop runtime's Node
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Machines without PowerShell 7 fall back to Windows PowerShell 5.1: the
+      # files that start PowerShell (the powershell lane, test/helpers/lanes.js),
+      # again with PowerShell 7 hidden from the resolver: it looks in
+      # %ProgramW6432%\PowerShell\7 (else %ProgramFiles%), here an empty folder
+      # (Windows may give 64-bit children the same folder as ProgramFiles; the
+      # tests that use Program Files pass their own). Nothing in production
+      # reads an override: the resolver only ever looks where PowerShell 7's
+      # installer puts it. Code that may run elevated (elevatedPowerShellHost)
+      # looks under the Program Files Windows names (#945), so this lane does
+      # not hide PowerShell 7 from it; its tests pass stand-ins. This step starts from pwsh 7 too, so it also covers
+      # dropping pwsh 7's module folders for the 5.1 children. Only when the
+      # pull request touches what starts PowerShell (the changes job).
+      - name: Tests that start PowerShell, on Windows PowerShell 5.1
+        if: needs.changes.outputs.powershell == 'true'
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          ProgramW6432: ${{ runner.temp }}\no-powershell-7
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:ProgramW6432 | Out-Null
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js --lane powershell | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The smoke test saves a picture of the window at each stage in
-      # EDITH_DESKTOP_SCREENSHOT_DIR; they are uploaded when it fails.
+      # WINGMAN_TEST_SCREENSHOT_DIR; they are uploaded when it fails. Nothing
+      # else on the runner takes the focus, so --os-focus also checks what
+      # needs it (the system clipboard, typing into a page).
       - name: Desktop smoke test
         env:
-          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
-        run: npm run test:desktop
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+        run: npm run test:desktop -- --os-focus
       # The same app from a home with no configuration: first-run setup.
       - name: Desktop smoke test (first-run setup)
         env:
-          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
-        run: npm run test:desktop -- --setup
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+        run: npm run test:desktop -- --setup --os-focus
+      # axe-core on every screen of the built demo, which is the renderer
+      # replaying recorded runs, in both themes, at 200% zoom and by keyboard
+      # (#759). Offline: the demo is served from the checkout on 127.0.0.1.
+      - name: Accessibility check
+        run: npm run test:a11y
+      # The app killed mid-task and started again: one "closed unexpectedly"
+      # notice and incident, the cut-short command shown as outcome unknown,
+      # a local crash dump, and nothing after a clean quit (#774).
+      - name: Desktop kill stage
+        run: npm run test:desktop:kill
       - name: Upload the screenshots
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-smoke-screenshots
-          path: ${{ runner.temp }}\edith-desktop-screenshots
+          path: ${{ runner.temp }}\wingman-desktop-screenshots
           if-no-files-found: ignore
           retention-days: 7
 

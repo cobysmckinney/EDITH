@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M10 · Help · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, page, icon } = K;
+
+const CARDS = [
+  ['search', 'Ask for research', 'Have Wingman read several sources and compare them.'],
+  ['globe', 'Have Wingman use a website', 'Watch it work in its browser; take over to sign in.'],
+  ['bell', 'Check my inbox every morning', 'Make a bot that reports in its own chat.'],
+  ['layers', 'Teach it a procedure', 'Point it at your SOPs with /learn.'],
+  ['undo', 'Undo something', 'What can be undone, and where to look.'],
+  ['shield', 'What it can and cannot see', 'Files, browser, screen, and what never leaves this computer.'],
+];
+const help = `<div class="page-header"><div><h1>Help</h1><p>How to get things done with Wingman.</p></div></div>
+  <label class="search-field" style="margin-bottom:22px">${icon('search', 15)}<input type="search" placeholder="Search help" aria-label="Search help"></label>
+  <div class="u-cards">${CARDS.map(([glyph, title, text]) => `<button class="u-card">${icon(glyph, 20)}<strong>${title}</strong><small>${text}</small></button>`).join('')}</div>
+  <h2 class="section-title">When something goes wrong</h2>
+  <div class="settings-card"><div class="setting-row"><span class="toggle-copy"><strong>Report a problem</strong><small>Saves a diagnostic pack and opens an email to your support contact. The pack leaves out your conversations, page content, passwords and keys.</small></span><button class="outline-button small-button">Report a problem…</button></div></div>
+  <h2 class="section-title">Reference</h2>
+  <ul class="u-link-list"><li><button>Commands <small>/ask, /plan, /learn, /schedule…</small></button></li><li><button>Keyboard shortcuts <small>Ctrl+K, Ctrl+Tab, Ctrl+1…9</small></button></li></ul>
+  <h2 class="section-title">For administrators and developers</h2>
+  <ul class="u-link-list"><li><button>Deploying Wingman in an organization</button></li><li><button>Configuration and policy</button></li><li><button>The terminal interface</button></li><li><button>Maintaining Wingman</button></li></ul>`;
+
+board({
+  id: 'M10',
+  title: 'Help is for users',
+  issues: [820],
+  lead: 'Help opens with search and six "How do I…" cards, then "When something goes wrong" with Report a problem, then Reference, and the administrator and developer pages last. Today it opens on Commands and lists every docs file, including the maintainer manual.',
+  scenes: [
+    { title: 'Help home', height: 1000, narrowHeight: 1500, html: () => windowFrame({ sidebar: { selected: '', place: 'help' }, main: page(help) }) },
+  ],
+  questions: [
+    { q: 'Where does "Report a problem" send people (tracker owner question 11)?', rec: 'a mail draft to one support address, with the saved pack\'s folder opened for attaching (as drawn).' },
+  ],
+});
+</script>
+</body>
+</html>

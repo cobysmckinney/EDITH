@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M4 · Composer and header · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, header, composer, user, reply, CRM_MESSAGES, chatMenu, icon } = K;
+
+// A header or a message box on its own, at the width of a chat column.
+const strip = html => `<div class="app-shell" style="height:auto;overflow:visible"><main class="main-pane"><section class="chat">${html}</section></main></div>`;
+const box = (options, space = 0) => `<div style="padding-top:${space}px">${strip(composer(options))}</div>`;
+
+board({
+  id: 'M4',
+  title: 'Chat header and message box: four controls each',
+  issues: [749],
+  lead: 'The header keeps what is about this chat: Done, Browser, Files when there are any, one labelled "⋯" menu, and Stop while it works. The message box keeps what is about this message: attach, microphone, how much Wingman asks, the model. The folder bar, the Ask/Auto/Plan switch and "Foreground off" leave every chat.',
+  scenes: [
+    {
+      title: 'The two menus that hold the rest',
+      lead: 'The mode chip\'s menu explains each mode and holds the app-wide Foreground switch. The "⋯" menu holds the chat\'s other actions.',
+      height: 820, narrowHeight: 900,
+      html: () => windowFrame({
+        sidebar: { selected: 'crm' },
+        main: chat({
+          header: { files: 2, menu: chatMenu() },
+          messages: CRM_MESSAGES(),
+          composer: { modeOpen: true, model: 'qwen3-235b', modeMenu: { note: 2 }, callouts: { mode: 1, model: 3 } },
+        }),
+      }),
+      notes: [
+        '"Asks first", "Works on its own", "Plans first": one name in the composer and in Settings, with a line that says what each does (owner question 7d).',
+        '"Let Wingman bring apps to the front" is app-wide, so it sits under "All chats" here and in Settings, Asking and safety, not as a switch in every chat.',
+        'The model picker is in the message box, and hidden when only one model is set up (the usual managed case).',
+      ],
+    },
+    {
+      title: 'The header in its states',
+      cols: 1,
+      tiles: [
+        { label: 'Idle, no documents', html: () => strip(header({ title: 'Summarize the telework policy' })) },
+        { label: 'With documents: Files and its count', html: () => strip(header({ files: 2 })) },
+        { label: 'Working: Stop; Done waits until the work ends', html: () => strip(header({ done: false, stop: true, pill: { label: 'Working', tone: 'working' } })) },
+        { label: 'The chat with a bot: no Done (it stays with the bot)', html: () => strip(header({ title: 'Morning briefing', bot: true, done: false })) },
+      ],
+    },
+    {
+      title: 'The message box in its states',
+      cols: 2,
+      tiles: [
+        { label: 'Default: one model, so no model picker', html: () => box({}) },
+        { label: 'Several models: the picker shows', html: () => box({ model: 'qwen3-235b' }) },
+        { label: 'Attach menu: files, or a folder to work in', html: () => box({ attachOpen: true }, 170) },
+        { label: 'A folder chosen: a chip you can remove', html: () => box({ folder: 'Invoices', text: 'Rename them by vendor and date' }) },
+        { label: '"Plans first" chosen', html: () => box({ mode: 'Plans first' }) },
+        { label: 'A card waits: no Send; the status line in the reply says "Waiting for your answer"',html: () => box({ answer: true }) },
+      ],
+    },
+    {
+      title: 'Usage figures on request',
+      lead: 'Owner question 7c: with "Show usage and cost" off (new installs), no tokens or dollars appear under replies or in the header.',
+      cols: 2,
+      tiles: [
+        { label: 'Off (new installs)', html: () => reply({ fold: '8 steps, 6 seconds', html: '<p>Contoso Relate is the best fit.</p>' }) },
+        { label: 'On (existing installs keep it on)', html: () => reply({ fold: '8 steps, 6 seconds · 91k tokens · $0.02', html: '<p>Contoso Relate is the best fit.</p>' }) },
+        { label: 'Settings, General', html: `<div class="settings-card"><div class="setting-row"><span class="toggle-copy"><strong>Show usage and cost</strong><small>Tokens and cost under each reply and in the chat's menu. Settings, Usage always has the full report.</small></span><label class="setting-toggle switch-only"><input type="checkbox"><span class="toggle-track"></span></label></div></div>` },
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Owner question 7c (B2 Q6): hide tokens and cost for new installs, keep them for existing ones?', rec: 'yes.' },
+    { q: 'Owner question 7d (B2 Q10): the mode words "Asks first / Works on its own / Plans first"?', rec: 'yes; /ask, /auto and /plan keep working.' },
+    { q: 'Placeholder "Message Wingman…" without "Type / for commands"?', rec: 'yes: the hint wraps and clips at 480 px; "/" still opens the command list.' },
+  ],
+});
+</script>
+</body>
+</html>

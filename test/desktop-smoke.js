@@ -1,8 +1,13 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
-// Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
-import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
+// Screenshots: set WINGMAN_TEST_SCREENSHOT_DIR, or pass --screenshots.
+// Focus: checks use the page's own focus (document.activeElement), so the
+// run passes with another window in front, such as another session's smoke
+// test. --os-focus (CI) also checks what needs the operating system's focus:
+// the system clipboard and typing into a page. --window-in-front puts a
+// window of its own in front of the app's, to check that the run passes so.
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -100,6 +105,8 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 let screenshotSeen = false;
 // A tab of the user's that the scheduled run must not see.
 let smokeOtherTab = 't1';
+// The tab the user takes over while Wingman reads it ("Pause check", #848).
+let smokePauseTab = 't1';
 // The file the "Write the summary file" reply creates: an absolute path.
 let summaryPath = '';
 function browserScript(messages, response, site) {
@@ -108,7 +115,14 @@ function browserScript(messages, response, site) {
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
   // The newest request this script answers (Wingman adds messages of its own after it).
-  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
+  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Pause check|Use the browser/.test(text)) ?? '';
+  // A read in a tab the user has taken over: it waits for the hand-back
+  // (#848). The note handed back while the chat was idle came with the message.
+  if (lastUser.includes('Pause check')) {
+    if (!results.has('call_pause_read')) return toolCall(response, 'call_pause_read', 'browser', { operation: 'read', tab: smokePauseTab });
+    const read = results.get('call_pause_read');
+    return say(response, `Pause check: first note sent: ${lastUser.includes('Use the blue folder')}; second note in result: ${/"note":\s*"Second note"/.test(read)}.`);
+  }
   // Wingman hands a tab to the user for a sign-in and waits for it back.
   if (lastUser.includes('Hand the browser to me')) {
     if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
@@ -168,7 +182,7 @@ const ARTIFACT_PAGE = version => `<!doctype html><html><head><meta charset="utf-
 <style>body{font-family:sans-serif;padding:24px} h1{color:#0f766e}</style></head><body><h1 id="title">Supplier summary v${version}</h1>
 <p id="out">pending</p><a id="link" href="https://example.com/suppliers?from=artifact">Supplier list</a>
 <script src="https://cdn.example.com/chart.js"></script>
-<script>window.checks = { bridge: typeof window.edith, require: typeof require };
+<script>window.checks = { bridge: typeof window.wingman, require: typeof require };
 fetch('https://example.com/').then(() => { window.checks.fetch = 'loaded'; }, () => { window.checks.fetch = 'blocked'; });
 document.getElementById('out').textContent = 'script ran';</script></body></html>`;
 // Where the workbook of the artifact checks is saved (inside the fixture).
@@ -251,6 +265,15 @@ function fakeProvider(request, response, body) {
     } else say(response, 'Saved **smoke-summary.md**.');
     return;
   }
+  // Done by Wingman (#748): the final reply marks the work finished, with
+  // mark_done beside its text, when the chat is offered it.
+  if (lastText.includes('Finish the smoke errand')) {
+    const offered = (() => { try { return (JSON.parse(body).tools ?? []).some(tool => tool.function?.name === 'mark_done'); } catch { return false; } })();
+    sse(response, { choices: [{ index: 0, delta: { content: 'The errand is finished.' } }] },
+      ...(offered ? [{ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_done', type: 'function', function: { name: 'mark_done', arguments: '{}' } }] } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }] : [{ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }]));
+    return;
+  }
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': waiting\n\n');
@@ -277,10 +300,15 @@ function fakeProvider(request, response, body) {
 
 async function runSmoke() {
 const setupMode = process.argv.includes('--setup');
+const osFocus = process.argv.includes('--os-focus');
+const windowInFront = process.argv.includes('--window-in-front');
+if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const server = createServer((request, response) => {
   let body = '';
@@ -306,8 +334,9 @@ memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact'
 mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
 writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
+// Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
-  id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
+  id: 'f1f1f1f1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
@@ -354,7 +383,8 @@ writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.s
   targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 180000);
+let lastWait = '';
+const timeout = setTimeout(() => { console.error(`Desktop smoke test timed out${lastWait ? ` waiting for: ${lastWait}` : ''}`); app.exit(1); }, 180000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -362,6 +392,28 @@ try {
   for (let i = 0; !BrowserWindow.getAllWindows().length && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25));
   const window = BrowserWindow.getAllWindows()[0];
   if (window.webContents.isLoading()) await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+  // A window other windows cover is hidden to its page (Chromium tracks what
+  // is covered): it draws nothing, and a resize never reaches it, so the
+  // layout checks would wait forever. Without --os-focus another window may
+  // be in front, so the page keeps drawing; CI keeps the app's own setting.
+  if (!osFocus) window.webContents.setBackgroundThrottling(false);
+  // --window-in-front: an empty window of the smoke test's own over the app's,
+  // as another program would be, for the whole run. It loads nothing.
+  // stayBehind() waits until it is in front, before the checks that would notice.
+  let frontWindow = null;
+  const stayBehind = async () => {
+    if (!frontWindow) return;
+    frontWindow.focus();
+    for (let i = 0; i < 80 && window.isFocused(); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.isFocused(), false, "with --window-in-front the app's window is not the focused one");
+  };
+  if (windowInFront) {
+    frontWindow = new BrowserWindow({ width: 480, height: 360, title: 'In front of Wingman', webPreferences: { sandbox: true, contextIsolation: true } });
+    // The app focuses its own window at times (the find bar, a page's
+    // dialog); another program in front would keep the front, so this does.
+    window.on('focus', () => setImmediate(() => { if (!frontWindow.isDestroyed()) frontWindow.focus(); }));
+    await stayBehind();
+  }
   const errors = [];
   window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
   const js = code => window.webContents.executeJavaScript(code);
@@ -389,20 +441,97 @@ try {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   async function until(code, tries = 400) {
+    lastWait = code;
+    if (process.env.SMOKE_TRACE) console.error(`[${process.uptime().toFixed(1)}s] ${code.slice(0, 100)}`);
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
-  // The sections without an icon of their own open from the More menu.
-  const openMoreMenu = async () => {
-    if (!(await js("!!document.getElementById('nav-menu')"))) await js("document.getElementById('nav-more').click()");
-    await until("!!document.getElementById('nav-menu')");
+  // The chat's "⋯" menu (#chat-menu-toggle) and the attach menu (#attach)
+  // show their items only while open (#749): open the menu if the item is
+  // not there yet, then wait for it.
+  // The update line at the foot of the sidebar (#736): a release ready to
+  // start shows without taking the keyboard, and Restart brings back the
+  // chat in view, its unsent text and the side panel. The restart is this
+  // window loading again: the release itself is not started here.
+  async function checkUpdateLineRestart(chatId) {
+    const draft = 'Draft kept across the restart';
+    let restarts = 0;
+    ipcMain.removeHandler('wingman:update-restart');
+    ipcMain.handle('wingman:update-restart', () => { restarts++; setTimeout(() => window.webContents.reload(), 50); });
+    try {
+      await fill('#input', draft);
+      assert.equal(await js("!!document.querySelector('#sidebar.collapsed')"), false, 'the sidebar shows before the panel opens');
+      await js("document.getElementById('input').focus()");
+      await js("document.getElementById('browser-toggle').click()");
+      await until("!!document.getElementById('browser-panel')");
+      await js("document.getElementById('input').focus()");
+      const current = await js('window.wingman.updates.status().then(view => view.current)');
+      window.webContents.send('wingman:event', { type: 'update-status', view: { phase: 'idle', available: false, blocker: '', error: '', progress: null, checkedAt: null,
+        channel: 'stable', current, latest: null, fallback: null, ready: { version: '27.2.0', commit: 'c'.repeat(40), releasedAt: new Date().toISOString(), since: new Date().toISOString() } } });
+      await until("document.getElementById('update-line')?.dataset.state === 'ready'");
+      assert.match(await js("document.getElementById('update-line').textContent"), /Wingman 27\.2 is ready.*Working chats keep going\./);
+      assert.equal(await js("document.activeElement?.id"), 'input', 'the update line does not take the keyboard');
+      await shot('update-line-ready');
+      await js("window.beforeRestart = true; document.querySelector('#update-line .primary-button').click()");
+      await waitFor(() => restarts === 1);
+      await until("!window.beforeRestart && !!document.getElementById('conversation')");
+      await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(chatId)}`);
+      await until(`document.getElementById('input')?.value === ${JSON.stringify(draft)}`);
+      await until("!!document.getElementById('browser-panel')");
+      assert.equal(await js("!!document.querySelector('#sidebar.collapsed')"), true, 'the sidebar still makes room for the panel');
+      await js("document.getElementById('browser-toggle').click()");
+      await until("!document.getElementById('browser-panel')");
+      // The sidebar made room for the panel before the restart: closing the
+      // panel in the next window brings it back as well (#962).
+      await until("!document.querySelector('#sidebar.collapsed')");
+      await fill('#input', '');
+    } finally {
+      ipcMain.removeHandler('wingman:update-restart');
+      ipcMain.handle('wingman:update-restart', () => { throw new Error('No update is ready to start.'); });
+    }
+  }
+  async function openMenuFor(itemId, toggleId = 'chat-menu-toggle') {
+    const item = `document.getElementById(${JSON.stringify(itemId)})`;
+    if (!await js(`!!${item}`)) await js(`document.getElementById(${JSON.stringify(toggleId)}).click()`);
+    await until(`!!${item}`);
+  }
+  async function chooseInMenu(itemId, toggleId = 'chat-menu-toggle') {
+    await openMenuFor(itemId, toggleId);
+    await js(`document.getElementById(${JSON.stringify(itemId)}).click()`);
+  }
+  async function closeMenu(toggleId = 'chat-menu-toggle') {
+    const toggle = `document.getElementById(${JSON.stringify(toggleId)})`;
+    if (await js(`${toggle}?.getAttribute('aria-expanded') === 'true'`)) await js(`${toggle}.click()`);
+    await until(`${toggle}?.getAttribute('aria-expanded') !== 'true'`);
+  }
+  // What a click copies. With --os-focus: the system clipboard, which a page
+  // writes only while its window has the operating system's focus; the
+  // user's clipboard is put back afterwards, and its contents are never
+  // printed. Otherwise: what the page hands navigator.clipboard, stood in for
+  // in the page, so the check does not depend on which window is in front.
+  async function watchClipboard(body) {
+    if (!osFocus) {
+      await js("window.smokeCopied = ''; navigator.clipboard.writeText = async text => { window.smokeCopied = String(text); }; true");
+      try { return await body(() => js('window.smokeCopied')); }
+      finally { await js('delete navigator.clipboard.writeText; delete window.smokeCopied; true'); }
+    }
+    const saved = clipboard.readText();
+    try {
+      clipboard.writeText('');
+      window.focus(); window.webContents.focus();
+      return await body(async () => clipboard.readText());
+    } finally { if (typeof saved === 'string') clipboard.writeText(saved); }
+  }
+  const copiedBecomes = async (copied, check) => {
+    for (let i = 0; i < 40; i++) { if (check(await copied())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
+    return false;
   };
-  const openFromMore = async id => {
-    await openMoreMenu();
+  // A place opens from its labelled row in the sidebar, in the main area.
+  const openPlace = async id => {
     await js(`document.getElementById('nav-${id}').click()`);
-    await until("!document.getElementById('nav-menu')");
+    await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
-  const screenshotDirectory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
+  const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
     (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
     if (!screenshotDirectory) return;
@@ -411,11 +540,92 @@ try {
     mkdirSync(screenshotDirectory, { recursive: true });
     writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
+  // A scene at 1280 and 480 px wide, in the light and the dark theme, as
+  // the design boards show it (#848). The window gets its size back after.
+  // prepare(): sets the scene up again after each resize (a resize may move
+  // the keyboard, which closes the address bar's suggestions).
+  const shotAcross = async (name, prepare = null) => {
+    if (!screenshotDirectory) return;
+    const [width, height] = window.getSize();
+    for (const size of [1280, 480]) {
+      window.setSize(size, 800);
+      if (prepare) await prepare();
+      for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await shot(`${name}-${theme}-${size}`); }
+    }
+    nativeTheme.themeSource = 'system';
+    window.setSize(width, height);
+    await new Promise(resolve => setTimeout(resolve, 400));
+  };
   const send = async text => {
     await fill('#input', text);
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   };
   const selectedChat = () => js("document.querySelector('.chat-item.selected')?.dataset.chatId ?? null");
+  // Waits for something in this (the main) process.
+  async function waitFor(check, tries = 400) {
+    for (let i = 0; i < tries; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+    throw new Error(`Timed out: ${check}`);
+  }
+  const debugPacks = kind => { try { return readdirSync(join(fixture, '.edith/debug')).filter(name => name.endsWith(`incident-${kind}.txt`)); } catch { return []; } };
+
+  // One part of the window fails on its own (#771): the activity drawer
+  // throws while it renders (ErrorBoundary.jsx's test hook). The chat and its
+  // composer keep working, one renderer_error pack holds names only, and
+  // Reload view brings the drawer back.
+  async function checkPanelFault() {
+    const errorsBefore = errors.length;
+    const answers = await js("document.querySelectorAll('#messages .answer').length");
+    await js("window.__wingmanTestFault = 'activity'");
+    await chooseInMenu('activity-toggle');
+    await until("!!document.querySelector('.view-error[data-area=activity]')");
+    assert.equal(await js("document.querySelectorAll('.view-error').length"), 1, 'only the drawer failed');
+    assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Wingman hit an error.');
+    await shot('panel-error');
+    await send('Hello while the drawer failed');
+    await until(`document.querySelectorAll('#messages .answer').length > ${answers} && ${idle}`);
+    await waitFor(() => debugPacks('renderer_error').length === 1);
+    const { readDebugPackFile } = await import('../src/debug.js');
+    const pack = readDebugPackFile(join(fixture, '.edith/debug', debugPacks('renderer_error')[0]));
+    assert.equal(pack.incident.error.failure, 'component_error');
+    assert.ok(pack.incident.error.frames.length > 0, 'frames are reported');
+    for (const frame of pack.incident.error.frames) assert.match(frame, /^at (<[a-z-]+> )?(?:[\w$.<>]+|<anonymous>)(?: \([\w.-]+:\d+:\d+\))?$/);
+    assert.ok(!JSON.stringify(pack).includes('Test fault'), 'never the message');
+    await js("window.__wingmanTestFault = null");
+    await js("document.querySelector('.view-error[data-area=activity] button').click()");
+    await until("!document.querySelector('.view-error') && !document.getElementById('activity').hidden");
+    await chooseInMenu('activity-toggle');
+    await until("document.getElementById('activity').hidden");
+    // React logs the error it caught; nothing else may have gone wrong meanwhile.
+    assert.deepEqual(errors.splice(errorsBefore).filter(message => !/Test fault|error boundary/i.test(message)), []);
+  }
+
+  // Three renderer crashes in a minute show the crash page, which has no
+  // working bridge; its Quit quits and its Reload brings the app back (#771).
+  async function checkCrashLoop() {
+    const loaded = () => new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+    for (let crash = 1; crash <= 3; crash++) {
+      const reloaded = loaded();
+      window.webContents.forcefullyCrashRenderer();
+      await reloaded;
+      if (crash < 3) await until("!!document.getElementById('input')");
+    }
+    assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
+    assert.match(await js("document.getElementById('pack-path').textContent"), /wingman-debug-.+-incident-renderer_gone\.txt$/);
+    assert.equal(await js("window.wingman.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
+    await shot('crash-page');
+    const realQuit = app.quit;
+    let quitAsked = false;
+    app.quit = () => { quitAsked = true; };
+    try {
+      await js("document.getElementById('quit').click()");
+      await waitFor(() => quitAsked);
+    } finally { app.quit = realQuit; }
+    const reloaded = loaded();
+    await js("document.getElementById('reload').click()");
+    await reloaded;
+    await until("!!document.getElementById('input') && !!document.querySelector('.chat-item')");
+    assert.match(window.webContents.getURL(), /\/dist\/index\.html$/);
+  }
   const chatItem = id => `document.querySelector('.chat-item[data-chat-id=${JSON.stringify(id)}]')`;
   // The newest reply in the shown chat.
   await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
@@ -444,7 +654,7 @@ try {
     mkdirSync(notesFolder, { recursive: true });
     const realOpenDialog = dialog.showOpenDialog;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [notesFolder] });
-    try { assert.equal(await js(`window.edith.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
+    try { assert.equal(await js(`window.wingman.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
     finally { dialog.showOpenDialog = realOpenDialog; }
     summaryPath = join(notesFolder, 'smoke-summary.md');
     await send('Write the summary file');
@@ -460,28 +670,25 @@ try {
     assert.equal(readFileSync(written, 'utf8'), '# Summary\n');
     await shot('reply-files');
     rmSync(written, { force: true });
-    assert.equal(await js(`window.edith.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
-    // The user's clipboard is restored afterwards, and its contents are never printed.
-    const savedClipboard = await clipboard.readText();
-    const clipboardBecomes = async (check) => {
-      for (let i = 0; i < 40; i++) { if (check(await clipboard.readText())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
-      return false;
-    };
-    try {
-      await clipboard.writeText('');
-      window.focus(); window.webContents.focus();
+    assert.equal(await js(`window.wingman.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
+    await stayBehind();
+    await watchClipboard(async copied => {
       await window.webContents.executeJavaScript("lastTurn().querySelector('.message-actions button').click()", true);
       // The answer (after the file step the fixture model sends its usual
       // reply) copies as its Markdown source, not the rendered text.
       const lines = text => text.replace(/\r\n/g, '\n');
-      assert.ok(await clipboardBecomes(text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      assert.ok(await copiedBecomes(copied, text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      await openMenuFor('copy-conversation');
       await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
-      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
+      assert.ok(await copiedBecomes(copied, text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
         'the conversation copies as Markdown, without the work steps');
-    } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    });
+    await closeMenu();
     // Show in folder takes only an id this chat recorded.
-    assert.match(await js(`window.edith.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
-    assert.equal(await js("!!document.getElementById('folder-open')"), true, 'the folder bar opens its folder');
+    assert.match(await js(`window.wingman.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
+    await openMenuFor('folder-open', 'attach');
+    assert.match(await js("document.getElementById('folder-open').textContent"), /^Open /, 'the attach menu opens the folder');
+    await closeMenu('attach');
     // Up in the empty box brings back the message sent before.
     await fill('#input', '');
     await key("document.getElementById('input')", { key: 'ArrowUp' });
@@ -500,6 +707,17 @@ try {
     // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.
     await key('window', { key: '/', ctrlKey: true });
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Keyboard shortcuts'");
+    // Help's home (#758): six "How do I…" cards first, and the pages for
+    // administrators and developers folded away at the end. A card opens its
+    // guide, read from the program's own docs folder.
+    await js("document.getElementById('help-home-button').click()");
+    await until("document.querySelectorAll('#help-home .help-card').length === 6");
+    assert.equal(await js("document.querySelector('#help-home .help-admin')?.open"), false, 'the maintainer pages are not on the first screen');
+    assert.equal(await js("[...document.querySelectorAll('#help-home .help-admin .help-link')].some(node => node.textContent === 'Maintaining Wingman')"), true);
+    await shot('help-home');
+    await js("document.querySelector('#help-home .help-card[data-topic=\"research\"]').click()");
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Ask for research'");
+    assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
     await key('window', { key: 'k', ctrlKey: true });
     await until("document.activeElement?.getAttribute('aria-label') === 'Search conversations'");
     await js(`${chatItem(chatId)}.querySelector('.chat-open').click()`);
@@ -521,7 +739,7 @@ try {
   // it, and the browser tool working in the same tabs, shown or not.
   async function checkBrowser() {
     const site = endpoint.replace(/\/v1$/, '');
-    const browserState = () => js('window.edith.browser.state()');
+    const browserState = () => js('window.wingman.browser.state()');
     const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
     // Approves whatever Wingman asks until the run ends; returns what it asked.
     const approveUntilIdle = async () => {
@@ -542,10 +760,10 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [] });
-    assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
-    assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
-    assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
+    assert.match(await js("window.wingman.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
+    assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+    assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
 
     // The panel opens beside the chat; the sidebar makes room for it.
     await js("document.getElementById('browser-toggle').click()");
@@ -565,7 +783,7 @@ try {
     const stage = await js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
     // Larger text (#208): the page still lines up with its panel.
-    await js("window.edith.zoom('in')");
+    await js("window.wingman.zoom('in')");
     const zoomedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }; })()");
     const lined = async () => {
       const css = await zoomedStage(), view = window.contentView.children[0].getBounds(), factor = window.webContents.getZoomFactor();
@@ -574,45 +792,166 @@ try {
     };
     for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await lined(), true, 'with larger text the page still covers the stage');
-    await js("window.edith.zoom('reset')");
+    await js("window.wingman.zoom('reset')");
     for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     const page = tabContents(`${site}/site/form`);
     assert.ok(page, 'the tab loaded the page');
     // A page in the browser gets no bridge, no Node, and a plain browser identity.
-    assert.equal(await page.executeJavaScript('typeof window.edith + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
+    assert.equal(await page.executeJavaScript('typeof window.wingman + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
     assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|Wingman|Wingman/i);
     assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`);
     // Its profile is Wingman's own folder, and the user's typing reaches the page.
     assert.equal(existsSync(join(fixture, '.edith', 'browser')), true, 'the browser profile lives in ~/.edith/browser');
+    // A key reaches the page only while its window has the operating
+    // system's focus (--os-focus); otherwise text is put into the field the
+    // page has focused, as an input method would.
+    await stayBehind();
     await page.executeJavaScript("document.getElementById('name').focus(); document.getElementById('name').value = ''");
-    page.focus();
-    page.sendInputEvent({ type: 'char', keyCode: 'Z' });
+    assert.equal(await page.executeJavaScript("document.activeElement?.id"), 'name', 'the shown page focuses its field');
+    if (osFocus) { window.focus(); page.focus(); page.sendInputEvent({ type: 'char', keyCode: 'Z' }); }
+    else page.insertText('Z');
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('name').value") !== 'Z'; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Z', 'typing in the shown page works');
     await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
     await shot('browser-panel');
+    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
+    const status = () => js("document.getElementById('browser-status')?.dataset.kind ?? null");
+    const commandKey = process.platform === 'darwin' ? 'meta' : 'control';
+    const panelKey = init => js(`document.getElementById('browser-address').dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, [process.platform === 'darwin' ? 'metaKey' : 'ctrlKey']: true, ...init })}))`);
+
+    // The link under the pointer is named in the line under the page, its
+    // host first; nothing is drawn over the page (#847).
+    const ordersLink = await page.executeJavaScript("(() => { const box = document.querySelector('a[href=\"/site/orders\"]').getBoundingClientRect(); return { x: Math.round(box.left + 4), y: Math.round(box.top + box.height / 2) }; })()");
+    for (let i = 0; i < 80 && await status() !== 'link'; i++) { page.sendInputEvent({ type: 'mouseMove', x: ordersLink.x, y: ordersLink.y }); await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.equal(await status(), 'link', 'the link under the pointer is named under the page');
+    assert.deepEqual(await js("[...document.querySelectorAll('#browser-status .browser-status-host, #browser-status .browser-status-path')].map(node => node.textContent)"), [new URL(site).host, '/site/orders']);
+    assert.deepEqual((await browserState()).tabs[0].link, { url: `${site}/site/orders`, agent: false });
+    await shot('browser-link');
+    for (let i = 0; i < 80 && await status() === 'link'; i++) { page.sendInputEvent({ type: 'mouseMove', x: 300, y: 4 }); await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.notEqual(await status(), 'link', 'off the link, the line is clear');
+
+    // Page zoom: Ctrl+= in the page zooms the page, not Wingman's text;
+    // Ctrl+- in the panel does too, and the chip in the address resets it.
+    page.focus();
+    page.sendInputEvent({ type: 'keyDown', keyCode: '=', modifiers: [commandKey] });
+    await until("document.getElementById('browser-zoom')?.textContent === '110 %'");
+    assert.equal(Math.round(page.getZoomFactor() * 100), 110, 'the page is zoomed');
+    assert.equal(window.webContents.getZoomLevel(), 0, "Wingman's text size is unchanged");
+    assert.equal(await status(), 'zoom');
+    await panelKey({ key: '-' });
+    await panelKey({ key: '-' });
+    await until("document.getElementById('browser-zoom')?.textContent === '90 %'");
+    assert.equal(window.webContents.getZoomLevel(), 0, "the panel's zoom keys leave Wingman's text alone");
+    await shot('browser-zoom');
+    await js("document.getElementById('browser-zoom').click()");
+    await until("!document.getElementById('browser-zoom')");
+    assert.equal(Math.round(page.getZoomFactor() * 100), 100);
 
     // Bookmarks: the star saves the page the user is on; the list under the
     // toolbar says where each one leads, and the page moves down for it.
-    assert.deepEqual(await js('window.edith.browser.bookmarks()'), []);
-    assert.match(await js("window.edith.browser.removeBookmark('1').then(() => 'accepted', error => error.message)"), /Invalid bookmark/);
-    assert.match(await js("window.edith.browser.openBookmark('b7').then(() => 'accepted', error => error.message)"), /no longer saved/);
+    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), []);
+    assert.match(await js("window.wingman.browser.removeBookmark('1').then(() => 'accepted', error => error.message)"), /Invalid bookmark/);
+    assert.match(await js("window.wingman.browser.openBookmark('b7').then(() => 'accepted', error => error.message)"), /no longer saved/);
     assert.equal(await js("document.getElementById('browser-bookmark').getAttribute('aria-pressed')"), 'false');
     await js("document.getElementById('browser-bookmark').click()");
     await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'true'");
     assert.equal((await browserState()).tabs[0].bookmark, 'b1');
-    assert.deepEqual(await js('window.edith.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', by: 'user' }]);
+    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', folder: '', by: 'user' }]);
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8')).bookmarks.length, 1, 'bookmarks are kept in ~/.edith/bookmarks.json');
-    await js("document.getElementById('browser-bookmarks-toggle').click()");
-    await until("document.querySelector('#browser-bookmarks .browser-bookmark-title')?.textContent === 'Smoke portal'");
-    assert.equal(await js("document.querySelector('#browser-bookmarks .browser-bookmark-detail').textContent"), new URL(site).host);
-    const listedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
-    for (let i = 0; i < 80 && window.contentView.children[0].getBounds().y !== (await listedStage()).y; i++) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.deepEqual(window.contentView.children[0].getBounds(), await listedStage(), 'the page sits under the bookmarks list');
-    assert.ok((await listedStage()).y > stage.y, 'the list takes its room from the page');
-    await shot('browser-bookmarks');
-    await js("document.getElementById('browser-bookmarks-toggle').click()");
-    await until("!document.getElementById('browser-bookmarks')");
+    // The star also opens its editor: a strip under the toolbar with the
+    // name, a folder (one level) and the note Wingman reads (#847).
+    await until("!!document.getElementById('browser-bookmark-editor')");
+    assert.equal(await js("document.querySelector('#browser-bookmark-editor input').value"), 'Smoke portal');
+    await fill('#browser-bookmark-editor input[list]', 'Suppliers');
+    await shot('browser-bookmark-editor');
+    await js("document.getElementById('browser-bookmark-editor').requestSubmit()");
+    await until("!document.getElementById('browser-bookmark-editor')");
+    assert.equal((await js('window.wingman.browser.bookmarks()'))[0].folder, 'Suppliers');
+    const storedBookmark = JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8'));
+    assert.deepEqual([storedBookmark.version, storedBookmark.bookmarks[0].folder], [1, 'Suppliers'], 'a folder is a field of the version 6.4 reads');
+    // The Library (#848) takes the page's place while it is open: the page
+    // is out of view, nothing is drawn over it. It opens on This chat.
+    const sectionShown = () => js("document.querySelector('#browser-library .browser-lib-tabs [aria-pressed=true]')?.dataset.section ?? null");
+    const pageShown = async shown => {
+      for (let i = 0; i < 80 && window.contentView.children.length !== (shown ? 1 : 0); i++) await pause();
+      assert.equal(window.contentView.children.length, shown ? 1 : 0, shown ? 'the page is back in view' : 'the page is out of view');
+    };
+    await js("document.getElementById('browser-library-toggle').click()");
+    await until("!!document.getElementById('browser-library')");
+    assert.equal(await sectionShown(), 'chat');
+    await pageShown(false);
+    await js("document.querySelector('#browser-library [data-section=bookmarks]').click()");
+    await until("document.querySelector('#browser-library .browser-bookmark-title')?.textContent === 'Smoke portal'");
+    assert.equal(await js("document.querySelector('#browser-library .browser-bookmark-detail').textContent"), new URL(site).host);
+    await shotAcross('browser-library-bookmarks');
+    // History: Wingman's own list of the pages visited, by day, saying
+    // which chat; kept in ~/.edith/browser-visits.json, not in the profile.
+    await js("document.querySelector('#browser-library [data-section=history]').click()");
+    await until("[...document.querySelectorAll('#browser-library .browser-row-title')].some(node => node.textContent === 'Smoke portal')");
+    assert.match(await js("[...document.querySelectorAll('#browser-library .browser-row')].find(row => row.querySelector('.browser-row-title').textContent === 'Smoke portal').querySelector('small').textContent"),
+      new RegExp(`^${new URL(site).host.replace(/[.]/g, '[.]')} · .* · in this chat$`));
+    for (let i = 0; i < 160 && !existsSync(join(fixture, '.edith', 'browser-visits.json')); i++) await pause();
+    const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
+    assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
+    await shotAcross('browser-library-history');
+    // The data export (Settings, Move to another computer) carries the
+    // history, the bookmarks and the desktop preferences, never the browser
+    // profile with its cookies and site data (#757).
+    {
+      const exportParent = join(fixture, 'Smoke exports');
+      mkdirSync(exportParent, { recursive: true });
+      const realOpenDialog = dialog.showOpenDialog;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportParent] });
+      let exported;
+      try { exported = JSON.parse(await js('window.wingman.dataExport(false).then(JSON.stringify)')); }
+      finally { dialog.showOpenDialog = realOpenDialog; }
+      const labels = exported.categories.map(category => category.label);
+      for (const label of ['Browser history', 'Browser bookmarks', 'Desktop preferences']) assert.ok(labels.includes(label), `the export holds ${label}: ${labels.join(', ')}`);
+      const exportedData = readdirSync(exported.folder).find(name => /-data$/.test(name));
+      const exportedVisits = JSON.parse(readFileSync(join(exported.folder, exportedData, 'browser-visits.json'), 'utf8'));
+      assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
+      assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
+      assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
+      rmSync(exportParent, { recursive: true, force: true });
+    }
+    // Escape (or "Page") brings the page back.
+    await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    await until("!document.getElementById('browser-library')");
+    await pageShown(true);
+
+    // Typing in the address bar searches the Library in the page's place:
+    // this chat's other tabs, bookmarks, visited pages, the web, and asking
+    // Wingman, which only puts the text in the message box (#848).
+    const addressKey = key => js(`document.getElementById('browser-address').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    const typeSmoke = async () => {
+      await js("document.getElementById('browser-address').focus()");
+      await fill('#browser-address', 'smoke');
+      await until("!!document.querySelector('#browser-suggest [role=option]')");
+    };
+    await typeSmoke();
+    const groups = await js("[...document.querySelectorAll('#browser-suggest .browser-group')].map(node => node.textContent)");
+    assert.equal(groups[0], 'Bookmarks', JSON.stringify(groups));
+    assert.equal(groups.at(-1), 'More');
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Wingman: "smoke"']);
+    await pageShown(false);
+    await shotAcross('browser-suggestions', typeSmoke);
+    await typeSmoke();
+    await addressKey('ArrowDown');
+    await until("document.getElementById('browser-address').getAttribute('aria-activedescendant') === 'browser-suggestion-0'");
+    assert.equal(await js("document.getElementById('browser-suggestion-0').getAttribute('aria-selected')"), 'true');
+    await addressKey('Escape');
+    await until("!document.getElementById('browser-suggest')");
+    await pageShown(true);
+    assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`, 'Escape puts the address back');
+    await js("document.getElementById('browser-address').focus()");
+    await fill('#browser-address', 'compare the order totals');
+    await until("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1)?.textContent.startsWith('Ask Wingman')");
+    await js("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1).click()");
+    await until("document.getElementById('input')?.value === 'compare the order totals'");
+    assert.equal(await js("document.activeElement?.id === 'browser-address'"), false, 'the address bar lets go');
+    await until(`document.getElementById('browser-address').value === ${JSON.stringify(`${site}/site/form`)}`);
+    await pageShown(true);
+    await fill('#input', '');
 
     // A page's own dialog is answered in the panel, not in a native window,
     // and the page waits for the answer.
@@ -643,7 +982,7 @@ try {
       return asked;
     };
     const fromApp = askForCertificate(window.webContents);
-    assert.deepEqual([fromApp.prevented, fromApp.answers.length], [false, 0], "a request that is not from the browser's tabs is left alone");
+    assert.deepEqual([fromApp.prevented, fromApp.answers], [true, [[]]], "a request that is not from the browser's tabs gets no certificate");
     const fromSite = askForCertificate(page);
     assert.equal(fromSite.prevented, true, 'no certificate is sent without asking');
     await until("document.querySelectorAll('.browser-certificate .browser-certificate-choice').length === 2");
@@ -652,8 +991,8 @@ try {
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
     const { id: shownTab, certificate: certificateRequest } = (await browserState()).tabs[0];
     assert.deepEqual(Object.keys(certificateRequest.choices[0]).sort(), ['expired', 'expires', 'issuer', 'name', 'serial', 'uses'], 'the renderer gets descriptions, not certificates');
-    assert.match(await js(`window.edith.browser.chooseCertificate(${JSON.stringify(shownTab)}, 'request', 0).then(() => 'accepted', error => error.message)`), /Invalid certificate choice/);
-    assert.match(await js(`window.edith.browser.chooseCertificate(${JSON.stringify(shownTab)}, ${JSON.stringify(certificateRequest.id)}, 7).then(() => 'accepted', error => error.message)`), /not one of the choices/);
+    assert.match(await js(`window.wingman.browser.chooseCertificate(${JSON.stringify(shownTab)}, 'request', 0).then(() => 'accepted', error => error.message)`), /Invalid certificate choice/);
+    assert.match(await js(`window.wingman.browser.chooseCertificate(${JSON.stringify(shownTab)}, ${JSON.stringify(certificateRequest.id)}, 7).then(() => 'accepted', error => error.message)`), /not one of the choices/);
     assert.equal(fromSite.answers.length, 0, 'a refused choice answers nothing');
     await shot('browser-certificate');
     await js("document.querySelectorAll('.browser-certificate input[type=radio]')[1].click()");
@@ -670,7 +1009,7 @@ try {
     assert.deepEqual(declined.answers, [[]]);
     const abandoned = askForCertificate(page);
     await until("!!document.querySelector('.browser-certificate')");
-    await js(`window.edith.browser.stop(${JSON.stringify(shownTab)})`);
+    await js(`window.wingman.browser.stop(${JSON.stringify(shownTab)})`);
     await until("!document.querySelector('.browser-certificate')");
     assert.equal(abandoned.answers.length, 0);
     // A page's Bluetooth request is cancelled, never answered with the first device found (#395).
@@ -680,7 +1019,8 @@ try {
 
     // Find in page: Ctrl+F in the page opens the bar under the toolbar, which
     // counts the matches; Escape closes it.
-    page.focus();
+    await stayBehind();
+    if (osFocus) page.focus();
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
     await until("!!document.querySelector('.browser-find input') && document.activeElement === document.querySelector('.browser-find input')");
     await fill('.browser-find input', 'order');
@@ -695,27 +1035,80 @@ try {
     // page, and offers to try again. A closed tab can be opened again.
     const closedPort = await new Promise(resolve => { const probe = createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
     const unreachable = `http://127.0.0.1:${closedPort}/`;
-    const failedTab = await js(`window.edith.browser.open(${JSON.stringify(unreachable)})`);
+    const failedTab = await js(`window.wingman.browser.open(${JSON.stringify(unreachable)})`);
     await until(`document.querySelector('.browser-failed h2')?.textContent === "This site didn't connect"`);
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'the message about the failed load stays in view');
+    // The address reaches the bar with the tab's next state, which can come
+    // after the message on a slow machine.
+    for (let i = 0; i < 200 && await js("document.getElementById('browser-address').value") !== unreachable; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await js("document.getElementById('browser-address').value"), unreachable, 'the address bar keeps the address that failed');
     assert.equal((await browserState()).tabs.find(tab => tab.id === failedTab).failed.error, 'ERR_CONNECTION_REFUSED');
+    assert.equal(await js("document.querySelector('.browser-failed-host')?.textContent"), new URL(unreachable).host, 'the site in large type');
+    assert.equal(await js("[...document.querySelectorAll('.browser-failed-actions button')].map(button => button.textContent).join()"), 'Try again', 'a new tab has no page to go back to');
     await shot('browser-failed');
-    await js(`window.edith.browser.close(${JSON.stringify(failedTab)})`);
+    await js(`window.wingman.browser.close(${JSON.stringify(failedTab)})`);
     await until(`!document.querySelector('.browser-failed')`);
-    const reopened = await js('window.edith.browser.reopen()');
+    const reopened = await js('window.wingman.browser.reopen()');
     await until(`!!document.querySelector('.browser-failed') && document.querySelector('.browser-tab.selected')?.dataset.tabId === ${JSON.stringify(reopened)}`);
+    // The address bar follows the tab one render later (an effect), so it is
+    // waited for rather than read at once.
+    await until(`document.getElementById('browser-address').value === ${JSON.stringify(unreachable)}`);
     assert.equal(await js(`document.getElementById('browser-address').value`), unreachable, 'the closed tab comes back with its address');
-    assert.equal(await js('window.edith.browser.reopen()'), null, 'nothing more to reopen');
-    await js(`window.edith.browser.close(${JSON.stringify(reopened)})`);
+    assert.equal(await js('window.wingman.browser.reopen()'), null, 'nothing more to reopen');
+    await js(`window.wingman.browser.close(${JSON.stringify(reopened)})`);
     await until("(document.querySelectorAll('.browser-tab').length === 1) && !document.querySelector('.browser-failed')");
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 1, 'the form page is shown again');
 
+    // Native menus are drawn by the system; here they are stood in for, and
+    // their rows chosen as the user would.
+    const builtMenus = [];
+    const buildMenu = Menu.buildFromTemplate;
+    Menu.buildFromTemplate = template => { builtMenus.push(template); return { popup() {} }; };
+    try {
+      // Back's history: right-click (or hold) Back lists the tab's pages.
+      const historyTab = await js(`window.wingman.browser.open(${JSON.stringify(`${site}/site/orders`)})`);
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
+      await js(`window.wingman.browser.navigate(${JSON.stringify(historyTab)}, ${JSON.stringify(`${site}/site/invoices`)})`);
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke invoices'");
+      await js("document.querySelector('.browser-toolbar button[aria-label=Back]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
+      for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
+      assert.deepEqual(builtMenus[0]?.map(item => item.label), ['Orders'], "Back's history, without the blank page the tab started on");
+      builtMenus[0][0].click();
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
+      // Many tabs: the strip keeps them readable and lists the rest under "+n".
+      const extraTabs = [historyTab];
+      for (let i = 0; i < 9; i++) extraTabs.push(await js("window.wingman.browser.open('')"));
+      await until("!!document.getElementById('browser-more-tabs')");
+      const strip = await js("({ shown: document.querySelectorAll('.browser-tab').length, more: Number(document.getElementById('browser-more-tabs').textContent.slice(1)), selected: document.querySelector('.browser-tab.selected')?.dataset.tabId })");
+      assert.equal(strip.shown + strip.more, 11, `every tab is on the strip or under +n: ${JSON.stringify(strip)}`);
+      assert.equal(strip.selected, extraTabs.at(-1), 'the shown tab stays on the strip');
+      await shot('browser-many-tabs');
+      // Right-click on "+n" lists every tab in a native menu...
+      builtMenus.length = 0;
+      await js("document.getElementById('browser-more-tabs').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
+      for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
+      assert.equal(builtMenus[0]?.length, 11, 'the list has every tab of the chat');
+      assert.equal(builtMenus[0].filter(item => item.checked).length, 1, 'the shown one is checked');
+      // ...and a click opens the Library on This chat: every tab, then the
+      // chat's timeline of pages opened and tabs closed (#848).
+      await js("document.getElementById('browser-more-tabs').click()");
+      await until("document.querySelector('#browser-library .browser-lib-tabs [aria-pressed=true]')?.dataset.section === 'chat'");
+      assert.equal(await js("document.querySelectorAll('#browser-library .browser-rows:not(#browser-timeline) > .browser-row').length"), 11, 'This chat lists every tab');
+      assert.equal(await js("document.querySelectorAll('#browser-library .browser-rows:not(#browser-timeline) > .browser-row.selected').length"), 1, 'the shown one is marked');
+      assert.ok(await js("[...document.querySelectorAll('#browser-timeline .browser-row-title')].some(node => node.textContent === 'You opened Smoke invoices')"), 'the timeline lists the pages opened');
+      await shotAcross('browser-library-chat');
+      await js("document.querySelector('#browser-library .browser-row-open').click()");
+      await until("!document.getElementById('browser-library') && document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
+      for (const id of extraTabs) await js(`window.wingman.browser.close(${JSON.stringify(id)})`);
+      await until("!document.getElementById('browser-more-tabs') && document.querySelectorAll('.browser-tab').length === 1");
+    } finally { Menu.buildFromTemplate = buildMenu; }
+    for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await pause();
+
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     await until("!document.getElementById('activity').hidden");
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'the page hides under the drawer');
@@ -729,7 +1122,7 @@ try {
     // Wingman works in the browser. A malformed call is refused unasked; every
     // change is approved by what it does, not by a bare ref.
     const browserChat = await selectedChat();
-    await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
+    await js(`window.wingman.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
     await js("document.getElementById('input').focus()");
     await send('Use the browser');
     const asked = await approveUntilIdle();
@@ -738,7 +1131,7 @@ try {
     // Ask mode: three changes (open, type, click); looking never asks, and
     // neither does saving a bookmark.
     assert.equal(asked.length, 3, 'only the changes ask');
-    assert.deepEqual((await js('window.edith.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', by: 'agent' });
+    assert.deepEqual((await js('window.wingman.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', folder: '', by: 'agent' });
     assert.equal(asked.some(text => /click needs either a ref/.test(text)), false, 'a malformed call never asks');
     assert.ok(asked[0].includes(`Open ${site}/site/form in a new tab`), 'opening a page says which page');
     assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
@@ -756,10 +1149,19 @@ try {
     const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
     for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page', 'Saving bookmark']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
+    // The tabs in two groups (#848): Wingman's, with the 8 it may open, then
+    // the user's. A tab's tooltip says who opened it and what Wingman did there.
+    const agentTabId = (await browserState()).tabs.find(tab => tab.byAgent).id;
+    assert.equal(await js("document.getElementById('browser-group-wingman')?.textContent"), "Wingman's tabs: 1/8");
+    assert.equal(await js("document.querySelector('#browser-group-wingman + .browser-tab')?.dataset.tabId"), agentTabId, "Wingman's tab comes first");
+    assert.equal(await js("document.querySelector('#browser-group-yours')?.textContent"), 'Yours');
+    assert.equal(await js("document.querySelector('#browser-group-yours + .browser-tab .browser-tab-title')?.textContent"), 'Smoke portal');
+    assert.match(await js(`document.querySelector('[data-tab-id=${agentTabId}] .browser-tab-open').title`), /Opened by Wingman at .* · Wingman \w+/);
+    await shotAcross('browser-groups');
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'no page is shown with the panel closed');
@@ -773,10 +1175,10 @@ try {
     assert.equal(window.contentView.children.length, 0);
     assert.equal((await browserState()).tabs.length, 3);
 
-    // Opening the panel again shows the tabs; closing them empties it.
-    await js("document.getElementById('nav-browser').click()");
+    // Opening the panel again (its one entry point, in the chat header) shows the tabs; closing them empties it.
+    await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelectorAll('.browser-tab').length === 3");
-    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     assert.equal(window.contentView.children.length, 0);
 
@@ -790,25 +1192,62 @@ try {
     await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-open').click()");
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
     await until("document.getElementById('browser-bookmark')?.getAttribute('aria-pressed') === 'true'");
-    // The star on a saved page removes its bookmark.
+    // The star on a saved page opens its editor, where Remove takes it away.
     await js("document.getElementById('browser-bookmark').click()");
-    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false'");
-    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("!!document.querySelector('#browser-bookmark-editor .browser-editor-remove')");
+    await js("document.querySelector('#browser-bookmark-editor .browser-editor-remove').click()");
+    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false' && !document.getElementById('browser-bookmark-editor')");
+    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
     await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 1");
     await js("document.querySelector('.browser-empty [data-bookmark-id=b1] .browser-bookmark-remove').click()");
     await until("!document.querySelector('.browser-empty .browser-bookmark')");
-    assert.deepEqual(await js('window.edith.browser.bookmarks()'), []);
+    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), []);
     assert.equal(window.contentView.children.length, 0);
+
+    // Import from an exported bookmarks file, chosen in Wingman's own file
+    // window: web addresses without credentials, titles and folders only (#847).
+    const exported = join(fixture, 'exported-bookmarks.html');
+    writeFileSync(exported, `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>
+<DL><p><DT><H3>Suppliers</H3><DL><p><DT><A HREF="${site.replace('://', '://ada:pw@')}/site/fill" ICON="data:image/png;base64,AAAA">Profile form</A></DL><p>
+<DT><A HREF="javascript:void(0)">Bookmarklet</A></DL><p></DL>`);
+    const pickFile = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exported] });
+    try {
+      await js("document.getElementById('browser-library-toggle').click()");
+      await until("!!document.querySelector('#browser-library [data-section=bookmarks]')");
+      await js("document.querySelector('#browser-library [data-section=bookmarks]').click()");
+      await until("!!document.getElementById('browser-bookmarks-import')");
+      await js("document.getElementById('browser-bookmarks-import').click()");
+      await until("document.querySelector('.browser-bookmarks-foot [role=status]')?.textContent === 'Imported 1 bookmark. 1 link is not a web address and was left out.'");
+    } finally { dialog.showOpenDialog = pickFile; }
+    const imported = await js('window.wingman.browser.bookmarks()');
+    assert.deepEqual(imported.map(({ url, title, folder, by }) => ({ url, title, folder, by })), [{ url: `${site}/site/fill`, title: 'Profile form', folder: 'Suppliers', by: 'user' }]);
+    await shot('browser-bookmarks-imported');
+    await js(`window.wingman.browser.removeBookmark(${JSON.stringify(imported[0].id)})`);
+    await js("document.getElementById('browser-library-page').click()");
+    await until("!document.getElementById('browser-library')");
 
     // A page asks for a new tab, a file chooser and printing. No window of
     // the system's opens for a page: what Wingman's own action asked for is
     // told to Wingman, and the user's own click on a file field gets Wingman's
     // file window. Wingman works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
-    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
-    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
-    const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
+    const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
+    const usersTab = await js(`window.wingman.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    // The line under the page says what Wingman is doing in the shown tab (#848).
+    const waitingForDownload = edith('wait_for', { tab: usersTab, download: true, timeout_ms: 2500 });
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Wingman is waiting for a download'");
+    assert.equal(await js("document.getElementById('browser-status').dataset.kind"), 'working');
+    await shotAcross('browser-activity');
+    assert.equal((await waitingForDownload).satisfied, false);
+    // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
+    // (#847). Checked after a hover: a click that opens a tab moves the page's
+    // pointer state on, so the line may already be gone after it.
+    await edith('hover', { tab: usersTab, x: 60, y: 25 });
+    for (let i = 0; i < 120 && !(await browserState()).tabs.find(tab => tab.id === usersTab)?.link?.agent; i++) await pause();
+    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Wingman's pointer on a link");
     const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
     assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
     assert.equal(newTab.opened_tabs[0].opened_by, 'Wingman', "a tab Wingman's click opened is Wingman's, also from a tab of the user's");
@@ -829,7 +1268,7 @@ try {
     assert.equal(await windowsPage.executeJavaScript("(() => { const field = document.getElementById('color'); field.showPicker(); return field.value; })()", true), '#000000');
     // The user's own click, in a tab Wingman did not touch.
     const ownUrl = `${site}/site/windows?own`;
-    await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
+    await js(`window.wingman.browser.open(${JSON.stringify(ownUrl)})`);
     for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
     const ownPage = tabContents(ownUrl);
     const chosenFile = join(fixture, 'chosen-report.txt');
@@ -841,6 +1280,7 @@ try {
       const chosen = () => ownPage.executeJavaScript("document.getElementById('out')?.textContent ?? ''");
       for (let i = 0; i < 200 && await ownPage.executeJavaScript('document.readyState') !== 'complete'; i++) await pause();
       // A click lands only once the page is drawn: click until the field has its file.
+      await stayBehind();
       for (let attempt = 0; attempt < 8 && await chosen() !== 'Chose chosen-report.txt'; attempt++) {
         ownPage.sendInputEvent({ type: 'mouseDown', x: 60, y: 75, button: 'left', clickCount: 1 });
         ownPage.sendInputEvent({ type: 'mouseUp', x: 60, y: 75, button: 'left', clickCount: 1 });
@@ -860,7 +1300,7 @@ try {
     const formFields = [{ ref: refIn(profile.page.content, 'textbox "Full name"'), text: 'Grace Hopper' }, { ref: refIn(profile.page.content, 'textbox "Password"'), text: 'hunter22' },
       { ref: refIn(profile.page.content, 'combobox "Country"'), options: ['Canada'] }, { ref: refIn(profile.page.content, 'checkbox "Subscribe"'), checked: true }];
     const fillCall = { tab: profile.tab, fields: formFields, submit_ref: refIn(profile.page.content, 'button "Save"') };
-    const fillPrompt = await browserHost().describe('fill', fillCall);
+    const fillPrompt = await browserHost().describe('fill', fillCall, { chat: browserChat });
     assert.match(fillPrompt, /^Fill in 4 fields:\n1\. Set .*"Full name".* to "Grace Hopper"\n2\. Set .*"Password".* to 8 characters, not shown \(a password\)\n3\. Choose "Canada" in .*\n4\. Check .*"Subscribe".*\nThen click .*"Save"\nPage: Smoke profile/);
     assert.equal(fillPrompt.includes('hunter22'), false, 'the approval never shows a password');
     const filled = await edith('fill', fillCall);
@@ -889,6 +1329,23 @@ try {
     const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
     assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
     assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
+    // This chat's downloads are listed in the Library, with Cancel while
+    // one runs (#847, #848); the Library's button says one is running.
+    await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "slow.bin"') });
+    await until("document.getElementById('browser-library-toggle').classList.contains('browser-downloading')");
+    await js("document.getElementById('browser-library-toggle').click()");
+    await until("!!document.querySelector('#browser-library [data-section=downloads]')");
+    await js("document.querySelector('#browser-library [data-section=downloads]').click()");
+    await until("!!document.querySelector('#browser-library .browser-download.progressing .browser-download-cancel')");
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-library .browser-download-name')].map(node => node.textContent)")).slice(0, 3),
+      ['slow (1).bin', 'slow.bin', 'report.csv'], "this chat's downloads, newest first");
+    await shotAcross('browser-library-downloads');
+    await js("document.querySelector('#browser-library .browser-download.progressing .browser-download-cancel').click()");
+    await until("!document.querySelector('#browser-library .browser-download.progressing') && !!document.querySelector('#browser-library .browser-download.cancelled')");
+    assert.equal((await browserState()).downloads[0].state, 'cancelled');
+    finishSlowDownload();
+    await js("document.getElementById('browser-library-page').click()");
+    await until("!document.getElementById('browser-library')");
 
     // Another site's frame is in the outline, and its refs type and click
     // where the frame is; a list the page draws itself is chosen in with
@@ -913,25 +1370,45 @@ try {
     await edith('close_tab', { tab: checkout.tab });
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
-    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
-    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
+    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
-    await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+    await js(`window.wingman.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
 
     // Wingman hands a tab to the user and waits: the panel says what it needs,
     // Wingman does nothing in the tab meanwhile, and "Done, continue" goes on
     // with where the page is now.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
+    // At 1024 px with the browser beside it, the chat column is narrow by its
+    // own width (#747): the compact header and message box, the title whole,
+    // and a placeholder that fits on its one line.
+    window.setSize(1024, 800);
+    await until("!document.querySelector('.app-shell').classList.contains('browser-solo') && document.querySelector('.main-pane').getBoundingClientRect().width < 760");
+    await until("getComputedStyle(document.getElementById('conversation')).paddingLeft === '14px'");
+    const narrow = await js(`(() => {
+      const title = document.querySelector('.chat-heading h1');
+      const input = document.getElementById('input');
+      const placeholder = getComputedStyle(input, '::placeholder');
+      const style = getComputedStyle(input);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = style.font;
+      const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return { title: title.scrollWidth <= title.clientWidth, whiteSpace: placeholder.whiteSpace, fits: context.measureText(input.placeholder).width <= room,
+        labels: [...document.querySelectorAll('.chat-header .header-label')].every(label => getComputedStyle(label).display === 'none') };
+    })()`);
+    assert.deepEqual(narrow, { title: true, whiteSpace: 'nowrap', fits: true, labels: true });
+    await shot('chat-beside-browser-1024');
+    window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
     await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Wingman needs you: Sign in to the smoke portal'");
     const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
     assert.ok(handedTab, 'the tab says it is handed to the user');
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
-    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "Wingman is working" note while the user has the tab');
+    assert.notEqual(await js("document.getElementById('browser-status')?.dataset.kind"), 'working', 'no "Wingman is working" note while the user has the tab');
     const meanwhile = await edith('snapshot', { tab: handedTab });
     assert.equal(meanwhile.not_executed, true);
     assert.match(meanwhile.error, /The user has this tab/);
@@ -944,27 +1421,90 @@ try {
     await until("!document.querySelector('.app-shell').classList.contains('browser-solo')");
     // The user signs in, then hands the tab back.
     const signedIn = `${site}/site/login?user=Ada`;
-    await js(`window.edith.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
-    await until(`window.edith.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
+    await js(`window.wingman.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
+    await until(`window.wingman.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
     await js("document.querySelector('.browser-handoff .primary-button').click()");
     await until("!document.querySelector('.browser-handoff')");
     await until(`(${answerText}).includes('Handed back')`);
     assert.equal(await js(answerText), `Handed back: true; navigated: true; now ${signedIn}.`);
-    assert.equal(await js(`window.edith.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
+    assert.equal(await js(`window.wingman.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
     await until(idle);
+
+    // Take over and hand back (#848): while Wingman works in a tab the line
+    // under the page has Take over; Wingman's next operation there waits until
+    // the user hands the tab back, and the note they write reaches it.
+    const stateOf = id => `window.wingman.browser.state().then(state => state.tabs.find(tab => tab.id === ${JSON.stringify(id)}))`;
+    const working = edith('wait_for', { tab: handedTab, download: true, timeout_ms: 4000 });
+    await until("!!document.getElementById('browser-take-over')");
+    await shot('browser-take-over-button');
+    await js("document.getElementById('browser-take-over').click()");
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    assert.equal((await working).satisfied, false, 'the operation already running finishes');
+    assert.equal(await js(`window.wingman.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
+    const pausedRead = edith('read', { tab: handedTab });
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Wingman is waiting for you to hand it back.'");
+    await shotAcross('browser-taken-over');
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    await js("document.getElementById('browser-hand-back').click()");
+    await until("document.activeElement?.id === 'browser-hand-back-note'");
+    await fill('#browser-hand-back-note', 'Read the order list next');
+    await shot('browser-hand-back');
+    await js("document.getElementById('browser-hand-back-strip').requestSubmit()");
+    const handedBack = await pausedRead;
+    assert.deepEqual([handedBack.taken_over?.handed_back, handedBack.taken_over?.note], [true, 'Read the order list next'], JSON.stringify(handedBack).slice(0, 300));
+    assert.match(handedBack.text ?? '', /Signed in as Ada/, 'the read ran after the hand-back');
+    await until("!document.getElementById('browser-hand-back-strip') && document.getElementById('browser-status')?.dataset.kind !== 'yours'");
+    assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
+
+    // Owner decisions 2026-12-12 (#848): a note handed back while nothing of
+    // Wingman's waits in the tab is the user's message in the tab's chat,
+    // queued while the chat is idle and sent with their next message (it
+    // starts no turn by itself); while the user has a working chat's tab,
+    // its status line and sidebar row say Paused.
+    await until(idle);
+    const quotedTab = JSON.stringify(handedTab);
+    assert.equal(await js(`window.wingman.browser.takeOver(${quotedTab})`), true);
+    assert.equal(await js(`window.wingman.browser.handBack(${quotedTab}, 'Use the blue folder')`), true);
+    await until("document.querySelector('.queued-follow-up .queued-note')?.textContent === 'Use the blue folder'");
+    assert.match(await js("document.querySelector('.queued-follow-up .queued-label').textContent"), /reads this with your next message$/);
+    assert.equal(await js(idle), true, 'the note starts no turn');
+    await shot('browser-hand-back-note-queued');
+    smokePauseTab = handedTab;
+    assert.equal(await js(`window.wingman.browser.takeOver(${quotedTab})`), true);
+    await js("document.getElementById('input').focus()");
+    await send('Pause check');
+    await until("!document.querySelector('.queued-follow-up')");
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    const pausedLine = "lastTurn().querySelector('.live-status span:not(.spinner):not(.live-time)')?.textContent";
+    await until(`${pausedLine} === 'Paused: you have the browser'`);
+    await until(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent.startsWith('Paused: you have the browser')`);
+    await shot('browser-paused-chat');
+    assert.equal(await js(`window.wingman.browser.handBack(${quotedTab}, 'Second note')`), true);
+    await until(`(${answerText}).includes('Pause check')`);
+    assert.equal(await js(answerText), 'Pause check: first note sent: true; second note in result: true.');
+    await until(idle);
+    assert.equal(await js("!!document.querySelector('.queued-follow-up')"), false, 'the note a read waited for is not posted as well');
+    assert.notEqual(await js(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent ?? ''`), 'Paused: you have the browser');
+    const diagnosticsNow = JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents());
+    assert.equal(diagnosticsNow.includes('blue folder') || diagnosticsNow.includes('Second note'), false, 'the notes never reach diagnostics');
 
     // A scheduled run the desktop app starts works in this browser, in a tab
     // of its own: it has the user's sign-in but not their tabs, its tab does
     // not open the panel and closes when it ends, and nobody can take over
     // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel')");
     const { spawnJobProcess } = await import('../src/scheduler.js');
     const { browserRunServer } = await import('../src/browser/run-channel.js');
     const { addJob, removeJob } = await import('../src/schedule.js');
     const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
     smokeOtherTab = handedTab;
-    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
+    // The task works on its own (its own approval mode): after first-run
+    // setup a new install asks first (#751), which the job's mode replaces
+    // for its runs, so the run does not refuse what would ask.
+    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
+      approvalMode: 'auto' });
     // The run's process finds ~/.edith through its environment: the fixture's.
     const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
     let running;
@@ -976,77 +1516,106 @@ try {
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
     assert.equal(await js("!!document.getElementById('browser-panel')"), false, "a run's tab does not open the panel");
-    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
   }
 
   if (setupMode) {
-    // First run: no prompt cards. The chat says setup is not finished and the
-    // provider form in Settings takes it from there.
-    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner')");
-    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the Settings form, not prompt cards');
+    // First run (#755): three screens take the window, with no prompt cards
+    // and no error: Welcome, Connect (a service, its key, Test, a model) and
+    // how much Wingman asks.
+    const screen = name => until(`document.querySelector('.first-run')?.dataset.screen === ${JSON.stringify(name)}`);
+    await screen('welcome');
+    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the first-run screens, not prompt cards');
+    assert.equal(await js("!!document.getElementById('sidebar')"), false, 'first run takes the window');
+    assert.equal(await js("document.activeElement?.id"), 'first-run-title', 'each screen starts at its heading');
+    await shot('setup-welcome');
+    await js("document.getElementById('first-run-start').click()");
+    await screen('connect');
+    // A preset needs only its key.
+    assert.equal(await js("document.querySelector('.first-run-service[aria-pressed=true]')?.dataset.service"), 'openai');
+    assert.equal(await js("!!document.getElementById('first-run-url')"), false, 'a preset needs no address');
+    assert.equal(await js("!!document.getElementById('first-run-key')"), true, 'a preset asks for its key');
+    // "I don't have a key" says what to ask for, with Copy.
+    await js("document.getElementById('first-run-no-key').click()");
+    await screen('no-key');
+    assert.match(await js("document.getElementById('first-run-request').textContent"), /a key for it[\s\S]*which model to use/);
+    assert.equal(await js("!!document.querySelector('.first-run-copy-button')"), true);
+    await shot('setup-no-key');
+    await js("[...document.querySelectorAll('.first-run button')].find(button => button.textContent === 'Back').click()");
+    await screen('connect');
+    // The Settings path earlier releases had still works: the chat says setup
+    // is not finished and the full provider form is there; "Set up step by
+    // step" comes back to the screens.
+    await js("document.getElementById('first-run-settings').click()");
+    await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
+    assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
+    await js("document.getElementById('place-back').click()");
+    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
     await shot('setup-banner');
-    await js("document.getElementById('settings').click()");
-    await until("!!document.querySelector('#settings-providers form.editor')");
-    // A service fills the address; "Other" asks for one.
-    const choose = (selector, value) => js(`(() => {
-      const field = document.querySelector(${JSON.stringify(selector)});
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    assert.equal(await js("!!document.querySelector('#settings-providers input[type=\"url\"]')"), false, 'a preset needs no address');
-    await choose('#provider-service', 'other');
-    await until("!!document.querySelector('#settings-providers input[type=\"url\"]')");
-    await fill('#settings-providers input[type="url"]', endpoint);
-    await fill('#settings-providers input[type="password"]', 'smoke-fixture');
-    // Check connection lists the models before anything is saved; picking
-    // one checks its tool calls and sets the tool mode.
-    await js("[...document.querySelectorAll('#settings-providers button')].find(button => button.textContent === 'Check connection').click()");
-    await until("[...document.querySelectorAll('.model-choices button')].some(button => button.textContent === 'fixture')");
-    await js("[...document.querySelectorAll('.model-choices button')].find(button => button.textContent === 'fixture').click()");
-    await until("document.querySelector('.check-result.form-ok')?.textContent.includes('returned a native tool call')");
-    assert.equal(await js("[...document.querySelectorAll('#settings-providers form.editor select')].find(select => [...select.options].some(option => option.value === 'native')).value"), 'native');
-    assert.equal(await js("document.getElementById('provider-model').value"), 'fixture');
-    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false);
+    await js("document.getElementById('setup-guided').click()");
+    await screen('welcome');
+    await js("document.getElementById('first-run-start').click()");
+    await screen('connect');
+    // Another server: its address and key. Test lists the models; picking
+    // one checks its tool calls.
+    await js("document.querySelector('.first-run-service[data-service=\"other\"]').click()");
+    await until("!!document.getElementById('first-run-url')");
+    await fill('#first-run-url', endpoint);
+    await fill('#first-run-key', 'smoke-fixture');
+    await js("document.getElementById('first-run-test').click()");
+    await until("[...document.querySelectorAll('.first-run .model-choices button')].some(button => button.textContent === 'fixture')");
+    await js("[...document.querySelectorAll('.first-run .model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("document.querySelector('.first-run .check-result.form-ok')?.textContent.includes('returned a native tool call')");
+    assert.equal(await js("document.getElementById('first-run-model').value"), 'fixture');
+    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false, 'the key is never shown');
     await shot('setup-checked');
-    // Adding the first provider also starts the agent.
-    await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
-    await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
+    // Continue saves the provider with what the check found; the last screen
+    // has Asks first chosen (#751), and offers Settings' two choices; Plans
+    // first is named as each chat's own.
+    await js("document.getElementById('first-run-continue').click()");
+    await screen('ask');
+    assert.equal(await js("document.querySelector('input[name=\"first-run-mode\"]:checked')?.value"), 'ask');
+    assert.equal(await js("[...document.querySelectorAll('input[name=\"first-run-mode\"]')].map(input => input.value).join()"), 'ask,auto');
+    assert.match(await js("document.getElementById('first-run-plans-note')?.textContent ?? ''"), /Plans first.*message box/);
+    assert.equal(await js(`window.wingman.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
+    await shot('setup-ask');
+    await js("document.getElementById('first-run-finish').click()");
+    await until("!document.querySelector('.first-run') && !!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
   // The fixture's provider: 'default' when migrated from the config file
   // above, a new id when first-run setup added it in Settings.
-  const fixtureProvider = await js('window.edith.providers().then(view => view.active)');
+  const fixtureProvider = await js('window.wingman.providers().then(view => view.active)');
   assert.ok(fixtureProvider, 'a provider is active');
-  // First launch (after setup, if any): the feature tour opens once the chat
-  // is ready. It points at real controls, keeps focus, and finishing it
-  // records the installed release so it is not offered again.
-  await until("!!document.querySelector('.tour-card[role=dialog]')");
+  // First launch (after setup, if any): the welcome screen offers the
+  // four-step tour and nothing starts by itself (#755). Show me takes it: it
+  // points at real controls and keeps focus, and finishing it records the
+  // installed release so it is not offered again.
+  await until("!!document.getElementById('tour-offer')");
+  assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'the tour is offered, not started');
+  await shot('tour-offer');
+  await js("document.getElementById('tour-offer-show').click()");
+  await until("document.querySelector('.tour-card[role=dialog]')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
   await until("document.querySelector('.tour-card')?.style.opacity !== '0'");
-  assert.equal(await js("document.querySelector('.tour-card').dataset.step"), 'welcome');
   assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour has focus');
-  await shot('tour-welcome');
-  await js("document.querySelector('.tour-next').click()");
-  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
+  assert.equal(await js("!!document.getElementById('tour-offer')"), false, 'the offer is gone');
   await shot('tour-composer');
-  let sawBots = false;
-  for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
-    if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Schedule is in the More menu: the tour holds it open to point at the item.
-      await until("!!document.querySelector('#nav-menu #nav-schedule') && !!document.querySelector('.tour-spotlight')");
-      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the menu does not take focus from the tour');
+  const tourSteps = [];
+  for (let i = 0; i < 10 && await js("!!document.querySelector('.tour-card')"); i++) {
+    const step = await js("document.querySelector('.tour-card').dataset.step");
+    tourSteps.push(step);
+    if (step === 'sidebar') {
+      await until("!!document.querySelector('#sidebar:not(.collapsed)') && !!document.querySelector('.tour-spotlight')");
+      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
-    if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
-      sawBots = true;
-      await until("!!document.querySelector('.tour-spotlight')");
-      await shot('tour-bots');
-    }
     await js("document.querySelector('.tour-next').click()");
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await until(`document.querySelector('.tour-card')?.dataset.step !== ${JSON.stringify(step)}`);
   }
+  assert.deepEqual(tourSteps, ['composer', 'conversation', 'answer', 'sidebar'], 'the message box, watching it work, answering, the sidebar');
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
-  assert.equal(await js("!!document.getElementById('nav-menu')"), false, 'the More menu closes with the tour');
+  assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
@@ -1055,10 +1624,10 @@ try {
     await js("document.getElementById('new-chat').click()");
     await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(earlier)} && !document.querySelector('#messages .turn')`);
     const chat = await selectedChat();
-    await until(`window.edith.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
-    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await until(`window.wingman.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
+    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     await js("document.getElementById('input').focus()");
-    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('edith-artifact://'));
+    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('wingman-artifact://'));
     const pageJs = async code => {
       for (let i = 0; i < 200; i++) {
         const page = artifactPage();
@@ -1080,7 +1649,7 @@ try {
       } catch (error) { console.error(`No screenshot of ${name}: ${error.message}`); }
     };
     const viewCount = async count => { for (let i = 0; i < 80 && window.contentView.children.length !== count; i++) await new Promise(resolve => setTimeout(resolve, 25)); return window.contentView.children.length; };
-    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without artifacts has no Artifacts button');
+    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without documents has no Files button');
     workbookPath = join(fixture, 'Supplier spend.xlsx');
     await send('Make the artifacts');
     try { await until(`(${answerText}).includes('Made the documents')`, 1600); }
@@ -1091,25 +1660,28 @@ try {
     assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
       ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /^Page · \d+ (B|KB)$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
+    assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-label')"), 'Files (4)');
     for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
       assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Wingman's artifacts folder`);
     }
     assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
     // The panel opened on the newest one, as a native page over its stage.
     await until("!!document.getElementById('artifact-panel')");
-    assert.equal(await js("document.getElementById('artifact-pick').selectedOptions[0].textContent"), 'Supplier report');
+    assert.equal(await js("document.querySelector('#files-list [aria-pressed=true]')?.textContent"), 'Supplier report');
+    assert.equal(await js("document.getElementById('panel-files').getAttribute('aria-pressed')"), 'true', 'the panel is on Files');
+    assert.equal(await js("document.querySelector('#artifact-panel .panel-scope').textContent"), 'Documents this chat made');
     assert.equal(await viewCount(1), 1, 'the artifact is a view in the window');
     const stage = await js("(({ left, top, width, height }) => ({ x: Math.round(left), y: Math.round(top), width: Math.floor(width), height: Math.floor(height) }))(document.getElementById('artifact-stage').getBoundingClientRect())");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
     for (let i = 0; i < 200 && !/report\.pdf$/.test(artifactPage()?.getURL() ?? ''); i++) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.match(artifactPage().getURL(), /^edith-artifact:\/\/[0-9a-f]{32}\/Supplier%20report\.pdf$/);
+    assert.match(artifactPage().getURL(), /^wingman-artifact:\/\/[0-9a-f]{32}\/Supplier%20report\.pdf$/);
     await shot('artifact-panel');
     await pageShot('artifact-page-pdf');
     // The renderer names an artifact by chat and id; nothing else is accepted.
-    assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
-    assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
-    assert.match(await js("window.edith.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
+    assert.match(await js(`window.wingman.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
+    assert.match(await js(`window.wingman.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
+    assert.match(await js("window.wingman.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
 
     // The page: its own script runs; it has no bridge and no network, and it
     // cannot leave. A link it follows is offered to the user instead.
@@ -1144,7 +1716,7 @@ try {
     await until("!document.querySelector('.artifact-link')");
 
     // The workbook write_document saved: a preview built from the file.
-    await js("(pick => { pick.value = 'a2'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a2]').click()");
     await pageUntil("document.querySelectorAll('.tabs label').length === 2");
     assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
       ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
@@ -1154,7 +1726,7 @@ try {
     await pageShot('artifact-page-xlsx');
 
     // The presentation: its slides, drawn from the file.
-    await js("(pick => { pick.value = 'a3'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a3]').click()");
     await pageUntil("document.querySelectorAll('.slide').length === 3");
     assert.match(await pageJs("document.querySelector('.slide').textContent"), /Supplier reviewSmoke test/);
     assert.match(await pageJs("document.querySelectorAll('.slide')[1].textContent"), /Spend is up 13%.*Northwind leads.*<img src=x onerror=alert\(1\)>/);
@@ -1164,9 +1736,9 @@ try {
     await pageShot('artifact-page-pptx');
 
     // Something drawn over the panel hides the page; it comes back after.
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     assert.equal(await viewCount(0), 0, 'the page hides under the drawer');
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     assert.equal(await viewCount(1), 1, 'the page comes back');
 
     // A revision is a new version of the same artifact: the card says so and
@@ -1175,11 +1747,11 @@ try {
     await until(`(${answerText}).includes('Revised: artifact_updated.')`, 800);
     await until(idle);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /version 2$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
     await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
 
     // In Ask mode the approval names the document and its file, not its content.
-    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
+    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
     await send('Ask before making it');
     await until("!!document.getElementById('confirm')");
     const asked = await js("document.getElementById('prompt').textContent");
@@ -1191,16 +1763,16 @@ try {
     await until(`(${answerText}).includes('Approved and made.')`, 800);
     await until(idle);
     await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
-    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
-    // The browser comes in front when asked for, and the artifact returns when it closes.
+    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    // The header's Browser switches the panel to the browser, and its switch back to Files.
     await js("document.getElementById('browser-toggle').click()");
     await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'the artifact page is gone with its panel');
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-files').click()");
     await until("!!document.getElementById('artifact-panel') && !document.getElementById('browser-panel')");
     assert.equal(await viewCount(1), 1);
     // Closing the panel removes the page; the header button brings it back.
-    await js("document.getElementById('artifact-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'no page is shown with the panel closed');
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'false');
@@ -1209,20 +1781,32 @@ try {
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'true');
     await js("document.getElementById('artifact-toggle').click()");
     await until("!document.getElementById('artifact-panel')");
-    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     // A new conversation in the chat starts without the old one's artifacts.
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("!document.getElementById('artifact-toggle')");
   }
-  assert.ok(sawBots, 'the tour points at Bots');
-  await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
+  await until("window.wingman.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
+  // The fixture provider's model list was never listed, so the model picker
+  // stays and can list it (#749). It lists one model: once the providers are
+  // read again (after the next run) the picker goes, checked further down.
+  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
+  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
+  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
+  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
+  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.equal(await js(`window.wingman.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
-  // Landmarks: the sidebar, the chat list and the sections are labelled.
-  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=\"Open chats\"]') && !!document.querySelector('nav[aria-label=Sections]')"), true);
-  assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
+  // Landmarks: the sidebar, the chat list, the places and the foot are labelled.
+  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=Chats]') && !!document.querySelector('aside#sidebar nav[aria-label=Places]') && !!document.querySelector('aside#sidebar nav[aria-label=\"Help and settings\"]')"), true);
+  // One polite live region for the window (#759); the status line is not one.
+  assert.equal(await js("document.getElementById('announcer').getAttribute('aria-live')"), 'polite');
+  assert.equal(await js("document.getElementById('status').hasAttribute('aria-live') || document.getElementById('status').hasAttribute('role')"), false);
   await shot('empty');
 
   // The chat's working folder, just above the message box. The main process
@@ -1233,23 +1817,21 @@ try {
   const dialogRequests = [];
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
-    await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
+    await until("!!document.getElementById('attach') && !document.querySelector('.folder-chip')");
     // The chat on screen: after first-run setup New chat opens a second
     // chat (the first one holds the setup messages) (#292).
     const folderChat = JSON.stringify(await selectedChat());
-    // (The composer sits in its dock, which also anchors the side answer.)
-    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
-    assert.equal(await js(`window.edith.chats.pickDirectory(${folderChat})`), null);
+    assert.equal(await js(`window.wingman.chats.pickDirectory(${folderChat})`), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
-    await js("document.getElementById('folder-pick').click()");
-    await until("!!document.querySelector('.folder-bar.chosen')");
-    assert.equal(await js("document.querySelector('.folder-name').textContent"), 'Smoke project');
-    assert.equal(await js("document.querySelector('.folder-path').textContent"), projectFolder);
-    assert.equal(await js(`window.edith.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
+    await chooseInMenu('folder-pick', 'attach');
+    await until("!!document.querySelector('#composer .composer-tools .folder-chip')");
+    assert.equal(await js("document.querySelector('.folder-chip .folder-name').textContent"), 'Smoke project');
+    assert.equal(await js("document.getElementById('folder-clear').getAttribute('aria-label')"), `Stop working in ${projectFolder}`);
+    assert.equal(await js(`window.wingman.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
     await shot('folder');
     await js("document.getElementById('folder-clear').click()");
-    await until("!document.querySelector('.folder-bar.chosen') && !!document.getElementById('folder-pick')");
+    await until("!document.querySelector('.folder-chip')");
   } finally { dialog.showOpenDialog = realOpenDialog; }
 
   // Slash commands.
@@ -1259,8 +1841,12 @@ try {
   assert.match(await js("document.getElementById('input').value"), /^\/save /);
 
   // A reply: safe Markdown with a table, links and a copyable code block.
+  // The live region says it started and finished, not each phase (#759).
+  await js("window.announced = []; new MutationObserver(() => { const text = document.getElementById('announcer').textContent; if (text) window.announced.push(text); })"
+    + ".observe(document.getElementById('announcer'), { childList: true, subtree: true, characterData: true }); true");
   await send('Hello');
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
+  await until("window.announced.join(' | ') === 'Started. | Finished.'");
   assert.equal(await js("document.querySelectorAll('#messages img, #messages script').length"), 0);
   assert.equal(await js("document.querySelectorAll('#messages .answer li').length"), 2);
   assert.equal(await js("document.querySelectorAll('#messages .answer table tbody tr').length"), 2);
@@ -1268,35 +1854,27 @@ try {
   assert.equal(await js("[...document.querySelectorAll('#messages a')].map(a => a.getAttribute('href')).join(' ')"), 'https://example.com/docs');
   assert.equal(await js("document.querySelectorAll('#messages a[href^=javascript]').length"), 0);
   assert.equal(await js("document.querySelectorAll('#messages pre .copy-code').length"), 1);
-  // The copy button writes the code to the clipboard. The user's clipboard is
-  // restored afterwards, and its contents are never printed.
-  const savedClipboard = await clipboard.readText();
-  try {
-    await clipboard.writeText('');
-    window.focus(); window.webContents.focus();
+  // The copy button copies the code.
+  await stayBehind();
+  await watchClipboard(async copied => {
     await window.webContents.executeJavaScript("document.querySelector('#messages pre .copy-code').click()", true);
     await until("document.querySelector('#messages pre .copy-code').textContent === 'Copied'");
-    let copied = false;
-    for (let i = 0; i < 40 && !copied; i++) {
-      copied = (await clipboard.readText()).trimEnd() === 'const ready = true;';
-      if (!copied) await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    assert.ok(copied, 'the copy button did not put the code block on the clipboard');
-  } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    assert.ok(await copiedBecomes(copied, text => text.trimEnd() === 'const ready = true;'), 'the copy button did not put the code block on the clipboard');
+  });
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // The chat model picker lists the provider's models and marks the current one.
-  await js("document.querySelector('.model-picker .model-trigger').click()");
-  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture')");
-  await shot('model-picker');
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
-  await until("!document.querySelector('.model-menu')");
+  // With one model in the provider's full list there is no model picker
+  // beside Send (#749): the list was loaded above, and the runs since have
+  // read the providers again.
+  await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
-  // Sessions: keep, clear the chat, resume from History, rename, delete.
-  await js("document.getElementById('keep-conversation').click()");
-  await until("window.edith.sessions().then(items => items.length === 1 && items[0].kept === true)");
-  await until("document.getElementById('keep-conversation').getAttribute('aria-pressed') === 'true'");
+  // Sessions: pin, clear the chat, resume from History, rename, delete.
+  await chooseInMenu('keep-conversation');
+  await until("window.wingman.sessions().then(items => items.length === 1 && items[0].kept === true)");
+  await openMenuFor('keep-conversation');
+  await until("document.getElementById('keep-conversation').getAttribute('aria-checked') === 'true'");
+  await closeMenu();
   await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
   await js("document.getElementById('nav-history').click()");
@@ -1308,13 +1886,13 @@ try {
   await fill('main[aria-label=History] .search-field input', '');
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
-  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Kept] .session-keep.kept')"), 'the kept conversation is listed first, pinned');
+  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Pinned] .session-keep.kept')"), 'the pinned conversation is listed first');
   // Renaming a row names the conversation.
   await js("document.querySelector('.session-row .session-action').click()");
   await until("!!document.querySelector('.session-rename')");
   await fill('.session-rename', 'Smoke renamed');
   await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
-  await until("window.edith.sessions().then(items => items[0]?.title === 'Smoke renamed')");
+  await until("window.wingman.sessions().then(items => items[0]?.title === 'Smoke renamed')");
   await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
   // A word of the reply finds the conversation with the word marked in its
   // snippet (as text, not Markdown), and the chat opens with it highlighted.
@@ -1368,8 +1946,8 @@ try {
   await fill('#input', '');
 
   // Concurrent chats: a second chat answers while the first keeps working.
-  assert.match(await js("window.edith.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
-  assert.match(await js("window.edith.chats.submit('chat-000000000000', 'x').then(() => 'accepted', error => error.message)"), /closed/);
+  assert.match(await js("window.wingman.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
+  assert.match(await js("window.wingman.chats.submit('chat-000000000000', 'x').then(() => 'accepted', error => error.message)"), /closed/);
   const firstChat = await selectedChat();
   assert.ok(firstChat);
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
@@ -1383,19 +1961,49 @@ try {
   await until("document.activeElement?.id === 'input'");
   await send('Hello from the second chat');
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
-  const statusOf = id => js(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
+  const statusOf = id => js(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
-  assert.match(await js("window.edith.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /every chat/);
+  assert.match(await js("window.wingman.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /every chat/);
   // Each chat has its own model: the second chat switches while the first is
   // still working, and the first keeps its own.
-  const selectionOf = id => js(`window.edith.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
-  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  const selectionOf = id => js(`window.wingman.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
+  assert.equal(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
   assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
   assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
-  assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
+  // With two, the picker beside Send lists them and marks the current one.
+  assert.ok(await js("!!document.querySelector('#composer .composer-tools .model-picker')"), 'the picker sits under the message box');
+  await js("document.querySelector('.model-picker .model-trigger').click()");
+  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture-two')");
+  await shot('model-picker');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.match(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
-  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.equal(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+
+  // Each chat has its own browser (#808): a tab the user opens belongs to the
+  // chat in view, the panel's tabs follow the chat shown, and the panel
+  // cannot act on another chat's tab by its id.
+  const browserTabs = 'window.wingman.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
+  const blankTab = await js("window.wingman.browser.open('')");
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  // The panel stays open and shows the tabs of the chat in view (#809).
+  await js("document.getElementById('browser-toggle').click()");
+  await until("document.querySelectorAll('#browser-panel .browser-tab').length === 1");
+  assert.equal(await js("document.querySelector('#browser-panel .panel-scope').textContent"), "This chat's browser · 1 tab");
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
+  await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"This chat's browser\"");
+  await js("document.getElementById('panel-close').click()");
+  await until("!document.getElementById('browser-panel')");
+  assert.match(await js(`window.wingman.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
+  await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  await js(`window.wingman.browser.close(${JSON.stringify(blankTab)})`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
 
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');
@@ -1404,6 +2012,7 @@ try {
   assert.match(await js("document.querySelector('.risk-findings').textContent"), /Deletes files recursively/);
   assert.match(await js("document.querySelector('.risk-findings').textContent"), /recursive delete/);
   assert.equal(await js("document.activeElement?.id"), 'cancel', 'Deny has focus for a risky approval');
+  await until("window.announced.includes('Needs your answer.')");
   assert.match(await js("document.getElementById('prompt-label').textContent"), /edith-smoke-nonexistent/);
   assert.doesNotMatch(await js("document.getElementById('prompt-label').textContent"), /Risky command/);
   await until(`${chatItem(secondChat)}?.classList.contains('status-awaiting_approval') && document.querySelector('.sidebar-heading .chat-badge')?.textContent === '1'`);
@@ -1443,6 +2052,9 @@ try {
   await shot('step-details');
 
   // A running step expands to its live output; the result replaces it.
+  // After first-run setup a new install asks first (#751): this command runs
+  // without a card, as it does in a configuration from an earlier release.
+  await js(`window.wingman.chats.setMode(${JSON.stringify(secondChat)}, 'auto')`);
   await send('Stream live output');
   await until("!!document.querySelector('.turn-active .step-running .step-head:not([disabled])')");
   await js("document.querySelector('.turn-active .step-running .step-head').click()");
@@ -1452,8 +2064,8 @@ try {
   await shot('step-live-output');
   await until(`${idle} && (${answerText}).includes('Streaming finished')`, 1_200);
   assert.equal(await js("!!lastTurn().querySelector('.step-live')"), false, 'the result replaces the live output');
-  await until(`window.edith.chats.list().then(view => view.working === 0)`);
-  await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
+  await until(`window.wingman.chats.list().then(view => view.working === 0)`);
+  await js(`window.wingman.chats.close(${JSON.stringify(secondChat)})`);
   await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
   // Settings: one tab at a time; changes save as they are made.
@@ -1461,38 +2073,76 @@ try {
   await js("document.getElementById('settings-tab-general').click()");
   await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
   await shot('settings');
-  const recovery = await js("window.edith.getSettings().then(value => value.recoveryEnabled)");
-  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Session recovery')).click()";
+  const recovery = await js("window.wingman.getSettings().then(value => value.recoveryEnabled)");
+  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Save progress so interrupted work can continue')).click()";
   await js(toggleRecovery);
-  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
+  await until(`window.wingman.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
-  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  await until(`window.wingman.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  // Five plain tabs, then Advanced (#756); the arrow keys move along both.
+  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '5,7');
+  await js("document.getElementById('settings-tab-general').focus(); document.getElementById('settings-tab-general').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  await until("document.getElementById('settings-tab-safety')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'settings-tab-safety'");
+  await until("!!document.querySelector('#settings-panel-safety [data-setting=CONFIRM_TOOLS]')");
+  await js("document.getElementById('settings-tab-updates').click()");
+  await until("document.getElementById('settings-tab-updates')?.getAttribute('aria-selected') === 'true'");
+  await js("document.getElementById('settings-tab-updates').focus(); document.getElementById('settings-tab-updates').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  await until("document.getElementById('settings-tab-model-details')?.getAttribute('aria-selected') === 'true'");
+  await until("!!document.querySelector('#settings-panel-model-details [data-setting=COMPACTION]') && !!document.querySelector('#settings-panel-model-details [data-setting~=PRICE_INPUT_PER_MTOK]')");
+  await js("document.getElementById('settings-tab-learning').click()");
+  await until("!!document.querySelector('#settings-panel-learning [data-setting=LEARNING]')");
+  await js("document.getElementById('settings-tab-general').click()");
+  await until("!!document.querySelector('#settings-panel-general .settings-group h3')");
+  // Appearance (#747), first in General: Text size steps the window's zoom
+  // (the file 6.4 reads), Theme goes to nativeTheme and the window's own
+  // preferences file, which 6.4 does not read.
+  assert.equal(await js("document.querySelector('#settings-panel-general .settings-group h3')?.textContent"), 'Appearance');
+  const step = (group, name) => `[...document.querySelectorAll('[aria-label="${group}"] button')].find(button => button.textContent === '${name}').click()`;
+  const pressed = group => `document.querySelector('[aria-label="${group}"] [aria-pressed=true]')?.textContent`;
+  await js(step('Text size', 'Large'));
+  await until(`${pressed('Text size')} === 'Large'`);
+  assert.equal(window.webContents.getZoomLevel(), 1);
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-zoom.json'), 'utf8')).zoomLevel, 1);
+  await js(step('Text size', 'Default'));
+  await until(`${pressed('Text size')} === 'Default'`);
+  assert.equal(window.webContents.getZoomLevel(), 0);
+  const followed = nativeTheme.themeSource;
+  await js(step('Theme', 'Dark'));
+  await until("window.wingman.preferences().then(view => view.theme === 'dark')");
+  assert.equal(nativeTheme.themeSource, 'dark');
+  await until("matchMedia('(prefers-color-scheme: dark)').matches");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-preferences.json'), 'utf8')).theme, 'dark');
+  await shot('settings-appearance-dark');
+  await js(step('Theme', 'System'));
+  await until("window.wingman.preferences().then(view => view.theme === 'system')");
+  assert.equal(nativeTheme.themeSource, 'system');
+  nativeTheme.themeSource = followed;
   await js("document.getElementById('settings-tab-models').click()");
   await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
-  assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
-  assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
+  assert.equal(await js("window.wingman.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
+  assert.equal(await js("window.wingman.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings-models');
   // The provider form saves the context window of the model in use.
   await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent.includes('Edit')).click()");
   await until("!!document.querySelector('#settings-providers form.editor')");
   await fill('#settings-providers input[aria-label="Context window in tokens"]', '65536');
   await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
-  await until("window.edith.providers().then(view => view.providers[0].windows?.fixture === 65536)");
+  await until("window.wingman.providers().then(view => view.providers[0].windows?.fixture === 65536)");
   await until("!document.querySelector('#settings-providers form.editor')");
   // Subagents: the built-in ones are listed; switching one off is saved and
   // the main process keeps it off.
   await js("document.getElementById('settings-tab-subagents').click()");
   await until("document.querySelectorAll('.subagent-row').length >= 3");
   await js("document.querySelector('.subagent-row:nth-child(3) .switch-only').click()");
-  await until("window.edith.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
+  await until("window.wingman.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
   await until("!!document.querySelector('.subagent-row.is-off')");
   await js("document.querySelector('.subagent-row.is-off button[aria-expanded]').click()");
   await until("!!document.querySelector('.subagent-editor')");
   await shot('settings-subagents');
   await js("document.querySelector('.subagent-row.is-off .switch-only').click()");
-  await until("window.edith.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
+  await until("window.wingman.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
   // Connections: nobody is signed in under the test home. The page offers a
   // sign-in for each cloud; a malformed request is refused before any
   // sign-in starts, and checking or removing a sign-in that is not there
@@ -1500,11 +2150,11 @@ try {
   await js("document.getElementById('settings-tab-connections').click()");
   await until("!!document.querySelector('#settings-connection-microsoft .connection-sign-in')");
   assert.equal(await js("document.querySelectorAll('#settings-connection-microsoft select[aria-label=Cloud] option').length"), 3);
-  assert.equal(await js("window.edith.connections.status().then(view => JSON.stringify([view.microsoft.signedIn, view.microsoft.phase, view.microsoft.account]))"), '[false,"idle",null]');
-  assert.equal(await js("window.edith.connections.signIn({ cloud: 'Mars' }).then(() => 'started', error => error.message)"), 'Invalid sign-in request.');
-  assert.equal(await js("window.edith.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
-  assert.equal(await js("window.edith.connections.refresh().then(view => view.microsoft.signedIn)"), false);
-  assert.equal(await js("window.edith.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
+  assert.equal(await js("window.wingman.connections.status().then(view => JSON.stringify([view.microsoft.signedIn, view.microsoft.phase, view.microsoft.account]))"), '[false,"idle",null]');
+  assert.equal(await js("window.wingman.connections.signIn({ cloud: 'Mars' }).then(() => 'started', error => error.message)"), 'Invalid sign-in request.');
+  assert.equal(await js("window.wingman.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
+  assert.equal(await js("window.wingman.connections.refresh().then(view => view.microsoft.signedIn)"), false);
+  assert.equal(await js("window.wingman.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
   await shot('settings-connections');
   // System: storage, moving data and custom tools; updates are no longer here.
   await js("document.getElementById('settings-tab-system').click()");
@@ -1512,7 +2162,7 @@ try {
   // Updates: its own tab; the installed release shows; this source checkout updates with git.
   await js("document.getElementById('settings-tab-updates').click()");
   await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates .update-hero-running')?.textContent.includes('Running: Wingman')");
-  assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
+  assert.equal(await js("window.wingman.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
   // Checking ends in an offer, "Up to date" or an error (offline, or no
   // release published yet); this checkout never offers to install.
   await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check now')).click()");
@@ -1521,7 +2171,7 @@ try {
   await shot('settings-updates');
   // The tour can be taken again from Settings; Escape skips it.
   await js("document.querySelector('#settings-tour .tour-replay').click()");
-  await until("document.querySelector('.tour-card')?.dataset.step === 'welcome' && !!document.getElementById('conversation')");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.getElementById('conversation')");
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await until("!document.querySelector('.tour-layer')");
   await js("document.getElementById('settings').click()");
@@ -1538,19 +2188,22 @@ try {
   await until(`document.querySelectorAll('.chat-item').length === ${chatsBefore + 1} && document.querySelectorAll('#messages .turn, #messages .message').length === 0`);
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
-  // Every section is reachable and renders its data.
-  // History keeps its icon; the others are in the More menu, which takes
-  // focus, closes on Escape and marks its button while one of them shows.
-  await openMoreMenu();
-  assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Changes|Memory|Usage|Help' : 'Schedule|Skills|Memory|Usage|Help');
-  assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
-  await shot('more-menu');
-  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-  await until("!document.getElementById('nav-menu') && document.activeElement?.id === 'nav-more'");
-  assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
-  await openFromMore('memory');
-  assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
+  // Every place is reachable from a labelled row and renders its data. The
+  // places are listed by name (no More menu, no icon row); Help and Settings
+  // are at the foot; All bots and Upcoming are under the bots.
+  await until("document.querySelectorAll('#places .place-row').length >= 3");
+  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"),
+    process.platform === 'win32' ? 'Skills|Memory|History|Scripts|Changes' : 'Skills|Memory|History');
+  assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
+  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Upcoming');
+  assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
+  assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
+    'nothing in the navigation is unlabelled');
+  await shot('sidebar-places');
+  await openPlace('memory');
+  assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
+  assert.equal(await js("document.getElementById('place-back')?.textContent"), 'Back to chat');
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'there is no tab strip');
   // The suggested memory comes first; the remembered ones follow, newest first.
   const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
   await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
@@ -1572,38 +2225,115 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
-  await openFromMore('schedule');
-  await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
-  await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
-  await until("!!document.querySelector('.editor')");
-  // Bots live on their own page, not in the schedule list.
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
-  // The list can be searched, like every list page.
-  await fill('main[aria-label=Schedule] .search-field input', 'no task is called this');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 0 && document.querySelector('main[aria-label=Schedule] .empty')?.textContent.startsWith('Nothing matches')");
-  await fill('main[aria-label=Schedule] .search-field input', '');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 1");
-  await shot('schedule');
-  await js("document.getElementById('nav-bots').click()");
-  await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
-  const botRows = await js("document.querySelectorAll('main[aria-label=Bots] .row').length");
-  assert.ok(botRows > 1, 'the fixture has more than one bot');
-  await fill('main[aria-label=Bots] .search-field input', 'supplier portal');
-  await until("[...document.querySelectorAll('main[aria-label=Bots] .row-title > span:first-child')].map(node => node.textContent).join() === 'Supplier portal bot'");
-  await fill('main[aria-label=Bots] .search-field input', '');
-  await until(`document.querySelectorAll('main[aria-label=Bots] .row').length === ${botRows}`);
-  await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
-  await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
-  assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
-  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] button')].some(button => button.textContent.includes('Teach in chat'))"));
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .page-actions button')].at(-1).click()");
-  await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
+  // Bots and scheduled tasks are one list (#757, board M9). The sidebar lists
+  // the task after the bots, with a clock, and its row shows it on the Bots
+  // page, where every bot and task is a row once and says what it is.
+  const botsPage = 'main[aria-label=Bots]';
+  const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;
+  assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
+    'b0b0b0b0|b1b1b1b1|task:f1f1f1f1');
+  await js("document.querySelector('.task-item[data-task-id=f1f1f1f1] .chat-open').click()");
+  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Scheduled task · learns from each run: off · Weekdays at/);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-sub')?.textContent.startsWith('Bot · learns from each run · On demand · 3 runs')`);
+  assert.equal(await js(rowNames), 'Supplier portal bot|Price watch bot|Morning inbox summary', 'every bot and task once, the bots first');
+  // One footnote about running while Wingman is closed, for both.
+  assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
+  assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
+  // Upcoming, under the bots in the sidebar (the Schedule page before): what
+  // runs next, by day. The on-demand bots have no next run.
+  await js("document.getElementById('nav-upcoming').click()");
+  await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
+    'Morning inbox summary:Scheduled task');
+  await shot('bots-upcoming');
+  // Picking one shows its row in the list.
+  await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
+  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  // The list can be searched, like every list page: bots and tasks alike.
+  await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
+  await fill(`${botsPage} .search-field input`, 'supplier portal');
+  await until(`${rowNames} === 'Supplier portal bot'`);
+  await fill(`${botsPage} .search-field input`, 'unread email');
+  await until(`${rowNames} === 'Morning inbox summary'`);
+  await fill(`${botsPage} .search-field input`, '');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 3`);
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .report')?.textContent.includes('Orders tab')`);
+  assert.equal(await js(`!!document.querySelector('${botsPage} .report b')`), false);
+  assert.ok(await js(`[...document.querySelectorAll('${botsPage} button')].some(button => button.textContent.includes('Teach in chat'))`));
+  // New bot makes either: Learns from each run is on for a bot, which can
+  // wait to be run; off, it is a scheduled task, which needs a schedule.
+  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  // Its unattended runs work on its own unless the user picks Asks first;
+  // the line under the choice says what that means with nobody watching.
+  const modeHint = "document.getElementById('bot-approval-mode').closest('label').querySelector('small').textContent";
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.equal(await js("[...document.getElementById('bot-approval-mode').options].map(option => option.textContent).join('|')"), 'Works on its own|Asks first');
+  assert.match(await js(modeHint), /Risky and Administrator actions are still skipped and reported/);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until(`(${modeHint}).includes('steps that would ask are skipped and reported')`);
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
+  assert.equal(await js(`document.querySelector('${botsPage} .editor textarea').closest('label').querySelector('span').textContent`), 'Instructions');
   await shot('bots');
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
+  await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
+  await until(`!document.querySelector('${botsPage} .editor')`);
+  // Editing the task: Learns from each run is off; turning it on and saving
+  // makes it a bot with the same id (the task's "Make this a bot"), listed
+  // with the bots, here and in the sidebar.
+  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=f1f1f1f1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+  await until(`!!${taskButton('Edit')}`);
+  await js(`${taskButton('Edit')}.click()`);
+  await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
+  // A task saved before jobs had a mode works on its own, whatever Settings
+  // says (#825 round 5); saving gives it the mode chosen, which it keeps as a bot.
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.doesNotMatch(await js(modeHint), /Settings/);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until("document.getElementById('bot-approval-mode').value === 'ask'");
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
+  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  // Save as a bot opens the new bot's chat, as "Make this a bot" did; All
+  // bots goes back to the list.
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
+  await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  // Create bot opens the new bot's chat too, as Save as a bot does (#825,
+  // round 5). It works on its own unless Asks first is picked. Removed
+  // afterwards, so the steps below see the fixture's bots.
+  await js("document.getElementById('nav-bots').click()");
+  await until(`!!document.querySelector('${botsPage} .page-actions button') && !document.querySelector('${botsPage} .editor')`);
+  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await fill(`${botsPage} .editor input`, 'Smoke form bot');
+  await fill(`${botsPage} .editor textarea`, 'Check the smoke fixture.');
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Create bot');
+  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Smoke form bot'");
+  const formBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.name === 'Smoke form bot');
+  assert.deepEqual([formBot.kind, formBot.approval_mode], ['bot', 'auto']);
+  await until(`document.querySelector('.bot-item[data-bot-id="${formBot.id}"]')?.classList.contains('selected') === true`);
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  await js(`window.wingman.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
+  await js("document.getElementById('nav-bots').click()");
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
+  const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
+  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
-  const shownBeforeBot = (await js("window.edith.chats.list()")).activeChatId;
+  const shownBeforeBot = (await js("window.wingman.chats.list()")).activeChatId;
   const chatRowsBeforeBot = await js("document.querySelectorAll('.chat-item').length");
   await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0] .chat-open').click()");
   await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Supplier portal bot'");
@@ -1611,20 +2341,20 @@ try {
   assert.equal(await js("document.querySelectorAll('.chat-item').length"), chatRowsBeforeBot, "a bot's chat is not listed among the chats");
   assert.equal(await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0]').classList.contains('selected')"), true);
   assert.equal(await js("!!document.getElementById('settle-chat')"), false);
-  assert.equal((await js("window.edith.chats.list()")).chats.filter(chat => chat.botId === 'b0b0b0b0').length, 1);
+  assert.equal((await js("window.wingman.chats.list()")).chats.filter(chat => chat.botId === 'b0b0b0b0').length, 1);
   await js("[...document.querySelectorAll('.bot-welcome .starter')].find(button => button.textContent === 'Do your task now').click()");
   await until("document.getElementById('input').value.startsWith('Carry out your mission now')");
   await fill('#input', '');
   await shot('bot-chat');
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
-  assert.equal((await js("window.edith.chats.list()")).chats.some(chat => chat.botId), false);
+  assert.equal((await js("window.wingman.chats.list()")).chats.some(chat => chat.botId), false);
   // A run's report waits on the bot's row, is placed in the bot's chat when
   // it opens, and is still there when the chat is opened again. History
   // leaves the bot's conversation to the bot.
   const hasRunReport = "[...document.querySelectorAll('#conversation .message-notice')].some(node => node.textContent.includes('Run report') && node.textContent.includes('Widgets cost $4 today.'))";
   const priceBotSub = "document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-sub')?.textContent";
-  const sessionsBeforeBot = new Set((await js("window.edith.sessions()")).map(session => session.id));
+  const sessionsBeforeBot = new Set((await js("window.wingman.sessions()")).map(session => session.id));
   await until(`${priceBotSub} === 'New report'`);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
@@ -1633,24 +2363,46 @@ try {
   await shot('bot-report');
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
-  assert.deepEqual((await js("window.edith.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
+  assert.deepEqual((await js("window.wingman.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
   assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
-  await openFromMore('skills');
+  // /schedule typed in a chat opens the Bots page's Upcoming view and adds nothing to the conversation.
+  await until("!!document.getElementById('conversation') && !document.querySelector('.place')");
+  const entriesBeforeSchedule = await js("document.querySelectorAll('#messages .message, #messages .turn').length");
+  await send('/schedule');
+  await until("document.querySelector('.place')?.dataset.place === 'bots' && document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  await until("[...document.querySelectorAll('main[aria-label=Bots] .upcoming-list span')].some(node => node.textContent === 'Morning inbox summary')");
+  await js("document.getElementById('place-back').click()");
+  await until("!document.querySelector('.place') && !!document.getElementById('conversation')");
+  assert.equal(await js("document.querySelectorAll('#messages .message, #messages .turn').length"), entriesBeforeSchedule);
+  await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
+  // Skills are named for people (#753): a title and a plain summary, the id
+  // beside a title that does not already say it. A built-in skill gives
+  // both; the fixture skill's title is its own first heading.
+  const skillTitleOf = name => `document.querySelector('main[aria-label=Skills] .row[data-skill-name=${name}] .row-title > span:first-child')?.textContent`;
+  assert.equal(await js(skillTitleOf('browser-research')), 'Web research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .skill-id')?.textContent"), 'browser-research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .row-sub').textContent"),
+    'Answers a question from sources it reads and checks, with dated links you can follow.');
+  assert.equal(await js(skillTitleOf('smoke-steps')), 'Smoke steps');
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps] .skill-id')"), false);
+  // One Learning control, in Settings: the page names the mode and links there.
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] select')"), false);
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, Learning details');
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
-  await until("[...document.querySelectorAll('main[aria-label=Skills] .row-title > span:first-child')].map(node => node.textContent).join() === 'smoke-steps'");
+  await until("[...document.querySelectorAll('main[aria-label=Skills] .row')].map(row => row.dataset.skillName).join() === 'smoke-steps'");
   await fill('main[aria-label=Skills] .search-field input', '');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   // A personal skill is corrected in the app: main refuses an unsafe edit,
   // a saved one is version 2 with its change in History, and the changed
   // text shows as text.
-  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillRow = "document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps]')";
   const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
   const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await until(`!!${skillRow}`);
@@ -1670,12 +2422,12 @@ try {
   await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
   assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
   await shot('skills-edit');
-  assert.match(await js("window.edith.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
-  assert.match(await js("window.edith.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
-  assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
+  assert.match(await js("window.wingman.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.wingman.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.wingman.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
-    await openFromMore('scripts');
+    await openPlace('scripts');
     await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
     assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
     await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
@@ -1714,42 +2466,48 @@ try {
     await until("document.getElementById('input').value === ''");
     // Changes: the record with its diff and scripts as text; rolling back is
     // only a request in the composer.
-    await openFromMore('changes');
+    await openPlace('changes');
     await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
     assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
     await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
     await until("document.querySelector('main[aria-label=Changes] .diff-add')?.textContent.includes('+ [(key)] Note: String: <b>x</b>')");
     assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
-    assert.match(await js("window.edith.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
+    assert.match(await js("window.wingman.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
     await shot('changes');
     await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask Wingman to roll back').click()");
     await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
   } else {
-    await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
     assert.equal(await js("!!document.getElementById('nav-changes')"), false);
   }
-  // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
-  await openFromMore('usage');
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
-  assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');
-  await js("[...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1).focus()");
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tooltip')");
-  await shot('usage');
-  await js("[...document.querySelectorAll('main[aria-label=Usage] .segmented button')].find(button => button.textContent === '24 hours').click()");
-  await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
-  await shot('usage-24h');
+  // Usage, a tab of Settings: totals, a bar per day or hour with a hover/focus breakdown, models.
   await js("document.getElementById('settings').click()");
+  await until("document.querySelector('.place')?.dataset.place === 'settings'");
+  await js("document.getElementById('settings-tab-usage').click()");
+  await until("!!document.querySelector('#settings-usage .usage-tile')");
+  assert.equal(await js("document.querySelectorAll('#settings-usage .usage-bar').length"), 7);
+  assert.equal(await js("document.querySelector('#settings-usage .usage-models td')?.textContent"), 'fixture');
+  // focus() moves the page's focus, but the focus event fires only while the
+  // window has the operating system's focus: without it, send the event.
+  await js(`(() => {
+    const bar = [...document.querySelectorAll('#settings-usage .usage-bar')].at(-1);
+    bar.focus();
+    if (!document.hasFocus()) bar.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  })()`);
+  await until("!!document.querySelector('#settings-usage .usage-tooltip')");
+  await shot('usage');
+  await js("[...document.querySelectorAll('#settings-usage .segmented button')].find(button => button.textContent === '24 hours').click()");
+  await until("document.querySelectorAll('#settings-usage .usage-bar').length === 24");
+  await shot('usage-24h');
   await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
   // The chat with a conversation (the oldest, unless first-run setup ran in
   // a chat of its own before it).
   await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
-  await until("!!document.getElementById('activity-toggle')");
-  await js("document.getElementById('activity-toggle').click()");
+  await until("!!document.getElementById('chat-menu-toggle')");
+  await chooseInMenu('activity-toggle');
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
   // The context meter: the chat has had requests, so it shows how full it is.
   await until("!!document.querySelector('section[aria-label=Context] .context-meter')");
@@ -1761,9 +2519,9 @@ try {
   assert.equal(await js("document.querySelectorAll('section[aria-label=Usage] .stat-tile').length"), 3);
   assert.equal(await js("document.querySelectorAll('#activity-log .log-detail').length"), 0);
   assert.equal(await js("document.querySelectorAll('.log-fold .log-line:not(.log-detail)').length"), 0);
-  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
+  await js("[...document.querySelectorAll('section[aria-label^=What] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
   assert.equal(await js("document.querySelectorAll('#activity-log .log-line:not(.log-warning):not(.log-error)').length"), 0);
-  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent === 'All').click()");
+  await js("[...document.querySelectorAll('section[aria-label^=What] .chip')].find(chip => chip.textContent === 'All').click()");
   await shot('activity');
   await js("document.querySelector('#activity .drawer-body').scrollTo(0, 1e6)");
   await shot('activity-log');
@@ -1771,20 +2529,81 @@ try {
   await js("document.querySelector('.drawer-foot [aria-controls=debug-packs]').click()");
   await until("!!document.getElementById('debug-packs')");
   await shot('activity-packs');
-  await js("document.getElementById('activity-toggle').click()");
+  await chooseInMenu('activity-toggle');
   await until("document.getElementById('activity').hidden");
-  // Settling: the chat moves to the Settled group and Wingman shows the most
-  // recent open chat (none is created); reopening it moves it back.
+  await checkPanelFault();
+  // Done (#748): the chat leaves Chats for History and Wingman shows a new
+  // chat; Undo on the notice brings it back. Opened from History, a Done
+  // chat says so, and a message brings it back to Chats.
   const settledChat = await selectedChat();
   await js("document.getElementById('settle-chat').click()");
-  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)} && !!document.querySelector('.settled-group')`);
-  await js("document.querySelector('.settled-toggle').click()");
-  await until(`!!document.querySelector('#settled-list ${'.chat-item'}[data-chat-id=${JSON.stringify(settledChat)}]')`);
-  await shot('settled');
-  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
-  await until("document.querySelector('.status-pill.tone-settled') && document.getElementById('settle-chat')?.textContent.includes('Reopen')");
+  await until(`!${chatItem(settledChat)} && !!document.querySelector('.done-toast') && document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)}`);
+  assert.equal(await js("document.querySelectorAll('#messages .turn, #messages .message-user').length"), 0, 'a new chat is shown');
+  assert.equal(await js("!!document.querySelector('.settled-group, #settled-list')"), false, 'there is no Settled group');
+  await shot('done');
+  await js("document.getElementById('done-undo').click()");
+  await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
+  const doneTitle = (await js("window.wingman.chats.list()")).chats.find(chat => chat.id === settledChat).title;
   await js("document.getElementById('settle-chat').click()");
-  await until(`!document.querySelector('.settled-group') && !!${chatItem(settledChat)}`);
+  await until(`!${chatItem(settledChat)}`);
+  // History lists the conversation (the newest row with its title: with
+  // recovery off, as in this fixture, it is saved under an id of its own).
+  const rowOfDone = `window.wingman.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
+  await until(rowOfDone);
+  const doneRow = await js(rowOfDone);
+  await js("document.getElementById('nav-history').click()");
+  await until(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open')`);
+  assert.equal(await js(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .tag')`), false, 'a Done row is not tagged In Chats');
+  await js(`document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open').click()`);
+  await until("!!document.querySelector('.done-banner') && !document.getElementById('settle-chat')");
+  assert.match(await js("document.getElementById('input').placeholder"), /to continue this chat/);
+  await send('Back to this one');
+  await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
+  // Done by Wingman (#748): a reply that marks the work finished leaves the
+  // shown chat in Chats; once the user has seen it and goes to another chat
+  // it moves to History and the notice offers Undo. Never a pinned chat:
+  // this one is pinned, so it is unpinned first. Seen means shown while the
+  // window is focused (#825 round 5): the app's window answers as not
+  // focused at first, as with another program in front, whatever the
+  // operating system's focus is in this run.
+  await js(`window.wingman.chats.keep(${JSON.stringify(settledChat)}, false)`);
+  const appWindowFocused = window.isFocused;
+  let appFocused = false;
+  window.isFocused = () => appFocused;
+  const pause = () => new Promise(resolve => setTimeout(resolve, 300));
+  const selectedIs = id => `document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(id)}`;
+  let otherChat = null;
+  try {
+    await send('Finish the smoke errand');
+    await until(`${idle} && [...document.querySelectorAll('#messages .answer')].some(answer => answer.textContent.includes('The errand is finished.'))`);
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+    otherChat = await js("document.querySelector('.chat-item:not(.selected)')?.dataset.chatId ?? null");
+    assert.ok(otherChat, 'another chat to go to');
+    await js(`${chatItem(otherChat)}.querySelector('.chat-open').click()`);
+    await until(selectedIs(otherChat));
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'a reply that finished while the window was not focused was not seen');
+    await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+    await until(selectedIs(settledChat));
+    await pause();
+    // The window gets focus: the chat on screen has been seen.
+    appFocused = true;
+    window.emit('focus');
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+    await js(`${chatItem(otherChat)}.querySelector('.chat-open').click()`);
+    await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+  } finally { window.isFocused = appWindowFocused; }
+  assert.equal((await js("window.wingman.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
+  // Undo brings the chat back to Chats and leaves the user where they are.
+  await js("document.getElementById('done-undo').click()");
+  await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-toast')`);
+  await pause();
+  assert.ok(await js(selectedIs(otherChat)), 'Undo after Done by Wingman does not show the chat');
+  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+  await until(selectedIs(settledChat));
+  await js(`window.wingman.chats.keep(${JSON.stringify(settledChat)}, true)`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');
@@ -1804,38 +2623,71 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
-  // Everything opens as a tab: a section from the sidebar, then Ctrl+W
-  // closes it. Closing a chat's tab only hides it: the chat stays in the
-  // sidebar, which opens the tab again.
-  const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
-  const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
-  const tabbedChat = await selectedChat();
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  // A place opens in the main area: visiting every place shows one at a
+  // time, the next place replaces the last, and Ctrl+W, Escape or Back to
+  // chat return to the chat in view. There is no tab strip (#754).
+  const shownPlace = "document.querySelector('.place')?.dataset.place";
+  const chatInView = `!${shownPlace} && !!document.getElementById('conversation')`;
+  const shownChat = await selectedChat();
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'no tab strip');
+  const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
+  for (const id of places) {
+    await js(`document.getElementById(${JSON.stringify(id)}).click()`);
+    await until(`!!${shownPlace} && document.getElementById(${JSON.stringify(id)}).getAttribute('aria-current') === 'page'`);
+    assert.equal(await js("document.querySelectorAll('.place').length"), 1, `${id} replaces the place before it`);
+  }
+  const key = (init) => js(`window.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
+  await key({ key: 'w', ctrlKey: true });
+  await until(chatInView);
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W on a place went back to the chat in view');
   await js("document.getElementById('nav-history').click()");
-  await until(`${frontTab} === 'page:history'`);
-  assert.ok((await tabKeys()).includes(`chat:${tabbedChat}`), 'the chat keeps its tab behind the section');
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await until("!document.querySelector('[data-tab-key=\"page:history\"]')");
-  await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
-  await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
-  assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');
-  await js(`${chatItem(tabbedChat)}.querySelector('.chat-open').click()`);
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
-  await shot('tabs');
+  await until(`${shownPlace} === 'history'`);
+  await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  await until(chatInView);
+  // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
+  await key({ key: ',', ctrlKey: true });
+  await until(`${shownPlace} === 'settings'`);
+  await key({ key: '/', ctrlKey: true });
+  await until(`${shownPlace} === 'help'`);
+  await js("document.getElementById('place-back').click()");
+  await until(`${chatInView} && document.activeElement?.id === 'input'`);
+  // Ctrl+W with the panel open closes it; with nothing to close it does nothing.
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await until("!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W without a place or panel does nothing');
+  assert.equal(await js(chatInView), true);
+  // Ctrl+Tab and Ctrl+1..9 walk the sidebar's chats in its order.
+  const order = await js("[...document.querySelectorAll('#attention-list .chat-item, #chats-list .chat-item')].map(item => item.dataset.chatId)");
+  if (order.length >= 2) {
+    const next = order[(order.indexOf(shownChat) + 1) % order.length];
+    await key({ key: 'Tab', code: 'Tab', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(next)}`);
+    await key({ key: '1', code: 'Digit1', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(order[0])}`);
+    await js(`${chatItem(shownChat)}.querySelector('.chat-open').click()`);
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(shownChat)} && !!document.getElementById('conversation')`);
+  }
+  await shot('no-tab-strip');
+  await checkUpdateLineRestart(shownChat);
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
-  // The sidebar collapses, and a button at the start of the tab strip brings it back.
+  // The sidebar collapses, and a button at the start of the chat's header brings it back.
   await js("document.querySelector('.sidebar-top .icon-button').click()");
   await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   await shot('narrow-collapsed');
-  await js("document.querySelector('.workspace-bar .show-sidebar').click()");
+  await js("document.querySelector('.chat-header .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
+  await checkCrashLoop();
   assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout, a failing panel, the crash page.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

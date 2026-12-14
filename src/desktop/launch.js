@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { removeTreeSync } from '../core/remove-tree.js';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -10,9 +11,11 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
-import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
-import { asNodeEnvironment } from '../launcher-executable.js';
+import { elevatedPowerShellHost, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, standardMachineFolders, windowsSystemTool } from '../windows-system.js';
+import { asNodeEnvironment, isElectronExecutable } from '../launcher-executable.js';
+import { deleteEnv, envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
+import { HIDDEN_FLAG } from './tray-host.js';
 
 const require = createRequire(import.meta.url);
 const projectDirectory = fileURLToPath(new URL('../../', import.meta.url));
@@ -24,7 +27,10 @@ const defaultArchiveDirectory = join(projectDirectory, 'vendor', 'electron');
 const EXECUTABLE_HASH_FILE = 'electron.exe.sha256';
 // Which electron.exe was last hashed and found to match (see executableStamp).
 const EXECUTABLE_STAMP_FILE = 'electron.exe.verified';
-const TESTED_ELECTRON_VERSION = '44.4.5';
+// The approved runtime (#827): on whitelisted machines only this signed
+// Electron may run, at the path its manifest gives it. It changes only with a
+// new approval (AGENTS.md; test/electron-pin.test.js).
+export const TESTED_ELECTRON_VERSION = '44.4.5';
 
 function resolveDefaultCacheDirectory(env = process.env, platform = process.platform) {
   if (platform === 'win32') {
@@ -86,7 +92,7 @@ const sizeInMegabytes = bytes => (bytes / 1_000_000).toFixed(0);
 
 // Progress for a terminal: one updating line on a TTY, a few lines otherwise.
 // everyPercent writes a line per percent even when not a TTY, for a program
-// that follows the output (scripts/install-edith.ps1 draws its own line).
+// that follows the output (scripts/install-wingman.ps1 draws its own line).
 export function createProgressReporter(stream = process.stderr, { everyPercent = false } = {}) {
   let shown = -1;
   return {
@@ -146,22 +152,24 @@ function failureText(result) {
 // is missing or fails. Returns the tool that succeeded.
 export function unpackElectronArchive(archive, destination, { run = spawnSync, env = process.env, exists = isFile } = {}) {
   const options = { encoding: 'utf8', windowsHide: true, timeout: 300_000, maxBuffer: 1_000_000 };
-  const tar = windowsSystemTool('tar.exe', env);
+  const tar = windowsSystemTool('tar.exe');
   let tarFailure = 'tar.exe is not available';
   mkdirSync(destination, { recursive: true });
   if (exists(tar)) {
     const result = run(tar, ['-xf', archive, '-C', destination], options);
     if (!result.error && result.status === 0) return 'tar';
     tarFailure = `tar.exe: ${failureText(result)}`;
-    rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTreeSync(destination, { maxRetries: 5, retryDelay: 200 });
     mkdirSync(destination, { recursive: true });
   }
-  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force";
+  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force";
   // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
-  // 5.1 may be blocked by policy.
-  const host = powerShellHost(env, exists);
+  // 5.1 may be blocked by policy. An elevated update unpacks a runtime under
+  // Program Files with this, so PowerShell 7 is looked for under the Program
+  // Files Windows names (#945).
+  const host = elevatedPowerShellHost(exists);
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
+    { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
   }
@@ -189,18 +197,30 @@ function renameDirectoryWithRetry(source, destination) {
 
 // The runtime under Program Files, where an administrator unpacked it: the
 // website's install.ps1 puts it there (it asks for one), as does
-// scripts/install-edith.ps1 unless -PerUser. No program is then kept in the user's
+// scripts/install-wingman.ps1 unless -PerUser. No program is then kept in the user's
 // own folders, and organizations that only allow programs from Program Files
 // (AppLocker's default rules) can run it. It is beside the copy that
 // installer installs (Program Files\Wingman\app), so all of Wingman is in
-// one folder.
-export function machineRuntimeDirectory(env = process.env) {
-  const programFiles = env.ProgramFiles?.trim();
-  return programFiles ? join(programFiles, 'Wingman', 'electron') : null;
+// one folder. Program Files is the one Windows has on the drive it runs
+// from (standardMachineFolders), never %ProgramFiles% (#945): this runs at
+// every desktop start, so it starts no program to ask. null off Windows.
+// programFiles: a stand-in (tests); an environment is never read (on
+// Windows, process.env.programFiles is %ProgramFiles%).
+export function machineRuntimeDirectory(options = {}) {
+  const { programFiles = null, platform = process.platform } = options === process.env ? {} : options;
+  if (typeof programFiles === 'string' && programFiles) return join(programFiles, 'Wingman', 'electron');
+  return platform === 'win32' ? join(standardMachineFolders().programFiles, 'Wingman', 'electron') : null;
+}
+
+// The folder a runtime is unpacked into: its version and the first 12 of its
+// archive's SHA-256. Re-signing or repacking the same version moves it, and
+// whitelisting allows electron.exe by this path (#827).
+export function runtimeFolderName(manifest) {
+  return `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`;
 }
 
 function runtimeFolder(directory, manifest) {
-  return join(directory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
+  return join(directory, runtimeFolderName(manifest));
 }
 
 // What identifies the electron.exe that was hashed: the hash it had, its size
@@ -258,7 +278,7 @@ export function removeStaleStaging(cacheDirectory, now = Date.now()) {
     if (!entry.isDirectory() || !entry.name.startsWith('.extract-')) continue;
     const path = join(cacheDirectory, entry.name);
     try {
-      if (now - statSync(path).mtimeMs > STALE_STAGING_MS) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (now - statSync(path).mtimeMs > STALE_STAGING_MS) removeTreeSync(path, { maxRetries: 5, retryDelay: 200 });
     } catch { /* in use or already gone */ }
   }
 }
@@ -325,7 +345,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
         'A running Wingman may be using that folder. Close every Wingman window and start Wingman again.', { cause: error });
     }
     return executable;
-  } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { removeTreeSync(staging, { maxRetries: 5, retryDelay: 200 }); }
 }
 
 // Prepares the runtime a staged release names (its electron-runtime.json),
@@ -333,9 +353,9 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
 // version it was tested with when it starts; this copy may predate it.
 // Windows x64 only; returns the executable, or null elsewhere.
 export async function prepareElectronRuntime(manifestPath, { env = process.env, platform = process.platform, arch = process.arch,
-  cacheDirectory = resolveDefaultCacheDirectory(env, platform), downloads, onProgress = () => {}, signal } = {}) {
+  cacheDirectory = resolveDefaultCacheDirectory(env, platform), downloads, onProgress = () => {}, signal, programFiles } = {}) {
   if (platform !== 'win32' || arch !== 'x64') return null;
-  return prepareRuntime({ manifestPath, cacheDirectory, searchDirectories: [machineRuntimeDirectory(env)], archiveDirectory: null, anyVersion: true,
+  return prepareRuntime({ manifestPath, cacheDirectory, searchDirectories: [machineRuntimeDirectory({ programFiles })], archiveDirectory: null, anyVersion: true,
     download: (manifest, path, options) => downloadElectronArchive(manifest, path, { ...options, ...(downloads ? { downloads } : {}), signal }),
     unpack: (archive, destination) => unpackElectronArchive(archive, destination, { env }),
     report: { status: () => {}, progress: onProgress } });
@@ -361,26 +381,26 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
     // Checked before deleting anything, so a running runtime is never left
     // half-removed.
     if (executableInUse(join(cacheDirectory, name, 'electron.exe'))) continue;
-    try { rmSync(join(cacheDirectory, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); removed.push(name); }
+    try { removeTreeSync(join(cacheDirectory, name), { maxRetries: 3, retryDelay: 200 }); removed.push(name); }
     catch { /* next time */ }
   }
   return removed;
 }
 
 // The executable this copy's desktop runs on, when it is ready to start
-// now: EDITH_ELECTRON_PATH, or on Windows x64 the pinned runtime already
+// now: WINGMAN_ELECTRON_PATH (or EDITH_ELECTRON_PATH), or on Windows x64 the pinned runtime already
 // unpacked and verified (nothing is downloaded or unpacked). null: it must
 // be prepared first (resolveElectronExecutable); undefined: no pinned
 // runtime on this platform.
 export function preparedDesktopRuntime({ env = process.env, platform = process.platform, arch = process.arch,
-  manifestPath = defaultManifestPath, cacheDirectory } = {}) {
-  const explicit = env.EDITH_ELECTRON_PATH?.trim();
+  manifestPath = defaultManifestPath, cacheDirectory, programFiles } = {}) {
+  const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) return isFile(resolve(explicit)) ? resolve(explicit) : null;
   if (platform !== 'win32' || arch !== 'x64') return undefined;
   let manifest;
   try { manifest = readRuntimeManifest(manifestPath); } catch { return null; }
   if (!manifest) return undefined;
-  const directories = cacheDirectory ? [cacheDirectory] : [machineRuntimeDirectory(env), resolveDefaultCacheDirectory(env, platform)];
+  const directories = cacheDirectory ? [cacheDirectory] : [machineRuntimeDirectory({ programFiles }), resolveDefaultCacheDirectory(env, platform)];
   for (const directory of directories) {
     const ready = directory && preparedExecutable(directory, manifest);
     if (ready) return ready;
@@ -390,8 +410,8 @@ export function preparedDesktopRuntime({ env = process.env, platform = process.p
 
 // Importing the electron npm entrypoint downloads the binary when it is absent.
 // Resolve its installed files directly instead. On Windows x64 the pinned
-// runtime from electron-runtime.json is used, downloaded once from Wingman's
-// release server and verified; other platforms never download anything.
+// runtime from electron-runtime.json is used, downloaded once from its
+// GitHub release and verified; other platforms never download anything.
 export async function resolveElectronExecutable({
   env = process.env,
   platform = process.platform,
@@ -403,11 +423,12 @@ export async function resolveElectronExecutable({
   download = downloadElectronArchive,
   unpack = (archive, destination) => unpackElectronArchive(archive, destination, { env }),
   report = silentReporter,
+  programFiles,
 } = {}) {
-  const explicit = env.EDITH_ELECTRON_PATH?.trim();
+  const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) {
     const path = resolve(explicit);
-    if (!isFile(path)) throw new Error(`EDITH_ELECTRON_PATH does not point to an Electron executable: ${path}`);
+    if (!isFile(path)) throw new Error(`${envSource(env, 'ELECTRON_PATH')} does not point to an Electron executable: ${path}`);
     return path;
   }
 
@@ -417,21 +438,21 @@ export async function resolveElectronExecutable({
     const common = { manifestPath, archiveDirectory, download, unpack, report };
     const prepared = cacheDirectory
       ? await prepareRuntime({ ...common, cacheDirectory })
-      : await prepareRuntime({ ...common, cacheDirectory: resolveDefaultCacheDirectory(env, platform), searchDirectories: [machineRuntimeDirectory(env)] });
+      : await prepareRuntime({ ...common, cacheDirectory: resolveDefaultCacheDirectory(env, platform), searchDirectories: [machineRuntimeDirectory({ programFiles })] });
     if (prepared) return prepared;
   }
 
   let directory = packageDirectory;
   if (!directory) {
     try { directory = dirname(require.resolve('electron/package.json')); }
-    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set EDITH_ELECTRON_PATH to an approved Electron executable.`); }
+    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set WINGMAN_ELECTRON_PATH to an approved Electron executable.`); }
   }
   const path = join(directory, 'dist', executableRelativePath(platform));
   if (isFile(path)) return path;
 
   throw new Error(
     `Electron's ${platform} executable is missing at ${path}. The npm package alone does not include the binary. ` +
-    'Install the approved Electron binary for this platform, or set EDITH_ELECTRON_PATH to an extracted Electron executable. ' +
+    'Install the approved Electron binary for this platform, or set WINGMAN_ELECTRON_PATH to an extracted Electron executable. ' +
     'Wingman did not attempt a download.'
   );
 }
@@ -442,7 +463,7 @@ export async function resolveElectronExecutable({
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
     'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
-    'Or run scripts\\install-edith.ps1 as an administrator: it installs the runtime under Program Files.',
+    'Or run scripts\\install-wingman.ps1 as an administrator (install-edith.ps1 in a copy first installed before Wingman 27.1): it installs the runtime under Program Files.',
   4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
     'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
@@ -470,12 +491,12 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     // Windows' message may be in the user's language: read as UTF-8 below.
     POWERSHELL_UTF8_OUTPUT,
     "$ErrorActionPreference = 'Stop'",
-    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:EDITH_PROBE_EXE).Status } catch { '' }",
+    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:WINGMAN_PROBE_EXE).Status } catch { '' }",
     '$result = $null',
     // .NET keeps the numeric Win32 code; Constrained Language Mode refuses
     // the type, and then Start-Process (message only) answers instead.
     'try {',
-    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:EDITH_PROBE_EXE',
+    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:WINGMAN_PROBE_EXE',
     "  $info.Arguments = '--version'; $info.UseShellExecute = $false; $info.CreateNoWindow = $true",
     '  $process = [System.Diagnostics.Process]::Start($info); if (-not $process.WaitForExit(15000)) { $process.Kill() }',
     '  $result = @{ started = $true; signature = $signature }',
@@ -485,7 +506,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     '}',
     'if (-not $result) {',
     '  try {',
-    "    Start-Process -FilePath $env:EDITH_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
+    "    Start-Process -FilePath $env:WINGMAN_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
     '    $result = @{ started = $true; signature = $signature }',
     '  } catch {',
     '    $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
@@ -495,7 +516,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, EDITH_PROBE_EXE: executable }) });
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, WINGMAN_PROBE_EXE: executable }) });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 
@@ -549,7 +570,7 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
     if (requested) { log('Wingman: forcing the desktop app to quit.'); forceKill(); return; }
     requested = true;
     log('Wingman: closing the desktop app. Press Ctrl+C again to force quit.');
-    try { if (child.connected) child.send({ type: 'edith:quit' }); } catch {}
+    try { if (child.connected) child.send({ type: 'wingman:quit' }); } catch {}
     // The console already delivers Ctrl+C to the child; only forward SIGTERM,
     // and never on Windows, where kill() always terminates immediately.
     if (signal === 'SIGTERM' && platform !== 'win32') child.kill('SIGTERM');
@@ -577,15 +598,21 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   catch (error) { showFailure(error); throw error; }
 }
 
-// The environment the desktop runs with. EDITH_NODE names the program that
+// The environment the desktop runs with. WINGMAN_NODE names the program that
 // runs the launcher (src/launcher-executable.js): on Windows the desktop
 // runtime itself, so the desktop moves shortcuts that still start node.exe
-// over to it (src/desktop/app-identity.js); elsewhere this Node.js.
-export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+// over to it (src/desktop/app-identity.js); elsewhere this Node.js. It is
+// set as EDITH_NODE too, for a release before 27.1 (src/env-names.js).
+// Elsewhere WINGMAN_LAUNCHER_NODE_VERSION says which Node.js that is, since the
+// desktop's own is Electron's: updates that need a newer one wait (#833,
+// src/node-floor.js).
+export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath,
+  nodeVersion = process.versions.node } = {}) {
   const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
-  env.EDITH_NODE = platform === 'win32' ? executable : execPath;
-  return env;
+  deleteEnv(env, 'LAUNCHER_NODE_VERSION');
+  if (platform !== 'win32') env.WINGMAN_LAUNCHER_NODE_VERSION = nodeVersion;
+  return setEnv(env, 'NODE', platform === 'win32' ? executable : execPath);
 }
 
 function launchFailure(executable) {
@@ -617,8 +644,10 @@ const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 // Writes the explanation to a text file and opens it (Notepad on Windows),
 // so it stays on screen until the user closes it. Best effort: the console
 // line written by the caller stands when this cannot open anything.
-export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date() } = {}) {
-  const lines = ['Wingman could not start.', '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
+// heading: its first line (the boot guard's fallback notice has its own).
+export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date(),
+  heading = 'Wingman could not start.' } = {}) {
+  const lines = [heading, '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
   // Notepad needs Windows line ends, also in the message's own lines.
   const text = lines.join('\n').replace(/\r?\n/g, platform === 'win32' ? '\r\n' : '\n');
   try {
@@ -668,14 +697,16 @@ function existingDirectory(read) {
 // stands in when it is gone. Detached: the launcher exits once the window
 // starts. The desktop runtime (Windows) runs the launcher as Node, which
 // starts the active release's runtime, whichever release that is.
-export function relaunchCommand({ node, root, cwd = () => process.cwd(), env = process.env }) {
+// hidden: the new one starts in the tray with no window (the hidden host's
+// restart into an update, src/desktop/tray-host.js).
+export function relaunchCommand({ node, root, hidden = false, cwd = () => process.cwd(), env = process.env }) {
   const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
-  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG],
-    node && asNodeEnvironment(node, env).ELECTRON_RUN_AS_NODE ? { ...options, env: asNodeEnvironment(node, env) } : options];
+  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG] : [])],
+    isElectronExecutable(node) ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
-//   Unpacks and test-starts the runtime (scripts/install-edith.ps1 uses it).
+//   Unpacks and test-starts the runtime (scripts/install-wingman.ps1 uses it).
 //   --runtime-dir unpacks into that folder, for example under Program Files.
 //   --every-percent reports each percent of the download on its own line.
 // node src/desktop/launch.js [entrypoint]

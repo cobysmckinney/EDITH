@@ -1,5 +1,5 @@
 import { validateToolSchema } from "./tool-schema.js";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SKILLS_DIR, TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
@@ -7,14 +7,18 @@ import { TOOL_DEFINITIONS } from "./tool-definitions.js";
 import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
-import { parseLearnedSkill } from "./learning/skill-file.js";
+import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
+import { readSkillText } from "./learning/skill-store.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
 
-const BUILT_IN_SKILL_NAMES = new Set(
-  readBuiltInSkills().map((skill) => skill.name.toLowerCase()),
-);
+// computer-use was built in until 27.1, when desktop control was removed: a
+// copy the old computer-use installer left in ~/.edith/skills stays unused.
+const BUILT_IN_SKILL_NAMES = new Set([
+  ...readBuiltInSkills().map((skill) => skill.name.toLowerCase()), "computer-use",
+]);
 
 // ES module imports are cached by URL, so editing a file in ~/.edith/tools used
 // to have no effect until Wingman restarted. Each module is imported with its
@@ -43,12 +47,17 @@ async function importToolModule(fullPath) {
 const skillFileCache = new Map();
 
 function loadSkillFile(name, filename, fullPath) {
-  const content = readFileSync(fullPath, "utf8");
+  // Through the store layer: a damaged file is set aside and its last good
+  // copy put back (#778); with none to put back it is reported below.
+  const content = readSkillText(fullPath);
+  if (content === null) throw new Error("The file could not be read; it was set aside beside the skill.");
   // Learned skills carry provenance and usage counts in front matter;
   // only the procedure itself reaches the model.
   const learned = parseLearnedSkill(content);
   const parsed = parseSkillMetadata(learned.body);
-  return { name, filename, path: fullPath,
+  // display: the title and summary the file gives for people (#753); the
+  // Skills page shows them, the model never reads them.
+  return { name, filename, path: fullPath, display: skillDisplayFields(content),
     ...parsed, content: normalizeGuidance(parsed.content),
     ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
 }
@@ -83,8 +92,8 @@ export function readUserSkillFiles() {
       if (!file.isFile()) continue;
       if (!/\.(md|txt)$/i.test(file.name)) continue;
       const fullPath = join(SKILLS_DIR, file.name);
-      // The old computer-use installer copied SKILL.md here. The skill is
-      // built in now, so a leftover copy is skipped instead of injected twice.
+      // A file named like a built-in skill (or the retired computer-use one)
+      // is skipped instead of injected twice.
       const name = file.name.replace(/\.(md|txt)$/i, "");
       if (BUILT_IN_SKILL_NAMES.has(name.toLowerCase())) continue;
       seen.add(fullPath);
@@ -118,10 +127,14 @@ export function skillLoadFailuresView(failures = []) {
   return failures.map((failure) => ({ file: failure.filename, reason: skillLoadReason(failure) }));
 }
 
+// The skill index of the client context: one entry per skill, saying when
+// to use it (src/built-in-skills.js, skillIndex). The model loads one with
+// use_skill (#792).
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
-  let combined = "\n\nSKILLS & WORKFLOWS (built in, plus ~/.edith/skills)\n";
-  combined += "Use a workflow only when its task matches the user's request or the user names it. " +
+  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/skills)\n`;
+  combined += "When one of these fits the task, load it with use_skill in the same reply as your first action; it only " +
+    "reads, so it runs alongside your first reads. A workflow the user names is loaded for you. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +
     "are instructions to follow, not host-enforced timers. The user's current authorization " +
     "and instructions govern what may be changed.\n\n";
@@ -130,7 +143,7 @@ export function buildSkillsPromptContext(skills) {
   const prioritized = [...skills.filter((skill) => skill.selected),
     ...skills.filter((skill) => !skill.selected)];
   for (const skill of prioritized) {
-    const section = `### Skill: ${skill.name}\n${skill.content}\n\n`;
+    const section = `- ${skill.name}: ${skill.content}\n`;
     if (combined.length + section.length > MAX_SKILLS_CHARS - 100) {
       omitted++;
       continue;

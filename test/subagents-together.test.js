@@ -67,7 +67,7 @@ function subagentOf(messages) {
     .find((content) => content.includes("WINGMAN SUBAGENT: "));
   if (!brief) return null;
   const name = /WINGMAN SUBAGENT: ([a-z0-9_-]+)/.exec(brief)[1];
-  const task = /\nTASK\n([^\n]*)/.exec(brief)?.[1] ?? null;
+  const task = /\nGOAL\n([^\n]*)/.exec(brief)?.[1] ?? null;
   return { name, task, rounds: messages.filter((message) => message.role === "assistant").length };
 }
 // root(messages, signal, options) answers the conversation; child(sub, ...) a subagent.

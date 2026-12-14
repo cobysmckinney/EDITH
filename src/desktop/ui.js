@@ -1,9 +1,10 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
-import { describeTool } from '../repl-style.js';
+import { effectView, reasonView } from '../approval-wording.js';
+import { compactLine, describeTool } from '../repl-style.js';
 import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
 import { isToolFailure } from '../tool-results.js';
-import { toolStepSummary, toolStepDetail } from '../tool-presentation.js';
+import { toolStepLabel, toolStepSummary, toolStepDetail } from '../tool-presentation.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { MAX_QUESTION_CHARS, MAX_ASK_OPTIONS } from '../agent/ask-user.js';
@@ -11,6 +12,7 @@ import { activityFields } from './activity-event.js';
 import { createFileRecord } from './turn-files.js';
 import { isArtifactType } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
+import { configWarningList } from './config-warnings.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 function stepFailed(result) {
@@ -49,6 +51,39 @@ function credentialAnswer(value) {
   return { username: value.username, password: value.password };
 }
 
+// Tools that get no step row (#742): the plan has its own panel.
+export const STEPLESS_TOOLS = new Set(['update_plan']);
+const MAX_STEP_TARGET = 2_000;
+
+// A step row's label and the full target its details show (#742). A file or
+// folder shows by its name ("Reading · notes.md"), never a clipped path; the
+// whole path is in the step's details.
+export function stepLabel(tool) {
+  try {
+    const args = tool?.args && typeof tool.args === 'object' ? tool.args : {};
+    const { label, target } = toolStepLabel({ name: String(tool?.name ?? ''), args });
+    const clean = compactLine(target, MAX_STEP_TARGET);
+    if (!clean) return { label };
+    const isPath = [args.path, args.filename].some((value) => typeof value === 'string' && value && value === target);
+    const shown = isPath ? fileName(clean) : compactLine(clean, 65);
+    return { label: `${label} · ${shown}`, ...(shown !== clean ? { target: clean } : {}) };
+  } catch { return { label: String(tool?.name ?? 'Tool') }; }
+}
+
+// The last part of a path, or the path itself when it has none ("C:\\").
+function fileName(path) {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const last = parts.at(-1) ?? '';
+  return parts.length > 1 && last && !/^[A-Za-z]:$/.test(last) ? last : path;
+}
+
+// An unknown context window as the renderer is told about it: plain, bounded fields.
+function windowNotice(value) {
+  if (!value || typeof value !== 'object' || typeof value.providerId !== 'string' || typeof value.model !== 'string') return null;
+  return { providerId: value.providerId.slice(0, 200), provider: String(value.provider ?? '').slice(0, 200), model: value.model.slice(0, 200),
+    assumedTokens: Number.isSafeInteger(value.assumedTokens) ? value.assumedTokens : null };
+}
+
 function describeApproval(tool) {
   try { return tool?.name ? describeTool({ name: String(tool.name), args: tool.args ?? {} }) : ''; }
   catch { return String(tool?.name ?? ''); }
@@ -84,6 +119,8 @@ const SIDE_PHASES = new Set(['start', 'delta', 'done', 'error']);
 export function createDesktopUI(send, onClose = () => {}) {
   let closed = false, viewMode = 'splash', serial = 0, pending = null, meta = null;
   let phase = 'Starting', collapsed = true;
+  // The settings-file problems last sent (ui.configWarnings), as JSON.
+  let sentConfigWarnings = '[]';
   // Streamed tokens are batched into at most one IPC message per entry every
   // APPEND_FLUSH_MS. Any other event flushes them first, so order is kept.
   let appendBuffer = new Map(), appendTimer = null;
@@ -107,7 +144,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     const step = { id: ++serial, startedAt: Date.now() };
     steps.set(tool, step);
     const parent = nested?.parent ? steps.get(nested.parent) : null;
-    emit('step-start', { id: step.id, label: describeTool(tool), ...(parent ? { parent: parent.id } : {}),
+    emit('step-start', { id: step.id, ...stepLabel(tool), ...(parent ? { parent: parent.id } : {}),
       ...(nested?.agent ? { agent: String(nested.agent).slice(0, 40) } : {}) });
     return step;
   };
@@ -136,7 +173,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     get closed() { return closed; },
     get viewMode() { return viewMode; },
     get prompting() { return pending !== null; },
-    // First-run setup happens in Settings, Models (the provider form with
+    // First-run setup happens in Settings, AI model (the provider form with
     // its service presets and connection check), not in prompt cards.
     setupInSettings: true,
     // meta.model is this chat's own model when it has one.
@@ -145,16 +182,32 @@ export function createDesktopUI(send, onClose = () => {}) {
     beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
-    endRun(outcome) {
+    // The chat's model does not report its context window (#742): the model
+    // picker marks it and Settings, AI model lists it. null: the window is known.
+    contextWindow(unknown) { emit('context-window', { unknown: windowNotice(unknown) }); },
+    // The problems in the settings file as each request reads them (#756):
+    // Settings lists them and the sidebar marks Settings. Sent when they
+    // change; never posted in the chat.
+    configWarnings(warnings) {
+      const list = configWarningList(warnings);
+      const key = JSON.stringify(list);
+      if (key === sentConfigWarnings) return;
+      sentConfigWarnings = key;
+      emit('config-warnings', { warnings: list });
+    },
+    // done: the model marked the work finished (src/agent/mark-done.js); the
+    // chat manager may move the chat to Done once the user has seen it.
+    endRun(outcome, { done = false } = {}) {
       // The files this reply wrote, shown under it with "Show in folder".
       const written = files.finishRun();
       if (written.files.length) emit('turn-files', written);
-      emit('finished', { outcome });
+      emit('finished', { outcome, ...(done === true ? { done: true } : {}) });
     },
     // The path behind a file id of a 'turn-files' event, or null.
     recordedFile: (id) => files.pathOf(id),
-    message(role, text) {
-      const entry = { id: ++serial, role: String(role), text: String(text) };
+    // options.retry: a failed chat turn that "Try again" can repeat (/continue).
+    message(role, text, options = {}) {
+      const entry = { id: ++serial, role: String(role), text: String(text), ...(options?.retry === true ? { retry: true } : {}) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
       // A copy: append() grows the returned entry, and a stored 'message'
       // event (the replay buffer) must keep the text it was sent with, or a
@@ -177,10 +230,12 @@ export function createDesktopUI(send, onClose = () => {}) {
     focusInput() { emit('focus'); },
     restoreInput(text) { emit('restore-input', { text }); },
     // A follow-up sent while a task runs: 'queued' until the model reads it
-    // ('applied'), or 'cancelled' when the task stops first.
-    followUp({ status, text } = {}) {
+    // ('applied'), or 'cancelled' when the task stops first. next: a note
+    // the user handed back with a browser tab while the chat was idle, sent
+    // with their next message (src/desktop/chats.js handBackNote).
+    followUp({ status, text, next = false } = {}) {
       if (!FOLLOW_UP_STATES.has(status)) return;
-      emit('follow-up', { status, text: String(text ?? '') });
+      emit('follow-up', { status, text: String(text ?? ''), ...(next === true ? { next: true } : {}) });
     },
     // The answer to a side question (/btw), shown beside the conversation:
     // { id, type: 'start' (question) | 'delta' (text) | 'done' | 'error' (text) }.
@@ -205,6 +260,12 @@ export function createDesktopUI(send, onClose = () => {}) {
     openHelp(topic = null, query = '') {
       emit('open-help', { topic: typeof topic === 'string' && /^[a-z0-9-]{1,64}$/.test(topic) ? topic : null,
         query: typeof query === 'string' ? query.slice(0, 100) : '' });
+      return Promise.resolve(false);
+    },
+    // /schedule: the desktop shows the Bots page's Upcoming view, where the
+    // scheduled tasks and bots are listed by their next run.
+    openSchedule() {
+      emit('open-schedule', {});
       return Promise.resolve(false);
     },
     cancelModal() {
@@ -293,8 +354,13 @@ export function createDesktopUI(send, onClose = () => {}) {
         const admin = elevated === true || tool?.elevated === true;
         if (admin) allowAlways = false;
         const hosts = approvalTargets(targets ?? tool?.targets);
+        // What the call will do (built by Wingman's code) and the model's
+        // reason, each as bounded plain data (src/approval-wording.js).
+        const effect = effectView(tool?.effect);
+        const reason = effect ? reasonView(tool?.reason) : '';
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
+          ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
           ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
           ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
@@ -308,12 +374,17 @@ export function createDesktopUI(send, onClose = () => {}) {
     // nested: { parent, agent } for a subagent's call. It never replaces the
     // chat's own status line.
     toolStarted(tool, nested) {
+      if (STEPLESS_TOOLS.has(tool?.name)) return;
       startStep(tool, nested);
-      if (!nested) ui.setState(describeTool(tool), true);
+      if (!nested) ui.setState(stepLabel(tool).label, true);
     },
     toolFinished(tool, result, nested) {
       const failed = stepFailed(result);
       files.add(result);
+      if (STEPLESS_TOOLS.has(tool?.name)) {
+        for (const warning of result?.warnings || []) ui.activity(warning, 'warning');
+        return;
+      }
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       progress.drop(step.id);

@@ -29,7 +29,7 @@ export function pageAgent(request) {
   // or class changes, which an animation makes many times a second.
   const WATCHED_ATTRIBUTES = ["aria-expanded", "aria-hidden", "aria-busy", "aria-selected", "aria-checked", "hidden", "open", "disabled"];
   const firstRef = Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1;
-  const state = globalThis.__edithPageAgent ??= { next: firstRef, byRef: new Map(), byElement: new WeakMap(),
+  const state = globalThis.__pageAgentState ??= { next: firstRef, byRef: new Map(), byElement: new WeakMap(),
     // Fields seen holding a secret: one a "show password" button turned into
     // a text field is still one.
     secrets: new WeakSet(),
@@ -1000,9 +1000,10 @@ export const PAGE_AGENT_SOURCE = pageAgent.toString();
 
 // The page agent is installed once in each isolated world (PAGE_AGENT_INSTALL)
 // and then called by name: its source is not sent and compiled on every call.
-const INSTALLED_NAME = "__edithPageAgentCall";
+// Only the isolated world sees it, but it names no program either (#768).
+const INSTALLED_NAME = "__pageAgentCall";
 // What a call in a world without the agent fails with: install it and call again.
-export const PAGE_AGENT_MISSING = "Wingman page agent is not installed in this world";
+export const PAGE_AGENT_MISSING = "The page agent is not installed in this world";
 export const PAGE_AGENT_INSTALL = `(globalThis.${INSTALLED_NAME} = (${PAGE_AGENT_SOURCE}), true)`;
 
 // The expression that calls a page-agent method with JSON arguments, in a

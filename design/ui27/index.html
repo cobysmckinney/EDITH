@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body class="board">
+<script>
+const theme = new URLSearchParams(location.search).get('theme');
+if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
+const NOTES = {
+  M1: 'Sidebar bands, no tab strip, the right panel with Browser and Files.',
+  M2: 'Needs you, Working, Done, Pin, History, Delete.',
+  M3: 'Routine, risky, Administrator, plan approval, a question, Always allow.',
+  M4: 'Four controls each; the mode chip and the chat\'s menu; usage on request.',
+  M5: 'Welcome, Connect (managed, on your own, no key), How much to ask.',
+  M6: 'Five plain sections, Advanced, a locked row, theme and text size.',
+  M7: 'The update line in its states, and What\'s new.',
+  M8: 'The search box now; the palette later.',
+  M9: 'Bots and scheduled tasks in one list, and Upcoming.',
+  M10: 'How do I…, Report a problem, Reference, admin pages last.',
+  M11: 'Live work and the fold line; 14 or 15 px; accent colour.',
+  M12: 'The Browser panel shows the chat in view; Needs you for the others.',
+};
+document.body.innerHTML = `<header class="board-head"><div><p class="board-kicker">Wingman 27 mockups · #743</p><h1>UI 27 boards</h1>
+  <p class="board-lead">Static boards built on the desktop's own stylesheet (src/desktop/style.css). Each works in light and dark, at 1280 and 480 px. Not shipped. Start with M12 and M1. The questions for the owner are in README.md and at the foot of each board.</p></div>
+  <div class="board-switch" role="group" aria-label="Theme">${['system', 'light', 'dark'].map(t => `<button type="button" aria-pressed="${(theme ?? 'system') === t}" onclick="location.search='theme=${t}'">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></header>
+  <ul class="board-list">${K.BOARDS.map(([file, id, title]) => `<li><a href="${file}.html${location.search}"><b>${id}</b><div><div>${title}</div><span>${NOTES[id]}</span></div></a></li>`).join('')}</ul>`;
+</script>
+</body>
+</html>

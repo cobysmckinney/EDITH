@@ -1,4 +1,4 @@
-// Settings, Models and the chat's model picker: the saved model providers,
+// Settings, AI model and the chat's model picker: the saved model providers,
 // load balancing and the provider and model in use. The rules live here,
 // apart from Electron, so they can be tested with a fake chat manager;
 // main.js only wires handle() to them. The renderer sees names, endpoints
@@ -12,16 +12,24 @@
 //   store        src/providers.js (the saved providers)
 //   listModels   src/api.js fetchAvailableModels
 //   checkFields  src/provider-check.js checkProviderFields
-//   saveConfig   src/config.js saveConfig
+//   saveConfig   src/config.js saveConfigAsync
+//
+// Saves go through the stores' *Async writers: waiting for another process's
+// lock on providers.json or config never holds up the window (#915).
 //   env          process.env (MODEL and the provider values the agent reads)
 import * as providerStore from "../providers.js";
 import { fetchAvailableModels } from "../api.js";
 import { checkProviderFields } from "../provider-check.js";
-import { saveConfig as saveConfigFile } from "../config.js";
+import { saveConfigAsync as saveConfigFile } from "../config.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
-// contextTokens: the chosen model's context window ('' clears it).
-const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens"]);
+// contextTokens: the chosen model's context window ('' clears it);
+// profile: the model profile chosen for it ('' for the detected one);
+// instructionRole: the connection check's finding, "user" when the
+// provider refuses system messages ('' when it takes them; #791).
+const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole"]);
+// Fields a save takes that a connection check does not.
+const SAVE_ONLY_FIELDS = new Set(["toolMode", "contextTokens", "profile", "instructionRole"]);
 
 const checkProviderId = (id) => {
   if (typeof id !== "string" || !PROVIDER_ID_PATTERN.test(id)) throw new Error("Invalid provider.");
@@ -52,18 +60,28 @@ export function createProvidersController({ chats, store = providerStore, listMo
   const { assertIdle, settingsChat } = settingsGuards(chats);
   const view = () => store.providersView();
 
-  function save(fields) {
+  // A provider a working chat chose changes (or goes) only once that chat
+  // is idle: its next request must not reach another endpoint mid-task.
+  function assertNotInUse(id) {
+    if (!chats.providersInUse().ids.has(id)) return;
+    let name = "This provider";
+    try { name = store.findProvider(id).name; } catch { /* an unknown id is refused by the store */ }
+    throw new Error(`A chat is working with ${name}. Finish or stop its task before changing or deleting this provider.`);
+  }
+
+  async function save(fields) {
     if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key)) ||
         Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
     if (fields.id) checkProviderId(fields.id);
     const { active } = store.providersView();
+    if (fields.id) assertNotInUse(fields.id);
     if (fields.id === active) {
       assertIdle({ requireReady: false });
       if (fields.kind && fields.kind !== (store.findProvider(active).kind || "api") && !fields.model?.trim()) {
         throw new Error("Choose a model when changing the active provider’s connection type.");
       }
     }
-    const saved = store.saveProvider(fields);
+    const saved = await store.saveProviderAsync(fields);
     // Edits to the provider in use (endpoint, key, tool mode) apply at once.
     if (saved.id === active && env.MODEL) {
       settingsChat().agent.useProvider({ ...saved, model: fields.model || env.MODEL });
@@ -74,9 +92,19 @@ export function createProvidersController({ chats, store = providerStore, listMo
     return store.providersView();
   }
 
-  function remove(id) { checkProviderId(id); store.deleteProvider(id); chats.afterSettingsChange(); return store.providersView(); }
+  async function remove(id) { checkProviderId(id); assertNotInUse(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
+  // One model's context window, from Settings, AI model (#742): a whole number
+  // of tokens, or null to clear it. A working chat keeps its budget until its
+  // next request.
+  async function setWindow(id, model, tokens) {
+    checkProviderId(id); checkModelId(model);
+    if (tokens !== null && !Number.isSafeInteger(tokens)) throw new Error("Enter the window in tokens.");
+    await store.setProviderWindowAsync(id, model.trim(), tokens);
+    chats.afterSettingsChange();
+    return store.providersView();
+  }
   // A provider switched off after a usage limit, back on before the next day.
-  function enable(id) { checkProviderId(id); store.enableProvider(id); chats.afterSettingsChange(); return store.providersView(); }
+  async function enable(id) { checkProviderId(id); await store.enableProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
 
   const listProviderModels = async (provider) =>
     (await listModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? "api")).filter((value) => typeof value === "string" && value.length <= 200).slice(0, 500);
@@ -84,7 +112,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   async function models(id) {
     checkProviderId(id);
     const listed = await listProviderModels(store.findProvider(id));
-    store.setProviderCatalog(id, listed);
+    await store.setProviderCatalogAsync(id, listed);
     return listed;
   }
 
@@ -93,7 +121,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // (src/provider-check.js). The key stays here; a newer check ends an older one.
   let providerCheck = null;
   async function check(fields) {
-    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || key === "toolMode" || key === "contextTokens") ||
+    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || SAVE_ONLY_FIELDS.has(key)) ||
         Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
     if (fields.id) checkProviderId(fields.id);
     providerCheck?.abort(new DOMException("A newer connection check started.", "AbortError"));
@@ -106,42 +134,47 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // Turning it on refreshes each provider's model list.
   async function setBalancing(enabled) {
     if (typeof enabled !== "boolean") throw new Error("Invalid setting.");
-    store.setBalancing(enabled);
+    await store.setBalancingAsync(enabled);
     return enabled ? refreshCatalogs() : { view: store.providersView(), failed: [] };
   }
   async function refreshCatalogs() {
     const listed = store.readProviders().providers.filter((provider) => (provider.kind ?? "api") === "api" && provider.apiKey);
     const results = await Promise.allSettled(listed.map(listProviderModels));
     const failed = [];
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") store.setProviderCatalog(listed[index].id, result.value);
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") await store.setProviderCatalogAsync(listed[index].id, result.value);
       else failed.push(listed[index].name);
-    });
+    }
     return { view: store.providersView(), failed };
   }
 
   // Switches provider and model together, from the chat picker or Settings.
   // With a chat: that chat's provider and model (other chats keep theirs and
   // may keep working), which also becomes the default for new chats, the
-  // terminal and scheduled runs. Without one (first-run setup): the default.
-  function useModel(id, model, chatId) {
+  // terminal and scheduled runs (unless a working chat uses the default).
+  // Without one (first-run setup): the default.
+  async function useModel(id, model, chatId) {
     checkProviderId(id); checkModelId(model);
     const global = chatId === undefined || !chats.configured;
     if (global) assertIdle({ requireReady: false });
     const saved = store.findProvider(id);
-    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Models.`);
+    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, AI model.`);
     if (global) {
-      settingsChat().agent.useProvider(store.activateProvider(id, model.trim()));
+      const chosen = await store.activateProviderAsync(id, model.trim());
+      settingsChat().agent.useProvider(chosen);
       chats.afterSettingsChange();
       return store.providersView();
     }
     chats.setModel(chatId, { providerId: id, model: model.trim() });
-    const values = store.providerConfigValues(store.activateProvider(id, model.trim()));
-    saveConfig(values);
+    // Another chat working on the default keeps it until it is idle: the
+    // default for new chats is left as it was.
+    if (chats.providersInUse({ except: chatId }).usesDefault) { chats.afterSettingsChange(); return store.providersView(); }
+    const values = store.providerConfigValues(await store.activateProviderAsync(id, model.trim()));
+    await saveConfig(values);
     Object.assign(env, values);
     chats.afterSettingsChange();
     return store.providersView();
   }
 
-  return { view, save, remove, enable, models, check, setBalancing, refreshCatalogs, useModel };
+  return { view, save, remove, enable, setWindow, models, check, setBalancing, refreshCatalogs, useModel };
 }

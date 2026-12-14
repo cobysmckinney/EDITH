@@ -345,10 +345,10 @@ function outlineOf(build) {
   const page = standInPage(build);
   const saved = Object.fromEntries(Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  delete globalThis.__edithPageAgent;
+  delete globalThis.__pageAgentState;
   try { return pageOutline(pageAgent({ method: "outline" })); }
   finally {
-    delete globalThis.__edithPageAgent;
+    delete globalThis.__pageAgentState;
     for (const [name, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; }
   }
 }
@@ -413,13 +413,13 @@ test("the address bar opens an address as typed, or searches", () => {
 
 test("the panel's view of tabs, the page area and the layout", () => {
   const view = panel.browserViewOf({
-    tabs: [{ id: "t1", title: "Orders", url: "https://shop.example/orders", loading: true, canGoBack: true, agent: true, dialog: { type: "prompt", message: "Name?", default_text: "x" } },
+    tabs: [{ id: "t1", title: "Orders", url: "https://shop.example/orders", loading: true, canGoBack: true, agent: true, dialog: { id: 3, type: "prompt", message: "Name?", default_text: "x" } },
       { id: "t2", title: "about:blank", url: "about:blank" }, { title: "no id" }],
     activeTabId: "t9", downloads: [{ id: "d1", name: "a.pdf", state: "progressing", received: 50, total: 200 }, null],
   });
   assert.deepEqual(view.tabs.map((tab) => tab.id), ["t1", "t2"]);
   assert.equal(view.activeTabId, "t1", "an unknown active tab falls back to the first");
-  assert.deepEqual(view.tabs[0].dialog, { type: "prompt", message: "Name?", defaultText: "x" });
+  assert.deepEqual(view.tabs[0].dialog, { id: 3, type: "prompt", message: "Name?", defaultText: "x" });
   assert.equal(view.tabs[1].dialog, null);
   assert.equal(panel.browserViewOf({ tabs: "x" }), null);
   assert.deepEqual([panel.tabLabel(view.tabs[0]), panel.tabLabel(view.tabs[1]), panel.tabLabel({ title: "", url: "https://a.example/x", crashed: false })], ["Orders", "New tab", "a.example"]);

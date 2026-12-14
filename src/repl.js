@@ -7,14 +7,15 @@ import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
 import { outcomeTone } from "./outcomes.js";
+import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
 } from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
-  Wingman: "cyan",
+  WINGMAN: "cyan",
   ERROR: "red",
   CANCELLED: "red",
   SYSTEM: "yellow",
@@ -404,8 +405,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       viewMode = "splash";
     },
 
-    message(role, text) {
-      const entry = { role: String(role), text: String(text) };
+    message(role, text, options) {
+      const entry = { role: String(role), text: problemText(String(text), options) };
       if (/ERROR/i.test(entry.role)) recordDiagnostic("ui_error", { error: entry.text });
       entries.push(entry);
       if (entries.length > 300) entries.shift();
@@ -414,8 +415,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (name === "THINKING" && collapsed) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
-      out(`  ${colorForRole(name)(name === "EDITH" ? "WINGMAN" : name)}`); // "EDITH" is the protocol role id
-      if (name === "EDITH") {
+      out(`  ${colorForRole(name)(name)}`);
+      if (isReplyRole(name)) {
         responseRenderer = createMarkdownRenderer(color,
           (text) => { writeDisplay(text); streaming = !text.endsWith("\n"); },
           (text) => screen?.setPreview(text));
@@ -506,7 +507,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
       const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
-      out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
+      // What, Where, Undo and Why first, when Wingman can say them; then the request itself.
+      const effect = approval.effect ? `${terminalText(approval.effect)}\n\n` : "";
+      out(`\n${heading}\n${effect}${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
       if (approval.always) out(color.dim(`  a = always: ${approval.alwaysText}`));
       else if (approval.unavailableText) out(color.dim(`  ${approval.unavailableText}`));
       if (hasDraft() && !await settleDraft(signal)) return false;

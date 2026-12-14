@@ -8,6 +8,7 @@ import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
+import { effectLines, effectView } from '../../approval-wording.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
 import { formatDate } from './date-format.js';
 import { boundedText } from './text-format.js';
@@ -27,7 +28,7 @@ export function createChat(id) {
     // reply was still running: they join `entries` when it ends (addOutsideRun).
     held: [],
     phase: 'Starting', phaseSince: 0, busy: false,
-    prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
+    prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '', unknownWindow: null,
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until Wingman reads it: { text }.
     followUp: null,
@@ -58,6 +59,7 @@ export function createStore() {
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
+    doneByWingman: null,  // { chatId, title, serial }: Wingman marked that chat Done (offer Undo)
   };
 }
 
@@ -122,7 +124,9 @@ function appendText(chat, id, text) {
 
 function addMessage(chat, event, now) {
   const source = event.entry && typeof event.entry === 'object' ? event.entry : {};
-  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
+  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now,
+    // A problem "Try again" can repeat (a failed chat turn; src/agent/request.js).
+    ...(source.retry === true && /ERROR/.test(String(source.role)) ? { retry: true } : {}) };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
   return addOutsideRun(chat, entry);
@@ -174,11 +178,31 @@ export function markLearnedUndone(store, chatId, entryId) {
   return { ...store, chats: { ...store.chats, [chatId]: replaceEntry(chat, index, { ...entry, learned: { ...entry.learned, undone: true, undoable: false } }) } };
 }
 
+// { providerId, provider, model, assumedTokens } from a context-window event, or null.
+function unknownWindowOf(value) {
+  if (!value || typeof value.providerId !== 'string' || typeof value.model !== 'string') return null;
+  return { providerId: value.providerId, provider: String(value.provider ?? ''), model: value.model,
+    assumedTokens: Number.isSafeInteger(value.assumedTokens) ? value.assumedTokens : null };
+}
+
+// The models whose context window the open chats found unknown, once each,
+// for Settings, AI model (#742).
+export function unknownWindows(chats) {
+  const found = new Map();
+  for (const chat of Object.values(chats ?? {})) {
+    const value = chat?.unknownWindow;
+    if (value) found.set(`${value.providerId}\n${value.model}`, value);
+  }
+  return [...found.values()];
+}
+
 // A subagent's step names its parent step (the delegate_task call) and the
 // subagent; it renders nested under that step.
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
     ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    // The whole path or address, when the row shows only its file name (#742).
+    ...(typeof event.target === 'string' && event.target ? { target: event.target.slice(0, 2000) } : {}),
     ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };
   return withGroups(chat, [...chat.entries, step]);
 }
@@ -222,8 +246,10 @@ function finishTurn(chat, event, now) {
 // A queued follow-up that will not be read (the task stopped or ended first)
 // goes back to the message box, unless something else was typed there since.
 // Not when rebuilding from a snapshot: that stop happened earlier.
+// A hand-back note held for the user's next message (next) is not a step
+// of the task: it stays.
 function releaseFollowUp(chat, nonce, replay) {
-  if (!chat.followUp) return chat;
+  if (!chat.followUp || chat.followUp.next) return chat;
   const next = { ...chat, followUp: null };
   return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
 }
@@ -231,7 +257,7 @@ function releaseFollowUp(chat, nonce, replay) {
 // 'queued': waiting for Wingman to read it. 'applied': it was read and follows
 // as the user's own message. 'cancelled': the task stopped first.
 function applyFollowUp(chat, event, now, replay) {
-  if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? '') } };
+  if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? ''), ...(event.next === true ? { next: true } : {}) } };
   if (event.status === 'applied') return chat.followUp ? { ...chat, followUp: null } : chat;
   if (event.status === 'cancelled') return releaseFollowUp(chat, event.seq ?? now, replay);
   return chat;
@@ -294,6 +320,8 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
   switch (event.type) {
     case 'initialize': return { ...chat, commands: Array.isArray(event.commands) ? event.commands : [] };
     case 'meta': return { ...chat, meta: event.meta ?? null, model: event.model || chat.model };
+    // The chat's model does not report its context window (null: it does).
+    case 'context-window': return { ...chat, unknownWindow: unknownWindowOf(event.unknown) };
     case 'state': {
       const phase = String(event.phase ?? '');
       return { ...chat, phase, busy: Boolean(event.busy), phaseSince: phase === chat.phase ? chat.phaseSince : now };
@@ -367,6 +395,9 @@ export function hydrateChat(chat, snapshot, now = Date.now()) {
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
   next = { ...next, seq, hydrated: true, queue: [] };
   for (const event of chat.queue) next = receiveChatEvent(next, event, now);
+  // Text handed back to the message box before the snapshot came (the
+  // draft a restart brings back, #736) is the window's, not the snapshot's.
+  if (chat.restoreInput && !next.restoreInput) next = { ...next, restoreInput: chat.restoreInput };
   return next;
 }
 
@@ -402,10 +433,14 @@ function updateChat(store, chatId, update) {
   return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
 }
 
-// Routes one event from window.edith.chats.onEvent.
+// Routes one event from window.wingman.chats.onEvent.
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {
+    // An event for a chat the list does not hold creates none: the chat was
+    // closed (its run still counts as finished), or its status has not come
+    // yet and its snapshot will hold what it needs.
+    if (!store.chats[event.chatId]) return event.type === 'finished' ? { ...store, runsFinished: store.runsFinished + 1 } : store;
     let next = updateChat(store, event.chatId, (chat) => receiveChatEvent(chat, event, now));
     if (event.type === 'finished' && next !== store) next = { ...next, runsFinished: store.runsFinished + 1 };
     // The drawer is shared: only the shown chat may open or close it.
@@ -423,6 +458,9 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'activity': return addGlobalActivity(store, event, now);
     // A notification about this chat was clicked.
     case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
+    // Wingman marked a chat Done once it had been seen and left (#748).
+    case 'done-by-wingman': return typeof event.id === 'string'
+      ? { ...store, doneByWingman: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByWingman?.serial ?? 0) + 1 } } : store;
     default: return store;
   }
 }
@@ -503,25 +541,83 @@ export function chatsNeedingSnapshot(store) {
   return Object.values(store.chats).filter((chat) => !chat.hydrated).map((chat) => chat.id);
 }
 
+// Which snapshot to fetch now: `shown`, the selected chat, at once; else
+// `next`, another one while the page is idle. A chat in `failed` (its last
+// request just failed) waits, so it does not hold up the others.
+export function snapshotTargets(waiting, selectedChatId, failed) {
+  const ready = waiting.filter((id) => !failed.has(id));
+  const shown = ready.includes(selectedChatId) ? selectedChatId : null;
+  return { shown, next: shown ? null : ready[0] ?? null };
+}
+
 // ------------------------------------------------------------ view data --
 
 const STATUS_VIEW = {
   working: { label: 'Working', tone: 'working' },
   awaiting_approval: { label: 'Needs approval', tone: 'attention' },
-  done: { label: 'Done', tone: 'done' },
+  // A result not read yet. "Finished", not "Done": Done is what the user
+  // marks a chat when its work is complete (#748).
+  done: { label: 'Finished', tone: 'done' },
   error: { label: 'Needs attention', tone: 'error' },
   idle: { label: '', tone: 'idle' },
 };
 
 // What the sidebar shows for one chat: a label, a tone for its icon, and
 // whether it waits on the user.
+// A chat whose browser waits on the user (withBrowserWaits) says for what.
+const BROWSER_WAIT_LABEL = {
+  handoff: 'Needs you in its browser',
+  certificate: 'Choose a certificate in its browser',
+  dialog: 'A page in its browser asks you',
+};
+
 export function chatStatusView(summary) {
+  if (BROWSER_WAIT_LABEL[summary?.browserWait] && summary.status !== 'awaiting_approval') {
+    return { status: 'awaiting_approval', tone: 'attention', label: BROWSER_WAIT_LABEL[summary.browserWait] };
+  }
   const status = STATUS_VIEW[summary?.status] ? summary.status : 'idle';
   const view = { status, ...STATUS_VIEW[status] };
   if (status === 'awaiting_approval' && summary.promptKind && summary.promptKind !== 'confirm') view.label = 'Needs your answer';
-  if (status === 'working' && summary.phase && !['Ready', 'Starting', 'Streaming'].includes(summary.phase)) view.detail = String(summary.phase).slice(0, 80);
+  if (status === 'working' && summary.browserPaused === true) view.detail = BROWSER_PAUSED;
+  else if (status === 'working' && summary.phase && !['Ready', 'Starting', 'Streaming'].includes(summary.phase)) view.detail = String(summary.phase).slice(0, 80);
   return view;
 }
+
+// A sidebar row's second line: what it is doing (or Pinned), then its age;
+// 'Idle' when it has neither. view: chatStatusView.
+export function chatRowLine(summary, view, time = '') {
+  const doing = view.detail || view.label || (summary?.kept === true ? 'Pinned' : '');
+  return doing || time ? { doing, time } : { doing: 'Idle', time: '' };
+}
+
+// A sidebar row's accessible name (#759): its title and line in the order
+// they show ("Inbox digest, needs your answer, 5m"), then what only its icon
+// says (its status beside a step it is on, or that it is pinned), so the
+// status is not only a mark that a screen reader skips.
+export function chatRowName(summary, view, time = '') {
+  const lower = text => (text ? text.charAt(0).toLowerCase() + text.slice(1) : '');
+  const line = chatRowLine(summary, view, time);
+  const parts = [chatTitle(summary), view.detail ? line.doing : lower(line.doing), line.time];
+  if (view.detail) parts.push(lower(view.label));
+  if (summary?.kept === true && line.doing !== 'Pinned') parts.push('pinned');
+  return parts.filter(Boolean).join(', ');
+}
+
+// What a working chat says while the user has one of its browser tabs
+// (Take over, #848), in its status line and its sidebar row; the Browser
+// panel says the same in its own words under the page.
+export const BROWSER_PAUSED = 'Paused: you have the browser';
+
+// The phase a chat's live status line shows: Paused while the user has one
+// of its browser tabs and it works (summary.browserPaused), else its own.
+export function livePhase(phase, summary, busy) {
+  return busy && summary?.browserPaused === true ? BROWSER_PAUSED : phase;
+}
+
+// Whether Undo on a "… is Done" notice shows the chat it brings back: after
+// the user's own Done, yes (they were in that chat); after Wingman marked it
+// Done, no: the user has moved on and stays where they are (#825 round 5).
+export const undoShowsChat = notice => !notice?.byWingman;
 
 export function chatTitle(summary) {
   const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
@@ -559,7 +655,8 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-export function foldSummary(entries, turn) {
+// showUsage: its tokens and cost too (Settings, General; off for new installs).
+export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.
   const steps = work.filter((entry) => entry.role === 'STEP' && !entry.parent);
@@ -573,7 +670,7 @@ export function foldSummary(entries, turn) {
   if (duration !== null) parts.push(formatElapsed(duration));
   if (failed) parts.push(`${failed} failed`);
   if (stopped) parts.push(`${stopped} stopped`);
-  if (turn.usage) parts.push(turn.usage);
+  if (turn.usage && showUsage) parts.push(turn.usage);
   // A failed step, or an outcome that failed or did not end properly.
   const attention = failed > 0 || (Boolean(turn.outcome) && isFailure(turn.outcome));
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
@@ -583,6 +680,7 @@ export function foldSummary(entries, turn) {
 export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;
+  if (value === BROWSER_PAUSED) return value;
   if (value === 'Streaming') return entries.at(-1)?.role === 'THINKING' ? 'Thinking' : 'Writing';
   const running = entries.filter((entry) => entry.role === 'STEP' && entry.status === 'running' && !entry.parent);
   const agents = running.filter((entry) => String(entry.label ?? '').startsWith('Subagent ')).length;
@@ -661,40 +759,65 @@ export function approvalView(prompt) {
   const agent = text(prompt?.agent, 40);
   const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
   const careful = risky || Boolean(targets?.reasons.length);
+  // What, Where, Undo and Why (src/approval-wording.js): the same lines the
+  // terminal shows; none when the call could not be described.
+  const effect = effectView(prompt?.effect);
   return {
+    effect, lines: effect ? effectLines(effect, prompt?.reason) : [],
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
     // What "Always allow" saves, or why it is not offered.
     alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
     alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
-    title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
-      : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
+    title: effect ? effect.title
+      : risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
+        : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
 }
 
 // Chats that wait on the user, most urgent first: an approval or question,
 // then a problem, then a finished result not looked at yet.
-const ATTENTION_ORDER = { awaiting_approval: 0, error: 1, done: 2 };
-const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
+// What waits on the user: an approval or answer, then a problem. A result
+// not yet read (done) is not waiting: it shows its check in Chats.
+// A chat whose browser waits on the user (a hand-off, a page's dialog, a
+// certificate to choose: withBrowserWaits) waits like an approval.
+const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
+const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status) || Boolean(summary.browserWait);
+const urgency = (summary) => (summary.browserWait ? 0 : ATTENTION_ORDER[summary.status]);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
+const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
 
-// How many open chats wait on the user (the sidebar's Needs attention, and
-// bots' chats with something new), for the "Show sidebar" buttons.
+// The chats' summaries with what each one's browser waits on the user for
+// (browserWait), from the browser's state (browser-panel-view.js:
+// [{ chat, kind }]), and whether the user has taken over one of its tabs
+// (browserPaused; paused: [chatId], #848). The list itself when neither.
+export function withBrowserWaits(list, waiting, paused = []) {
+  const hasWaits = Array.isArray(waiting) && waiting.length > 0, hasPaused = Array.isArray(paused) && paused.length > 0;
+  if (!hasWaits && !hasPaused) return list;
+  const kinds = new Map(hasWaits ? waiting.map(item => [item.chat, item.kind]) : []);
+  const pausedIds = new Set(hasPaused ? paused : []);
+  return list.map(summary => {
+    if (!kinds.has(summary.id) && !pausedIds.has(summary.id)) return summary;
+    return { ...summary, ...(kinds.has(summary.id) ? { browserWait: kinds.get(summary.id) } : {}), ...(pausedIds.has(summary.id) ? { browserPaused: true } : {}) };
+  });
+}
+
+// How many open chats wait on the user (the sidebar's Needs you, and bots'
+// chats that wait), for the "Show sidebar" buttons.
 export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
-// The sidebar's chat sections: Needs attention (waiting on the user), Working
-// (running), Open (the other open chats, newest first), then Settled (most
-// recently settled first).
+// The sidebar's chat bands (boards M1, M2): Needs you (waiting on the user,
+// most urgent first) and Chats (every other chat, pinned first, then newest;
+// a working chat shows its spinner and an unread result its check there).
+// A Done chat is in neither: it is in History (#748).
+const byPinnedThenNewest = (a, b) => (Number(b.kept === true) - Number(a.kept === true)) || byNewest(a, b);
 export function sidebarSections(list) {
-  const unsettled = list.filter(summary => !summary.settled);
-  const attention = unsettled.filter(needsAttention).sort(byUrgency);
-  const working = unsettled.filter(summary => summary.status === 'working').sort(byNewest);
-  const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
-  const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { attention, working, open, settled };
+  const inChats = list.filter(summary => !summary.settled);
+  const attention = inChats.filter(needsAttention).sort(byUrgency);
+  const chats = inChats.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
+  return { attention, chats };
 }
 
 // A chat that waits for the user's approval or answer, said in one line for
@@ -711,7 +834,8 @@ export function awaitingUserNotice(list, selectedChatId, bots = null) {
   return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
 }
 
-// A chat can be settled once it has a conversation and is not working.
+// A chat can be marked Done once it has a conversation and is not working
+// (Done is "settle" in code and stored data).
 export function canSettle(summary) {
   return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);
 }

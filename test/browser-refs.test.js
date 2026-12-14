@@ -101,7 +101,7 @@ function standInDocument(build, { url = "https://example.test/", title = "Stand-
 // own isolated world: the agent's state lives and dies with the document.
 function inPage(page, run) {
   // The world's own globals: the agent's state and the installed agent.
-  const worldNames = ["__edithPageAgent", "__edithPageAgentCall"];
+  const worldNames = ["__pageAgentState", "__pageAgentCall"];
   const pageNames = ["document", "location", "innerWidth", "innerHeight", "window", "getComputedStyle"];
   const names = [...pageNames, ...worldNames];
   const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));

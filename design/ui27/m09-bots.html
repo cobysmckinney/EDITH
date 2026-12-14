@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M9 · Bots · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, page, icon } = K;
+
+const BOTS = [
+  { name: 'Supplier portal', kind: 'Bot · learns from each run', when: 'Today 9:00 AM', last: 'Last run: 3 new orders, report in its chat', icon: 'bot' },
+  { name: 'Morning briefing', kind: 'Bot · learns from each run', when: 'Tomorrow 7:00 AM', last: 'Last run: today 7:00 AM', icon: 'bot' },
+  { name: 'Timesheet reminder', kind: 'Scheduled task · learns from each run: off', when: 'Friday 3:00 PM', last: 'Last run: last Friday', icon: 'clock' },
+  { name: 'Clean the Downloads folder', kind: 'Scheduled task · learns from each run: off', when: '1 January', last: 'Last run: 1 December', icon: 'clock' },
+];
+const sidebarBots = [
+  { name: 'Supplier portal', sub: 'Today 9:00 AM', tone: 'idle' },
+  { name: 'Morning briefing', sub: 'Tomorrow 7:00 AM', tone: 'idle' },
+  { name: 'Timesheet reminder', sub: 'Friday 3:00 PM', tone: 'idle', kind: 'task' },
+  { name: 'Clean the Downloads folder', sub: '1 January', tone: 'idle', kind: 'task' },
+];
+const head = view => `<div class="page-header"><div><h1>Bots</h1><p>Jobs Wingman does on a schedule or when you ask, and reports back in their own chat.</p></div><div class="page-actions"><button class="primary-button">${icon('plus', 15)} New bot</button></div></div>
+  <div class="page-toolbar"><div class="segmented"><button aria-pressed="${view === 'all'}">All</button><button aria-pressed="${view === 'upcoming'}">Upcoming</button></div></div>`;
+const list = `<div class="rows">${BOTS.map(bot => `<div class="row"><button class="row-head"><span class="bot-icon" style="color:var(--muted)">${icon(bot.icon, 16)}</span><span class="row-main"><span class="row-title"><span>${bot.name}</span></span><span class="row-sub">${bot.kind} · ${bot.last}</span></span><span class="row-meta">Next<br>${bot.when}</span></button></div>`).join('')}</div>
+  <p class="page-note">Bots run while Wingman is open or waiting in the notification area. Closing the window keeps Wingman there while a bot is scheduled.</p>`;
+const upcoming = `<p class="u-day">Today</p><ul class="u-upcoming"><li><time>9:00 AM</time><span>Supplier portal</span><small>Bot</small></li></ul>
+  <p class="u-day">Tomorrow</p><ul class="u-upcoming"><li><time>7:00 AM</time><span>Morning briefing</span><small>Bot</small></li></ul>
+  <p class="u-day">Friday</p><ul class="u-upcoming"><li><time>3:00 PM</time><span>Timesheet reminder</span><small>Scheduled task</small></li></ul>
+  <p class="u-day">1 January</p><ul class="u-upcoming"><li><time>8:00 AM</time><span>Clean the Downloads folder</span><small>Scheduled task</small></li></ul>`;
+const editor = `<div class="editor"><h2>Timesheet reminder</h2><div class="editor-grid">
+  <label class="field"><span>Name</span><input value="Timesheet reminder"></label><label class="field"><span>When</span><select><option>Every Friday at 3:00 PM</option></select></label>
+  <label class="field wide"><span>Instructions</span><textarea rows="3">Remind me to submit my timesheet, with the hours from my calendar this week.</textarea></label>
+  <div class="field wide"><div class="setting-row"><span class="toggle-copy"><strong>Learns from each run</strong><small>Off: it runs the same instructions each time. On: it keeps a notebook and gets better at the job (a bot).</small></span><label class="setting-toggle switch-only"><input type="checkbox"><span class="toggle-track"></span></label></div></div>
+  <div class="field wide"><div class="setting-row"><span class="toggle-copy"><strong>Allow computer use</strong><small>Let it work in apps on your screen.</small></span><label class="setting-toggle switch-only"><input type="checkbox"><span class="toggle-track"></span></label></div></div>
+  </div><div class="editor-actions"><button class="danger-button">Delete</button><button class="outline-button">Cancel</button><button class="primary-button">Save</button></div></div>`;
+
+board({
+  id: 'M9',
+  title: 'Bots and scheduled tasks in one list',
+  issues: [757],
+  lead: 'A scheduled task is a bot that does not learn from its runs. One Bots group in the sidebar, one Bots page, and an Upcoming view instead of the Schedule page. The stored schedule and both tool sets stay as they are; the page converts for display only.',
+  scenes: [
+    { title: 'The Bots page', html: () => windowFrame({ sidebar: { selected: '', needs: [], chats: K.DATA.chats.slice(0, 3), bots: sidebarBots }, main: page(head('all') + list) }) },
+    { title: 'Upcoming (what /schedule opens)', html: () => windowFrame({ sidebar: { selected: '', needs: [], chats: K.DATA.chats.slice(0, 3), bots: sidebarBots }, main: page(head('upcoming') + upcoming) }) },
+    { title: 'Editing a scheduled task: "Learns from each run" makes it a bot', height: 760, narrowHeight: 1000, html: () => windowFrame({ sidebar: { selected: '', needs: [], chats: K.DATA.chats.slice(0, 3), bots: sidebarBots }, main: page(head('all') + editor) }) },
+  ],
+  questions: [
+    { q: 'Merge Bots and scheduled tasks into one list called "Bots" (B2 Q3)?', rec: 'yes, keep the name "Bots"; "Automations" is longer and vaguer.' },
+  ],
+});
+</script>
+</body>
+</html>

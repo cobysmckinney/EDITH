@@ -1,8 +1,11 @@
 // Authenticode signatures for the PowerShell scripts a release ships, made
 // with Azure Artifact Signing (SignTool and Microsoft's signing dlib), so
 // they run where policy allows only signed scripts (AllSigned, App Control).
-// scripts/release-ftp.js signs them before naming files by their content, so
-// the signed manifest's SHA-256 covers the signed bytes.
+// They are signed before scripts/release-build.js --seal names files by their
+// content, so the signed manifest's SHA-256 covers the signed bytes. The
+// release workflow signs with the Artifact Signing action; these tools sign
+// on the desktop (signStaged, scripts/release-build.js), and --seal checks
+// every signature with hasValidSignature.
 //
 // The signing tools live outside the repository, in EDITH_SIGNING_DIR
 // (default %LOCALAPPDATA%\ArtifactSigning), laid out as Microsoft's packages
@@ -19,6 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, extname, join } from "node:path";
 
@@ -152,7 +156,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
   const targets = files.filter((file) => needsSignature(file.path));
   const signedByHash = new Map();
   let reused = 0;
-  const work = mkdtempSync(join(tmpdir(), "edith-sign-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-sign-"));
   try {
     const pending = [];
     for (const file of targets) {
@@ -178,7 +182,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
         copyFileSync(item.path, join(cacheDirectory, item.name));
       }
     }
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
   return {
     files: files.map((file) => (needsSignature(file.path) ? { ...file, content: signedByHash.get(sha256(file.content)) } : file)),
     signed: targets.length, reused,

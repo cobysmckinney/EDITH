@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 // ~/.edith resolves when constants.js loads; point it at a temp home for the
 // imports, then restore the real profile so child processes (powershell.exe)
 // keep their normal environment.
-const root = mkdtempSync(join(tmpdir(), "edith-health-"));
+// Removed, with retries, after the tests.
+const root = temporaryFolder("edith-health-");
 const home = join(root, "home");
 mkdirSync(home, { recursive: true });
 const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
