@@ -110,12 +110,29 @@ function Install-Wingman {
     return 'user'
   }
 
+  # The copy for every user, $MachineCopy (Program Files\Wingman\app), when
+  # this run brings it up to date although Select-InstallMode picked this
+  # user alone ($Mode): WINGMAN_PER_USER and WINGMAN_INSTALL_DIR are unset
+  # and this user has no copy of their own ($Earlier). A standard user who
+  # runs the installer again over a copy IT installed for every user (6.4
+  # went there by default) then updates it, Windows asking for an
+  # administrator, instead of getting a second copy of their own (#984).
+  # Otherwise $null. Like Install-RuntimeArchive, it uses nothing else from
+  # this file.
+  function Find-MachineCopy {
+    param([string]$PerUser, [string]$Mode, [string]$Chosen, [string]$Earlier, [string]$MachineCopy)
+    if ($PerUser -or $Mode -ne 'user' -or $Chosen -or $Earlier) { return $null }
+    if (Test-Path -LiteralPath (Join-Path $MachineCopy 'src\main.js') -PathType Leaf) { return $MachineCopy }
+    return $null
+  }
+
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
   # electron), or for this user alone (Select-InstallMode). Program Files is
   # the one Windows names, never %ProgramFiles% (#945).
   $machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'
   $tokenGroups = Get-TokenGroups
-  $perUser = (Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups) -eq 'user'
+  $installMode = Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups
+  $perUser = $installMode -eq 'user'
   # Chosen here, not by WINGMAN_PER_USER: said under the heading.
   $perUserChosen = $perUser -and -not (Get-Setting 'PER_USER')
   # Running as an administrator now (elevated, or SYSTEM): the shortcuts are every user's.
@@ -125,6 +142,10 @@ function Install-Wingman {
   # installed a second time.
   $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
   $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
+  # Without one, a copy already installed for every user is brought up to
+  # date (Find-MachineCopy), not installed a second time for this user.
+  $machineCopy = Find-MachineCopy -PerUser "$(Get-Setting 'PER_USER')" -Mode $installMode -Chosen "$chosenDirectory" -Earlier "$earlier" -MachineCopy (Join-Path $machineFolder 'app')
+  if ($machineCopy) { $perUser = $false; $perUserChosen = $false }
   $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }
   $directory = if ($chosenDirectory) { $chosenDirectory } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
@@ -205,6 +226,10 @@ function Install-Wingman {
   if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
   if ($perUserChosen -and -not $existing) {
     Write-Host '    For you alone: this account is not an administrator of this computer, so Wingman goes in your own folder.' -ForegroundColor DarkGray
+  }
+  if ($machineCopy) {
+    Write-Host '    For every user: Wingman is installed under Program Files, so Windows asks for an administrator to update it.' -ForegroundColor DarkGray
+    Write-Host "    For a copy of your own instead, set  `$env:WINGMAN_PER_USER = '1'  and run this again." -ForegroundColor DarkGray
   }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
