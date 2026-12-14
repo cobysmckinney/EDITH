@@ -1,0 +1,7 @@
+{
+  "tag": "v27.1.0",
+  "files": {
+    "source/01d81be8c6395fb7c940189cb8c6569b325508052a651f48be630fc2f75d80ab.zip": "source-01d81be8c6395fb7c940189cb8c6569b325508052a651f48be630fc2f75d80ab.zip",
+    "modules/214be905f577aeca68d6c617c7faa37549681de093d315d22f793355a816d55f-win32-x64-9a72b52ef2e60ba0.zip": "deps-214be905f577/modules-win32-x64-9a72b52ef2e60ba0.zip"
+  }
+}
