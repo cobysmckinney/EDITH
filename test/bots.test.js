@@ -196,12 +196,17 @@ test("unattended runs cannot manage bots, and a bot may write only its own noteb
   assert.equal(botsFeature.handlers.bot_get({ id: mine.id }).notebook, "learned");
 });
 
-test("bot tools are an on-demand group, notebook writes skip approval, and subagents cannot manage bots", () => {
+test("bot tools are an on-demand group, a bot run's own notebook write skips approval, and subagents cannot manage bots", () => {
   for (const name of ["bot_create", "bot_list", "bot_get", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) {
     assert.equal(toolGroupOf(name), "bots", name);
     assert.ok(TOOL_DEFINITIONS.some((definition) => definition.function.name === name), name);
   }
-  assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval, "never");
+  const notebookApproval = TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval;
+  const bot = bots.createBot({ name: "Approval", mission: "a" });
+  assert.equal(notebookApproval({ id: bot.id, notebook: "n" }), undefined, "outside the bot's run it follows the approval mode");
+  bots.setActiveBotRun(bot.id);
+  assert.equal(notebookApproval({ id: bot.id, notebook: "n" }), "never");
+  bots.setActiveBotRun(null);
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_list").effect, "read-only");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_create").effect, "mutating");
   const definitionOf = (name) => TOOL_DEFINITIONS.find((definition) => definition.function.name === name);
