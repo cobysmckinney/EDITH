@@ -74,7 +74,7 @@ import { verifyRelease } from "../src/update/signing.js";
 import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { assetReference, readEnvelope } from "../src/update/release-envelope.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
-import { removeUnusedModules } from "../src/update/unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules } from "../src/update/unused-modules.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { windowsSystemTool } from "../src/windows-system.js";
@@ -88,8 +88,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 export const BUILD_DIRECTORY = join(root, "release", "build");
 const modulesCache = join(root, "release", "cache", "modules");
 // How an archive is made from a lockfile, in its cached name: a change to
-// what goes in (removeUnusedModules, #811) is not served from an older cache.
-const MODULES_RECIPE = "r2";
+// what goes in (removeUnusedModules, #811; removeUnusedFiles) is not served
+// from an older cache, nor from a published archive made the older way:
+// the recipe is in the name of the dependencies release too (depsTag).
+export const MODULES_RECIPE = "r3";
 const signedScriptsCache = join(root, "release", "cache", "signed");
 const historyDirectory = process.env.WINGMAN_RELEASE_MANIFESTS || join(root, "release", "manifests");
 
@@ -299,7 +301,8 @@ function buildModules(files, fingerprint, platform) {
       console.log(`Building dependencies for ${platform} (npm ci)...`);
       runNpm(work, platform);
       const removed = removeUnusedModules(join(work, "node_modules"));
-      if (removed.length) console.log(`Left out of the archive: ${removed.join(", ")}.`);
+      const files = removeUnusedFiles(join(work, "node_modules"));
+      console.log(`Left out of the archive: ${[...removed, `${files} source maps and TypeScript files`].join(", ")}.`);
       mkdirSync(modulesCache, { recursive: true });
       const building = join(modulesCache, `building-${name}`);
       rmSync(building, { force: true });
@@ -324,7 +327,7 @@ export function modulesFileName({ fingerprint, platform }, sha256) {
 // archive in the release's own tag, each dependencies archive in the
 // release of its lockfile's fingerprint, uploaded once.
 export const sourceAssetName = (hash) => `source-${hash}.zip`;
-export const depsTag = (fingerprint) => `deps-${fingerprint.slice(0, 12)}`;
+export const depsTag = (fingerprint) => `deps-${fingerprint.slice(0, 12)}-${MODULES_RECIPE}`;
 export const depsAssetName = (platform, hash) => `modules-${platform}-${hash.slice(0, 16)}.zip`;
 
 // Every entry's timestamp in the source archive: one constant, so the same
@@ -367,12 +370,14 @@ export async function assertRuntimePublished(runtime, { head = headRequest } = {
 // previous: the published manifests (publishedManifest), any of them null.
 // A build with a url (from a format-3 envelope) is checked there, and keeps
 // its asset; with requireAsset, a build without one is not reused (the
-// release workflow names every file by its GitHub release asset).
+// release workflow names every file by its GitHub release asset). An asset
+// of another dependencies release (an older MODULES_RECIPE) is not reused.
 export async function publishedModules(previous, fingerprint, platform, { base = updateBaseUrl(), head = headRequest, log = console.log, requireAsset = false } = {}) {
   const candidates = new Map();
   for (const manifest of previous) {
     const build = manifest?.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platform] : null;
-    if (build && (!requireAsset || build.asset) && !candidates.has(build.file)) candidates.set(build.file, build);
+    const current = !build?.asset || build.asset.startsWith(`${depsTag(fingerprint)}/`);
+    if (build && current && (!requireAsset || build.asset) && !candidates.has(build.file)) candidates.set(build.file, build);
   }
   for (const build of candidates.values()) {
     let response;
@@ -390,7 +395,7 @@ export async function publishedModules(previous, fingerprint, platform, { base =
 // modules.builds for the release: a published archive where one fits
 // (publishedModules), else one built here (build(platform) resolves to
 // { path, size, sha256 } of a local zip). local: where each new file is.
-// Every build names its GitHub release asset ("deps-<fingerprint:12>/...").
+// Every build names its GitHub release asset ("deps-<fingerprint:12>-<recipe>/...").
 export async function modulesBuilds(previous, fingerprint, platforms, { build, log = console.log, ...options }) {
   const builds = {}, local = {};
   for (const platform of platforms) {
