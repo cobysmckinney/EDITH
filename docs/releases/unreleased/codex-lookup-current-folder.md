@@ -1,1 +1,0 @@
-With the Codex sign-in runtime, Wingman now looks for Codex only in the folders on your PATH that are written out in full, never in the folder it was started from, so a codex file in a downloaded project can no longer be run in its place.
