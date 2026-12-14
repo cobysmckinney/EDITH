@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeUnusedModules } from "../src/update/unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules } from "../src/update/unused-modules.js";
 import { installModules } from "../src/update/updater.js";
 
 const root = new URL("../", import.meta.url);
@@ -29,6 +29,31 @@ test("Claude Code's bundled binaries are removed; the SDK and everything else st
     for (const kept of ["@anthropic-ai/claude-agent-sdk", "@anthropic-ai/sdk", "openai"]) assert.ok(existsSync(join(modules, kept)), kept);
     assert.deepEqual(removeUnusedModules(modules), []);
     assert.deepEqual(removeUnusedModules(join(folder, "missing")), []);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+// pdfjs-dist asks for @napi-rs/canvas only to draw pages; Wingman reads text.
+test("the canvas packages are removed", () => {
+  const folder = nodeModulesWith(["@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc", "pdfjs-dist"]);
+  try {
+    const modules = join(folder, "node_modules");
+    assert.deepEqual(removeUnusedModules(modules).sort(), ["@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc"]);
+    assert.ok(existsSync(join(modules, "pdfjs-dist")));
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("source maps and TypeScript files are removed; what Node.js loads stays", () => {
+  const folder = nodeModulesWith(["openai/src", "openai/lib"]);
+  try {
+    const modules = join(folder, "node_modules");
+    const gone = ["openai/index.js.map", "openai/index.d.ts", "openai/index.d.mts", "openai/lib/a.d.cts", "openai/src/a.ts", "openai/src/b.mts"];
+    const kept = ["openai/index.js", "openai/index.mjs", "openai/lib/a.cjs", "openai/package.json", "openai/data.json", "openai/lib/b.node", "openai/tsconfig.json"];
+    for (const name of [...gone, ...kept]) writeFileSync(join(modules, name), "x");
+    assert.equal(removeUnusedFiles(modules), gone.length);
+    for (const name of gone) assert.ok(!existsSync(join(modules, name)), name);
+    for (const name of kept) assert.ok(existsSync(join(modules, name)), name);
+    assert.equal(removeUnusedFiles(modules), 0);
+    assert.equal(removeUnusedFiles(join(folder, "missing")), 0);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 

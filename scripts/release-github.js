@@ -5,7 +5,7 @@
 //   node scripts/release-github.js draft --release <folder> [--deps <folder>] --target <commit>
 //        --title <title> --body-file <file> [--repo <owner/name>]
 //     uploads the assets SHA256SUMS lists to a draft release, and a new
-//     dependencies archive to the draft deps-<fingerprint:12> release; then
+//     dependencies archive to the draft deps-<fingerprint:12>-<recipe> release; then
 //     checks GitHub holds each one with the right size and SHA-256. A
 //     published release of the tag stops it: published releases never change.
 //   node scripts/release-github.js publish --release <folder> [--repo <owner/name>]

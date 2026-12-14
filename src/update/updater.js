@@ -12,7 +12,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
 import { removeTreeSync } from "../core/remove-tree.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { removeUnusedModules } from "./unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules } from "./unused-modules.js";
 import { elevatedPowerShellHost, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -191,7 +191,7 @@ export async function installModules(directory, node, run = spawn) {
   if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
   // The desktop runtime (Windows) runs npm as Node; it has no npm of its own, so npm comes from a Node.js beside it, if any.
   const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000, env: asNodeEnvironment(node) }, run);
-  if (result.status === 0) { removeUnusedModules(join(directory, "node_modules")); return; }
+  if (result.status === 0) { removeUnusedModules(join(directory, "node_modules")); removeUnusedFiles(join(directory, "node_modules")); return; }
   // npm's own last lines say why (no registry access, a proxy, a full disk).
   const reason = (result.error?.message || result.output).trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
   throw new Error(`npm ci failed, so nothing was installed. This computer needs access to the npm registry (or your proxy or mirror).${reason ? `\n${reason}` : ""}`);
