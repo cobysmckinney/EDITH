@@ -1,1 +1,0 @@
-When DuckDuckGo blocks a web search (it limits automated searches, and some networks block it), Wingman now says the search was blocked instead of finding "No results", and points to Settings, Web search for another provider.

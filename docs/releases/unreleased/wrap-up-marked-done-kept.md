@@ -1,1 +1,0 @@
-When a long task reaches its last allowed step or its time budget, the summary Wingman writes at the end is now kept even when it also marks the chat done. Before, that summary could disappear and the chat ended with "Stopped after ... tool rounds".
