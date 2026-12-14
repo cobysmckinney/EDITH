@@ -10,7 +10,8 @@
 import { app, BrowserWindow } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { removeTreeSync } from '../../src/core/remove-tree.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -121,12 +122,16 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- Configuration, memories, schedule and bots --------------------------------
 // Imported once home is the fixture: the resolver reads it when loaded.
+// The data folder as a first start of 27.1 makes it (#765): ~/.wingman with
+// its marker, and ~/.edith a link to it.
 const { dataDir } = await import('../../src/data-dir.js');
-const edith = dataDir({ home });
-mkdirSync(join(edith, 'memory'), { recursive: true });
-writeFileSync(join(edith, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
+const { createFresh, dataFolders } = await import('../../src/data-folder-move.js');
+createFresh(dataFolders(home));
+const dataFolder = dataDir({ home });
+mkdirSync(join(dataFolder, 'memory'), { recursive: true });
+writeFileSync(join(dataFolder, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
   `SEARCH_PROVIDER=searxng\nSEARCH_URL=${base}/\nPRICE_INPUT_PER_MTOK=0.2\nPRICE_OUTPUT_PER_MTOK=0.6\n`);
-const memory = (name, description, type, text, updated) => writeFileSync(join(edith, 'memory', `${name}.md`),
+const memory = (name, description, type, text, updated) => writeFileSync(join(dataFolder, 'memory', `${name}.md`),
   `---\nname: ${name}\ndescription: ${description}\ntype: ${type}\nupdated: ${updated}\n---\n\n${text}\n`);
 memory('prefers-short-replies', 'Prefers short, direct replies', 'preference', 'Keep answers under ten lines unless asked for detail.', '2026-11-02T10:00:00.000Z');
 memory('finance-approver', 'Invoices over $5,000 go to Priya in finance', 'reference', 'Send invoices above $5,000 to Priya (finance) for approval before paying.', '2026-11-10T09:30:00.000Z');
@@ -136,16 +141,16 @@ memory('travel-preferences', 'Aisle seats, no red-eyes, hotels near the venue', 
 const hoursFromNow = hours => new Date(Date.now() + hours * 3_600_000).toISOString();
 const job = (id, name, schedule, prompt, extra = {}) => ({ id, name, schedule, prompt, workspace: home, allow_computer: false, enabled: true,
   created_at: hoursFromNow(-24 * 21), next_run_at: hoursFromNow(14), last_run_at: hoursFromNow(-10), last_status: 'Finished', runs: 16, ...extra });
-writeFileSync(join(edith, 'schedule.json'), JSON.stringify({ jobs: [
+writeFileSync(join(dataFolder, 'schedule.json'), JSON.stringify({ jobs: [
   job('a1a1a1a1', 'Morning inbox briefing', '0 8 * * 1-5', 'Summarize unread email and flag anything from finance.'),
   job('a2a2a2a2', 'Weekly status report', '0 16 * * 5', 'Draft my weekly status report from this week\'s chats.', { runs: 3 }),
   job('a3a3a3a3', 'Watch competitor pricing', 'every 1d', 'Check the three competitor pricing pages and tell me what changed.', { runs: 21, next_run_at: hoursFromNow(5), last_run_at: hoursFromNow(-19) }),
   job('b1b1b1b1', 'Supplier portal bot', null, 'Check the supplier portal for new orders and log them.', { kind: 'bot', next_run_at: null, runs: 9, last_run_at: hoursFromNow(-3) }),
   job('b2b2b2b2', 'Timesheet bot', null, 'Fill in this week\'s timesheet from my calendar.', { kind: 'bot', next_run_at: null, runs: 4, last_run_at: hoursFromNow(-75) }),
 ] }));
-mkdirSync(join(edith, 'bots'), { recursive: true });
-writeFileSync(join(edith, 'bots', 'b1b1b1b1.md'), '## Where things are\n- Orders tab, sorted newest first\n- "Export" is under the ⋯ menu, top right\n\n## What worked\n- Filter by status "New" before exporting\n');
-writeFileSync(join(edith, 'bots', 'b2b2b2b2.md'), '## Where things are\n- Timesheet is under Me → Time, one row per project\n\n## What worked\n- Copy meeting titles from the calendar as the description\n');
+mkdirSync(join(dataFolder, 'bots'), { recursive: true });
+writeFileSync(join(dataFolder, 'bots', 'b1b1b1b1.md'), '## Where things are\n- Orders tab, sorted newest first\n- "Export" is under the ⋯ menu, top right\n\n## What worked\n- Filter by status "New" before exporting\n');
+writeFileSync(join(dataFolder, 'bots', 'b2b2b2b2.md'), '## Where things are\n- Timesheet is under Me → Time, one row per project\n\n## What worked\n- Copy meeting titles from the calendar as the description\n');
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 
 // --- Making the recording safe to publish ----------------------------------------
@@ -273,7 +278,8 @@ try {
 } finally {
   clearTimeout(timeout);
   server.close();
-  try { rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold a file; it is a temp folder */ }
+  // Not a recursive rmSync: the fixture holds the ~/.edith junction (#967).
+  try { removeTreeSync(fixture, { maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold a file; it is a temp folder */ }
   app.exit(status);
 }
 }

@@ -421,7 +421,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // The demo never closed unexpectedly.
     uncleanExit: { notice: value(() => null), dismiss: value(() => true) },
     // No custom tools in the demo's recorded runs.
-    customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
+    customTools: value(() => ({ tools: [], folder: '~/.wingman/tools' })),
     // The demo has no data folder to export or import into.
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
