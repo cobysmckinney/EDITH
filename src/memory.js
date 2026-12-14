@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
-import { oneLine } from "./plain-text.js";
+import { oneLine, holdsControlCharacters } from "./plain-text.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -65,14 +65,15 @@ export function parseMemory(text, fallbackName = "") {
 // set aside as <name>.md.unreadable-<time> and its last good copy,
 // <name>.md.bak, put back; 6.4 lists only *.md, so neither shows up there.
 // Text without a front matter block is a hand-written memory, not damage.
-const GARBAGE = /[\x00-\x08\x0b\x0e-\x1f]/;
+// The same check runs on the text being written (format), so a save never
+// leaves a file the next read sets aside (#989).
 function checkMemoryText(text) {
-  if (GARBAGE.test(text)) throw new Error("The memory file holds control characters.");
+  if (holdsControlCharacters(text)) throw new Error("The memory file holds control characters.");
   if (/^---\r?\n/.test(text) && !/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(text)) throw new Error("The memory file's header is cut short.");
   return text;
 }
 
-const memoryStore = (name) => defineStore({ name: "memory", path: join(MEMORY_DIR, `${name}.md`), parse: checkMemoryText, format: (text) => text, empty: () => null });
+const memoryStore = (name) => defineStore({ name: "memory", path: join(MEMORY_DIR, `${name}.md`), parse: checkMemoryText, format: checkMemoryText, empty: () => null });
 
 function formatMemory(memory) {
   const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
@@ -179,6 +180,7 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
   if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
   if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
+  if (holdsControlCharacters(content)) throw new Error("content holds control characters (such as terminal color codes); remove them and save again.");
   if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. Wingman does not store secrets in memory.");
   const memories = listMemories();
   const existing = memories.find((memory) => memory.name === name) ?? null;
