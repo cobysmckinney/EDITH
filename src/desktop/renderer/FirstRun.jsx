@@ -50,16 +50,17 @@ function WelcomeScreen({ onNext }) {
 
 // Connect: a service, its key (and address or resource where it needs one),
 // Test, a model. Continue saves the provider with what the check found
-// (tool mode, system messages; #791) and makes it the default.
-function ConnectScreen({ claudeCode, onConnected, onNoKey, onBack, onSettings }) {
+// (tool mode, system messages; #791) and makes it the default. savedId: the
+// provider an earlier Continue saved (null: none yet), and onSaved(id) when
+// one is: Back and Continue again edit it instead of adding a second one.
+// FirstRun keeps it, because Back leaves this screen and forgets its own
+// state (#997).
+function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onBack, onSettings }) {
   const [values, setValues] = useState(BLANK_CONNECTION);
   const [check, setCheck] = useState(null);
   const [models, setModels] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  // The provider an earlier Continue saved: Back and Continue again edit it
-  // instead of adding a second one.
-  const [savedId, setSavedId] = useState(null);
   const checks = useRef(0);
   const service = serviceOf(values.service);
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
@@ -110,7 +111,7 @@ function ConnectScreen({ claudeCode, onConnected, onNoKey, onBack, onSettings })
       const saved = await api.saveProvider(fields);
       const provider = savedId ? saved.providers.find(entry => entry.id === savedId) : saved.providers.at(-1);
       if (!provider) throw new Error('The provider was not saved. Try again.');
-      setSavedId(provider.id);
+      onSaved(provider.id);
       onConnected(await api.useModel(provider.id, model));
     } catch (problem) { setError(problem.message); }
     finally { setSaving(false); }
@@ -209,11 +210,12 @@ function AskScreen({ onFinish }) {
 // Settings, Models.
 export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSettings }) {
   const [screen, setScreen] = useState('welcome');
+  const [savedId, setSavedId] = useState(null);
   const connected = view => { onProvidersChanged(view); setScreen('ask'); };
   return <main className="first-run" aria-labelledby="first-run-title" data-screen={screen}>
     <div className="first-run-card">
       {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} />}
-      {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} onConnected={connected} onNoKey={() => setScreen('no-key')}
+      {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} savedId={savedId} onSaved={setSavedId} onConnected={connected} onNoKey={() => setScreen('no-key')}
         onBack={() => setScreen('welcome')} onSettings={onUseSettings} />}
       {screen === 'no-key' && <NoKeyScreen onBack={() => setScreen('connect')} />}
       {screen === 'ask' && <AskScreen onFinish={onFinish} />}

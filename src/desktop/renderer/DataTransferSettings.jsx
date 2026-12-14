@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
+import { displayVersion } from '../../update/version-scheme.js';
 
 const api = window.wingman;
 
@@ -30,7 +31,7 @@ export function DataTransferSettings({ onError }) {
       <p className="settings-empty">{exported.keysIncluded ? 'API keys are included, in plain text.' : 'API keys were left out.'} Not in the export: {exported.notMoved.join('; ')}.</p>
     </div>}
     {preview && <div className="transfer-result">
-      <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${preview.edith}`}</p>
+      <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${displayVersion(preview.edith)}`}</p>
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
       <p className="settings-empty">Close Wingman (and let chats finishing in the background end), then run this in {preview.terminal ?? 'a terminal'}:</p>
       <div className="transfer-command"><code>{preview.command}</code>
