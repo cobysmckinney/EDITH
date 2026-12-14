@@ -11,6 +11,7 @@ import { createScreenshotStore } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST, COLOR_REQUEST } from "../src/browser/page-dialogs.js";
 import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
+import { browserViewOf } from "../src/desktop/renderer/browser-panel-view.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
@@ -238,6 +239,32 @@ test("a page cannot pile up held dialogs: past the cap each is declined at once 
   assert.equal(declined[0].params.requestId, `r${MAX_HELD_DIALOGS}`);
   assert.deepEqual(JSON.parse(Buffer.from(declined[0].params.body, "base64").toString("utf8")), { accept: false });
   assert.equal(driver.pendingDialog().message, "m0", "the oldest still waits for its answer");
+});
+
+test("each held dialog has an id of its own, so the same question asked twice is a new card (#997)", async () => {
+  const tab = standInTab();
+  const driver = createPageDriver(tab.webContents);
+  await driver.prepare();
+  const token = /"([a-f0-9]{24})"/.exec(tab.sent.find((command) => command.method === "Page.addScriptToEvaluateOnNewDocument").params.source)[1];
+  const confirm = { url: `https://shop.example${DIALOG_PATH}${token}?d=${encodeURIComponent(JSON.stringify({ type: "confirm", message: "Delete order 1042?" }))}` };
+  tab.emit("Fetch.requestPaused", { requestId: "r1", request: confirm });
+  await settle();
+  const first = driver.pendingDialog();
+  assert.deepEqual(first, { type: "confirm", message: "Delete order 1042?", id: first.id });
+  assert.ok(Number.isSafeInteger(first.id) && first.id > 0);
+  assert.equal(await driver.answerDialog(true), true);
+  assert.equal(driver.pendingDialog(), null);
+  // The page asks exactly the same again: another dialog, another id.
+  tab.emit("Fetch.requestPaused", { requestId: "r2", request: confirm });
+  await settle();
+  const second = driver.pendingDialog();
+  assert.equal(second.message, first.message);
+  assert.notEqual(second.id, first.id);
+  // The panel's view carries the id through; the model's words never have it.
+  assert.equal(browserViewOf({ tabs: [{ id: "t1", url: "https://shop.example/", dialog: second }] }).tabs[0].dialog.id, second.id);
+  assert.equal(browserViewOf({ tabs: [{ id: "t1", url: "https://shop.example/", dialog: { type: "alert", message: "Hi", id: "<x>" } }] }).tabs[0].dialog.id, 0);
+  const answered = await driver.run("dialog", { accept: false });
+  assert.doesNotMatch(JSON.stringify(answered), /"id"/);
 });
 
 test("a print request is answered at once and is never a dialog to answer", async () => {

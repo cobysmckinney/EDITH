@@ -27,12 +27,24 @@ export function bookmarkFolders(bookmarks) {
   return [...new Set(bookmarks.map(bookmark => bookmark.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
 
-// What the bookmarks list shows for a choice of its chips: 'all', 'agent'
-// (saved by Wingman) or a folder's name.
+// The chips above the bookmarks list: [key, label] pairs. All, each folder,
+// and Saved by Wingman when there are any. A folder's key is "folder:" and its
+// name, so a folder named "all" or "agent" is a folder like any other (#997).
+const FOLDER_CHIP = 'folder:';
+export function bookmarkChips(bookmarks) {
+  return [
+    ['all', 'All'],
+    ...bookmarkFolders(bookmarks).map(name => [`${FOLDER_CHIP}${name}`, name]),
+    ...(bookmarks.some(bookmark => bookmark.byAgent) ? [['agent', 'Saved by Wingman']] : []),
+  ];
+}
+
+// What the bookmarks list shows for a chip's key (bookmarkChips): 'all',
+// 'agent' (saved by Wingman) or a folder's.
 export function bookmarksIn(bookmarks, chip) {
-  if (!chip || chip === 'all') return bookmarks;
   if (chip === 'agent') return bookmarks.filter(bookmark => bookmark.byAgent);
-  return bookmarks.filter(bookmark => bookmark.folder === chip);
+  if (typeof chip === 'string' && chip.startsWith(FOLDER_CHIP)) return bookmarks.filter(bookmark => bookmark.folder === chip.slice(FOLDER_CHIP.length));
+  return bookmarks;
 }
 
 // The sentence after an import: what was added and what was not.
@@ -354,10 +366,11 @@ export function neighborTab(view, step) {
   return view.tabs[(at + step + view.tabs.length) % view.tabs.length].id;
 }
 
-// A page dialog waiting for an answer, or null.
+// A page dialog waiting for an answer, or null. id: the tab's own number
+// for it, new each time the page asks (0 when missing).
 function dialogOf(dialog) {
   if (!dialog || !['alert', 'confirm', 'prompt'].includes(dialog.type)) return null;
-  return { type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
+  return { id: Number.isSafeInteger(dialog.id) && dialog.id > 0 ? dialog.id : 0, type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
 }
 
 // Wingman handed the tab to the user: what it needs (model text, shown as
