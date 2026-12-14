@@ -242,6 +242,35 @@ function Stop-Setup([string]$Message, [string[]]$Reason = @()) {
   exit 1
 }
 
+# The Node.js settings that make it load code (src\update\admin-temp.js
+# names the same). An administrator's environment is the user's own
+# (HKCU\Environment, which programs running as the user can change), so the
+# runtime run as one starts without them (#982).
+$NodeCodeSettings = @('NODE_OPTIONS', 'NODE_PATH', 'NODE_REPL_EXTERNAL_MODULE', 'NODE_ICU_DATA', 'NODE_COMPILE_CACHE')
+
+# Sets ELECTRON_RUN_AS_NODE for the runtime about to start and, when this
+# runs as an administrator, removes $NodeCodeSettings. Start-Process passes
+# this process's environment on: returns what Restore-NodeEnvironment puts
+# back once it has started.
+function Set-NodeEnvironment {
+  $names = @('ELECTRON_RUN_AS_NODE')
+  if (Test-Elevated) { $names += $NodeCodeSettings }
+  $previous = @{}
+  foreach ($name in $names) {
+    $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    $previous[$name] = if ($item) { $item.Value } else { $null }
+    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+  }
+  $env:ELECTRON_RUN_AS_NODE = '1'
+  return $previous
+}
+
+function Restore-NodeEnvironment([hashtable]$Previous) {
+  foreach ($name in @($Previous.Keys)) {
+    if ($null -eq $Previous[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "Env:$name" -Value $Previous[$name] }
+  }
+}
+
 # Runs a script with the desktop runtime as Node.js (ELECTRON_RUN_AS_NODE),
 # with its output captured, redrawing the step's line while it works. Returns
 # ExitCode and what it wrote (Output, Errors). -Follow shows the last line it
@@ -252,12 +281,11 @@ function Invoke-Node([string]$Label, [string]$Waiting, [string]$Program, [string
   $log = Join-Path $env:TEMP "wingman-setup-$PID"
   $quoted = ($Arguments | ForEach-Object { "`"$_`"" }) -join ' '
   # Start-Process passes this process's environment on; it is put back at once.
-  $previous = $env:ELECTRON_RUN_AS_NODE
-  $env:ELECTRON_RUN_AS_NODE = '1'
+  $previous = Set-NodeEnvironment
   try {
     $process = Start-Process -FilePath $Program -ArgumentList $quoted -WorkingDirectory $Directory -NoNewWindow -PassThru `
       -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
-  } finally { if ($null -eq $previous) { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $previous } }
+  } finally { Restore-NodeEnvironment $previous }
   # Reading the handle now keeps the exit code readable after the process ends.
   $null = $process.Handle
   $started = Get-Date
@@ -562,13 +590,21 @@ function Assert-RuntimeSignature([string]$Exe) {
 
 # The runtime that runs setup: -Runtime, else WINGMAN_ELECTRON_PATH (both taken
 # as they are), else the pinned one, found unpacked or unpacked now and
-# checked. { Path, Detail }.
+# checked. { Path, Detail }. As an administrator, WINGMAN_ELECTRON_PATH only
+# names one under Program Files\Wingman\electron: the variable may come from
+# the user's own environment, which programs running as the user can
+# change (#982).
 function Get-DesktopRuntime([string]$Repo) {
   $electronPath = if ($env:WINGMAN_ELECTRON_PATH) { 'WINGMAN_ELECTRON_PATH' } else { 'EDITH_ELECTRON_PATH' }
   foreach ($given in @(@('-Runtime', $Runtime), @($electronPath, (Get-WingmanSetting 'ELECTRON_PATH')))) {
     if (-not $given[1]) { continue }
     if (-not (Test-Path -LiteralPath $given[1] -PathType Leaf)) { Stop-Setup "$($given[0]) does not name a file: $($given[1])" }
-    return @{ Path = (Resolve-Path -LiteralPath $given[1]).Path; Detail = "from $($given[0])" }
+    $path = (Resolve-Path -LiteralPath $given[1]).Path
+    if ($given[0] -ne '-Runtime' -and (Test-Elevated) -and (-not ($path -like (Join-Path $MachineRuntimeDirectory '*\electron.exe')) -or $path -like '*\..\*')) {
+      Stop-Setup "$($given[0]) names a desktop runtime outside $MachineRuntimeDirectory, which is not run as an administrator: $path" @(
+        "Run this again without $($given[0]), or pass the runtime with -Runtime.", $PerUserAdvice)
+    }
+    return @{ Path = $path; Detail = "from $($given[0])" }
   }
   $manifest = Read-RuntimeManifest $Repo
   # Setup for every user runs only the runtime under Program Files; -PerUser
@@ -747,9 +783,9 @@ function Invoke-Uninstall([string]$Repo, [string]$Root) {
   $arguments = @("`"$(Join-Path $Root 'src\main.js')`"", 'uninstall')
   if ($Data) { $arguments += '--data' }
   Set-Location -LiteralPath $HOME
-  $env:ELECTRON_RUN_AS_NODE = '1'
+  $previous = Set-NodeEnvironment
   try { $process = Start-Process -FilePath $program -ArgumentList ($arguments -join ' ') -NoNewWindow -PassThru }
-  finally { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+  finally { Restore-NodeEnvironment $previous }
   $null = $process.Handle
   # Not -Wait: that also waits for the folder removal it leaves for after it exits.
   while (-not $process.HasExited) { Start-Sleep -Milliseconds 100 }
@@ -774,6 +810,9 @@ Clear-CopiedFileMark $root
 # the website's install.ps1 runs it.
 $setupRuntime = Get-DesktopRuntime $repo
 if (-not $Nested -or -not $Runtime) { Write-Done 'Desktop runtime' $setupRuntime.Detail }
+# Its folder is checked before it runs as an administrator (#982), and the
+# launcher's again below.
+if ($ForAllUsers) { Assert-AdminOnlyFolders @(Split-Path -Parent $setupRuntime.Path) }
 $dependencies = Test-Dependencies $root
 
 $launcher = $setupRuntime.Path
