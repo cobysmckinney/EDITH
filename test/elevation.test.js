@@ -476,3 +476,23 @@ test("desktop chats: elevated prompt, Admin session indicator and closeAdmin", {
   await assert.rejects(() => manager.closeAdmin("chat-nothex"), /Invalid chat/);
   await manager.quitAll();
 });
+
+// A same-user process can set %ProgramW6432% and %ProgramFiles% (HKCU\Environment)
+// to a folder holding its own PowerShell\7\pwsh.exe; the helper the user
+// approves must still be the one under the Program Files Windows records (#981).
+test("the elevated helper is never a pwsh.exe from a folder the environment names", { skip: !windows }, async (t) => {
+  const planted = join(fixture, "planted-program-files");
+  mkdirSync(join(planted, "PowerShell", "7"), { recursive: true });
+  writeFileSync(join(planted, "PowerShell", "7", "pwsh.exe"), "");
+  const saved = { ProgramW6432: process.env.ProgramW6432, ProgramFiles: process.env.ProgramFiles };
+  t.after(() => { for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
+  process.env.ProgramW6432 = planted;
+  process.env.ProgramFiles = planted;
+  configureElevationForTests({ launch: async (request) => { launches.push(request); throw new Error("stopped by the test"); } });
+  const result = await runElevated(newState(), "Write-Output never-runs");
+  assert.equal(result.not_executed, true);
+  assert.equal(launches.length, 1);
+  assert.ok(!launches[0].args.toLowerCase().includes(planted.toLowerCase()), launches[0].args);
+  const { elevatedPowerShellHost } = await import("../src/windows-system.js");
+  assert.ok(launches[0].args.includes(`"${elevatedPowerShellHost().path}"`), launches[0].args);
+});

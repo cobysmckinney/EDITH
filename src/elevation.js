@@ -1,7 +1,9 @@
 // Admin rights helper: one elevated PowerShell session per chat, in the
-// PowerShell the resolver picks (src/windows-system.js powerShellHost):
-// PowerShell 7 from %ProgramFiles%\PowerShell\7 when it is installed (a folder
-// only administrators can change), else Windows PowerShell 5.1 from System32.
+// PowerShell the resolver picks for elevated code (src/windows-system.js
+// elevatedPowerShellHost): PowerShell 7 from Program Files\PowerShell\7 when it
+// is installed, with Program Files read from the registry, never from
+// %ProgramFiles% or %ProgramW6432%, which the user can set (#981; a folder only
+// administrators can change), else Windows PowerShell 5.1 from System32.
 // Nothing else is ever elevated.
 //
 // When a task needs administrator rights, Wingman starts ONE elevated helper
@@ -83,7 +85,7 @@ import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { powerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
+import { elevatedPowerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
 import { refuseElevationUnderTests } from "./test-elevation-guard.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
@@ -268,7 +270,7 @@ const samePath = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === Stri
 // (host: the resolver's { path, image }) and runs as this user. Its full path
 // is compared whenever Windows reports it; a non-elevated caller may not be
 // allowed to read an elevated process's path, and then the image name is.
-export async function verifyHelper(info, { launcherPid, requireElevated = true, inspect = inspectHelperProcess, host = powerShellHost() }) {
+export async function verifyHelper(info, { launcherPid, requireElevated = true, inspect = inspectHelperProcess, host = elevatedPowerShellHost() }) {
   const fail = (why) => { throw new ElevationError("verification_failed", `The elevated helper failed verification (${why}); it was stopped and nothing ran.`); };
   if (!Number.isSafeInteger(info?.pid)) fail("no process id reported");
   if (requireElevated && info.elevated !== true) fail("its token is not elevated");
@@ -321,7 +323,7 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
   }
   const { start, requireElevated } = launchOptions();
   // Resolved once: the program launched is the program verified.
-  const host = powerShellHost();
+  const host = elevatedPowerShellHost();
   if (!host.installed) throw new ElevationError("failed", `Windows could not start the elevated session: PowerShell was not found at ${host.path}.`);
   const outName = `wingman-out-${process.pid}-${randomBytes(16).toString("hex")}`;
   const errName = `wingman-err-${process.pid}-${randomBytes(16).toString("hex")}`;
@@ -427,7 +429,7 @@ function sessionFor(state) {
     cwd: workspaceDirectory(),
     launcher: launchElevatedHost,
     onStartFailure: startFailureResult,
-    label: elevatedLabel(powerShellHost()),
+    label: elevatedLabel(elevatedPowerShellHost()),
     lostNote: ELEVATED_LOST_NOTE,
     replacedNote: ELEVATED_REPLACED_NOTE,
     diagnosticName: "admin_session",
