@@ -17,7 +17,7 @@ import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
 import { checkChannel, lockFingerprint, pruneVersions } from "../src/update/updater.js";
 import { activeVersionEntry, activeVersionRoot, lockStaging, readActive, versionPath } from "../src/update/versions.js";
-import { install, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
+import { install, installOptions, reportResult, silentReporter, DEFAULT_BASE, NOTHING_TO_DO } from "../site/public/install.mjs";
 import { installerSources, releaseFiles } from "./installer-release.js";
 import { everyPowerShell, spawnPowerShell } from "./powershells.js";
 import { installerDownloads } from "../src/update/install-release.js";
@@ -41,7 +41,9 @@ async function server(t, files) {
   const requests = [];
   const listener = http.createServer((request, response) => {
     const path = decodeURIComponent(request.url).replace(/^\/content\//, "");
-    requests.push(path);
+    // These releases are format 2 only: the format-3 envelope every reader
+    // asks for first (releases/<channel>.json) is missing, and not recorded.
+    if (!path.startsWith("releases/")) requests.push(path);
     if (served[path]) return response.end(served[path]);
     response.writeHead(404); response.end();
   });
@@ -95,7 +97,7 @@ test("the installer run again stages the newer release beside the installed copy
   assert.equal(existsSync(join(target, "docs")), false);
   assert.equal(JSON.parse(readFileSync(join(target, "release.json"), "utf8")).version, "5.0.0");
   // The app's launcher starts the new release, and its updater sees nothing left to do.
-  assert.deepEqual(readActive(target), { channel: "stable", stable: TWO, beta: null });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: TWO, beta: null, previous: { stable: null, beta: null } });
   assert.equal(activeVersionEntry(target), join(versionPath(target, TWO), "src", "main.js"));
   assert.equal(readFileSync(activeVersionEntry(target), "utf8"), "// Wingman 5.1.0");
   assert.equal(readFileSync(join(versionPath(target, TWO), "docs", "new.txt"), "utf8"), "new");
@@ -142,14 +144,16 @@ test("changed dependencies get a shared set by lockfile, and releases nothing us
   assert.equal(ran.length, 2, "the same lockfile needs no second npm ci");
   assert.deepEqual(names(join(target, "versions")), [TWO, THREE, "active.json", "modules", "running"].sort());
 
-  // Once it has exited, the next update removes its release; the set stays in use.
+  // Once it has exited, the next update removes its release; the set stays
+  // in use. The release stable ran until now stays as its previous one.
   rmSync(join(target, "versions", "running", `${process.pid}.json`));
   site.publish(release("5.3.0", FOUR, "2026-11-24T10:00:00.000Z", withNewLock));
   assert.equal((await install({ directory: target, base: site.base, ...options })).version, "5.3.0");
-  assert.deepEqual(names(join(target, "versions")), [FOUR, "active.json", "modules", "running"].sort());
+  assert.deepEqual(readActive(target).previous, { stable: THREE, beta: THREE }, "beta follows stable, so it ran that release too");
+  assert.deepEqual(names(join(target, "versions")), [THREE, FOUR, "active.json", "modules", "running"].sort());
   assert.deepEqual(names(join(target, "versions", "modules")), [fingerprint]);
   assert.equal(readFileSync(join(versionPath(target, FOUR), "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
-  assert.deepEqual(pruneVersions(target), [versionPath(target, FOUR)], "the app's pruning agrees");
+  assert.deepEqual(pruneVersions(target), [versionPath(target, THREE), versionPath(target, FOUR)], "the app's pruning agrees");
   assert.deepEqual(names(join(target, "versions", "modules")), [fingerprint]);
 });
 
@@ -165,13 +169,13 @@ test("an installed copy keeps the channel it follows unless one is asked for", a
   site.publish(release("5.1.0", THREE, "2026-11-22T10:00:00.000Z"));
   const result = await install({ directory: target, base: site.base, ...options });
   assert.deepEqual([result.status, result.channel, result.version], ["updated", "beta", "5.1.0"]);
-  assert.deepEqual(readActive(target), { channel: "beta", stable: THREE, beta: THREE });
+  assert.deepEqual(readActive(target), { channel: "beta", stable: THREE, beta: THREE, previous: { stable: null, beta: null } });
 
   // Asking for stable switches the copy; its release is already on disk.
   site.requests.length = 0;
   const switched = await install({ directory: target, channel: "stable", base: site.base, ...options });
   assert.deepEqual([switched.status, switched.channel, switched.version], ["up-to-date", "stable", "5.1.0"]);
-  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: THREE });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: THREE, previous: { stable: null, beta: null } });
   assert.equal(site.requests.some((path) => path.startsWith("objects/") || path.startsWith("modules/")), false);
   await assert.rejects(install({ directory: target, channel: "nightly", base: site.base, ...options }), /--channel must be stable or beta/);
 });
@@ -182,11 +186,11 @@ test("a beta release that stable has overtaken stops being beta's, as in the app
   site.publish(release("5.1.0-beta", TWO, "2026-11-21T10:00:00.000Z", { channel: "beta" }));
   assert.equal((await install({ directory: target, channel: "beta", base: site.base, ...options })).commit, TWO);
   assert.equal((await install({ directory: target, channel: "stable", base: site.base, ...options })).status, "up-to-date");
-  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: TWO });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: TWO, previous: { stable: null, beta: null } });
   site.publish(release("5.1.0", THREE, "2026-11-22T10:00:00.000Z"));
   assert.equal((await install({ directory: target, base: site.base, ...options })).commit, THREE);
-  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: null }, "beta now runs stable's newer release");
-  assert.deepEqual(names(join(target, "versions")), [THREE, "active.json"], "the overtaken beta is removed");
+  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: null, previous: { stable: null, beta: TWO } }, "beta now runs stable's newer release");
+  assert.deepEqual(names(join(target, "versions")), [TWO, THREE, "active.json"], "the overtaken beta stays only as beta's previous release");
 });
 
 test("a failed update leaves the installed copy as it was", async (t) => {
@@ -194,7 +198,7 @@ test("a failed update leaves the installed copy as it was", async (t) => {
   const { site, target } = await installed(t, options);
   const unchanged = () => {
     assert.deepEqual(names(join(target, "versions")), ["active.json"], "no partial release and no lock");
-    assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null });
+    assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } });
     assert.equal(activeVersionEntry(target), null);
   };
   // An archive that is not the one the manifest names is never unpacked.
@@ -287,6 +291,32 @@ test("where fetch is refused, the release's installer downloads with curl, and a
   assert.equal(readFileSync(path, "utf8"), "dependencies");
 });
 
+// #983: run as an administrator, install.ps1 gives --runtime-dir (Program
+// Files\Wingman\electron), and the release's installer prepares and prunes
+// desktop runtimes there, never in the user's own %LOCALAPPDATA%.
+test("--runtime-dir reaches the release's installer, which then works only in that folder", async (t) => {
+  const options = quietOptions(t);
+  const { site, target } = await installed(t, options);
+  const record = join(folder(t), "received.json");
+  // A release whose installer only records what it was given.
+  const standIn = `import { writeFileSync } from "node:fs";\nexport async function installRelease(options) {\n` +
+    `  writeFileSync(${JSON.stringify(record)}, JSON.stringify({ runtimeDirectory: options.runtimeDirectory ?? null }));\n` +
+    `  return { status: "up-to-date", directory: options.directory, channel: "stable", version: "5.1.0", commit: "${TWO}" };\n}\n`;
+  site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { files: { "src/update/install-release.js": standIn } }));
+  const { prepareRuntime: _p, pruneRuntimes: _q, ...passed } = options;
+  const machineRuntimes = join(folder(t), "Program Files", "Wingman", "electron");
+  await install({ directory: target, base: site.base, ...passed, runtimeDirectory: machineRuntimes });
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), { runtimeDirectory: machineRuntimes });
+  await install({ directory: target, base: site.base, ...passed });
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), { runtimeDirectory: null }, "without it, the release's own default");
+
+  // From the command line, as install.ps1 runs it.
+  assert.deepEqual(installOptions(["--dir", target, "--runtime-dir", machineRuntimes], {}),
+    { directory: target, channel: null, base: DEFAULT_BASE, runtimeDirectory: machineRuntimes });
+  assert.deepEqual(installOptions(["--dir", target, "--channel", "beta"], {}), { directory: target, channel: "beta", base: DEFAULT_BASE });
+  assert.throws(() => installOptions(["--dir", target, "--runtime-dir"], {}), /--runtime-dir needs a folder/);
+});
+
 test("the installer says what it did: installed, updated, or nothing to do", () => {
   const said = (result) => {
     const lines = [];
@@ -318,7 +348,7 @@ function runInstallSh(t, env = {}, installDirectory = (directory) => join(direct
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
-  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 22.13.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
+  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   mkdirSync(join(directory, "edith", "src"), { recursive: true });
   writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
@@ -357,6 +387,32 @@ test("install.sh writes the edith command with the install folder's real path", 
   assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
+test("install.sh reads the WINGMAN_ settings and writes wingman beside edith; another program's wingman stays", unixOnly, (t) => {
+  // Only WINGMAN_ names: the harness's EDITH_ ones are cleared.
+  const renamed = (directory) => ({ EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: join(directory, "wbin") });
+  const both = runInstallSh(t);
+  assert.equal(both.status, 0, both.stdout + both.stderr);
+  for (const name of ["wingman", "edith"]) assert.match(readFileSync(join(both.directory, "bin", name), "utf8"), /src\/main\.js "\$@"/);
+  assert.match(both.stdout, /Start it with: wingman/);
+
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
+  mkdirSync(join(directory, "edith", "src"), { recursive: true });
+  writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
+  mkdirSync(join(directory, "wbin"));
+  writeFileSync(join(directory, "wbin", "wingman"), "#!/bin/sh\necho another program\n", { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, ...renamed(directory) } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(directory, "wbin", "wingman"), "utf8"), "#!/bin/sh\necho another program\n");
+  assert.match(result.stdout, /wingman is another program's, so it was left as it is/);
+  assert.ok(existsSync(join(directory, "wbin", "edith")), "WINGMAN_BIN_DIR is where the commands go");
+  assert.match(result.stdout, /Start it with: edith/);
+});
+
 // install.ps1 in each PowerShell this computer has (test/powershells.js)
 // against a local stand-in for the site, whose install.mjs says what it was
 // given and exits with the given code.
@@ -388,12 +444,13 @@ for (const host of everyPowerShell()) {
 test(`install.ps1 run again updates: it asks for a channel only when one was given, and says what happened (${host.image})`, windowsOnly, async (t) => {
   const failed = await runInstallPs1(t, host, 1);
   assert.match(failed, /Updating Wingman/);
-  assert.match(failed, /STAND-IN RAN --dir \S+EDITH END/, "no --channel: the copy keeps the one it follows");
+  // Run as an administrator (CI), the runtime folder under Program Files too (#983).
+  assert.match(failed, /STAND-IN RAN --dir \S+EDITH( --runtime-dir .+\\Wingman\\electron)? END/, "no --channel: the copy keeps the one it follows");
   assert.match(failed, /Nothing was changed\./);
   assert.doesNotMatch(failed, /Nothing was installed/);
   // Updated, then the installed copy's own setup is looked for (this stand-in has none).
   const updated = await runInstallPs1(t, host, 0, { EDITH_CHANNEL: "beta" });
-  assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta END/);
+  assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta( --runtime-dir .+\\Wingman\\electron)? END/);
   assert.match(updated, /Wingman is updated, but its setup did not finish/);
   const current = await runInstallPs1(t, host, 3);
   assert.match(current, /Wingman is installed, but its setup did not finish/);

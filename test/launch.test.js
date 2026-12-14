@@ -6,13 +6,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable, createGracefulStop, unpackElectronArchive } from '../src/desktop/launch.js';
 import { isEntryPoint } from '../src/entry-point.js';
 import { extractZip } from '../src/update/updater.js';
-import { powerShellHost, powerShellPath, windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
+import { machineFolders, powerShellHost, powerShellPath, windowsFolder, windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -98,8 +98,9 @@ test('two launches that unpack at the same moment both end with the one complete
 
 // Starts a program that idles (this Node.js, or a copy of it) and resolves a
 // function that ends it and waits until it is gone.
-async function startIdleProgram(executable, cwd) {
-  const child = spawn(executable, ['-e', 'setTimeout(() => {}, 120000)'], { cwd, stdio: 'ignore', windowsHide: true });
+const IDLE_NODE = ['-e', 'setTimeout(() => {}, 120000)'];
+async function startIdleProgram(executable, cwd, args = IDLE_NODE) {
+  const child = spawn(executable, args, { cwd, stdio: 'ignore', windowsHide: true });
   const exited = new Promise(resolve => child.once('exit', resolve));
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   return () => { child.kill(); return exited; };
@@ -116,13 +117,24 @@ async function assertRuntimeInUseIsKept(t, use) {
   const release = await use(executable);
   try {
     await assert.rejects(resolveElectronExecutable({ ...options, download: download() }), IN_USE);
-    assert.deepEqual(readdirSync(dirname(executable)).sort(), RUNTIME_FILES, 'every file is still there');
+    // Every file is still there. (A copy of Electron, when the tests run on
+    // it, may add its own debug.log beside itself.)
+    const present = readdirSync(dirname(executable));
+    assert.deepEqual(RUNTIME_FILES.filter(name => !present.includes(name)), [], 'every file is still there');
   } finally { await release(); }
 }
 
+// A program that runs alone from a copy: this Node.js; when the tests run on
+// the desktop runtime's Node, ping.exe, since a lone copy of electron.exe
+// cannot start without the files beside it.
+const lonePrograms = () => process.versions.electron
+  ? { source: join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'PING.EXE'), args: ['-n', '120', '127.0.0.1'] }
+  : { source: process.execPath, args: IDLE_NODE };
+
 test('a runtime whose electron.exe is running is never left half-deleted', windowsOnly, t => assertRuntimeInUseIsKept(t, executable => {
-  copyFileSync(process.execPath, executable);
-  return startIdleProgram(executable, tmpdir());
+  const program = lonePrograms();
+  copyFileSync(program.source, executable);
+  return startIdleProgram(executable, tmpdir(), program.args);
 }));
 
 test('a runtime folder that is a running program\'s working folder is never left half-deleted', windowsOnly, t => assertRuntimeInUseIsKept(t, executable => {
@@ -194,20 +206,26 @@ test('the installer runs when its file is reached through a linked folder, as in
 
 // --- Windows' own programs are started by their full path ---------------------
 
-test('system programs resolve under %SystemRoot%, never by bare name', () => {
-  assert.equal(windowsSystemTool('rundll32.exe', { SystemRoot: String.raw`D:\Windows` }), String.raw`D:\Windows\System32\rundll32.exe`);
-  assert.equal(windowsSystemTool('tar.exe', { windir: String.raw`E:\WinNT` }), String.raw`E:\WinNT\System32\tar.exe`);
-  assert.equal(windowsPowerShell({}), String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`);
+test('system programs resolve under the Windows folder by full path, never by bare name', () => {
+  const system32 = `${windowsFolder()}\\System32`;
+  assert.equal(windowsSystemTool('rundll32.exe'), `${system32}\\rundll32.exe`);
+  assert.equal(windowsPowerShell(), `${system32}\\WindowsPowerShell\\v1.0\\powershell.exe`);
 });
 
+// The unpack fallbacks run in the elevated update too: their PowerShell 7 is
+// under the Program Files Windows names, never %ProgramW6432% (#945).
 test('the update unpack fallback and the launch probe start PowerShell 7 from Program Files, else System32\'s Windows PowerShell', t => {
   const env = { SystemRoot: String.raw`D:\Windows`, ProgramW6432: String.raw`D:\Program Files`,
     PSModulePath: String.raw`D:\Program Files\PowerShell\7\Modules;D:\Windows\system32\WindowsPowerShell\v1.0\Modules` };
-  const pwsh = String.raw`D:\Program Files\PowerShell\7\pwsh.exe`;
-  const desktop = String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+  const planted = String.raw`D:\Program Files\PowerShell\7\pwsh.exe`;
+  const pwsh = win32.join(machineFolders().programFiles, 'PowerShell', '7', 'pwsh.exe');
+  const desktop = windowsPowerShell();
   const started = [];
   const run = (command, args, options) => { started.push({ command, env: options?.env }); return { status: 0, stdout: '{"started":true}' }; };
   const onlyPwsh = (path) => path === pwsh;
+  assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: (path) => path === planted }), 'Expand-Archive');
+  assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: (path) => path === planted || path === desktop }), 'Expand-Archive');
+  assert.deepEqual(started.splice(0).map((call) => call.command), [desktop, desktop], 'never a pwsh where the environment points');
   assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: onlyPwsh }), 'Expand-Archive');
   assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: onlyPwsh }), 'Expand-Archive');
   for (const call of started.splice(0)) {
@@ -221,8 +239,8 @@ test('the update unpack fallback and the launch probe start PowerShell 7 from Pr
     assert.equal(call.command, desktop);
     assert.equal(call.env.PSModulePath, String.raw`D:\Windows\system32\WindowsPowerShell\v1.0\Modules`);
   }
-  assert.deepEqual(probeWindowsLaunch('electron.exe', run, powerShellHost(env, onlyPwsh)), { started: true });
-  assert.equal(started.pop().command, pwsh);
+  assert.deepEqual(probeWindowsLaunch('electron.exe', run, powerShellHost(env, (path) => path === planted)), { started: true });
+  assert.equal(started.pop().command, planted, 'the probe runs as the user: their own PowerShell 7');
   assert.deepEqual(probeWindowsLaunch('electron.exe', run), { started: true });
   assert.equal(started.pop().command, powerShellPath(process.env));
   assert.match(powerShellPath(process.env), /([\\/]PowerShell[\\/]7[\\/]pwsh\.exe|[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe)$/);
@@ -259,7 +277,7 @@ test("Ctrl+C asks Electron to quit gracefully and only force-kills after a grace
   const child = fakeChild();
   const windows = createGracefulStop(child, { ...quiet, platform: "win32", graceMs: 30 });
   windows.stop("SIGINT");
-  assert.deepEqual(child.sent, [{ type: "edith:quit" }]);
+  assert.deepEqual(child.sent, [{ type: "wingman:quit" }]);
   assert.deepEqual(child.kills, [], "no immediate TerminateProcess on Windows");
   await delay(60);
   assert.deepEqual(child.kills, ["SIGKILL"], "a hung app is killed after the grace period");

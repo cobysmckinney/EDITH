@@ -8,6 +8,7 @@ import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
 import { featureSessionFields, pickFeatureSessionFields, restoreFeatureSessionFields } from "../features/index.js";
 import { normalizeTaskNotes } from "../task-notes.js";
+import { RECOVERY_BOUNDARY } from "../context.js";
 
 export function installRecovery(ctx) {
   const { ui, dependencies, recoveryOwner, activeSkills } = ctx;
@@ -116,7 +117,7 @@ export function installRecovery(ctx) {
     const snapshot = history.slice();
     for (let index = nextIndex; index < tools.length; index++) {
       snapshot[resultStart + index] = toolResultMessage(tools[index], {
-        error: "Recovery boundary: execution outcome unconfirmed. This operation may or may not have run. Inspect state before retrying; do not replay saved requests.",
+        error: `${RECOVERY_BOUNDARY} execution outcome unconfirmed. This operation may or may not have run. Inspect state before retrying; do not replay saved requests.`,
         outcome_unknown: true,
       }, mode);
     }
@@ -145,11 +146,15 @@ export function installRecovery(ctx) {
   // recovery checkpoint when recovery is enabled, otherwise a manual save.
   // Returns the session id, or null when there was nothing (or no way) to save.
   // unsavedOnly: the agent is about to quit, which leaves its recovery record
-  // as it stands; only a conversation recovery does not hold is saved.
+  // as it stands; only a conversation recovery does not hold is saved (one
+  // held while recovery was off has no record yet, so it is written now).
   function persistConversation({ unsavedOnly = false } = {}) {
     if (!ctx.conversation.length || ctx.operation) return null;
     const tunables = readTunables().tunables;
-    if (tunables.recoveryEnabled) return (unsavedOnly || checkpoint(tunables)) ? ctx.recoveryId : null;
+    if (tunables.recoveryEnabled) {
+      const recorded = unsavedOnly && sessionExists(ctx.recoveryId);
+      return (recorded || checkpoint(tunables)) ? ctx.recoveryId : null;
+    }
     const save = keptSave();
     if (save && unchangedSince(save)) return save.id;
     try {

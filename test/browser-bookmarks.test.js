@@ -6,7 +6,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import module from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,7 +49,7 @@ test("pages are saved once, newest first, and found by their address", () => {
   const store = createBookmarkStore({ path, now: () => clock });
   assert.deepEqual(store.list(), []);
   const first = store.save({ url: "https://shop.example/orders", title: "Orders", by: "user" });
-  assert.deepEqual(first, { bookmark: { id: "b1", url: "https://shop.example/orders", title: "Orders", note: "", by: "user", savedAt: "2026-12-01T09:00:00.000Z" }, updated: false });
+  assert.deepEqual(first, { bookmark: { id: "b1", url: "https://shop.example/orders", title: "Orders", note: "", folder: "", by: "user", savedAt: "2026-12-01T09:00:00.000Z" }, updated: false });
   clock += 60_000;
   const second = store.save({ url: "https://ada:pw@docs.example/guide", note: "  Read\nbefore the review ", by: "agent" });
   assert.deepEqual([second.bookmark.id, second.bookmark.url, second.bookmark.title, second.bookmark.note, second.bookmark.by],
@@ -117,10 +117,17 @@ test("the list has a limit, and a file that is not the list is kept aside", () =
   writeFileSync(damaged, "{ not the list");
   const recovering = createBookmarkStore({ path: damaged });
   assert.deepEqual(recovering.list(), []);
-  assert.equal(existsSync(`${damaged}.damaged`), false, "reading changes nothing");
+  // Set aside, not overwritten (src/core/store.js).
+  const kept = readdirSync(fixture).filter((name) => name.startsWith("damaged.json.unreadable-"));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(fixture, kept[0]), "utf8"), "{ not the list");
   recovering.save({ url: "https://fresh.example/" });
-  assert.equal(readFileSync(`${damaged}.damaged`, "utf8"), "{ not the list");
   assert.equal(JSON.parse(readFileSync(damaged, "utf8")).bookmarks.length, 1);
+
+  // A field of a newer release is kept by every write.
+  writeFileSync(mixed, JSON.stringify({ version: 1, nextId: 9, folders: ["work"], bookmarks: [] }));
+  createBookmarkStore({ path: mixed }).save({ url: "https://f.example/" });
+  assert.deepEqual(JSON.parse(readFileSync(mixed, "utf8")).folders, ["work"]);
 });
 
 test("two Wingman processes add to the same list", () => {
@@ -197,8 +204,8 @@ test("the panel's view of the saved pages", () => {
     { id: "bookmark-3", url: "https://x.example/" }, { id: "b4", url: "not an address" }, { id: "b5" }, null,
   ]);
   assert.deepEqual(list, [
-    { id: "b2", url: "https://docs.example/guide", title: "Guide <b>now</b>", note: "Read before the review", byAgent: true },
-    { id: "b1", url: "https://shop.example/orders", title: "shop.example", note: "", byAgent: false },
+    { id: "b2", url: "https://docs.example/guide", title: "Guide <b>now</b>", note: "Read before the review", folder: "", byAgent: true },
+    { id: "b1", url: "https://shop.example/orders", title: "shop.example", note: "", folder: "", byAgent: false },
   ]);
   assert.deepEqual(panel.bookmarksOf("x"), []);
   // The row says where a bookmark leads, whatever its title claims.
@@ -250,7 +257,7 @@ const standInSession = {
   setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
   on() {}, webRequest: { onBeforeRequest() {} },
 };
-globalThis.__edithStandInElectron = {
+globalThis.__wingmanStandInElectron = {
   app: Object.assign(new EventEmitter(), { getPath: () => fixture }), BrowserWindow: StandInWindow, dialog: {}, shell: {},
   WebContentsView: class { constructor() { this.webContents = new StandInContents(); } setBounds() {} },
   session: { fromPath: () => standInSession },
@@ -261,7 +268,7 @@ if (canStandIn) {
   module.registerHooks({
     resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
     load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__edithStandInElectron;" }
+      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
       : next(url, context)),
   });
 }
@@ -287,7 +294,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.deepEqual(browser.user.bookmarks(), []);
 
     // The star: the page the tab shows.
-    assert.deepEqual(browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", by: "user" });
+    assert.deepEqual(await browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", folder: "", by: "user" });
     assert.equal(tabOf(orders).bookmark, "b1", "the tab says its page is saved");
     assert.deepEqual(lists(), [["b1"]], "the panel is given the new list");
 
@@ -296,7 +303,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.deepEqual(saved.bookmark, { id: "b2", title: "Style guide", url: "https://docs.example/guide", note: "Read before the review", saved_by: "Wingman", saved: new Date().toISOString().slice(0, 10) });
     assert.match(saved.note, /Bookmarks in the Browser panel/);
     assert.deepEqual(lists().at(-1), ["b2", "b1"]);
-    assert.deepEqual(browser.user.bookmarks()[0], { id: "b2", url: "https://docs.example/guide", title: "Style guide", note: "Read before the review", by: "agent" });
+    assert.deepEqual(browser.user.bookmarks()[0], { id: "b2", url: "https://docs.example/guide", title: "Style guide", note: "Read before the review", folder: "", by: "agent" });
 
     // Wingman: the page of a tab. One already saved keeps its bookmark.
     const again = await browser.run("bookmark", { tab: orders, note: "Check refunds" }, {});
@@ -310,7 +317,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     // What cannot be saved or removed is refused, and says nothing changed.
     const blank = browser.user.open("");
     await settle();
-    assert.throws(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
+    await assert.rejects(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
     const refusedBlank = await browser.run("bookmark", { tab: blank }, {});
     assert.deepEqual([refusedBlank.not_executed, refusedBlank.error], [true, "This tab has no web page to bookmark."]);
     const missing = await browser.run("remove_bookmark", { bookmark_id: "b9" }, {});
@@ -331,8 +338,8 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
 
     const removed = await browser.run("remove_bookmark", { bookmark_id: "b2" }, {});
     assert.deepEqual([removed.ok, removed.removed.title], [true, "Style guide"]);
-    assert.equal(browser.user.removeBookmark("b1"), true);
-    assert.equal(browser.user.removeBookmark("b1"), false);
+    assert.equal(await browser.user.removeBookmark("b1"), true);
+    assert.equal(await browser.user.removeBookmark("b1"), false);
     assert.equal(tabOf(orders).bookmark, null);
     assert.deepEqual(lists().at(-1), []);
   } finally { browser.dispose(); }

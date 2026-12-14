@@ -100,3 +100,37 @@ test("the four events of #552 keep what their call sites pass", () => {
   const created = sanitizeDiagnostic("subagent_created", { mode: "read-only", kind: "list" });
   assert.deepEqual([created.mode, created.kind], ["read-only", "list"]);
 });
+
+// #784: a request's token totals, cache writes and largest result are counts,
+// and the events carry no content field.
+test("model_reply and request_finished carry token and cache counts, never content", async () => {
+  const { createTelemetry } = await import("../src/telemetry.js");
+  const { diagnosticEvents } = await import("../src/diagnostics.js");
+  const telemetry = createTelemetry();
+  telemetry.requestStarted(9101, "native");
+  telemetry.replyReceived({ round: 0, durationMs: 5, chars: 10, toolCalls: 1, usage: {
+    prompt_tokens: 1000, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 900 } } });
+  telemetry.toolFinished({ name: "read_file", args: { path: "secret-notes.txt" } }, { content: "private text ".repeat(40) }, 3);
+  telemetry.toolFinished({ name: "read_file", args: { path: "b.txt" } }, { content: "short" }, 3);
+  telemetry.replyReceived({ round: 1, durationMs: 5, chars: 10, toolCalls: 0, usage: {
+    input_tokens: 1100, output_tokens: 30, cache_read_input_tokens: 900, cache_creation_input_tokens: 50 } });
+  telemetry.replyReceived({ round: 2, durationMs: 5, chars: 10, toolCalls: 0, usage: null });
+  telemetry.requestFinished("done");
+  const events = diagnosticEvents();
+  const reply = events.findLast((event) => event.event === "model_reply" && event.round === 0);
+  assert.equal(reply.cache_write_tokens, 900);
+  const finished = events.findLast((event) => event.event === "request_finished");
+  const counts = { prompt_tokens: 2100, cached_tokens: 900, cache_write_tokens: 950, completion_tokens: 50 };
+  for (const [field, value] of Object.entries(counts)) assert.equal(finished[field], value, field);
+  assert.equal(typeof finished.max_result_chars, "number");
+  assert.ok(finished.max_result_chars > 500);
+  const allowed = new Set(["at", "elapsed_ms", "event", ...NAME_FIELDS, ...NUMBER_FIELDS]);
+  for (const event of [reply, finished]) {
+    for (const [field, value] of Object.entries(event)) {
+      assert.ok(allowed.has(field), `${event.event} has ${field}`);
+      if (NUMBER_FIELDS.includes(field)) assert.equal(typeof value, "number", `${event.event}.${field}`);
+    }
+  }
+  assert.ok(!JSON.stringify(events).includes("private text"));
+  assert.ok(!JSON.stringify(events).includes("secret-notes"));
+});

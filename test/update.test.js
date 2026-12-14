@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,7 +11,8 @@ import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/updat
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
 import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
-import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
+import { activeVersionEntry, channelCommit, homeTag, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
+import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { zipFiles } from "../scripts/zip.js";
 
@@ -194,7 +195,7 @@ test("checking a channel verifies its manifest and picks the newer of beta and s
   server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
   server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
-  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the Wingman release key/);
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS, signatureRetryMs: 0 }), /not signed by the Wingman release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
   // A server with no channel manifest has no release.
   const empty = await releaseServer(t, {});
@@ -389,6 +390,45 @@ test("channels keep their own release, the launcher picks the active one, and un
   assert.equal(existsSync(join(root, "versions", "running", `${process.pid}.json`)), false);
 });
 
+// Owner decision on #965: a copy with no running records it can rely on
+// (a running pointer naming no folder: under Program Files outside
+// Program Files\Wingman, or the shared folder could not be made; or naming a
+// folder that is no longer the recorded one) removes no release in that run.
+test("without running records to rely on, pruning removes no release", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman unknown running "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const release = (commit) => {
+    const directory = versionPath(root, commit);
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "main.js"), "");
+    writeFileSync(join(directory, ".complete"), "");
+    return directory;
+  };
+  const old = release("aaaaaaaaaaaa"), older = release("cccccccccccc"), current = release("bbbbbbbbbbbb");
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  mkdirSync(join(root, "versions", ".staging-1"), { recursive: true });
+  const pointer = join(root, "versions", "running");
+  const elsewhere = mkdtempSync(join(tmpdir(), "wingman records "));
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  for (const [what, text] of [["a pointer naming no folder", runningPointerText(null)],
+    ["a pointer naming a folder that is no longer the recorded one", runningPointerText({ folder: elsewhere, id: "0:1" })],
+    ["a pointer in a format this release does not know", JSON.stringify({ format: 99, folder: elsewhere, id: "0:1" })]]) {
+    writeFileSync(pointer, text);
+    assert.equal(runningRecordsKnown(root), false, what);
+    const remaining = pruneVersions(root, { isAlive: () => false });
+    assert.ok(existsSync(old) && existsSync(older) && existsSync(current), `${what}: every release is kept`);
+    assert.equal(remaining.length, 3, what);
+  }
+  assert.equal(existsSync(join(root, "versions", ".staging-1")), false, "a half-staged folder is no release: it still goes");
+  // With records to rely on (#924's folder of records), the same prune removes them.
+  rmSync(pointer);
+  mkdirSync(pointer);
+  assert.equal(runningRecordsKnown(root), true);
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(old) || existsSync(older), false, "unused releases go once the records can be relied on");
+  assert.ok(existsSync(current));
+});
+
 test("a desktop process started detached keeps its release installed until it exits (#381)", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith detached "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -410,7 +450,7 @@ test("a desktop process started detached keeps its release installed until it ex
   // background; its launcher, which registered the release, has exited.
   const desktopPid = 515151;
   registerThisRelease(oldRelease, desktopPid);
-  assert.deepEqual(JSON.parse(readFileSync(join(root, "versions", "running", `${desktopPid}.json`), "utf8")), { pid: desktopPid, commit: "aaaaaaaaaaaa" });
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "versions", "running", `${desktopPid}.json`), "utf8")), { pid: desktopPid, commit: "aaaaaaaaaaaa", home: homeTag() });
   writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
   pruneVersions(root, { isAlive: (pid) => pid === desktopPid });
   assert.ok(existsSync(oldRelease), "the release a live desktop process runs is not removed");
@@ -424,6 +464,53 @@ test("a desktop process started detached keeps its release installed until it ex
   assert.equal(existsSync(join(root, "versions", "running", `${desktopPid}.json`)), false);
 });
 
+// #924: every user may add records to versions/running under Program Files,
+// and an update run as an administrator reads and removes them. A junction
+// there (or a record that is not one) must never have it read, write or
+// remove anything elsewhere. Junctions need no administrator.
+test("running records are read, written and removed only in the folder itself, and only records", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman running records "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = process.platform === "win32" ? "junction" : "dir";
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  const victimFiles = { "active.json": "{}", "settings.json": JSON.stringify({ pid: "x" }), "424242.json": JSON.stringify({ pid: 424242, commit: "dddddddddddd" }) };
+  for (const [name, text] of Object.entries(victimFiles)) writeFileSync(join(victim, name), text);
+  const victimUnchanged = (why) => assert.deepEqual(Object.fromEntries(readdirSync(victim).map((name) => [name, readFileSync(join(victim, name), "utf8")])), victimFiles, why);
+  const running = join(root, "versions", "running");
+  mkdirSync(join(root, "versions"));
+
+  // The folder itself is a junction: nothing is read, removed or written through it.
+  symlinkSync(victim, running, link);
+  assert.deepEqual([...runningCommits(root, { isAlive: () => false })], []);
+  assert.deepEqual([...runningCommits(root, { isAlive: () => true })], [], "a record seen through the link is not one");
+  registerRunningVersion(root, "abcdef123456", 515151);
+  victimUnchanged("nothing removed or written through the junction");
+
+  // A plain folder: only <pid>.json files holding that pid are records.
+  unlinkSync(running);
+  mkdirSync(running);
+  const write = (name, value) => writeFileSync(join(running, name), typeof value === "string" ? value : JSON.stringify(value));
+  write("424242.json", { pid: 424242, commit: "dddddddddddd" });
+  write("434343.json", { pid: 434343, commit: "cccccccccccc" });
+  write("555.json", { pid: 556, commit: "eeeeeeeeeeee" });
+  write("notes.json", { commit: "ffffffffffff" });
+  write(".keep-1", "keeps the folder");
+  symlinkSync(victim, join(running, "777.json"), link);
+  assert.deepEqual([...runningCommits(root, { isAlive: (pid) => pid === 424242 || pid === 556 })], ["dddddddddddd"]);
+  assert.deepEqual(readdirSync(running).sort(), [".keep-1", "424242.json", "555.json", "777.json", "notes.json"],
+    "the exited process's record is removed; what is not a record is left alone");
+  victimUnchanged("a link named like a record is never followed or emptied");
+
+  // A record is created new: never written through a link under this pid,
+  // and a record left by an earlier process with this pid is replaced.
+  registerRunningVersion(root, "abcdef123456", 777);
+  victimUnchanged("nothing is written through a link under the record's name");
+  write("888.json", { pid: 888, commit: "000000000000" });
+  registerRunningVersion(root, "abcdef123456", 888);
+  assert.deepEqual(JSON.parse(readFileSync(join(running, "888.json"), "utf8")), { pid: 888, commit: "abcdef123456", home: homeTag() });
+});
+
 test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith launcher "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -431,6 +518,8 @@ test("the launcher starts the active release, and the install folder's copy when
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
+  cpSync(new URL("../src/update/boot-guard.js", import.meta.url), join(root, "src", "update", "boot-guard.js"));
+  cpSync(new URL("../src/data-dir.js", import.meta.url), join(root, "src", "data-dir.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
@@ -447,6 +536,19 @@ test("the launcher starts the active release, and the install folder's copy when
   const broken = run();
   assert.equal(broken.stdout.trim(), "install folder desktop");
   assert.match(broken.stderr, /could not load/);
+  // With a release before it on disk, that one runs instead of the install folder's copy.
+  const previousDir = join(root, "versions", "0123456789ab");
+  mkdirSync(join(previousDir, "src"), { recursive: true });
+  writeFileSync(join(previousDir, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(previousDir, "release.json"), JSON.stringify({ version: "5.1.0", commit: "0123456789ab", releasedAt: "2026-11-20T00:00:00Z" }));
+  writeFileSync(join(previousDir, "src", "main.js"), "export function run(argv) { console.log(`previous ${argv.slice(2).join(' ')}`); }\n");
+  writeFileSync(join(previousDir, ".complete"), "");
+  writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "abcdef123456", beta: null, previous: { stable: "0123456789ab" } }));
+  const fellBack = run();
+  assert.equal(fellBack.stdout.trim(), "previous desktop");
+  assert.match(fellBack.stderr, /could not load .*; starting Wingman 5\.1\.0\./);
+  const update = spawnSync(process.execPath, [join(root, "src", "main.js"), "update", "--channel", "stable", "--future-flag", "1"], { encoding: "utf8" });
+  assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
@@ -480,6 +582,8 @@ test("the Updates controller checks, downloads in the background, switches chann
   await settle();
   const ready = controller.view();
   assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
+  // Since when it waits (the update line grows more insistent with it, #736).
+  assert.ok(Math.abs(Date.parse(ready.ready.since) - Date.now()) < 60_000, ready.ready.since);
   assert.equal(ready.phase, "idle");
   assert.ok(phases.includes("downloading"));
   assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");
@@ -512,6 +616,12 @@ test("the Updates controller checks, downloads in the background, switches chann
 });
 
 // A controller whose check finds `latest` newer; stage and the rest come from `overrides`.
+const noUpdateTask = {
+  query: () => ({ exists: false, enabled: null, definition: null }),
+  start: () => { throw new Error("the update task was not expected to start"); },
+  status: () => null, inbox: () => null, putBlob: async () => { throw new Error("no inbox"); }, putEnvelope: () => { throw new Error("no inbox"); }, removeOwn: () => {},
+};
+
 function controllerFor(t, overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -521,6 +631,8 @@ function controllerFor(t, overrides = {}) {
   const controller = createUpdateController({ packageRoot: root, root, env: { EDITH_NODE: process.execPath },
     check: async () => ({ latest, installed: currentRelease(root), available: true }),
     stage: async (manifest, { signal }) => { staged.push({ commit: manifest.commit, signal }); throw new Error("the download was not expected to start"); },
+    // No update task (src/update/system-task.js): a test never asks Windows for the real one.
+    updateTask: noUpdateTask,
     ...overrides });
   return { root, latest, staged, controller, settle: () => new Promise((done) => setTimeout(done, 30)) };
 }
@@ -632,7 +744,8 @@ test("an update that needs an administrator waits for Install update and runs up
   await controller.install();
   assert.equal(elevations.length, 1);
   assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
-  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", EDITH_UPDATE_URL: "https://example.test/content/" });
+  // Under both names: the elevated launcher may start a release before 27.1.
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", WINGMAN_UPDATE_URL: "https://example.test/content/", EDITH_UPDATE_URL: "https://example.test/content/" });
   assert.equal(controller.view().phase, "idle");
   assert.equal(controller.view().available, false);
   assert.throws(() => controller.install(), /No update is waiting/);
@@ -667,4 +780,313 @@ test("Install update runs elevated only on the runtime under Program Files", asy
   assert.deepEqual(elevations, []);
   assert.match(controller.view().error, /not under Program Files/);
   controller.dispose();
+});
+
+// The elevated update writes progress lines into its output folder
+// (src/update/elevate.js, src/update/progress-lines.js); the view shows the
+// step and percent while it runs (#728).
+test("progress written to the elevated output folder reaches the view", async (t) => {
+  let finish;
+  const outputs = [];
+  const { controller, settle } = controllerFor(t, {
+    platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron", progressIntervalMs: 0,
+    env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe" },
+    elevate: (options) => { outputs.push(options.onOutput); return new Promise((done) => { finish = done; }); } });
+  const views = [];
+  await controller.checkNow(); await settle();
+  const installing = controller.install();
+  await settle();
+  assert.equal(controller.view().phase, "installing");
+  assert.deepEqual(controller.view().progress, { phase: "installing" }, "no step until the update writes one");
+  const onOutput = outputs[0];
+  assert.equal(typeof onOutput, "function");
+  onOutput("Progress: Downloading\n");
+  views.push(controller.view().progress);
+  onOutput("Progress: Downloading\nProgress 12%: Downloading\nProgress 40%: Desktop runtime\nProgress 4");
+  await settle();
+  views.push(controller.view().progress);
+  onOutput("Updated Wingman 6.1.0 to 6.2.0  stable channel\n");
+  views.push(controller.view().progress);
+  assert.deepEqual(views, [{ phase: "installing", step: "Downloading", percent: null },
+    { phase: "installing", step: "Desktop runtime", percent: 40 },
+    { phase: "installing", step: "Desktop runtime", percent: 40 }], "a line still being written, or a line that is not progress, changes nothing");
+  finish({ approved: true, exitCode: 0, output: "", errors: "" });
+  await installing;
+  assert.equal(controller.view().phase, "idle");
+  assert.equal(controller.view().progress, null);
+  controller.dispose();
+});
+
+// An administrator runs what the release server sends (its signatures are
+// checked either way): a server set in EDITH_UPDATE_URL must be https://.
+test("an http:// EDITH_UPDATE_URL is refused for the elevated update", async (t) => {
+  const elevations = [];
+  const { controller, settle } = controllerFor(t, { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
+    env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe", EDITH_UPDATE_URL: "http://example.test/content/" },
+    elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
+  await controller.checkNow(); await settle();
+  await controller.install();
+  assert.deepEqual(elevations, [], "nothing runs as an administrator");
+  assert.equal(controller.view().phase, "error");
+  assert.match(controller.view().error, /EDITH_UPDATE_URL is not an https:\/\/ address/);
+  controller.dispose();
+});
+
+// The Wingman Update task (#729, #739) as the desktop drives it: a stand-in
+// for Task Scheduler and the inbox. start() makes the next status reads say
+// what runs(started) returns for each read.
+function taskStandIn({ query = { exists: true, enabled: true }, runs = null, startError = null } = {}) {
+  const calls = { start: 0, envelopes: [], blobs: [], removed: [] };
+  let reads = [];
+  const task = {
+    query: () => query,
+    start: () => {
+      calls.start++;
+      if (startError) return { started: false, error: startError };
+      reads = (runs ?? (({ startedAt }) => [{ state: "running", startedAt, step: "Downloading the release", percent: 40 },
+        { state: "done", result: "updated", startedAt, version: "5.2.0" }]))({ startedAt: new Date().toISOString(), attempt: calls.start });
+      return { started: true, error: null };
+    },
+    status: () => (reads.length > 1 ? reads.shift() : reads[0] ?? null),
+    inbox: () => "C:\\ProgramData\\Wingman\\inbox",
+    putEnvelope: (inbox, channel, bytes) => { calls.envelopes.push({ inbox, channel, bytes: bytes.toString() }); return `envelope-${channel}-1.json`; },
+    putBlob: async (inbox, file, options) => { calls.blobs.push({ inbox, file, baseUrl: options.baseUrl }); options.onProgress({ phase: "downloading", received: 1, total: 2 }); return `blob-${file.sha256}-1`; },
+    removeOwn: (inbox, names = null) => calls.removed.push(names),
+  };
+  return { task, calls, set query(value) { query = value; } };
+}
+
+// Until a check and the task's run it starts have ended (timers are coarse on Windows).
+async function taskSettled(controller) {
+  await new Promise((done) => setTimeout(done, 30));
+  for (let waited = 0; ["checking", "updating", "installing"].includes(controller.view().phase) && waited < 5000; waited += 10) {
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+const ADMIN = { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
+  env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe" } };
+const FINGERPRINT = "f".repeat(64);
+const withArchives = (latest) => ({ ...latest, source: { url: "https://github.com/x/source.zip", size: 10, sha256: "a".repeat(64) },
+  modules: { fingerprint: FINGERPRINT, builds: { "win32-x64": { url: "https://github.com/x/deps.zip", size: 20, sha256: "b".repeat(64) } } } });
+
+test("where the update task is on, a newer release goes into its inbox and the task installs it, with no administrator prompt", async (t) => {
+  const elevations = [], views = [];
+  const stand = taskStandIn();
+  const { root, latest, staged, controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1, platformKey: "win32-x64",
+    progressIntervalMs: 0, onChange: (view) => views.push(view),
+    downloads: { download: async () => Buffer.from("signed envelope") },
+    // The check reads the channel's release envelope through downloads.download.
+    check: async (folder, channel, { download }) => {
+      await download("https://agent.ascii.computer/releases/stable.json", {});
+      return { latest: withArchives(latest), installed: currentRelease(folder), available: true };
+    },
+    elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.deepEqual([elevations, staged], [[], []], "no prompt, and nothing staged by this process");
+  assert.equal(stand.calls.start, 1);
+  assert.deepEqual(stand.calls.envelopes, [{ inbox: "C:\\ProgramData\\Wingman\\inbox", channel: "stable", bytes: "signed envelope" }]);
+  assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip", "https://github.com/x/deps.zip"]);
+  assert.deepEqual(stand.calls.removed, [null, ["envelope-stable-1.json", `blob-${"a".repeat(64)}-1`, `blob-${"b".repeat(64)}-1`]],
+    "its own earlier files first, then what it placed once the task has run");
+  assert.ok(views.some((view) => view.phase === "updating" && view.progress?.phase === "downloading"), "the downloads into the inbox show");
+  assert.ok(views.some((view) => view.phase === "updating" && view.progress?.step === "Downloading the release" && view.progress.percent === 40), "then the task's progress");
+  const view = controller.view();
+  assert.deepEqual([view.phase, view.available, view.needsAdmin, view.automatic, view.error], ["idle", false, null, "on", ""]);
+  // What the install folder already has is not downloaded again.
+  mkdirSync(join(root, "versions", "modules", FINGERPRINT), { recursive: true });
+  writeFileSync(join(root, "versions", "modules", FINGERPRINT, ".complete"), "");
+  stand.calls.blobs.length = 0;
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip"]);
+  controller.dispose();
+});
+
+test("when Windows does not start the task, or its run fails, Install update is offered", async (t) => {
+  const stand = taskStandIn({ startError: "ERROR: Access is denied." });
+  const { controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1 });
+  await controller.checkNow();
+  await taskSettled(controller);
+  let view = controller.view();
+  assert.deepEqual([view.phase, view.available, view.needsAdmin], ["error", true, "install-folder"]);
+  assert.equal(view.error, "Windows did not start the Wingman Update task: ERROR: Access is denied.");
+  controller.dispose();
+
+  const failing = taskStandIn({ runs: ({ startedAt }) => [{ state: "failed", startedAt, message: "The release is not signed" }] });
+  const second = controllerFor(t, { ...ADMIN, updateTask: failing.task, taskPollMs: 1 });
+  await second.controller.checkNow();
+  await taskSettled(second.controller);
+  view = second.controller.view();
+  assert.deepEqual([view.phase, view.needsAdmin], ["error", "install-folder"]);
+  assert.equal(view.error, "The Wingman Update task did not install it: The release is not signed");
+  second.controller.dispose();
+});
+
+test("a run of the task already going is followed, then the task is started once more", async (t) => {
+  const earlier = new Date(Date.now() - 60_000).toISOString();
+  const stand = taskStandIn({ runs: ({ startedAt, attempt }) => (attempt === 1
+    ? [{ state: "running", startedAt: earlier, step: "Unpacking" }, { state: "done", result: "up-to-date", startedAt: earlier, finishedAt: new Date().toISOString() }]
+    : [{ state: "running", startedAt }, { state: "done", result: "updated", startedAt }]) });
+  const { controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1 });
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.equal(stand.calls.start, 2);
+  assert.deepEqual([controller.view().phase, controller.view().available], ["idle", false]);
+  controller.dispose();
+});
+
+test("until the task is on, Install update; Turn on automatic updates runs update-task on as an administrator, once", async (t) => {
+  const elevations = [];
+  let answer = { approved: false, exitCode: null };
+  const stand = taskStandIn({ query: { exists: false } });
+  const { root, controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1,
+    elevate: async (options) => { elevations.push(options); return answer; } });
+  await controller.checkNow();
+  await taskSettled(controller);
+  let view = controller.view();
+  assert.deepEqual([view.needsAdmin, view.automatic, stand.calls.start], ["install-folder", "missing", 0]);
+  await controller.turnOnAutomatic();
+  assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update-task", "on", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1" });
+  assert.equal(controller.view().error, "No administrator approved it, so automatic updates are still off.");
+  // Approved: on, and the release already found goes through the task at once.
+  answer = { approved: true, exitCode: 0 };
+  stand.query = { exists: true, enabled: true };
+  await controller.turnOnAutomatic();
+  await taskSettled(controller);
+  view = controller.view();
+  assert.deepEqual([view.automatic, view.phase, view.available, stand.calls.start], ["on", "idle", false, 1]);
+  controller.dispose();
+
+  // Turned off by an administrator: updates need one again, and nothing starts it.
+  const off = taskStandIn({ query: { exists: true, enabled: false } });
+  const second = controllerFor(t, { ...ADMIN, updateTask: off.task });
+  await second.controller.checkNow();
+  await taskSettled(second.controller);
+  assert.deepEqual([second.controller.view().automatic, second.controller.view().needsAdmin, off.calls.start], ["off", "install-folder", 0]);
+  second.controller.dispose();
+  // Where Wingman updates itself there is nothing to turn on.
+  const own = controllerFor(t, { updateTask: off.task });
+  assert.equal(own.controller.view().automatic, null);
+  await assert.rejects(own.controller.turnOnAutomatic(), /automatic updates are for a copy under Program Files/);
+  own.controller.dispose();
+});
+
+test("a release the task staged on its own is offered within a minute", async (t) => {
+  const views = [];
+  const { root, controller } = controllerFor(t, { ...ADMIN, updateTask: taskStandIn().task, firstCheckMs: 60_000, readyPollMs: 5, onChange: (view) => views.push(view) });
+  controller.start();
+  const commit = "bbbbbbbbbbbb";
+  mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
+  writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
+  writeFileSync(join(versionPath(root, commit), "release.json"), JSON.stringify({ version: "5.3.0", commit, releasedAt: "2026-12-12T00:00:00Z" }));
+  writeFileSync(join(versionPath(root, commit), ".complete"), "{}");
+  writeActive(root, { channel: "stable", stable: commit, beta: null });
+  for (let waited = 0; !views.length && waited < 2000; waited += 10) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(views.at(-1)?.ready?.commit, commit);
+  controller.dispose();
+});
+
+// What Wingman 6.4 does with active.json (src/update/versions.js at 6.4.0):
+// it reads three fields and writes only those back.
+const readActive64 = (root) => {
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(join(root, "versions", "active.json"), "utf8")); } catch { /* none yet */ }
+  const commit = (value) => (typeof value === "string" && /^[0-9a-f]{7,40}$/.test(value) ? value : null);
+  return { channel: ["stable", "beta"].includes(saved?.channel) ? saved.channel : "stable", stable: commit(saved?.stable), beta: commit(saved?.beta) };
+};
+const writeActive64 = (root, active) => writeFileSync(join(root, "versions", "active.json"),
+  `${JSON.stringify({ channel: active.channel, stable: active.stable, beta: active.beta }, null, 2)}\n`);
+
+test("each channel remembers the release it ran before, which pruning keeps and 6.4 can read past", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-previous-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const staged = (commit) => {
+    mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
+    writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
+    writeFileSync(join(versionPath(root, commit), ".complete"), "");
+  };
+  const resultPath = join(root, "last.json");
+  for (const commit of ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]) {
+    staged(commit);
+    activateVersion(root, "stable", { commit, channel: "stable", version: "1.0.0" }, { resultPath });
+  }
+  // After two updates, the second names the first as stable's previous release.
+  assert.deepEqual(readActive(root), { channel: "stable", stable: "cccccccccccc", beta: null,
+    previous: { stable: "bbbbbbbbbbbb", beta: "bbbbbbbbbbbb" } }, "beta follows stable, so it ran that release too");
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(versionPath(root, "aaaaaaaaaaaa")), false, "the release before that is removed");
+  assert.ok(existsSync(versionPath(root, "bbbbbbbbbbbb")), "the previous release stays on disk");
+
+  // 6.4 reads the new format, and what it writes (without previous) reads here.
+  assert.deepEqual(readActive64(root), { channel: "stable", stable: "cccccccccccc", beta: null });
+  writeActive64(root, { ...readActive64(root), channel: "beta" });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null, previous: { stable: null, beta: null } });
+  // Fields a newer release added survive this release's writes.
+  const path = join(root, "versions", "active.json");
+  writeFileSync(path, JSON.stringify({ channel: "stable", stable: "cccccccccccc", beta: null, previous: { stable: "bbbbbbbbbbbb", beta: null }, later: { x: 1 } }));
+  selectChannel(root, "beta");
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(saved.later, { x: 1 });
+  assert.deepEqual(saved.previous, { stable: "bbbbbbbbbbbb", beta: null });
+  assert.equal(saved.channel, "beta");
+  writeFileSync(path, "[1, 2]");
+  assert.deepEqual(readActive(root), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } }, "a damaged file reads as none");
+});
+
+test("a manifest whose signature does not match is read once more before it is refused", async () => {
+  const good = channelRelease({ "src/main.js": "// next" });
+  const stale = channelRelease({ "src/main.js": "// before" });
+  // Each read of the pair returns the next of `pairs`: [manifest, signature].
+  const serving = (pairs) => {
+    const reads = [];
+    let index = -1;
+    const download = async (url) => {
+      // No format-3 envelope: the format-2 pair is read.
+      if (url.includes("/releases/")) throw Object.assign(new Error(`${url} was not found.`), { notFound: true });
+      reads.push(url.split("/").pop());
+      if (!url.endsWith(".sig")) index++;
+      const [bytes, signature] = pairs[Math.min(index, pairs.length - 1)];
+      return url.endsWith(".sig") ? Buffer.from(signature) : bytes;
+    };
+    return { reads, download };
+  };
+  const options = { baseUrl: "https://updates.invalid/", publicKeys: [keys.publicKey], signatureRetryMs: 1 };
+  // The new manifest is up, but its signature is still the old one's.
+  const once = serving([[good.bytes, stale.signature], [good.bytes, good.signature]]);
+  assert.equal((await channelManifest("stable", { ...options, download: once.download })).commit, "abcdef123456");
+  assert.deepEqual(once.reads, ["stable.json", "stable.json.sig", "stable.json", "stable.json.sig"]);
+  const twice = serving([[good.bytes, stale.signature]]);
+  await assert.rejects(channelManifest("stable", { ...options, download: twice.download }),
+    /^Error: The release on the update server is not signed by the Wingman release key, so it was not used\./);
+  assert.equal(twice.reads.length, 4, "one retry, not a new retry budget");
+  // A cancelled check does not wait for the retry.
+  const stop = new AbortController();
+  const waiting = channelManifest("stable", { ...options, signatureRetryMs: 60_000, signal: stop.signal, download: serving([[good.bytes, stale.signature]]).download });
+  setTimeout(() => stop.abort(new Error("cancelled")), 10);
+  await assert.rejects(waiting, /cancelled/);
+});
+
+// #733: the boot guard never rewrites active.json, so after a fallback the
+// release that did not start is still the channel's release, and no updater
+// (this one or 6.4's) stages it again; a newer release is.
+test("a release the boot guard fell back from is not staged again until a newer one is published", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-fellback-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const bad = channelRelease({ "src/main.js": "// 27.2" }, { commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" });
+  const staged = versionPath(root, "bbbbbbbbbbbb");
+  mkdirSync(join(staged, "src"), { recursive: true });
+  writeFileSync(join(staged, "src", "main.js"), "// 27.2");
+  writeFileSync(join(staged, "release.json"), JSON.stringify({ version: "5.2.0", commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" }));
+  writeFileSync(join(staged, ".complete"), "");
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  const server = await releaseServer(t, published(bad));
+  const options = { baseUrl: server.baseUrl, publicKeys: [keys.publicKey] };
+  assert.equal((await checkChannel(root, "stable", options)).available, false, "the same release again is not an update");
+  Object.assign(server.files, published(channelRelease({ "src/main.js": "// 27.3" }, { commit: "cccccccccccc", releasedAt: "2026-12-20T00:00:00Z" })));
+  const newer = await checkChannel(root, "stable", options);
+  assert.deepEqual([newer.available, newer.latest.commit], [true, "cccccccccccc"]);
 });

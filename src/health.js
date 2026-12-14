@@ -11,11 +11,12 @@
 //   controller. Skipped is never a failure.
 //   items: stable identities (members, stopped services, expiring certs...)
 //   compared against the baseline/previous run to report drift.
-import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
-import { replaceJsonStoreFile } from "./store-file.js";
+import { defineStore, readJsonOr } from "./core/store.js";
+import { isRecord } from "./is-record.js";
 import { HOST_NAME_PATTERN } from "./hosts.js";
 import { mapLimit } from "./map-limit.js";
 import { runPowerShellJson } from "./powershell-json.js";
@@ -36,7 +37,7 @@ export const LOCAL_HOST = "localhost";
 export const MAX_JOB_HOST_ENTRIES = 50;
 // ...and checks at most this many hosts, a few at a time, so a run with
 // slow or unreachable hosts (each batch may take BATCH_TIMEOUT_MS) still
-// finishes well inside the scheduler's job timeout (35 minutes).
+// finishes well inside the scheduler's job timeout (35 minutes at least).
 export const MAX_JOB_HOSTS = 30;
 const HOST_CONCURRENCY = 5;
 const MAX_RUNS_PER_HISTORY_FILE = 500;
@@ -494,17 +495,23 @@ export function evaluateExpectation(expect, { exit_code: exitCode, output = "" }
   return { status: "ok", message: preview ? `passed: ${preview}` : "passed", metrics };
 }
 
-function readJson(path, fallback) {
-  let text;
-  try { text = readFileSync(path, "utf8"); } catch (error) { if (error.code === "ENOENT") return fallback; throw error; }
-  try { return JSON.parse(text); } catch { throw new Error(`${path} is not valid JSON; fix or remove it.`); }
+// The health files through the store layer (src/core/store.js): changed under
+// their lock, and a damaged one set aside. Custom checks and baselines are
+// the user's own choices and keep a last good copy to restore; a day's
+// history is a record, read as empty once set aside.
+function parseObject(text) {
+  const value = JSON.parse(text);
+  if (!isRecord(value)) throw new Error("Not a health record.");
+  return value;
 }
 
-const writeJson = replaceJsonStoreFile;
+const checksStore = (path) => defineStore({ name: "health-checks", path, parse: parseObject, empty: () => ({ checks: [] }) });
+const baselineStore = (path) => defineStore({ name: "health-baseline", path, parse: parseObject, empty: () => null });
+const historyStore = (path) => defineStore({ name: "health-history", path, kind: "record", parse: parseObject, empty: () => ({ runs: [] }) });
+const validChecks = (data) => asArray(data?.checks).filter((check) => check && CUSTOM_NAME_PATTERN.test(check.name) && typeof check.command === "string");
 
 export function readCustomChecks(path = CUSTOM_CHECKS_PATH) {
-  const data = readJson(path, { checks: [] });
-  return asArray(data?.checks).filter((check) => check && CUSTOM_NAME_PATTERN.test(check.name) && typeof check.command === "string");
+  return validChecks(checksStore(path).read());
 }
 
 export async function defineCustomCheck({ name, command, expect, description } = {}, path = CUSTOM_CHECKS_PATH, { parse, signal } = {}) {
@@ -514,12 +521,15 @@ export async function defineCustomCheck({ name, command, expect, description } =
   if (problem) throw new Error(problem);
   const normalized = normalizeExpect(expect);
   if (description !== undefined && (typeof description !== "string" || description.length > 200)) throw new Error("description must be up to 200 characters.");
-  const checks = readCustomChecks(path);
-  const existing = checks.find((check) => check.name === name);
-  if (!existing && checks.length >= MAX_CUSTOM_CHECKS) throw new Error(`At most ${MAX_CUSTOM_CHECKS} custom checks.`);
-  const check = { name, command: command.trim(), expect: normalized, description: description?.trim() || undefined,
-    created_at: existing?.created_at ?? new Date().toISOString(), updated_at: new Date().toISOString() };
-  writeJson(path, { checks: [...checks.filter((entry) => entry.name !== name), check] });
+  let check, existing;
+  checksStore(path).update((data) => {
+    const checks = validChecks(data);
+    existing = checks.find((entry) => entry.name === name);
+    if (!existing && checks.length >= MAX_CUSTOM_CHECKS) throw new Error(`At most ${MAX_CUSTOM_CHECKS} custom checks.`);
+    check = { name, command: command.trim(), expect: normalized, description: description?.trim() || undefined,
+      created_at: existing?.created_at ?? new Date().toISOString(), updated_at: new Date().toISOString() };
+    return { ...data, checks: [...checks.filter((entry) => entry.name !== name), check] };
+  });
   return { check, replaced: Boolean(existing) };
 }
 
@@ -760,9 +770,10 @@ export function editionChangeNote(baseline, run) {
   return `The baseline was taken in ${name(from)} and this run in ${name(to)}; a difference, especially in a custom check's output, may come from that alone.`;
 }
 
+const usableBaseline = (data) => (data && data.checks && typeof data.checks === "object" ? data : null);
+
 export function readBaseline(path = BASELINE_PATH) {
-  const data = readJson(path, null);
-  return data && typeof data === "object" && data.checks && typeof data.checks === "object" ? data : null;
+  return usableBaseline(baselineStore(path).read());
 }
 
 // Where a host's baseline is kept: this machine (LOCAL_HOST) keeps the
@@ -784,11 +795,10 @@ export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
 
 // Saves results as the baseline. A partial run updates only those checks.
 export function saveBaseline(run, path = BASELINE_PATH) {
-  const existing = readBaseline(path);
-  const checks = { ...(existing?.checks ?? {}), ...compactResults(run.results) };
-  const baseline = { created_at: run.at, updated_at: new Date().toISOString(), computer: run.computer, ...(run.ps_edition ? { ps_edition: run.ps_edition } : {}), checks };
-  writeJson(path, baseline);
-  return baseline;
+  return baselineStore(path).update((stored) => {
+    const checks = { ...(usableBaseline(stored)?.checks ?? {}), ...compactResults(run.results) };
+    return { created_at: run.at, updated_at: new Date().toISOString(), computer: run.computer, ...(run.ps_edition ? { ps_edition: run.ps_edition } : {}), checks };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -815,10 +825,7 @@ export function pruneHistory({ directory = HISTORY_DIR, now = new Date(), days =
 
 export function appendHistory(entry, { directory = HISTORY_DIR, now = new Date() } = {}) {
   const path = join(directory, `${localDate(now)}.json`);
-  let data;
-  try { data = readJson(path, { runs: [] }); } catch { data = { runs: [] }; }
-  const runs = [...asArray(data?.runs), entry].slice(-MAX_RUNS_PER_HISTORY_FILE);
-  writeJson(path, { runs });
+  historyStore(path).update((data) => ({ ...data, runs: [...asArray(data.runs), entry].slice(-MAX_RUNS_PER_HISTORY_FILE) }));
   pruneHistory({ directory, now });
   return path;
 }
@@ -830,9 +837,7 @@ export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100,
   const matches = (run) => run?.job_id === jobId && (host === undefined ? run.host === undefined : run.host === host)
     && (!withResults || (run.results && typeof run.results === "object"));
   for (const name of historyFiles(directory).reverse().slice(0, maxFiles)) {
-    let data;
-    try { data = readJson(join(directory, name), null); } catch { continue; }
-    const match = asArray(data?.runs).filter(matches).at(-1);
+    const match = asArray(readJsonOr(join(directory, name), null)?.runs).filter(matches).at(-1);
     if (match) return match;
   }
   return null;

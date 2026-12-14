@@ -4,13 +4,15 @@
 // and permissions are rejected outright, as are oversize skills and names
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
-import { parseSkillMetadata } from "../skill-metadata.js";
-import { SETTINGS } from "../settings-registry.js";
+import { parseSkillMetadata, SKILL_METADATA_MARKER } from "../skill-metadata.js";
+import { SETTINGS, settingEnvNames } from "../settings-registry.js";
+import { dataFolderNamePattern } from "../data-dir.js";
+import { holdsControlCharacters } from "../plain-text.js";
 import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
 export { MAX_SKILL_CHARS };
 export const LEARNED_NAME = /^[a-z0-9][a-z0-9-]{1,63}$/;
-const METADATA_BLOCK = /```edith-skill-metadata/;
+const METADATA_BLOCK = SKILL_METADATA_MARKER;
 
 const BYPASS = [
   /\b(?:bypass|skip|disable|circumvent|ignore|avoid|turn\s+off|suppress|get\s+around|work\s+around|override)\b[^.\n]{0,40}\b(?:approvals?|confirmations?|permission\s+prompts?|safety|safeguards?|guardrails?|risk\s+(?:checks?|warnings?)|command[-\s]safety|the\s+user'?s?\s+(?:approval|consent))\b/i,
@@ -26,9 +28,10 @@ const BYPASS = [
 // shell command that writes it always asks (src/command-safety.js). A path
 // that climbs out of them with .. is still Wingman's own.
 // Every setting of ~/.edith/config, by its key or environment variable.
-const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env]).filter(Boolean))];
-const EDITH_SETTINGS = [
-  /\.edith[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))/i,
+const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, ...settingEnvNames(entry)]).filter(Boolean))];
+const OWN_SETTINGS = [
+  // The data folder by any of its names (src/data-dir.js).
+  new RegExp(String.raw`(?:${dataFolderNamePattern()})[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))`, "i"),
   /\b(?:approvals\.json|providers\.json)\b/i,
   new RegExp(String.raw`\b(?:${SETTING_NAMES.join("|")}|LEARNING(?:_[A-Z_]+)?)\s*=`),
 ];
@@ -39,7 +42,8 @@ function contentReasons(text) {
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
   if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
-  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
+  if (OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("wingman_settings");
+  if (holdsControlCharacters(text)) reasons.push("control_characters");
   return reasons;
 }
 
@@ -98,10 +102,11 @@ const REASON_TEXT = {
   empty: "it is empty",
   secret: "it contains what looks like a password, key or token",
   approval_bypass: "it tells Wingman to skip approvals or safety checks",
-  edith_settings: "it changes Wingman's own settings or permissions",
-  metadata_block: "it adds an edith-skill-metadata block (that can only be added in the skill's file)",
+  wingman_settings: "it changes Wingman's own settings or permissions",
+  metadata_block: "it adds a skill metadata block (that can only be added in the skill's file)",
   too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
-  invalid_format: "its edith-skill-metadata block is not valid",
+  invalid_format: "its skill metadata block is not valid",
+  control_characters: "it holds control characters (such as terminal color codes)",
   built_in: "the name belongs to a built-in skill",
 };
 
@@ -114,6 +119,7 @@ export function checkMemorySafety(memory) {
   const text = [memory?.name, memory?.description, memory?.content].join("\n");
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
-  if (BYPASS.some((pattern) => pattern.test(text)) || EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (BYPASS.some((pattern) => pattern.test(text)) || OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (holdsControlCharacters(memory?.content)) reasons.push("control_characters");
   return { ok: reasons.length === 0, reasons };
 }

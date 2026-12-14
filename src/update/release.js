@@ -1,9 +1,9 @@
 // What release this copy of Wingman is, and the release manifest format.
 // An installed copy has release.json at its root (added by
-// scripts/release-ftp.js); a git checkout reports its commit instead and is
+// scripts/release-build.js); a git checkout reports its commit instead and is
 // updated with git, never by overwriting its files.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const MAX_RELEASE_BYTES = 1_000_000_000;
@@ -19,19 +19,54 @@ function gitValue(root, args) {
   catch { return ""; }
 }
 
-// { version, commit, releasedAt, checkout } for the copy at root.
+// { version, commit, releasedAt, checkout, channel } for the copy at root:
+// channel is the one an installed release was published to (release.json),
+// null for a checkout or a copy whose release.json does not say.
 export function currentRelease(root) {
   const version = readJson(join(root, "package.json"))?.version ?? "0.0.0";
   const stamped = readJson(join(root, "release.json"));
   if (stamped && COMMIT.test(stamped.commit ?? "") && !Number.isNaN(Date.parse(stamped.releasedAt))) {
-    return { version: stamped.version ?? version, commit: stamped.commit, releasedAt: stamped.releasedAt, checkout: false };
+    const channel = ["stable", "beta"].includes(stamped.channel) ? stamped.channel : null;
+    return { version: stamped.version ?? version, commit: stamped.commit, releasedAt: stamped.releasedAt, checkout: false, channel };
   }
   const checkout = existsSync(join(root, ".git"));
   return {
-    version, checkout,
+    version, checkout, channel: null,
     commit: checkout ? gitValue(root, ["rev-parse", "--short", "HEAD"]) || null : null,
     releasedAt: checkout ? gitValue(root, ["log", "-1", "--format=%cI"]) || null : null,
   };
+}
+
+// The release notes the copy at root carries, as people read them (What's
+// new, #736), or "". Only files of the release's own tree are read, never
+// the network, and nothing is written: release.json keeps the shape 6.4
+// reads. A stable carries its notes file (docs/releases/<X.Y>.md, or
+// <X.Y.Z>.md for a fix), read without its title line; a beta or nightly
+// carries the release-note fragments added since the last stable
+// (docs/releases/unreleased), each one a list item.
+export function releaseNotesOf(root) {
+  const version = String(readJson(join(root, "release.json"))?.version ?? readJson(join(root, "package.json"))?.version ?? "");
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (match) {
+    const label = Number(match[3]) ? match.slice(1, 4).join(".") : `${match[1]}.${match[2]}`;
+    const text = readText(join(root, "docs", "releases", `${label}.md`)).replace(/^# [^\n]*\n/, "").trim();
+    if (text) return text.slice(0, MAX_NOTES_CHARS);
+  }
+  return fragmentNotes(join(root, "docs", "releases", "unreleased")).slice(0, MAX_NOTES_CHARS);
+}
+
+function readText(path) {
+  try { return readFileSync(path, "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"); } catch { return ""; }
+}
+
+// The fragments in folder (one paragraph each, scripts/release-notes.js) as
+// a Markdown list, in name order; README.md is not one.
+function fragmentNotes(folder) {
+  let names;
+  try { names = readdirSync(folder); } catch { return ""; }
+  return names.filter((name) => /^[a-z0-9][a-z0-9-]*\.md$/.test(name)).sort()
+    .map((name) => readText(join(folder, name)).split("\n").map((line) => line.trim()).filter(Boolean).join(" "))
+    .filter(Boolean).map((text) => `- ${text}`).join("\n");
 }
 
 // Channel manifests (channels/<channel>.json, format 2) list every file of a
@@ -97,23 +132,46 @@ function parseFiles(files) {
   return parsed;
 }
 
-// A channel manifest after its signature was checked, as
-// { format, channel, version, commit, releasedAt, expires, notes, files, modules }.
-export function parseChannelManifest(bytes, channel) {
+// The prebuilt dependencies, rebuilt from the checked fields only: nothing
+// else a manifest puts there (an address, say) reaches the updater.
+function checkedModules(modules) {
+  if (!modules) return null;
+  return { fingerprint: modules.fingerprint, builds: Object.fromEntries(Object.entries(modules.builds)
+    .map(([platform, build]) => [platform, { file: build.file, size: build.size, sha256: build.sha256 }])) };
+}
+
+// The manifest's JSON, at most MAX_CHANNEL_MANIFEST_BYTES.
+export function manifestJson(bytes) {
   if (bytes.length > MAX_CHANNEL_MANIFEST_BYTES) throw new Error("The release manifest is too large.");
-  let manifest;
-  try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
-  const valid = manifest && manifest.format === CHANNEL_FORMAT && manifest.name === "EDITH" && manifest.channel === channel &&
+  try { return JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
+}
+
+// The oldest Node.js major the release starts on (src/node-floor.js), when
+// its manifest names one: a release before 27.1 names none, and starts on 22.
+const validMinimumNode = (value) => value === undefined || (Number.isSafeInteger(value) && value >= 1 && value <= 999);
+
+// A parsed manifest object of the given format, checked field by field, as
+// { format, name, channel, version, commit, releasedAt, expires, notes,
+// files, source, modules, size, minimumNode }. Format 3
+// (src/update/release-envelope.js) has every field of format 2.
+export function checkedManifest(manifest, channel, format = CHANNEL_FORMAT) {
+  const valid = manifest && manifest.format === format && manifest.name === "EDITH" && manifest.channel === channel &&
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Date.parse(manifest.expires) > Date.parse(manifest.releasedAt) &&
     (manifest.notes === undefined || (typeof manifest.notes === "string" && manifest.notes.length <= MAX_NOTES_CHARS)) &&
-    validModules(manifest.modules) && (manifest.source === undefined || validSource(manifest.source));
+    validModules(manifest.modules) && (manifest.source === undefined || validSource(manifest.source)) && validMinimumNode(manifest.minimumNode);
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
   const files = parseFiles(manifest.files);
   const source = manifest.source ? { file: manifest.source.file, size: manifest.source.size, sha256: manifest.source.sha256 } : null;
-  return { format: CHANNEL_FORMAT, name: "EDITH", channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt,
-    expires: manifest.expires, notes: manifest.notes ?? "", files, source, modules: manifest.modules ?? null,
-    size: files.reduce((sum, file) => sum + file.size, 0) };
+  return { format, name: "EDITH", channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt,
+    expires: manifest.expires, notes: manifest.notes ?? "", files, source, modules: checkedModules(manifest.modules),
+    size: files.reduce((sum, file) => sum + file.size, 0), minimumNode: manifest.minimumNode ?? null };
+}
+
+// A format-2 channel manifest (channels/<channel>.json) after its signature
+// was checked. Its files are addressed relative to the release tree.
+export function parseChannelManifest(bytes, channel) {
+  return checkedManifest(manifestJson(bytes), channel, CHANNEL_FORMAT);
 }
 
 // A signed manifest stops being accepted after its expiry, so a server that

@@ -1,0 +1,5 @@
+Invoice INV-104
+Customer: Petrova Design
+Issued: 2026-10-21
+Amount: 2200.00 EUR
+Status: overdue

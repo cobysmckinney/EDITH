@@ -21,6 +21,7 @@
 // deadline (src/agent/request.js).
 
 import { oneLine } from "../plain-text.js";
+import { WAITING_FOR_ANSWER } from "../approval-wording.js";
 
 export const ASK_USER_NAME = "ask_user";
 export const MAX_QUESTION_CHARS = 2000;
@@ -73,7 +74,7 @@ export function installAskUser(ctx) {
     if (unattended()) {
       return { action: "not_answered", answered: false, note: NOBODY_NOTE };
     }
-    ui.setState("Waiting for your answer", true);
+    ui.setState(WAITING_FOR_ANSWER, true);
     const reply = await ctx.promptSerially(() => ui.askUser({ question, options, signal: context.signal }), { signal: context.signal });
     const answer = typeof reply === "string" ? reply.trim().slice(0, MAX_ANSWER_CHARS) : "";
     if (!answer) return { action: "not_answered", answered: false, note: DISMISSED_NOTE };

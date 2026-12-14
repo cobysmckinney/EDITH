@@ -5,13 +5,8 @@ import {
   isScreenLocked, setScreenLocked, parseTasklistSessions,
   configureScreenLockForTests, resetScreenLockState,
 } from "../src/screen-lock.js";
-import { installCuaTestDriver, runCuaOperation, shutdownCua } from "../src/computer/cua.js";
-import { SCREEN_OPERATIONS, CUA_OPERATIONS, CUA_BROWSER_OPERATIONS, validateComputerOperation } from "../src/computer/operations.js";
 import { installPowerAwareness } from "../src/desktop-power.js";
 import { readTunables } from "../src/config.js";
-import { COMPUTER_SKILL_TEXT } from "../src/computer-skill.js";
-
-const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 test.afterEach(() => resetScreenLockState());
 
@@ -75,84 +70,6 @@ test("the real Windows detector reports this unlocked test session as unlocked w
   assert.equal(locked, false, "this test assumes the developer's screen is unlocked");
   assert.ok(Date.now() - started < 5_000);
   assert.ok(ticks > 0, "the event loop kept running during detection");
-});
-
-function fakeDriver(calls) {
-  return {
-    listWindows: async () => ({ windows: [{ windowId: 7n, pid: 42, appName: "Fixture", title: "Editor", bounds: {}, isOnScreen: true }] }),
-    listApps: async () => { calls.push("list_apps"); return { apps: [] }; },
-    getWindowState: async () => { calls.push("getWindowState"); return {}; },
-    callTool: async (name) => {
-      calls.push(name);
-      const data = name === "get_browser_state" ? { target_id: "t", tab_id: "tab" } : {};
-      return { structuredJson: JSON.stringify(data), text: "", isError: false,
-        images: name === "get_browser_state" ? [{ mimeType: "image/png", dataBase64: PNG_1X1 }] : [] };
-    },
-    startSession: async () => ({}), endSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {},
-  };
-}
-
-test("Cua refuses desktop operations while locked without dispatching, and allows browser and listing operations", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  const calls = [];
-  installCuaTestDriver(fakeDriver(calls));
-  try {
-    const handle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
-    setScreenLocked(true, "test");
-    for (const [operation, args] of [["click", { window: handle, x: 1, y: 2 }], ["get_window_state", { window: handle }],
-      ["type_text", { window: handle, text: "hi" }], ["read_window_table", { window: handle, label: "Inbox" }],
-      ["zoom", { window: handle, x1: 0, y1: 0, x2: 5, y2: 5 }], ["get_desktop_state", {}]]) {
-      const result = await runCuaOperation(operation, args);
-      assert.equal(result.not_executed, true, operation);
-      assert.equal(result.screen_locked, true, operation);
-      assert.equal(result.diagnostic, "screen_locked", operation);
-      assert.equal(result.outcome_unknown, undefined, operation);
-      assert.match(result.error, /screen is locked/);
-    }
-    assert.deepEqual(calls, [], "nothing reached the driver");
-    const repeated = await runCuaOperation("click", { window: handle, x: 1, y: 2 });
-    assert.match(repeated.error, /7 desktop actions have been refused while locked/);
-
-    const listed = await runCuaOperation("list_windows", {});
-    assert.equal(listed.ok, true);
-    const browser = await runCuaOperation("get_browser_state", { target_id: "t", include_screenshot: true });
-    assert.equal(browser.ok, true);
-    assert.ok(browser.image, "the fixture screenshot was saved");
-    assert.match(browser.screen_locked_note, /may be blank/);
-    const navigate = await runCuaOperation("browser_navigate", { target_id: "t", tab_id: "tab", url: "https://example.com" });
-    assert.equal(navigate.ok, true);
-    assert.deepEqual(calls, ["get_browser_state", "browser_navigate"]);
-
-    setScreenLocked(false, "test");
-    const newHandle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
-    const clicked = await runCuaOperation("click", { window: newHandle, x: 1, y: 2 });
-    assert.equal(clicked.ok, true);
-    const unlockedBrowser = await runCuaOperation("get_browser_state", { target_id: "t" });
-    assert.equal(unlockedBrowser.screen_locked_note, undefined);
-  } finally {
-    await shutdownCua();
-  }
-});
-
-test("the locked set covers every window-targeted desktop operation and no browser operation", () => {
-  // Whether an operation takes a native window handle at all.
-  const takesWindow = (operation) => {
-    try { validateComputerOperation(operation, { window: "w_abcdefgh" }); return true; }
-    catch (error) { return !/unknown argument window/.test(error.message); }
-  };
-  // capability_profile reads what Wingman recorded; it does not look at the screen.
-  const windowed = CUA_OPERATIONS.filter((operation) => takesWindow(operation) && !CUA_BROWSER_OPERATIONS.has(operation) && operation !== "capability_profile");
-  assert.ok(windowed.length >= 14, "the catalog's window operations were found");
-  for (const operation of windowed) assert.ok(SCREEN_OPERATIONS.has(operation), operation);
-  for (const operation of CUA_OPERATIONS.filter((name) => name.startsWith("browser_"))) assert.ok(CUA_BROWSER_OPERATIONS.has(operation), operation);
-  for (const operation of ["click", "drag", "type_text", "set_value", "press_key", "hotkey", "scroll", "get_window_state", "verify_state"]) {
-    assert.ok(SCREEN_OPERATIONS.has(operation), operation);
-  }
-  for (const operation of ["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type", "browser_scroll", "browser_upload", "browser_wait_for",
-    "list_windows", "list_apps", "status", "wait", "clipboard_read", "clipboard_write"]) {
-    assert.ok(!SCREEN_OPERATIONS.has(operation), operation);
-  }
-  assert.match(COMPUTER_SKILL_TEXT, /When the screen is locked/);
 });
 
 function fakeElectron({ idleState = "active" } = {}) {

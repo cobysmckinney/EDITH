@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M3 · Approvals · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, user, reply, icon, callout, esc } = K;
+
+// An approval card: What, Where, Undo, then Why (Wingman's own words), the
+// exact command when it is risky, and the three buttons.
+function card({ kind = 'routine', title, what, where, undo, undoable = false, why, command = '', details = '', admin = false, callouts = {} }) {
+  const risky = kind === 'risky' || kind === 'admin';
+  const css = kind === 'admin' ? 'approval-elevated' : kind === 'risky' ? 'approval-risky' : '';
+  const exact = command ? `<div class="u-exact has-callout"><div class="u-exact-label">Exact command${admin ? ' · runs as Administrator' : ''}</div><pre>${esc(command)}</pre>${callout(callouts.command, 'top:-6px;right:-6px')}</div>` : '';
+  return `<section class="prompt-card ${css}" role="alertdialog">
+    <div class="prompt-head"><span class="prompt-icon">!</span><div>${admin ? '<span class="admin-badge">Administrator</span>' : ''}<h2>${title}</h2></div></div>
+    <dl class="u-effect has-callout"><dt>What</dt><dd>${what}</dd><dt>Where</dt><dd>${where}</dd>
+      <dt>Undo</dt><dd class="${undoable ? 'u-undo-yes' : 'u-undo-no'}">${undo}</dd>
+      <dt>Why</dt><dd><span class="u-why">"${why}"</span><small>Wingman's own explanation</small></dd>${callout(callouts.effect, 'top:-8px;right:0')}</dl>
+    ${risky ? exact : ''}
+    <details class="u-details"${details === 'open' ? ' open' : ''}><summary>Details</summary>${risky ? '' : exact}<p style="margin-top:8px">Tool: run_shell · Checked by the risk analyser: ${risky ? 'deletes many files, cannot be undone' : 'no risk found'}.</p></details>
+    <div class="prompt-actions has-callout"><button class="outline-button"${risky ? ' style="outline:2px solid var(--focus);outline-offset:2px"' : ''}>Don't allow</button><button class="outline-button">Always allow…</button><button class="${risky ? 'danger-button' : 'primary-button'}">Allow once</button>${callout(callouts.buttons, 'top:-10px;right:-8px')}</div>
+  </section>`;
+}
+
+const riskyCard = (callouts = {}) => card({ kind: 'risky', title: 'Wingman wants to delete files', what: 'Delete every folder matching "2024-*" <small>3 folders, 1,284 files, 2.1 GB</small>', where: 'C:\\Users\\alex\\builds', undo: 'Cannot be undone: they skip the Recycle Bin', why: 'You asked to clear out last year\'s build folders.', command: 'Remove-Item -Recurse -Force "C:\\Users\\alex\\builds\\2024-*"', callouts });
+
+board({
+  id: 'M3',
+  title: 'Approvals in plain words, and a question from Wingman',
+  issues: [751, 750],
+  lead: 'Every approval says What, Where and whether it can be undone, written by Wingman\'s code from the tool\'s arguments, never by the model. The model\'s reason follows as a quoted Why. The exact command stays visible for risky and Administrator actions: on a managed machine it is the record of what was approved.',
+  scenes: [
+    {
+      title: 'A risky action in a chat',
+      lead: 'The card sits in the conversation. The message box steps aside: no Send while a card waits.',
+      height: 900, narrowHeight: 1100,
+      html: () => windowFrame({
+        sidebar: { selected: 'builds' },
+        main: chat({
+          header: { title: "Clear out last year's builds", done: false, stop: true, pill: { label: 'Needs you', tone: 'attention' } },
+          messages: user('Clear out last year\'s build folders in builds, I need the space.') + reply({ live: { steps: [{ action: 'Listed', target: 'C:\\Users\\alex\\builds' }, { action: 'Found', target: '3 folders from 2024' }], status: 'Waiting for your answer', time: '0:09' } }) + riskyCard({ effect: 1, command: 2, buttons: 3 }),
+          composer: { answer: true, callouts: {} },
+        }),
+      }),
+      notes: [
+        'What, Where and Undo come from the tool\'s arguments and the risk analyser (#750). Why is the model\'s sentence, quoted and labelled as such: it can be persuasive, so it comes last.',
+        '"Exact command" is visible for risky and Administrator actions; for routine ones it is under Details.',
+        '"Don\'t allow" has focus on risky prompts, "Allow once" waits out the arming delay and no shortcut approves (unchanged). "Always allow…" explains its scope in its own step.',
+      ],
+    },
+    {
+      title: 'The other cards',
+      cols: 2,
+      tiles: [
+        { label: 'Routine: a file change in "Asks first"', html: () => card({ title: 'Wingman wants to save a file', what: 'Create "Trip report March.docx" <small>2 pages</small>', where: 'Documents\\Reports', undo: 'Can be undone: delete the file', undoable: true, why: 'You asked for the trip report as a Word file.', command: 'write_document Documents\\Reports\\Trip report March.docx' }) },
+        { label: 'Administrator', html: () => card({ kind: 'admin', admin: true, title: 'Wingman wants to restart a service', what: 'Restart the Print Spooler service <small>Printing stops for a few seconds</small>', where: 'This computer', undo: 'Not needed: the service starts again', undoable: true, why: 'The queue is stuck; restarting the spooler clears it.', command: 'Restart-Service -Name Spooler', admin: true }) },
+        { label: 'Plan approval ("Plans first")', html: `<section class="prompt-card"><div class="prompt-head"><span class="prompt-icon">${icon('check', 14)}</span><div><h2>Wingman's plan</h2><p>Read-only so far. Nothing has changed.</p></div></div>
+          <div class="plan-body"><ol style="margin:0;padding-left:20px"><li>Read the 25 invoices in Downloads\\Invoices</li><li>Rename each to "Vendor - Invoice number - Date"</li><li>List the ones that could not be read</li></ol></div>
+          <p class="u-scope-line">Approving lets <strong style="color:var(--ink)">this chat</strong> work on its own until the plan is done. Other chats are not affected.</p>
+          <div class="prompt-actions"><button class="outline-button">Change the plan</button><button class="primary-button">Approve for this chat</button></div></section>` },
+        { label: 'A question from Wingman', html: `<section class="prompt-card ask-card"><div class="prompt-head"><span class="prompt-icon">?</span><div><h2>Wingman asks</h2><p class="ask-question">Two rooms are free on Thursday morning. Which one should I book?</p></div></div>
+          <div class="choices"><button class="choice">B-214 · seats 24 · projector</button><button class="choice">C-103 · seats 12 · no projector</button></div>
+          <div class="prompt-actions"><button class="outline-button">Answer in my own words</button></div></section>` },
+        { label: '"Always allow…": its own step', html: `<section class="prompt-card"><div class="prompt-head"><span class="prompt-icon">!</span><div><h2>Always allow this?</h2><p>Wingman will stop asking for exactly this, in every chat:</p></div></div>
+          <div class="u-exact"><pre>git status   in   C:\\Projects\\site</pre></div>
+          <p class="u-scope-line">Anything else still asks. Remove it any time in Settings, Asking and safety.</p>
+          <div class="prompt-actions"><button class="outline-button">Back</button><button class="primary-button">Always allow</button></div></section>` },
+        { label: 'Unattended (a bot run): never waits', html: `<div class="report"><div class="message-content"><p><strong>Not done: it needed your approval.</strong> Deleting files always asks, and nobody was there to answer. Run the bot from its chat to approve it.</p></div></div>` },
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Owner question 7a (B2 Q2): new installs start in "Asks first"; existing installs keep their mode?', rec: 'yes.' },
+    { q: 'B2 Q5: the exact command visible on risky and Administrator cards, under Details on routine ones?', rec: 'yes, as drawn.' },
+    { q: 'Button words: "Don\'t allow", "Always allow…", "Allow once"; plan approval "Approve for this chat".', rec: 'yes.' },
+  ],
+});
+</script>
+</body>
+</html>

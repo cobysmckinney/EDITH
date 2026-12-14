@@ -4,21 +4,17 @@
 // installed, else Windows PowerShell 5.1) and skip elsewhere; tests that
 // depend on the host's edition check scriptHost(). The PowerShell 7 worker
 // tests also run wherever a pwsh is on PATH.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-script-check-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.EDITH_TEST_CUA = "1";
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("script-check", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
@@ -44,12 +40,8 @@ beforeEach(() => {
   configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs, startGateTimeoutMs: defaults.startGateTimeoutMs, platform: defaults.platform,
     edition: defaults.edition, label: defaults.label });
 });
-after(() => {
+harness.teardown(() => {
   disposeScriptCheck();
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 const marker = join(workspace, "marker.txt");
@@ -179,6 +171,35 @@ test("dynamic invocation is reported and flagged; & $exe is reported only", wind
   assert.ok(labels(findings).includes("Runs dynamically built code"));
   const variableOnly = await parsePowerShell("& $exe --version");
   assert.equal(classifyParsedCommands(variableOnly, { cwd: workspace, workspace }).risky, false);
+});
+
+test("& $v with a name the script builds, aliases, default parameters and shadowing functions are flagged (#903)", windowsOnly, async () => {
+  const context = { cwd: workspace, workspace };
+  const found = async (command) => labels(classifyParsedCommands(await parsePowerShell(command), context).findings);
+  for (const command of ["$c = \"Stop-\" + \"Computer\"; & $c -Force", "$c = 'x'; $c += 'y'; & $c", "Set-Variable c ('Stop-' + 'Computer'); & $c",
+    "function f([string]$cmd) { & $cmd }", "foreach ($t in Get-ChildItem *.exe) { & $t }", "gci *.exe | % { & $_ }", "$r = 'x'; [ref]$r | Out-Null; . $r"]) {
+    assert.ok((await found(command)).includes("Runs dynamically built code"), command);
+  }
+  assert.ok((await found("$c = 'Stop-Computer'; & $c -Force")).includes("Shuts down, restarts or logs off"));
+  // An alias in the assigned text is resolved: ri is Remove-Item.
+  assert.ok((await found("$c = 'ri'; & $c C:\\Windows\\x -Recurse")).includes("Deletes files recursively"));
+  for (const command of ["Set-Alias git Stop-Computer", "function Get-ChildItem { 'x' }", "function dir { 'x' }"]) {
+    assert.ok((await found(command)).includes("Redefines commands or their defaults"), command);
+  }
+  for (const command of ["& $exe --version", "$exe = 'C:\\Program Files\\Git\\cmd\\git.exe'; & $exe status",
+    "foreach ($t in 'git', 'node') { & $t --version }", "function Get-WingmanFixtureSize { 1 }; Get-WingmanFixtureSize",
+    "$exe = 'C:\\tools\\x.exe'; if (Test-Path $exe) { & $exe }"]) {
+    assert.deepEqual(await found(command), [], command);
+  }
+  // Across two calls of one session: the first is flagged, as the second cannot be.
+  const decide = async (command) => {
+    const preflight = await preflightShell({ name: "run_shell", args: { command } }, { shell: "powershell", workspace });
+    return decideApproval({ name: "run_shell", args: { command } }, { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace,
+      parsedFindings: preflight?.findings }).decision;
+  };
+  assert.equal(await decide("$PSDefaultParameterValues['Remove-Item:Recurse'] = $true"), "ask");
+  assert.equal(await decide("$c = \"Stop-\" + \"Computer\"; & $c -Force"), "ask");
+  assert.equal(await decide("Set-Alias git Stop-Computer"), "ask");
 });
 
 test(".NET API use is matched against the same rule tables", windowsOnly, async () => {
@@ -520,6 +541,9 @@ test("the worker describes a module's command without importing (running) the mo
   ].join("\r\n"));
   const savedModulePath = process.env.PSModulePath;
   process.env.PSModulePath = `${modules};${savedModulePath}`;
+  // A worker an earlier test started has already looked up commands with the
+  // old module path, and PowerShell keeps what it found: start a new one.
+  disposeScriptCheck();
   try {
     const parsed = await parsePowerShell("Invoke-WingmanProbe -X 1; iwp; Get-WingmanProbe; Get-ChildItem; Set-Content x y; whoami", { resolveTypes: true, readOnly: true, timeoutMs: 60_000 });
     assert.equal(parsed.ok, true);
@@ -539,6 +563,9 @@ test("the worker describes a module's command without importing (running) the mo
     assert.equal(existsSync(marker), false, "the module's code never ran");
   } finally {
     process.env.PSModulePath = savedModulePath;
+    disposeScriptCheck();
+    // The next test finds a worker ready, as it would have without this one.
+    await parsePowerShell("Get-Date", { timeoutMs: 60_000 });
   }
 });
 

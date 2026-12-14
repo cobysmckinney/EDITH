@@ -4,7 +4,6 @@ import { createDesktopUI, APPEND_FLUSH_MS, riskFindings } from '../src/desktop/u
 import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
-import { computerDefinition, computerExecute } from '../src/computer.js';
 import { createProgressReporter, defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, removeStaleStaging, resolveElectronExecutable,
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
@@ -13,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
-import { powerShellPath } from '../src/windows-system.js';
+import { powerShellPath, standardMachineFolders } from '../src/windows-system.js';
 
 function harness() {
   const events = [];
@@ -82,7 +81,8 @@ test('desktop launcher uses a local Electron executable without importing the do
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
-  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
+  // Its GitHub Release (owner decision E; .github/workflows/release-assets.yml).
+  assert.equal(manifest.url, `https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v${manifest.version}-signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
   // Built from Electron's official archive (scripts/sign-electron.js).
   assert.equal(manifest.source.size, 158184819);
@@ -108,9 +108,11 @@ function runtimeFixture(t) {
     writeFileSync(join(destination, 'electron.exe'), readFileSync(archive));
     writeFileSync(join(destination, 'version'), 'v44.4.5');
   };
-  const env = { ProgramFiles: join(root, 'Program Files'), LOCALAPPDATA: join(root, 'local') };
-  const options = { env, platform: 'win32', arch: 'x64', manifestPath, archiveDirectory: join(root, 'vendor'), download, unpack };
-  return { root, manifest, archiveBytes, calls, env, options };
+  // Program Files is a stand-in passed as one: never %ProgramFiles% (#945).
+  const programFiles = join(root, 'Program Files');
+  const env = { LOCALAPPDATA: join(root, 'local') };
+  const options = { env, programFiles, platform: 'win32', arch: 'x64', manifestPath, archiveDirectory: join(root, 'vendor'), download, unpack };
+  return { root, manifest, archiveBytes, calls, env, programFiles, options };
 }
 
 test('the runtime is downloaded once, unpacked, and its electron.exe hash recorded and checked', async t => {
@@ -252,14 +254,17 @@ test('hashFileSync gives the size and SHA-256 of a file larger than one read blo
 });
 
 test('the launcher prefers a runtime an administrator unpacked under Program Files', async t => {
-  const { env, options } = runtimeFixture(t);
+  const { env, programFiles, options } = runtimeFixture(t);
   const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
   assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'Wingman', 'electron') });
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Wingman', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
-  assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'Wingman', 'electron'));
-  // scripts/install-edith.ps1 unpacks it in the same folder.
-  assert.match(readFileSync(new URL('../scripts/install-edith.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$env:ProgramFiles 'Wingman\\electron'/);
+  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Wingman', 'electron'));
+  // %ProgramFiles% is not where it looks (#945).
+  assert.notEqual(await resolveElectronExecutable({ ...options, programFiles: undefined, env: { ...env, ProgramFiles: programFiles, ProgramW6432: programFiles } }), machine);
+  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Wingman', 'electron'));
+  // scripts/install-wingman.ps1 unpacks it in the same folder.
+  assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$ProgramFilesFolder 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
     'an explicit runtime folder is the only one used');
   // A machine copy whose electron.exe no longer matches its recorded hash is skipped.
@@ -275,7 +280,7 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(policy.message, /Runtime: .*electron\.exe/);
   assert.match(policy.message, /Windows says: This program is blocked by group policy\. \(error 1260\)/);
   assert.match(policy.message, /AppLocker/);
-  assert.match(policy.message, /install-edith\.ps1 as an administrator/);
+  assert.match(policy.message, /install-wingman\.ps1 as an administrator \(install-edith\.ps1 in a copy first installed before Wingman 27\.1\)/);
   assert.equal(policy.windowsCode, 1260);
   // Constrained Language Mode gives a message without a code.
   const constrained = describeLaunchFailure(exe, unknown, { platform: 'win32',
@@ -322,7 +327,7 @@ test('desktop streams the agent response without exposing bridge tool requests',
   // Tokens are batched into one IPC message per entry and flush.
   assert.deepEqual(events.map(e => e.type), ['message', 'append']);
   assert.equal(events[1].text, 'Hello there');
-  assert.equal(events[0].entry.role, 'EDITH');
+  assert.equal(events[0].entry.role, 'WINGMAN');
 });
 
 test('bridge replies stream a leading note and hide the requests, fenced or not', () => {
@@ -435,15 +440,9 @@ test('a plain nonzero-exit shell failure shows its stderr, not a generic message
     'a different failure must not collapse into the same fingerprint as an unrelated one just because the exit code matches');
 });
 
-test('computer contract exposes Cua operations and rejects retired Windows actions', async () => {
-  assert.equal(computerDefinition.function.parameters.properties.operation.type, 'string');
-  assert.equal(computerDefinition.function.parameters.properties.action, undefined);
-  assert.match((await computerExecute({ action: 'tabs' })).error, /unsupported|unknown|invalid/i);
-});
-
-test('tool diagnostics record the computer operation name', () => {
+test('tool diagnostics record the browser operation name', () => {
   const telemetry = createTelemetry();
-  const click = { name: 'computer', args: { operation: 'click', arguments: { window: 'w_fixture0001', x: 1, y: 1 } } };
+  const click = { name: 'browser', args: { operation: 'click', ref: 'e1' } };
   telemetry.toolStarted(click);
   assert.equal(diagnosticEvents().at(-1).action, 'click');
   telemetry.toolFinished(click, { ok: true }, 5);
@@ -456,7 +455,7 @@ test('tool diagnostics record only a known operation of that tool; any other tex
   const telemetry = createTelemetry();
   const secret = 'https://bank.example/acct/123456';
   for (const tool of [
-    { name: 'computer', args: { operation: secret, arguments: {} } },
+    { name: 'browser', args: { operation: secret } },
     { name: 'browser', args: { operation: '/home/user/private/report.pdf' } },
     { name: 'my_custom_tool', args: { operation: secret } },
     { name: 'browser', args: { operation: 'list_windows' } },

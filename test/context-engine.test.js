@@ -120,7 +120,9 @@ test("the working-set boundary keeps the latest rounds whole and moves only ever
 });
 
 test("a long task sends its older results shortened with a stable prefix, and the saved history stays whole", async () => {
-  for (let index = 1; index <= 11; index++) writeFileSync(join(workspace, `page${index}.txt`), `START${index} ${"x".repeat(12_000)} END${index}`);
+  // Longer than the working set keeps of an earlier result, shorter than a
+  // request carries of one (#793).
+  for (let index = 1; index <= 11; index++) writeFileSync(join(workspace, `page${index}.txt`), `START${index} ${"x".repeat(9_000)} END${index}`);
   const sent = [];
   const api = async (messages) => {
     sent.push(messages);
@@ -139,7 +141,7 @@ test("a long task sends its older results shortened with a stable prefix, and th
   assert.ok(results(sent[7]).every((content) => !/omitted to save tokens/.test(content)), "seven rounds are all whole");
   // Requests 9-12 share the same shortened prefix.
   assert.deepEqual(results(sent[11]).slice(0, 8), ninth);
-  assert.match(JSON.stringify(agent.conversation), /START1 x{12000} END1/, "the saved history is unchanged");
+  assert.match(JSON.stringify(agent.conversation), /START1 x{9000} END1/, "the saved history is unchanged");
   agent.quit();
 });
 
@@ -162,11 +164,12 @@ test("the request budget follows the endpoint's reported window and is noted in 
 });
 
 test("a task too large for an assumed window says which window was assumed", async () => {
-  // One batch of three large reads: the latest batch is never shortened, so
-  // it cannot fit the assumed window.
-  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `huge${index}.txt`), "y\n".repeat(25_000));
+  // One batch of large reads: the latest batch is never shortened, so it
+  // cannot fit the assumed window. Each is sent as one page of at most
+  // SENT_RESULT_CHARS (#793).
+  for (let index = 1; index <= 12; index++) writeFileSync(join(workspace, `huge${index}.txt`), "y\n".repeat(25_000));
   let request = 0;
-  const batch = () => finishReply({ role: "assistant", content: null, tool_calls: [1, 2, 3].map((index) => ({ id: `huge-${index}`, type: "function",
+  const batch = () => finishReply({ role: "assistant", content: null, tool_calls: Array.from({ length: 12 }, (_, at) => at + 1).map((index) => ({ id: `huge-${index}`, type: "function",
     function: { name: "read_file", arguments: JSON.stringify({ path: `huge${index}.txt`, max_lines: 25_000 }) } })) }, "tool_calls");
   const api = async () => (++request === 1 ? batch() : final("done"));
   const ui = mockUi();
@@ -266,7 +269,7 @@ test("an oversized active turn shortens older results, keeps pairing and the lat
   assert(fitted.shortened >= 1);
   const tools = fitted.history.filter((message) => message.role === "tool");
   assert.deepEqual(tools.map((message) => message.tool_call_id), ["a", "b"]);
-  assert.equal(JSON.parse(tools[0].content).edith_truncated, true);
+  assert.equal(JSON.parse(tools[0].content).wingman_truncated, true);
   assert.match(JSON.parse(tools[0].content).note, /truncated/);
   assert.equal(tools[1].content, history[6].content, "the most recent result stays intact");
   assert(measureRequest(fitted.history).chars <= 60_000);

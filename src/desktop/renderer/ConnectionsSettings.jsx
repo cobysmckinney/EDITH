@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const POLL_MS = 700;
 
 // The choices for a new sign-in: which cloud, and the rarely needed extras.
@@ -20,15 +20,15 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
   const change = (key, value) => onOptions(previous => ({ ...previous, [key]: value }));
   const start = method => onSignIn(signInRequest(cloud, method, options));
   return <>
-    <SettingRow label="Cloud" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud.">
+    <SettingRow label="Cloud" setting="GRAPH_CLOUD" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud.">
       <select value={cloud} onChange={event => setCloud(event.target.value)} aria-label="Cloud">
         {view.clouds.map(name => <option key={name} value={name}>{CLOUD_LABELS[name] ?? name}</option>)}
       </select>
     </SettingRow>
     <details className="connection-options" open={optionsOpen}>
       <summary>More options</summary>
-      <SettingRow label="Tenant" description="Only for a guest account in another organization: its tenant ID or domain.">
-        <input value={options.tenant} onChange={event => change('tenant', event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Tenant" autoComplete="off" />
+      <SettingRow label="Organization (tenant)" setting="GRAPH_TENANT" description="Only for a guest account in another organization: its tenant ID or domain.">
+        <input value={options.tenant} onChange={event => change('tenant', event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Organization (tenant)" autoComplete="off" />
       </SettingRow>
       <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Wingman can use."
         checked={options.grantedOnly} onChange={value => change('grantedOnly', value)} />
@@ -87,7 +87,7 @@ function Connected({ view, onRefresh, onSignOut }) {
   </>;
 }
 
-// Settings, Connections: sign in to and out of Microsoft 365, and see that
+// Settings, Accounts: sign in to and out of Microsoft 365, and see that
 // the connection is being kept fresh.
 export function ConnectionsSettings({ onError }) {
   const [view, setView] = useState(null);

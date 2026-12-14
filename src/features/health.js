@@ -9,6 +9,7 @@ import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js"
 import { mapLimit } from "../map-limit.js";
 import { toolDefinition } from "./tool-definition.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
 const THRESHOLDS_PARAM = {
@@ -25,7 +26,7 @@ const definitions = [
     { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline for this machine or each host (default true)." }, thresholds: THRESHOLDS_PARAM,
       host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine. Custom checks follow run_remote's rules there: production hosts ask the user first." } }),
   definition("health_baseline",
-    "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json; with host, one per inventory host in ~/.edith/health/baselines). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
+    `Run health checks and save the results as the known-good baseline (${DATA_DIR_LABEL}/health/baseline.json; with host, one per inventory host in ${DATA_DIR_LABEL}/health/baselines). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.`,
     { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM,
       host: { type: "string", description: "Save the baseline of an inventory host (WinRM), or of every host with tag:<tag>. Default this machine." } }),
   definition("health_check_define",

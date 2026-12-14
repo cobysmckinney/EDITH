@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { staleBuildReasons, packageOf, sourceFilesOf, hashFile } from "../scripts/build-inputs.js";
+import { staleIpcFiles } from "../scripts/build-ipc.js";
 
 const BUILDS = [
   { name: "The desktop renderer build (src/desktop/dist)", manifest: "src/desktop/dist-inputs.json" },
@@ -19,6 +20,12 @@ for (const { name, manifest } of BUILDS) {
     assert.deepEqual(reasons, [], `${name} is stale. Run 'npm run build' and commit the output:\n  ${reasons.join("\n  ")}`);
   });
 }
+
+// The bridge npm run build writes first (#772): checked by rendering it in
+// memory from the tables, without writing anything.
+test("The desktop bridge (src/desktop/preload.cjs and PROTOCOL.md's method tables) is up to date", () => {
+  assert.deepEqual(staleIpcFiles(), [], "The desktop bridge is stale. Run 'npm run build:ipc' (or 'npm run build') and commit the output.");
+});
 
 test("the desktop build has fixed file names, the demo's are hashed", () => {
   const desktop = JSON.parse(fs.readFileSync(new URL("../src/desktop/dist-inputs.json", import.meta.url), "utf8"));

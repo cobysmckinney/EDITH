@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M1 · Main window · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, header, composer, user, reply, liveWork, CRM_MESSAGES, browserPanel, filesPanel, WEB, page, icon, callout, chatMenu } = K;
+
+const crmWorking = () => user('Compare the three CRM vendors on our shortlist: price per seat, where they host data, and contract length. Put it in a table.')
+  + reply({ live: { steps: [
+    { action: 'Searched the web', target: 'CRM vendor pricing per seat' },
+    { action: 'Opened', target: 'fabrikam.example/pricing' },
+    { action: 'Read', target: 'Fabrikam CRM pricing' },
+    { action: 'Opened', target: 'contoso.example/pricing', state: 'running' },
+  ], status: 'Reading Contoso Relate pricing', time: '0:41' } });
+
+const historyPage = `<div class="page-header"><div><h1>History</h1><p>Chats you marked Done, and every chat Wingman remembers. Search finds words inside them.</p></div></div>
+  <div class="page-toolbar"><label class="search-field">${icon('search', 15)}<input type="search" placeholder="Search History" aria-label="Search History"></label></div>
+  <ul class="session-list">
+    ${[['Draft the onboarding checklist', 'Done · Monday', true], ['Q3 travel expenses', 'Done · 3 Dec'], ['Find a venue for the offsite', 'Done · 28 Nov'], ['Fix the shared printer queue', 'Done · 21 Nov'], ['Weekly status email', 'Done · 14 Nov']]
+      .map(([title, when, pinned]) => `<li class="session-row"><button type="button" class="session-open"><span class="session-text"><span class="session-heading"><span class="session-title">${title}</span>${pinned ? `<span class="u-pinmark">${icon('pin', 13)}</span>` : ''}</span><span class="session-details">${when}</span></span></button></li>`).join('')}
+  </ul>`;
+
+board({
+  id: 'M1',
+  title: 'Main window without the tab strip',
+  issues: [746, 754, 809],
+  lead: 'One list of chats in the sidebar, one conversation, one optional panel on the right for this chat\'s browser or files. Places get labelled rows; the More menu, the icon row and the tab strip go away. Same black and white, the same glow under the message box, the same logo.',
+  scenes: [
+    {
+      title: 'The window at rest',
+      lead: 'A finished chat in view; one chat waits on the user, one is working, one is pinned.',
+      html: () => windowFrame({
+        sidebar: { selected: 'invoices', update: 'ready', callouts: { search: 1, needs: 2, chats: 3, bots: 4, places: 5, foot: 6 } },
+        main: chat({
+          header: { title: 'Rename the invoices', files: 0, callouts: { done: 7 } },
+          messages: user('Rename the PDF invoices in Downloads\\Invoices to "Vendor - Invoice number - Date", and tell me which ones you could not read.')
+            + reply({ fold: '14 steps, 38 seconds', html: '<p>I renamed <strong>23 of 25</strong> invoices. Two are scans without text, so I left their names alone:</p><ul><li>scan_0041.pdf</li><li>scan_0042.pdf</li></ul><p>Everything is still in <code>Downloads\\Invoices</code>.</p>' }),
+          composer: { folder: 'Invoices', callouts: { mode: 8 } },
+        }),
+      }),
+      notes: [
+        'Search opens History search today; the full palette (board M8) is deferred. Ctrl+K stays the shortcut.',
+        '<strong>Needs you</strong> appears only while something waits, with the count. It is the one coloured group.',
+        '<strong>Chats</strong> is the only list of chats: pinned first, a spinner while working, a check when finished but not yet read. No Working, Open or Settled groups.',
+        '<strong>Bots</strong> stays in the middle band: each row says when it runs next (board M9).',
+        'Places are labelled text rows: Skills, Memory, History (plus Scripts and Changes with the Windows admin pack). About 100 px.',
+        'Help and Settings at the foot, with the update line under them when there is one (board M7). Usage moves into Settings.',
+        'The header: title, Done, Browser, the chat\'s "⋯" menu. Files appears only when the chat has documents. The model picker moved to the message box.',
+        'The message box: attach, microphone, the mode chip ("Asks first"), the folder as a removable chip. No folder bar, no Foreground switch (board M4).',
+      ],
+    },
+    {
+      title: 'This chat\'s browser beside the conversation',
+      lead: 'Browser pressed in the header: the panel opens on the right with the tabs of the chat in view.',
+      html: () => windowFrame({
+        sidebar: { selected: 'crm' },
+        main: chat({ header: { browser: true, stop: true, done: false, pill: { label: 'Working', tone: 'working' }, callouts: { browser: 4 } }, messages: crmWorking(), composer: { placeholder: 'Add to the task…' } }),
+        panel: browserPanel({
+          scope: 'This chat\'s browser · <strong>2 tabs</strong>',
+          tabs: [{ title: 'Fabrikam CRM pricing' }, { title: 'Contoso Relate pricing', selected: true, agent: true }],
+          url: 'https://contoso.example/pricing',
+          bars: '<div class="browser-agent-bar"><span class="browser-agent-dot"></span>Wingman is working in this tab. You can still click and type.</div>',
+          page: WEB.pricing(true),
+          callouts: { switch: 1, scope: 2, wide: 3 },
+        }),
+      }),
+      notes: [
+        'The panel switches between <strong>Browser</strong> and <strong>Files</strong>. It replaces the second Browser button, the Artifacts panel\'s own place and the tab strip\'s "beside" tabs.',
+        'The panel always belongs to the chat in view and says so. Switching chats switches the panel (board M12).',
+        'The expand button gives the panel the whole window, with a "Chat" button to come back. At 480 px it always takes the whole window.',
+        'Beside the panel the chat column is narrow, so the header compacts: Browser and Files keep their icon and accessible name, the status pill goes (the sidebar row shows it), and Done hides while the chat works. The title keeps its room; today it shrinks to "Co…".',
+      ],
+    },
+    {
+      title: 'This chat\'s files beside the conversation',
+      lead: 'Files is the Artifacts panel under a plainer name (B2 question 9). One row of the chat\'s documents, then the preview.',
+      html: () => windowFrame({
+        sidebar: { selected: 'crm' },
+        main: chat({ header: { files: 2, filesOn: true }, messages: CRM_MESSAGES() + reply({ fold: '3 steps, 9 seconds', html: '<p>I saved the comparison as <strong>CRM comparison.pdf</strong> and my notes as <strong>Vendor notes.xlsx</strong>.</p>' }) }),
+        panel: filesPanel({ scope: 'Documents this chat made' }),
+      }),
+    },
+    {
+      title: 'A place opens in the middle and replaces the last one',
+      lead: 'Skills, Memory, History, Bots, Help and Settings open where the conversation was, with Back to chat. They never pile up as tabs.',
+      html: () => windowFrame({ sidebar: { selected: '', place: 'history' }, main: page(historyPage) }),
+    },
+    {
+      title: 'At 480 px: the sidebar slides over',
+      only: 'narrow',
+      lead: 'The sidebar is an overlay (as today). The badge on the sidebar button counts the chats that need you.',
+      html: () => windowFrame({ narrowSidebar: true, sidebar: { selected: 'invoices', update: 'ready' }, main: chat({ header: { title: 'Rename the invoices' }, messages: '' }) }),
+    },
+    {
+      title: 'Not chosen: tabs for chats only',
+      lead: 'The fallback offered with owner question 6. The owner chose to remove the strip on 2026-12-11; this is kept for reference only.',
+      height: 420, narrowHeight: 420,
+      html: () => `<div class="app-shell sidebar-collapsed"><main class="main-pane"><div class="workspace"><div class="workspace-bar">
+          <div class="workspace-tabs">${[['Compare the three CRM vendors', true], ['Rename the invoices'], ["Clear out last year's builds", false, true], ['Trip report for March']].map(([title, selected, alert]) => `<div class="workspace-tab${selected ? ' selected' : ''}${alert ? ' tone-attention' : ''}"><button class="workspace-tab-open">${alert ? '<span class="workspace-tab-mark workspace-tab-alert">!</span>' : '<span class="workspace-tab-mark">' + icon('chat', 14) + '</span>'}<span class="workspace-tab-title">${title}</span></button><button class="workspace-tab-close" style="opacity:1">×</button></div>`).join('')}</div>
+          <button class="icon-button workspace-new">${icon('plus', 16)}</button></div>
+          <div class="workspace-body">${chat({ header: {}, messages: CRM_MESSAGES() })}</div></div></main></div>`,
+    },
+  ],
+  questions: [
+    { q: 'Approve this layout: sidebar bands (Needs you, Chats, Bots; Skills, Memory, History; Help, Settings), no tab strip, one right panel with Browser and Files.', rec: 'approve. The tab strip removal is already decided (owner question 6).' },
+    { q: 'B2 Q9: call the Artifacts panel "Files" in the UI?', rec: 'yes, "Files". "Artifact" stays in code, tool names and stored data.' },
+    { q: 'B2 Q12: what does Ctrl+W do without tabs?', rec: 'Back on a place, closes the right panel when it is open, otherwise nothing. Done stays a deliberate click.' },
+  ],
+});
+</script>
+</body>
+</html>

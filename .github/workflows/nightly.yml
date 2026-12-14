@@ -1,0 +1,175 @@
+name: Nightly
+
+# The whole Windows suite on next, every night (#803; docs/github-releases-plan.md,
+# 3.2), on the desktop runtime's own Node, as Wingman runs on Windows:
+#   windows   npm test three times with PowerShell 7, and the files that start
+#             PowerShell (the powershell lane) three times on Windows
+#             PowerShell 5.1, each run writing a report (scripts/run-tests.js);
+#   desktop   the desktop smoke tests, once;
+#   verdict   scripts/nightly-verdict.js: a test that failed in every run of an
+#             edition, a run that did not finish, or a failed smoke test makes
+#             the nightly red. A test that failed only in some runs is flaky:
+#             it is added to the open "Flaky tests (nightly)" issue (label
+#             flaky) and does not stop the beta.
+#
+# release.yml's nightly beta runs when a scheduled nightly of next finishes
+# green, from the commit the nightly tested; a red nightly stops that night's
+# beta. A run by hand tests too, but starts no beta.
+on:
+  schedule:
+    # 00:17 Pacific standard time, 23:17 in summer.
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows suite (${{ matrix.edition }}, run ${{ matrix.run }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [powershell-7, powershell-5.1]
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Restore the desktop runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Prepare the desktop runtime
+        run: node src/desktop/launch.js --check --every-percent
+      - name: Find the desktop runtime
+        run: |
+          $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
+          if (-not $electron) { throw 'The desktop runtime is not prepared.' }
+          "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+      # As ci.yml's 5.1 lane: the resolver finds no PowerShell 7 in this
+      # empty folder, so Wingman falls back to Windows PowerShell 5.1.
+      - name: Hide PowerShell 7
+        if: matrix.edition == 'powershell-5.1'
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'no-powershell-7'
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          "ProgramW6432=$folder" >> $env:GITHUB_ENV
+      # A failed test does not fail this job: the verdict job reads the
+      # report. A run that writes no report is red there.
+      - name: Tests on the desktop runtime's Node
+        continue-on-error: true
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          EDITION: ${{ matrix.edition }}
+          REPORT: ${{ matrix.edition }}-${{ matrix.run }}.json
+        run: |
+          $lane = if ($env:EDITION -eq 'powershell-5.1') { @('--lane', 'powershell') } else { @() }
+          # electron.exe is a GUI program: piped, PowerShell waits for it.
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js @lane --report (Join-Path $env:RUNNER_TEMP $env:REPORT) | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.edition }}-${{ matrix.run }}
+          path: ${{ runner.temp }}\${{ matrix.edition }}-${{ matrix.run }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  desktop:
+    name: Desktop smoke tests (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Restore the desktop runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Prepare the desktop runtime
+        run: node src/desktop/launch.js --check --every-percent
+      - name: Desktop smoke test
+        env:
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+        run: npm run test:desktop -- --os-focus
+      - name: Desktop smoke test (first-run setup)
+        env:
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+        run: npm run test:desktop -- --setup --os-focus
+      - name: Desktop kill stage
+        run: npm run test:desktop:kill
+      - name: Upload the screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-smoke-screenshots
+          path: ${{ runner.temp }}\wingman-desktop-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verdict:
+    name: Verdict
+    needs: [windows, desktop]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: powershell-*
+          path: reports
+      - name: Read the reports
+        id: verdict
+        continue-on-error: true
+        run: node scripts/nightly-verdict.js --reports reports --runs 3 --summary "$GITHUB_STEP_SUMMARY" --flaky "$RUNNER_TEMP/flaky.md"
+      # Scheduled runs only: one open issue collects the names, night by night.
+      - name: File the flaky tests
+        if: github.event_name == 'schedule'
+        run: |
+          [ -s "$RUNNER_TEMP/flaky.md" ] || exit 0
+          gh label create flaky --repo "$REPO" --color ededed --description "A test that fails only sometimes" 2>/dev/null || true
+          number=$(gh issue list --repo "$REPO" --label flaky --state open --search 'in:title "Flaky tests (nightly)"' --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then gh issue comment "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/flaky.md"
+          else gh issue create --repo "$REPO" --title "Flaky tests (nightly)" --label flaky --body-file "$RUNNER_TEMP/flaky.md"; fi
+      - name: Red or green
+        env:
+          VERDICT: ${{ steps.verdict.outcome }}
+          DESKTOP: ${{ needs.desktop.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          status=0
+          [ "$VERDICT" = success ] || { echo "::error::A test failed in every run, or a run did not finish (see the summary)."; status=1; }
+          [ "$DESKTOP" = success ] || { echo "::error::The desktop smoke tests did not pass ($DESKTOP)."; status=1; }
+          [ "$WINDOWS" = success ] || { echo "::error::A Windows run did not get to its tests ($WINDOWS)."; status=1; }
+          exit $status

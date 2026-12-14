@@ -33,7 +33,7 @@ const { createReplayBuffer } = await import("../src/desktop/chats.js");
 const { createChat, applyChatEvent, turnFilesView } = await import("../src/desktop/renderer/chat-store.js");
 const { replyMarkdown, conversationMarkdown } = await import("../src/desktop/renderer/copy-markdown.js");
 const { parseDoc, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic } = await import("../src/help-topics.js");
-const { shortcutsTopic, withShortcutsTopic } = await import("../src/desktop/renderer/help-view.js");
+const { shortcutsTopic, withShortcutsTopic, HELP_CARDS, helpHome, topicGroups } = await import("../src/desktop/renderer/help-view.js");
 const { FOLDERS } = await import("../src/desktop/data.js");
 const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
 
@@ -54,7 +54,7 @@ test("the desktop command list has every command, everyday ones first, terminal-
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).sort(), names(COMMAND_DETAILS).sort(), "nothing is lost");
   assert.equal(DESKTOP_COMMAND_DETAILS[0].command, "/new");
   const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
-  for (const command of ["/update", "/attach", "/foreground", "/exit"]) assert(marked.includes(command), command);
+  for (const command of ["/update", "/attach", "/exit"]) assert(marked.includes(command), command);
   // Subcommands follow their command.
   const modeAt = names(DESKTOP_COMMAND_DETAILS).indexOf("/mode");
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(modeAt, modeAt + 4), ["/mode", "/mode ask", "/mode auto", "/mode plan"]);
@@ -65,7 +65,7 @@ test("typing / lists every desktop command, and more text finds commands by pref
   const all = commandSuggestions("/", DESKTOP_COMMAND_DETAILS, false);
   const topLevel = COMMANDS.filter((entry) => entry.description && entry.desktop !== false).map((entry) => entry.name);
   assert.deepEqual(names(all).sort(), topLevel.sort(), "every desktop command, no cap and no subcommands");
-  for (const hidden of ["/exit", "/update", "/attach", "/foreground"]) assert(!names(all).includes(hidden), hidden);
+  for (const hidden of ["/exit", "/update", "/attach"]) assert(!names(all).includes(hidden), hidden);
   for (const everyday of ["/skills", "/mode", "/schedule", "/usage", "/context"]) assert(names(all).indexOf(everyday) < 12, `${everyday} is near the top`);
   assert.equal(names(commandSuggestions("/sch", DESKTOP_COMMAND_DETAILS, false))[0], "/schedule");
   assert.equal(names(commandSuggestions("/usage", DESKTOP_COMMAND_DETAILS, false))[0], "/usage");
@@ -165,13 +165,14 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
-test("the tab shortcuts are said as tabs", () => {
+test("the chat shortcuts walk the sidebar, and Ctrl+W closes a place or the panel (#754)", () => {
   const label = id => SHORTCUTS.find((shortcut) => shortcut.id === id).label;
-  assert.equal(label("next-chat"), "Next tab");
-  assert.equal(label("previous-chat"), "Previous tab");
-  assert.equal(label("chat-number"), "Go to the first … ninth tab");
-  assert.match(label("close-tab"), /^Close the tab/);
-  assert.equal(allowedWhileDictating("close-tab"), false, "closing the tab would end the dictation");
+  assert.equal(label("next-chat"), "Next chat in the sidebar");
+  assert.equal(label("previous-chat"), "Previous chat in the sidebar");
+  assert.equal(label("chat-number"), "Go to the first … ninth chat in the sidebar");
+  assert.match(label("close-tab"), /^Go back to the chat from a place, or close the panel/);
+  for (const id of ["next-chat", "previous-chat", "chat-number", "close-tab"]) assert.doesNotMatch(label(id), /\btab\b/, id);
+  assert.equal(allowedWhileDictating("close-tab"), false, "leaving a place would end the dictation");
 });
 
 test("text size steps within bounds, is remembered, and scales the browser panel's area", () => {
@@ -326,14 +327,14 @@ test("the renderer keeps turn files as bounded plain data", () => {
   assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
 });
 
-test("Settings, Storage lists Downloads and Outputs among Wingman's own folders", () => {
+test("Settings, Tools and folders lists Downloads and Outputs among Wingman's own folders", () => {
   assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
   assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
   const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
   assert.match(settings, /\['downloads', 'Downloads'\], \['outputs', 'Outputs'\]/);
 });
 
-test("main reveals only recorded files and opens only the chat's own folder (#215)", () => {
+test("main reveals only recorded files and opens only the chat's own folder (#215)", async () => {
   const main = readFileSync(join(originalCwd, "src/desktop/main.js"), "utf8");
   const reveal = main.slice(main.indexOf("handle('chats:reveal-file'"), main.indexOf("handle('chats:reveal-file'") + 700);
   assert.match(reveal, /ui\.recordedFile\?\.\(fileId\)/, "the path comes from the chat's record");
@@ -341,8 +342,9 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
   assert.doesNotMatch(reveal, /openPath|openExternal/, "a written file is never opened");
   const folder = main.slice(main.indexOf("handle('chats:open-directory'"), main.indexOf("handle('chats:open-directory'") + 400);
   assert.match(folder, /chats\.get\(chatId\)\.agent\.directory \|\| process\.cwd\(\)/);
-  const preload = readFileSync(join(originalCwd, "src/desktop/preload.cjs"), "utf8");
-  assert.match(preload, /revealFile: \(chatId, fileId\) => \(Number\.isSafeInteger\(fileId\)/);
+  const { methodForChannel } = await import(new URL("../src/desktop/ipc/index.js", import.meta.url));
+  assert.deepEqual(methodForChannel("chats:reveal-file").params.map((param) => [param.name, param.check]),
+    [["chatId", ["string", { pattern: "CHAT_ID" }]], ["fileId", ["integer", { min: 1 }]]], "the window sends a chat id and a file id, never a path");
 });
 
 // --- #219 Help ---------------------------------------------------------------
@@ -408,7 +410,19 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert.doesNotMatch(commandsTopic().markdown, /### \/exit|### \/update/);
   assert.match(commandsTopic({ desktop: false }).markdown, /### \/bye {2}\/exit {2}\/quit/);
   const real = helpTopics("");
-  assert.deepEqual(real.slice(0, 3).map((topic) => topic.id), ["commands", "desktop", "providers"]);
+  // The user guide first, then the commands and the manual, then the pages for administrators (#758).
+  const firstReference = real.findIndex((topic) => topic.section !== "guide");
+  assert.ok(firstReference >= 7, "the guide's pages come first");
+  assert.deepEqual(real.slice(firstReference, firstReference + 3).map((topic) => topic.id), ["commands", "desktop", "providers"]);
+  const firstAdmin = real.findIndex((topic) => topic.section === "admin");
+  assert.ok(real.slice(firstAdmin).every((topic) => topic.section === "admin"), "the administrators' pages come last");
+  for (const id of ["configuration", "terminal", "maintaining", "deploying", "files"]) assert.equal(real.find((topic) => topic.id === id)?.section, "admin", id);
+  // An internal planning document is not in Help at all (#758, owner decision on #960).
+  assert.equal(real.some((topic) => topic.id === "github-releases-plan"), false, "the GitHub releases plan is not listed");
+  assert.equal(helpTopics("GitHub Pages").some((topic) => topic.id === "github-releases-plan"), false, "nor found by a search");
+  assert.throws(() => helpTopic("github-releases-plan"), /Unknown help topic/, "nor opened");
+  assert.equal(findTopic("github-releases-plan")?.id === "github-releases-plan", false);
+  for (const card of HELP_CARDS) assert.equal(real.find((topic) => topic.id === card.id)?.section, "guide", `the ${card.title} card has its guide`);
   assert(real.length >= 12, "docs/ has its topics");
   assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
   const notebook = helpTopics("notebook");
@@ -416,6 +430,54 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New chat \|/, "the manual lists the desktop shortcuts");
   assert.equal(findTopic("keyboard")?.id, "desktop");
   assert.equal(findTopic("configuration")?.id, "configuration");
+});
+
+test("the user guide comes first in its index's order, and a page marked for administrators comes last (#758)", () => {
+  const root = join(fixture, "guided");
+  const dir = writeManual(root);
+  mkdirSync(join(dir, "guide"), { recursive: true });
+  writeFileSync(join(dir, "guide", "README.md"), "# User guide\n\n- [Second first](second.md)\n- [First](first.md)\n");
+  writeFileSync(join(dir, "guide", "first.md"), "# First steps\n\nRead [Bots](../bots.md).\n\n## Start\n\nType.\n");
+  writeFileSync(join(dir, "guide", "second.md"), "# Second\n\nMore.\n");
+  writeFileSync(join(dir, "guide", "bots.md"), "# A guide that takes a docs file's id\n");
+  writeFileSync(join(dir, "guide", "extra.md"), "# Extra\n\nNot in the index.\n");
+  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Wingman.\n");
+  writeFileSync(join(dir, "plan.md"), "# A plan\n\n<!-- help: none -->\n\nInternal planning, not for Help.\n");
+  writeFileSync(join(dir, "guide", "draft.md"), "# Draft guide\n\n<!-- help: none -->\n\nNot yet.\n");
+  const all = helpTopics("", { dir });
+  assert.deepEqual(all.map((topic) => [topic.id, topic.section]), [
+    ["second", "guide"], ["first", "guide"], ["extra", "guide"],
+    ["commands", "reference"], ["scheduled-tasks", "reference"], ["bots", "reference"], ["microsoft-365", "reference"],
+    ["maintaining", "admin"],
+  ], "the guide's index order, then the rest; a guide never takes a docs file's id");
+  const first = helpTopic("first", { dir });
+  assert.equal(first.title, "First steps");
+  assert.equal(first.markdown, "Read Bots.\n\n### Start\n\nType.", "a link to another page reads as its text");
+  assert.doesNotMatch(helpTopic("maintaining", { dir }).markdown, /help: administrators/);
+  assert.equal(findTopic("first", { dir })?.id, "first");
+  assert.equal(findTopic("bots", { dir })?.id, "bots");
+  assert.deepEqual(helpTopics("type", { dir }).map((topic) => topic.id), ["first"]);
+  assert.throws(() => helpTopic("guide/first", { dir }), /Unknown help topic/);
+  assert.throws(() => helpTopic("README", { dir }), /Unknown help topic/);
+  assert.throws(() => helpTopic("plan", { dir }), /Unknown help topic/, "a page marked help: none is not in Help");
+  assert.deepEqual(helpTopics("planning", { dir }), []);
+});
+
+test("Help's home: the six cards whose guides exist, the other guides, the reference, and the administrators' pages apart", () => {
+  const topics = [
+    { id: "research", title: "Ask for research", section: "guide" }, { id: "getting-started", title: "Getting started", section: "guide" },
+    { id: "commands", title: "Commands", section: "reference" }, { id: "shortcuts", title: "Keyboard shortcuts", section: "reference" },
+    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Wingman", section: "admin" },
+  ];
+  const home = helpHome(topics);
+  assert.deepEqual(home.cards.map((card) => card.id), ["research"], "a card needs its guide");
+  assert.deepEqual(home.guides.map((topic) => topic.id), ["getting-started"]);
+  assert.deepEqual(home.reference.map((topic) => topic.id), ["commands", "shortcuts", "about-the-demo"], "no section is reference");
+  assert.deepEqual(home.admin.map((topic) => topic.id), ["maintaining"]);
+  assert.deepEqual(HELP_CARDS.map((card) => card.id), ["research", "use-a-website", "inbox-every-morning", "teach-a-procedure", "undo-something", "what-it-can-see"]);
+  assert.deepEqual(topicGroups(topics).map((group) => [group.title, group.topics.length]), [["Guides", 2], ["Reference", 3], ["For administrators and developers", 1]]);
+  assert.deepEqual(topicGroups([]), []);
+  assert.deepEqual(helpHome(null), { cards: [], guides: [], reference: [], admin: [] });
 });
 
 test("the Help page's shortcuts topic joins the list after the commands, when the search mentions it", () => {

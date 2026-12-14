@@ -65,7 +65,7 @@ function writeRun(id, started, outcome = "Finished", report = "Done.") {
 
 // --- #232: notebook history -------------------------------------------------------
 
-test("after five runs the notebook as it was before run 2 can be viewed and restored, and each run says what it changed", () => {
+test("after five runs the notebook as it was before run 2 can be viewed and restored, and each run says what it changed", async () => {
   const bot = bots.createBot({ name: "Inbox", mission: "Triage the inbox." });
   const starts = [1, 2, 3, 4, 5].map((day) => `2026-11-0${day}T08:00:00.000Z`);
   starts.forEach((started, index) => {
@@ -89,13 +89,13 @@ test("after five runs the notebook as it was before run 2 can be viewed and rest
   assert.match(bots.runReportPost(runs[0]).text, /Notebook changed \(version 5\)/);
   assert.doesNotMatch(bots.runReportPost({ outcome: "Finished", report: "x" }).text, /Notebook changed/);
   // Restore version 1 from the Bots page: a new version of its own.
-  const restored = botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 1);
+  const restored = await botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 1);
   assert.equal(restored.bots[0].notebook, "- Lesson 1");
   const latest = bots.notebookHistory(bot.id)[0];
   assert.deepEqual([latest.version, latest.by, latest.from], [6, "restore", 1]);
   // And the history view main sends.
   assert.equal(botsData.notebookHistoryView(bot.id)[0].version, 6);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", "1"), /Invalid notebook version/);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", "1"), /Invalid notebook version/);
   assert.throws(() => bots.restoreNotebookVersion(bot.id, 99), /no longer kept/);
 });
 
@@ -113,6 +113,48 @@ test("a real bot run records the notebook it wrote as that run's", async () => {
   // A chat turn (no active run) is recorded as the chat's.
   botsFeature.handlers.bot_notebook({ id: bot.id, notebook: "- Price is on the pricing page.\n- In dollars." }, {});
   assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
+});
+
+// #910: the run rewrites the whole notebook from the one it was given.
+test("a run does not overwrite a correction saved while it was working", async () => {
+  const bot = bots.createBot({ name: "Vendors", mission: "Follow up with vendors." });
+  bots.writeNotebook(bot.id, "- Vendor list is in the shared sheet.");
+  bots.recordChatExchange(bot.id, { user: "Weekly is enough.", reply: "Ok." });
+  let step = 0;
+  const seen = [];
+  const result = await runScripted(bot.id, async (messages) => {
+    step++;
+    if (step === 1) {
+      // The user's correction, saved from the bot's chat while the run works.
+      bots.writeNotebook(bot.id, "- Vendor list is in the shared sheet.\n- NEVER email the vendor.", { by: "chat" });
+      return call("bot_notebook", { id: bot.id, notebook: "- Vendor list is in the shared sheet.\n- Checked through today." });
+    }
+    if (step === 2) {
+      seen.push(JSON.parse(messages.findLast((message) => message.role === "tool").content));
+      return call("bot_notebook", { id: bot.id, notebook: "- Vendor list is in the shared sheet.\n- NEVER email the vendor.\n- Checked through today." });
+    }
+    return final("Done.");
+  });
+  assert.equal(result.outcome, "Finished");
+  assert.equal(seen[0].action, "notebook_not_saved");
+  assert.equal(seen[0].not_executed, true);
+  assert.match(seen[0].current_notebook, /NEVER email the vendor/);
+  assert.equal(bots.readNotebook(bot.id), "- Vendor list is in the shared sheet.\n- NEVER email the vendor.\n- Checked through today.");
+  assert.equal(bots.notebookHistory(bot.id)[0].by, "run");
+  assert.deepEqual(bots.pendingChat(bot.id), [], "the merged save takes in what the chat said");
+});
+
+test("a refused run save that is not made again keeps the chat queued", async () => {
+  const bot = bots.createBot({ name: "Vendors", mission: "Follow up with vendors." });
+  bots.recordChatExchange(bot.id, { user: "Weekly is enough.", reply: "Ok." });
+  let step = 0;
+  await runScripted(bot.id, async () => {
+    if (++step > 1) return final("Done.");
+    bots.writeNotebook(bot.id, "- NEVER email the vendor.", { by: "chat" });
+    return call("bot_notebook", { id: bot.id, notebook: "- Checked through today." });
+  });
+  assert.equal(bots.readNotebook(bot.id), "- NEVER email the vendor.");
+  assert.equal(bots.pendingChat(bot.id).length, 1);
 });
 
 // #676: the notebook from before history was kept becomes version 1. It was
@@ -172,7 +214,7 @@ test("the Bots page labels who wrote a version and counts its changes", () => {
 
 // --- #228: changing a task in place, its runs, and making it a bot -----------------
 
-test("a task's name, timing, instructions and computer switch change in place, keeping its id, runs and next run", () => {
+test("a task's name, timing and instructions change in place, keeping its id, runs and next run", async () => {
   const now = Date.parse("2026-11-27T10:00:00.000Z");
   const task = schedule.addJob({ name: "Briefing", schedule: "every 1d", prompt: "Summarize my inbox." });
   schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, runs: 4, next_run_at: "2026-11-28T08:00:00.000Z" })));
@@ -181,11 +223,11 @@ test("a task's name, timing, instructions and computer switch change in place, k
   let updated = schedule.updateJob(task.id, { name: "Morning briefing", schedule: "every 1d" }, undefined, now);
   assert.deepEqual([updated.id, updated.name, updated.runs, updated.next_run_at], [task.id, "Morning briefing", 4, "2026-11-28T08:00:00.000Z"]);
   // A new schedule moves it.
-  updated = schedule.updateJob(task.id, { schedule: "30 7 * * *", prompt: "Summarize my inbox and calendar.", allowComputer: true }, undefined, now);
+  updated = schedule.updateJob(task.id, { schedule: "30 7 * * *", prompt: "Summarize my inbox and calendar." }, undefined, now);
   assert.equal(updated.schedule, "30 7 * * *");
   assert.notEqual(updated.next_run_at, "2026-11-28T08:00:00.000Z");
   assert.equal(updated.prompt, "Summarize my inbox and calendar.");
-  assert.equal(updated.allow_computer, true);
+  assert.equal(updated.allow_computer, false, "the field 6.4 reads stays as it was saved");
   // The same messages as on creation.
   assert.throws(() => schedule.updateJob(task.id, { schedule: "every 1m" }), /at least 5 minutes/);
   assert.throws(() => schedule.updateJob(task.id, { schedule: "at 2020-01-01 09:00" }), /never runs in the future/);
@@ -194,13 +236,13 @@ test("a task's name, timing, instructions and computer switch change in place, k
   schedule.queueJobRun(task.id, undefined, now);
   assert.equal(schedule.updateJob(task.id, { schedule: "every 2h" }, undefined, now + 1000).next_run_at, new Date(now).toISOString());
   // From the desktop, with the payload checked.
-  const viewAfter = data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize.", allowComputer: false });
+  const viewAfter = await data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize." });
   const job = viewAfter.jobs.find((entry) => entry.id === task.id);
   assert.deepEqual([job.name, job.prompt, job.runs], ["Briefing", "Summarize.", 4]);
   assert.equal(job.recentRuns.length, 1);
   assert.equal(job.recentRuns[0].outcome, "Finished");
   assert.equal(job.recentRuns[0].session, "s-08");
-  assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
+  await assert.rejects(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
 });
 
 // #671: the task and bot editors always send the schedule, spelled as their
@@ -243,11 +285,11 @@ test("an edit that only re-spells the schedule is not a schedule change, for tas
   assert.equal(schedule.sameSchedule(null, "every 2h"), false);
 });
 
-test("a health check changes only its name and timing; a bot is changed as a bot", () => {
+test("a health check changes only its name and timing; a bot is changed as a bot", async () => {
   const health = schedule.addJob({ kind: "health", health: { checks: null, notify: "changes" }, name: "Health", schedule: "every 1d", prompt: "Health checks." });
-  const after = data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" }).jobs.find((job) => job.id === health.id);
+  const after = (await data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" })).jobs.find((job) => job.id === health.id);
   assert.deepEqual([after.name, after.schedule, after.prompt], ["Daily health", "every 2d", "Health checks."]);
-  assert.throws(() => data.jobActionFromDesktop(health.id, "make-bot"), /runs checks directly/);
+  await assert.rejects(() => data.jobActionFromDesktop(health.id, "make-bot"), /runs checks directly/);
   const bot = bots.createBot({ name: "Bot", mission: "Do it." });
   assert.throws(() => schedule.updateJob(bot.id, { name: "x" }), /is a bot/);
   assert.match(schedule.updateScheduledTaskTool({ id: bot.id, name: "x" }).error, /bot_update/);
@@ -279,7 +321,7 @@ test("Make this a bot moves the task to Bots with its runs, and nothing is left 
   const { saveSession, listSessions } = await import("../src/sessions.js");
   saveSession({ title: "[Scheduled] Supplier check", messages: [{ role: "user", content: "x" }] }, { scheduledJob: task.id });
   assert.equal(botsData.withoutBotSessions(listSessions()).length, 1);
-  const result = data.jobActionFromDesktop(task.id, "make-bot");
+  const result = await data.jobActionFromDesktop(task.id, "make-bot");
   assert.equal(result.bot, task.id);
   assert.equal(result.jobs.some((job) => job.id === task.id), false);
   const bot = botsData.botsView().bots.find((entry) => entry.id === task.id);
@@ -287,18 +329,18 @@ test("Make this a bot moves the task to Bots with its runs, and nothing is left 
   assert.equal(bot.recentRuns[0].outcome, "Needs attention");
   assert.equal(bot.unreadReports, 1, "the bot's chat is owed the newest report");
   assert.equal(botsData.withoutBotSessions(listSessions()).length, 0, "its saved runs leave History with it");
-  assert.throws(() => data.jobActionFromDesktop(task.id, "make-bot"), /no longer exists/);
+  await assert.rejects(() => data.jobActionFromDesktop(task.id, "make-bot"), /no longer exists/);
   assert.equal(view.canBecomeBot({ kind: "health" }), false);
   assert.equal(view.canBecomeBot({ lastStatus: "running" }), false);
   assert.equal(view.canBecomeBot({ lastStatus: "Finished" }), true);
 });
 
-test("a task's new results are marked until its row is opened", () => {
+test("a task's new results are marked until its row is opened", async () => {
   const task = schedule.addJob({ name: "Mail", schedule: "every 1h", prompt: "Check mail." });
   assert.equal(data.scheduleView().jobs[0].newResults, 0);
   writeRun(task.id, "2026-11-26T08:00:00.000Z");
   assert.equal(data.scheduleView().jobs[0].newResults, 1);
-  assert.equal(data.jobActionFromDesktop(task.id, "seen").jobs[0].newResults, 0);
+  assert.equal((await data.jobActionFromDesktop(task.id, "seen")).jobs[0].newResults, 0);
   writeRun(task.id, "2026-11-26T09:00:00.000Z");
   writeRun(task.id, "2026-11-26T10:00:00.000Z");
   assert.equal(data.scheduleView().jobs[0].newResults, 2);
@@ -343,6 +385,44 @@ test("notification text: the opening of the report, bounded, with helper coverag
   assert.equal(scheduler.reportOpening("- **Flagged** [two](https://example.com) mails"), "Flagged two mails");
 });
 
+// #920: a task's update refuses this; a bot's stored it with no next run.
+test("a bot cannot be given a one-off schedule that is already past", () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const bot = bots.createBot({ name: "Reminder", mission: "Remind me.", schedule: "every 1d" });
+  assert.throws(() => bots.updateBot(bot.id, { schedule: "at 2020-01-01 09:00" }, now), /never runs in the future/);
+  assert.equal(bots.findBot(bot.id).schedule, "every 1d");
+  assert.match(botsFeature.handlers.bot_update({ id: bot.id, schedule: "at 2020-01-01 09:00" }).error, /never runs in the future/);
+  // A one-off that has already run can still be renamed with its schedule sent along.
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null })));
+  assert.equal(bots.updateBot(bot.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, now).name, "Old reminder");
+});
+
+// #912: in the home folder, the same instructions would change other files.
+test("a task whose folder is gone fails without running, and says so", async () => {
+  const gone = join(fixture, "moved-project");
+  const file = join(fixture, "a-file");
+  writeFileSync(file, "not a folder");
+  for (const folder of [gone, file]) {
+    const task = schedule.addJob({ name: "Tidy", schedule: "every 1d", prompt: "Archive old exports in this folder.", workspace: folder });
+    const notifications = [];
+    let requests = 0;
+    const result = await runScripted(task.id, async () => { requests++; return final("Archived."); }, notifications);
+    assert.equal(requests, 0, "no model request is made");
+    assert.equal(result.outcome, "Failed");
+    assert.equal(result.sessionId, null);
+    assert.ok(result.error.startsWith(`The task's folder no longer exists: ${folder}.`), result.error);
+    assert.match(notifications[0].message, /^Failed: The task's folder no longer exists/);
+    const [run] = bots.recentRuns(task.id);
+    assert.equal(run.outcome, "Failed");
+    assert.match(run.report, /folder no longer exists/);
+  }
+  // Its process is started in a folder that exists, so it gets as far as saying this.
+  const task = schedule.addJob({ name: "Away", schedule: "every 1d", prompt: "x", workspace: gone });
+  const spawned = await scheduler.spawnJobProcess(schedule.findJob(task.id), { timeoutMs: 60_000, env: { HOME: home, USERPROFILE: home } });
+  assert.equal(spawned.outcome, "Failed");
+  assert.match(spawned.error, /folder no longer exists/);
+});
+
 test("with the desktop as owner, the run shows no notification of its own and the scheduler raises it with the job", async () => {
   const task = schedule.addJob({ name: "Owner", schedule: "every 1h", prompt: "x" });
   schedule.queueJobRun(task.id);
@@ -382,7 +462,7 @@ test("the welcome brief counts bots in next up and lists the runs since the user
   const overview = data.overviewView("2026-11-27T10:00:00.000Z", now);
   assert.deepEqual(overview.next, { name: "Inbox bot", at: "2026-11-27T13:00:00.000Z", bot: true, id: bot.id });
   // Only what the welcome screen and the sidebar read is sent (#689).
-  assert.deepEqual(Object.keys(overview).sort(), ["featurePacks", "memories", "newResults", "next", "recentRuns", "skills"]);
+  assert.deepEqual(Object.keys(overview).sort(), ["featurePacks", "memories", "newResults", "next", "personalSkills", "recentRuns"]);
   assert.deepEqual(overview.recentRuns, [{ jobId: bot.id, name: "Inbox bot", bot: true, outcome: "Needs attention", started: "2026-11-27T11:00:00.000Z", session: "s-11" }]);
   assert.equal(JSON.stringify(overview).includes("A client wrote"), false, "no report text on the welcome screen");
   // No time given: the last day; an invalid one is ignored.
@@ -415,6 +495,25 @@ test("the scheduler notice says which process runs tasks and what happens while 
   assert.equal(view.backgroundOfferDismissed(fake), true);
 });
 
+// #775, #776: where Wingman has a tray, the notes and the switch say so.
+test("with a tray the scheduler notice, the offer and the switch describe Wingman staying in the tray", () => {
+  const place = "the notification area";
+  const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).text;
+  assert.match(notice({ supported: true, enabled: false, tray: place }),
+    /Closing the window keeps Wingman running in the notification area while one is scheduled\.[\s\S]*turn on Start Wingman in the tray at sign-in/);
+  assert.match(notice({ supported: true, enabled: true, tray: place }), /It also starts there when you sign in\./);
+  assert.match(notice({ supported: true, enabled: true, switchedOffElsewhere: true, tray: "the menu bar" }), /menu bar[\s\S]*switched off in the system's startup apps/);
+  assert.doesNotMatch(notice({ supported: true, enabled: false, tray: place }), /background scheduler/);
+  assert.match(view.backgroundOfferText({ tray: place }), /^Start Wingman in the tray when you sign in\?/);
+  assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Wingman is closed\?/);
+  assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Wingman in the tray at sign-in",
+    description: "Wingman starts in the notification area with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Wingman." });
+  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks and bots when Wingman is closed");
+  assert.match(view.backgroundSwitchText({ supported: true, enabled: true, switchedOffElsewhere: true, tray: place }).description, /startup apps/);
+  assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Wingman from its shortcut.", tray: place }).description, "Start Wingman from its shortcut.");
+  assert.equal(view.backgroundSwitchText(null).description, "");
+});
+
 // A stand-in for reg.exe: a map of values, answering like `reg query`.
 function fakeRegistry() {
   const values = new Map();
@@ -437,16 +536,17 @@ function fakeRegistry() {
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 
-test("Windows: the switch writes a Run value that starts the install folder's launcher hidden, and removes it", async () => {
+test("Windows: the switch writes a Run value that starts the install folder's launcher in the tray, and removes it", async () => {
   const registry = fakeRegistry();
   const root = String.raw`C:\Users\Some One\Wingman`;
   const start = autostart.createSignInStart({ platform: "win32", node: String.raw`C:\Program Files\nodejs\node.exe`, root, reg: registry.reg, home });
-  assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false });
+  assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false, tray: "the notification area" });
   const enabled = await start.enable();
-  assert.deepEqual(enabled, { supported: true, enabled: true, running: false, current: true, switchedOffElsewhere: false });
+  assert.deepEqual(enabled, { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: false });
   const value = registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`);
   assert.equal(value.type, "REG_SZ");
-  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Wingman\src\main.js" scheduler --detach --sign-in`);
+  // The desktop, with no window: Wingman starts in the tray (#776).
+  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Wingman\src\main.js" desktop --hidden`);
   assert.doesNotMatch(value.data, /versions/, "it points at the launcher, not a versions/<commit> folder");
   assert.equal(daemon.backgroundWanted(), true);
   // Switched off in Task Manager's Startup apps.
@@ -455,7 +555,7 @@ test("Windows: the switch writes a Run value that starts the install folder's la
   // Turning it on again here clears that.
   await start.enable();
   assert.equal((await start.status()).switchedOffElsewhere, false);
-  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false });
+  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false, tray: "the notification area" });
   assert.equal(registry.values.size, 0);
   assert.equal(daemon.backgroundWanted(), false);
 });
@@ -482,7 +582,7 @@ test("Windows: an entry named EDITH scheduler (before the rename) counts as on a
   registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: command });
   registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, { type: "REG_BINARY", data: "030000000000000000000000" });
   daemon.setBackgroundWanted(true);
-  assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, current: true, switchedOffElsewhere: true });
+  assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: true });
   assert.equal(await start.repair(), true);
   assert.equal(registry.values.has(`${RUN_KEY}|EDITH scheduler`), false);
   assert.equal(registry.values.has(`${APPROVED_KEY}|EDITH scheduler`), false);
@@ -577,10 +677,56 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   const plist = readFileSync(join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist"), "utf8");
   assert.match(plist, /<string>\/Users\/a&amp;b\/Wingman\/src\/main\.js<\/string>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
-  assert.doesNotMatch(plist, /--detach/);
+  // The desktop in the menu bar, started from Node.js, which then exits (--detach).
+  assert.match(plist, /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
+  assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  assert.equal((await mac.status()).tray, "the menu bar");
+  assert.equal((await linux.status()).tray, null);
   assert.equal((await mac.status()).current, true);
   await mac.disable();
   assert.equal((await mac.status()).enabled, false);
+});
+
+// #776: an older release's entry started the Node scheduler. At startup it
+// becomes the tray start, keeping Task Manager's switch, while the switch is on.
+test("Windows and macOS: an older release's scheduler --sign-in entry is rewritten to start Wingman in the tray", async () => {
+  const registry = fakeRegistry();
+  const node = String.raw`C:\Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe`, root = String.raw`C:\Program Files\Wingman\app`;
+  const old = autostart.windowsCommandLine([node, String.raw`${root}\src\main.js`, "scheduler", "--detach", "--sign-in"]);
+  registry.values.set(`${RUN_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_SZ", data: old });
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
+  const start = autostart.createSignInStart({ platform: "win32", node, root, reg: registry.reg, home });
+  assert.equal(await start.repair(), false, "the switch is off: left alone");
+  daemon.setBackgroundWanted(true);
+  assert.equal((await start.status()).current, false);
+  assert.equal(await start.repair(), true);
+  assert.equal(registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`).data, `"${node}" "${root}\\src\\main.js" desktop --hidden`);
+  assert.deepEqual(registry.values.get(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`), disabled, "switched off in Task Manager stays off");
+  // The runtime is the same pinned electron.exe as before.
+  assert.equal(autostart.signInCommand({ node, root, platform: "win32" })[0], node);
+  assert.equal(await start.repair(), false, "nothing left to rewrite");
+
+  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Applications/Wingman", home });
+  const plistPath = join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist");
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(plistPath, autostart.launchAgentText(["/usr/local/bin/node", "/Applications/Wingman/src/main.js", "scheduler", "--sign-in"], home));
+  assert.equal(await mac.repair(), true);
+  assert.match(readFileSync(plistPath, "utf8"), /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
+  assert.equal((await mac.status()).current, true);
+  await mac.disable();
+});
+
+test("closing the window starts no background scheduler where Wingman stays in the tray", () => {
+  const spawned = [];
+  const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
+  daemon.setBackgroundWanted(true);
+  for (const platform of ["win32", "darwin"]) {
+    const start = autostart.createSignInStart({ platform, node: "/usr/bin/node", root: "/opt/edith", home, spawnProcess, reg: fakeRegistry().reg });
+    assert.equal(start.startNow(), false, platform);
+  }
+  assert.equal(spawned.length, 0);
+  daemon.setBackgroundWanted(false);
 });
 
 test("closing the window starts the background scheduler only when the switch is on and none runs", () => {
@@ -599,14 +745,14 @@ test("closing the window starts the background scheduler only when the switch is
   assert.equal(spawned.length, 1);
 });
 
-test("only one background scheduler runs at a time", () => {
+test("only one background scheduler runs at a time", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.claimDaemon(), false, "a live one holds it");
+  assert.equal(await daemon.claimDaemon(), false, "a live one holds it");
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: 2147483646 }));
-  assert.equal(daemon.claimDaemon(), true, "a dead one's claim is taken over");
+  assert.equal(await daemon.claimDaemon(), true, "a dead one's claim is taken over");
   assert.equal(daemon.runningDaemon().pid, process.pid);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false);
   // A claim whose holder stopped beating is a dead one's, even when its PID now belongs to a live program.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -614,18 +760,18 @@ test("only one background scheduler runs at a time", () => {
   const old = new Date(Date.now() - 48 * 3_600_000);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.runningDaemon(), null);
-  assert.equal(daemon.claimDaemon(), true);
+  assert.equal(await daemon.claimDaemon(), true);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.beatDaemon(), true);
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
 });
 
 // #625: the background scheduler claimed its place and never touched the
 // claim again, so two minutes later every other process took it for dead.
 test("the background scheduler keeps its claim fresh for as long as it holds it", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
-  const release = daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
+  const release = await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
   assert.equal(typeof release, "function", "the place was free");
   assert.equal(daemon.runningDaemon().pid, process.pid);
   // Its last touch looks ten minutes old: the next beat makes it fresh again.
@@ -634,7 +780,7 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   const deadline = Date.now() + 10_000;
   while (Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000, "the claim was touched again");
-  release();
+  await release();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false, "giving the place up removes the claim");
   // The beat stopped with it: a claim left there afterwards is not touched.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.pid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -644,13 +790,16 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   rmSync(daemon.DAEMON_LOCK_PATH);
   // Another live one holds the place: nothing is claimed and nothing beats.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
+  assert.equal(await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));
+// The child keeps this file's data folder: left to itself, a start in an
+// empty home makes ~/.wingman (#765), which CONFIG_DIR here does not follow.
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home, WINGMAN_HOME: CONFIG_DIR };
 
 test("a sign-in start with the switch off exits at once and runs nothing", () => {
-  const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Run when Wingman is closed is off; exiting\./);
   assert.equal(existsSync(join(CONFIG_DIR, "scheduler.lock")), false);
@@ -659,7 +808,7 @@ test("a sign-in start with the switch off exits at once and runs nothing", () =>
 test("a second background scheduler exits instead of waiting", () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Another Wingman background scheduler \(pid \d+\) is already running; exiting\./);
 });

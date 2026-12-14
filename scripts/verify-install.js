@@ -1,7 +1,7 @@
 // Checks a copy of Wingman that site/public/install.mjs just installed. The
-// Publish workflow runs it against the live release server after an upload,
-// so a release that cannot be installed or started fails the run before it
-// is recorded as a GitHub release.
+// release workflow (.github/workflows/release.yml) runs it on the candidate
+// served from the runner, so a release that cannot be installed or started
+// fails the run before it is published, and again on the live release.
 //   node scripts/verify-install.js --dir <folder> --commit <hex>
 //        [--desktop] [--site <url>]
 //   --commit   the commit that was published; the installed release.json
@@ -14,10 +14,12 @@
 // Node.js built-ins only. It needs no signing key: the installer has already
 // verified the manifest's signature and every file's SHA-256.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { displayVersion } from "../src/update/version-scheme.js";
 
 const COMMIT = /^[0-9a-f]{7,40}$/;
 // Modules whose import pulls in the agent, every tool and the model SDK.
@@ -52,7 +54,7 @@ export function checkInstalledCommit(release, expected) {
 // Imports the installed copy's main modules in a separate Node.js process
 // with an empty home folder, so nothing of this machine's Wingman is read.
 export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "edith-verify-home-"));
+  const home = mkdtempSync(join(tmpdir(), "wingman-verify-home-"));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
   const script = `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
   try {
@@ -66,7 +68,7 @@ export function loadInstalledCopy(directory, { run = spawnSync, node = process.e
       const reason = String(result.stderr ?? "").split(/\r?\n/).filter((line) => line.trim() && !/^\s+at /.test(line)).slice(0, 12).join("\n");
       throw new Error(`The installed copy does not load (exit code ${result.status}).${reason ? `\n${reason}` : ""}`);
     }
-  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+  } finally { removeTreeSync(home, { maxRetries: 3, retryDelay: 200 }); }
 }
 
 // Unpacks and test-starts the desktop runtime the installed copy pins,
@@ -120,7 +122,9 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   const target = resolve(directory);
   const release = readInstalledRelease(target);
   checkInstalledCommit(release, commit);
-  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${release.version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
+  const shown = displayVersion(release.version);
+  const version = shown === release.version ? shown : `${shown} (${release.version})`;
+  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
   (steps.loadInstalledCopy ?? loadInstalledCopy)(target);
   console.log("The installed copy loads: " + LOAD_CHECK_MODULES.join(", ") + ".");
   if (argv.includes("--desktop")) console.log((steps.checkDesktopRuntime ?? checkDesktopRuntime)(target));

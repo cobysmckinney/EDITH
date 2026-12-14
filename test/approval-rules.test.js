@@ -24,6 +24,8 @@ const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constan
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { canonicalPath } = await import("../src/paths.js");
+const { WAITING_FOR_ANSWER } = await import("../src/approval-wording.js");
+const { WAITING_FOR_ANSWER: TERMINAL_WAITING_FOR_ANSWER } = await import("../src/terminal-ui-shared.js");
 const {
   decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, deniedEverywhere, describeRule, MAX_ALLOW_RULES, declareCommandTools,
 } = await import("../src/approvals.js");
@@ -577,6 +579,11 @@ test("a command whose scripts cannot be recorded is not offered Always allow, an
   assert.equal(ui.approvals[0].options.allowAlways, false);
   assert.equal(ui.approvals[0].options.alwaysScope, undefined);
   assert.match(ui.approvals[0].options.alwaysUnavailable, /^the command runs a file whose content cannot be recorded/);
+  // While the card waits, the status line says so in the words the desktop and both terminals share (#742).
+  const states = ui.events.filter((event) => event[0] === "setState").map((event) => event[1]);
+  assert.ok(states.includes(WAITING_FOR_ANSWER), states.join(", "));
+  assert.equal(TERMINAL_WAITING_FOR_ANSWER, WAITING_FOR_ANSWER);
+  assert.ok(!ui.events.some((event) => event[0] === "setState" && /^Approval:/.test(event[1])));
   assert.match(result.stdout, /ran/);
   assert.equal(existsSync(APPROVALS_PATH), false);
 });

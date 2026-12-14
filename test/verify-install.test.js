@@ -1,9 +1,9 @@
-// scripts/verify-install.js checks a copy the installer just made from the
-// live release server (the Publish workflow runs it). These tests use a
+// scripts/verify-install.js checks a copy the installer just made (the
+// release workflow runs it on the candidate and the live release). These tests use a
 // made-up install folder and stand-ins for the processes and the website.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,37 +114,10 @@ test("the whole check passes, fails on the wrong commit, and only warns about a 
   await assert.rejects(main(["--commit", "1a8d5f81e961"], steps), /Usage/);
 });
 
-test("the Publish workflow installs from the live server on both platforms before recording the release", () => {
-  const workflow = readFileSync(join(root, ".github", "workflows", "publish.yml"), "utf8").replace(/\r\n/g, "\n");
-  const job = (name) => {
-    const start = workflow.indexOf(`\n  ${name}:\n`);
-    assert.ok(start > 0, `job ${name}`);
-    const next = workflow.slice(start + 1).search(/\n  [a-z][a-z-]*:\n/);
-    return workflow.slice(start, next < 0 ? undefined : start + 1 + next);
-  };
-  const publish = job("publish"), linux = job("verify-linux"), record = job("record");
-  const order = ["Check the published manifest", "Install the published release from the live server", "Start the installed copy"].map((step) => publish.indexOf(step));
-  assert.ok(order.every((index) => index > 0) && order[0] < order[1] && order[1] < order[2], "install and start follow the manifest check");
-  for (const text of [publish, linux]) {
-    assert.match(text, /node site\/public\/install\.mjs --dir "\$RUNNER_TEMP\/edith-verify" --channel "\$CHANNEL" --base "\$CONTENT_URL"/);
-    assert.match(text, /node scripts\/verify-install\.js --dir "\$RUNNER_TEMP\/edith-verify" --commit/);
-  }
-  assert.match(publish, /verify-install\.js[^\n]*--desktop --site "\$SITE_URL"/);
-  assert.match(linux, /runs-on: ubuntu-latest/);
-  assert.doesNotMatch(publish, /gh release create/, "the release is recorded by its own job");
-  assert.match(record, /needs: \[plan, publish, verify-linux\]/);
-  // Or the channel already serves the commit (published by hand) and the run only records it.
-  assert.match(record, /needs\.plan\.outputs\.publish == 'false'/);
-  assert.match(record, /needs\.publish\.result == 'success' && needs\.verify-linux\.result == 'success'/);
-  assert.match(record, /gh release create/);
-  assert.match(record, /contents: write/);
-  assert.doesNotMatch(publish, /contents: write/, "the job that holds the signing key no longer has write access to the repository");
-});
-
 // GitHub rejects the whole workflow file ("workflow file issue", no job runs)
 // when a job-level env uses the runner context, which exists only in steps.
 test("no workflow uses the runner context in a job-level env", () => {
-  for (const name of ["ci.yml", "publish.yml"]) {
+  for (const name of readdirSync(join(root, ".github", "workflows")).filter((file) => file.endsWith(".yml"))) {
     const lines = readFileSync(join(root, ".github", "workflows", name), "utf8").split(/\r?\n/);
     let inJobEnv = false;
     for (const [index, line] of lines.entries()) {

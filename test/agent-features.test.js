@@ -1,6 +1,6 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -151,19 +151,27 @@ test("update_plan shows a checklist, repeats it in turn context, and persists wi
   agent.quit();
 });
 
-test("use_skill loads a personal workflow into the turn context until the task changes", async () => {
+// #792: the instructions go once into the conversation, after the use_skill
+// result; the turn context only names the workflow.
+test("use_skill brings a personal workflow into the conversation once, until the task changes", async () => {
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "expense-report.md"), "# Expense report\n\nFile receipts monthly.\n\nSECRET-STEP: attach the PDF receipts.");
   const flow = scripted(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
   const { agent } = await agentWith(flow.api);
   await agent.submit("Help with my receipts");
-  assert.doesNotMatch(JSON.stringify(flow.sent[0].messages), /SECRET-STEP/);
-  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /ACTIVE WORKFLOWS[\s\S]*SECRET-STEP/);
+  const steps = (messages) => JSON.stringify(messages).split("SECRET-STEP").length - 1;
+  assert.equal(steps(flow.sent[0].messages), 0);
+  const result = flow.sent[1].messages.find((message) => message.role === "tool");
+  assert.match(result.content, /"action":"skill_loaded"[\s\S]*WORKFLOW expense-report[\s\S]*SECRET-STEP/);
+  assert.equal(steps(flow.sent[1].messages), 1);
+  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /ACTIVE WORKFLOWS: expense-report\./);
   await agent.submit(`/continue ${agent.sessionSnapshot().taskEvidence.taskId} continue`);
-  assert.match(JSON.stringify(flow.sent[2].messages.at(-1)), /SECRET-STEP/);
+  assert.equal(steps(flow.sent[2].messages), 1);
+  assert.match(JSON.stringify(flow.sent[2].messages.at(-1)), /ACTIVE WORKFLOWS: expense-report\./);
   await agent.submit("What's the weather like?");
-  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /SECRET-STEP/);
+  assert.equal(steps(flow.sent[3].messages), 0);
+  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /ACTIVE WORKFLOWS/);
   assert.equal(toolResults(agent)[0].action, "skill_loaded");
   agent.quit();
 });
@@ -350,11 +358,12 @@ test("the agent asks the model for a summary when the request budget is exceeded
   const { agent, ui } = await agentWith(async (messages) => {
     count++;
     prompts.push(messages);
-    if (count === 1) return callsWith(["large_read"]);
+    // Four results just under what a request carries of one (#793).
+    if (count === 1) return callsWith(...Array.from({ length: 4 }, (_, part) => ["large_read", { part }]));
     if (count === 2) return final("Found the config in etc/app.conf");
     if (count === 3) return final("Goals: audit config. Findings: config lives in etc/app.conf.");
     return final("done");
-  }, [custom("large_read", () => ({ content: "x".repeat(45_000) }), "read-only")]);
+  }, [custom("large_read", ({ part }) => ({ content: `${part} ${"x".repeat(10_000)}` }), "read-only")]);
   await agent.submit("Audit the app config");
   config("MAX_CONTEXT_CHARS=50000\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n");
   await agent.submit("Continue with the next check");
@@ -362,6 +371,77 @@ test("the agent asks the model for a summary when the request budget is exceeded
   assert.match(prompts[2][0].content, /^You are compacting the earlier part/);
   assert.match(agent.conversation[0].content, /config lives in etc\/app\.conf/);
   assert.ok(ui.events.some((event) => String(event[1]).startsWith("Context compacted (model summary)")));
+  agent.quit();
+});
+
+test("a large tool result is saved in the conversation's folder and the request carries a preview (#793)", async () => {
+  const { TOOL_RESULTS_DIR, SENT_RESULT_CHARS } = await import("../src/constants.js");
+  const page = `# Report\n\n${Array.from({ length: 60 }, (_, index) => `## Part ${index}\n${`Finding ${index}. `.repeat(50)}`).join("\n\n")}`;
+  const prompts = [];
+  let count = 0;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["long_report", {}]);
+    return final("done");
+  }, [custom("long_report", () => ({ content: page }), "read-only")]);
+  await agent.submit("Read the report");
+  const result = prompts[1].find((message) => message.role === "tool");
+  assert.ok(result.content.length <= SENT_RESULT_CHARS, `${result.content.length} characters sent`);
+  const sent = JSON.parse(result.content);
+  assert.equal(join(sent.full_output_path, ".."), join(TOOL_RESULTS_DIR, agent.conversationId));
+  assert.equal(readFileSync(sent.full_output_path, "utf8"), page);
+  assert.equal(agent.conversation.find((message) => message.role === "tool").content, result.content, "history holds what was sent");
+  agent.quit();
+});
+
+// #990: results over MAX_TOOL_RESULT_CHARS were bounded before the store saw
+// them, so a custom payload became "outcome unknown" and a long content
+// field was saved cut to a fraction while the model was told it was whole.
+test("a result over 60,000 characters outside the known fields is saved whole, and the reply's next call still runs (#990)", async () => {
+  const { SENT_RESULT_CHARS } = await import("../src/constants.js");
+  const text = Array.from({ length: 3_700 }, (_, line) => `line ${line} ${"y".repeat(40)}`).join("\n");
+  assert.ok(text.length > 180_000);
+  const prompts = [];
+  let count = 0;
+  let followed = false;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["export_text", {}], ["export_page", {}], ["after_export", {}]);
+    return final("done");
+  }, [custom("export_text", () => text), custom("export_page", () => ({ page: { title: "Report", body: text } })),
+    custom("after_export", () => { followed = true; return { ok: true }; })]);
+  await agent.submit("Export the report");
+  assert.equal(followed, true, "a large reply is not a failure that stops the rest of the reply");
+  const results = prompts[1].filter((message) => message.role === "tool");
+  for (const message of results.slice(0, 2)) {
+    assert.ok(message.content.length <= SENT_RESULT_CHARS, `${message.content.length} characters sent`);
+    const sent = JSON.parse(message.content);
+    assert.equal(sent.error, undefined, message.content.slice(0, 200));
+    assert.equal(readFileSync(sent.full_output_path, "utf8"), text, "the file holds the whole text");
+  }
+  assert.equal(JSON.parse(results[0].content).result.startsWith("line 0 "), true);
+  assert.equal(JSON.parse(results[1].content).page.title, "Report");
+  assert.deepEqual(JSON.parse(results[2].content), { ok: true });
+  agent.quit();
+});
+
+test("a content field over 60,000 characters is saved whole, not as the bounded copy (#990)", async () => {
+  const text = Array.from({ length: 3_700 }, (_, line) => `row ${line} ${"z".repeat(40)}`).join("\n");
+  const prompts = [];
+  let count = 0;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["long_content", {}]);
+    return final("done");
+  }, [custom("long_content", () => ({ content: text }), "read-only")]);
+  await agent.submit("Read it");
+  const sent = JSON.parse(prompts[1].find((message) => message.role === "tool").content);
+  assert.equal(sent.full_output_chars, text.length);
+  assert.equal(readFileSync(sent.full_output_path, "utf8"), text);
+  assert.equal(sent.truncated, undefined, "the bounded copy's marks are not what was sent");
   agent.quit();
 });
 
@@ -456,7 +536,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
   const flow = scripted(final("Two rows."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("", { attachments: [csv, image] });
-  const current = flow.sent[0].messages[0];
+  const current = flow.sent[0].messages.find((message) => message.role === "user");
   assert.ok(Array.isArray(current.content));
   assert.match(current.content.map((part) => part.text ?? "").join(""), /Please look at the attached files\.[\s\S]*ATTACHED FILES[\s\S]*Contents of rows\.csv:\n```\nname,amount\nAda,12/);
   assert.equal(current.content.filter((part) => part.type === "image_url").length, 1);
@@ -477,7 +557,7 @@ test("/attach stages a file for the next message in the terminal", async () => {
   await agent.submit("/attach notes.txt");
   assert.ok(ui.events.some((event) => /notes\.txt will be attached/.test(String(event[2] ?? event[1]))));
   await agent.submit("What does it say?");
-  assert.match(flow.sent[0].messages[0].content, /Contents of notes\.txt:\n```\nremember the milk/);
+  assert.match(flow.sent[0].messages.find((message) => message.role === "user").content, /Contents of notes\.txt:\n```\nremember the milk/);
   await agent.submit("/attach");
   assert.ok(ui.events.some((event) => /Usage: \/attach <path>/.test(String(event[2] ?? ""))));
   agent.quit();
@@ -594,7 +674,24 @@ test("the scheduler runs due jobs once, advances their next run, and disables on
   assert.equal(schedulerStatus().running, false);
 });
 
-test("a scheduled run uses a headless agent without computer tools and saves a session, run log and notification", async () => {
+// #828: a task 6.4 saved with desktop control allowed still runs, and is told
+// to report plainly that Wingman no longer controls desktop apps.
+test("a 6.4 task that was allowed desktop control runs with a note to report what that leaves undone", async () => {
+  const { addJob, updateJobs } = await import("../src/schedule.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const job = addJob({ name: "Desk report", schedule: "every 6h", prompt: "Copy the totals from the ledger app." });
+  updateJobs((jobs) => jobs.map((entry) => entry.id === job.id ? { ...entry, allow_computer: true } : entry));
+  let sent = "";
+  const api = async (messages) => { sent ||= JSON.stringify(messages); return final("Wingman no longer controls desktop apps, so the totals were not copied."); };
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
+    notify: async () => ({ ok: true }),
+  });
+  assert.match(sent, /set up when Wingman could control desktop apps[\s\S]*Copy the totals from the ledger app\./);
+  assert.match(readFileSync(result.runRecord, "utf8"), /no longer controls desktop apps/);
+});
+
+test("a scheduled run uses a headless agent without the clipboard tools and saves a session, run log and notification", async () => {
   const { addJob } = await import("../src/schedule.js");
   const { runJobHere } = await import("../src/scheduler.js");
   const { listSessions } = await import("../src/sessions.js");
@@ -603,7 +700,7 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   let firstPrompt = "";
   const api = async (messages, _onText, _signal, options) => {
     seenTools = options.tools.map((tool) => tool.function.name);
-    firstPrompt ||= String(messages[0].content);
+    firstPrompt ||= String(messages.find((message) => message.role === "user").content);
     return final("Widgets cost $4, down from $5.");
   };
   const notifications = [];
@@ -620,6 +717,7 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.ok(!seenTools.includes("computer") && !seenTools.includes("read_clipboard"));
   assert.ok(seenTools.includes("web_fetch"));
   assert.match(firstPrompt, /SCHEDULED TASK "Price check"[\s\S]*Nobody is watching/);
+  assert.doesNotMatch(firstPrompt, /could control desktop apps/);
   assert.equal(listSessions().find((entry) => entry.id === result.sessionId).title, "[Scheduled] Price check");
   assert.match(readFileSync(result.runRecord, "utf8"), /## Report\n\nWidgets cost \$4/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Evidence: task .*; verified 0; unresolved none/);
@@ -698,7 +796,7 @@ test('scheduled helper gaps stay partial and notification omits private findings
   const job = addJob({ name: 'Research', schedule: 'every 6h', prompt: 'read' });
   const notifications = [];
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-1', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'helper-1', content: JSON.stringify({ action: 'delegate_findings', status: 'partial', findings: [{ key: 'secret', value: 'PRIVATE BODY', refs: ['/private/file'] }], gaps: ['Missing source'], artifacts: [{ kind: 'document', ref: '/private/file' }], source_verification: 'tool_result_only' }) }] }) }),
     notify: async item => { notifications.push(item); },
   });
@@ -730,7 +828,7 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Failed helper', schedule: 'every 6h', prompt: 'read' });
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-err', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'helper-err', content: JSON.stringify({ error: 'Helper budget exhausted' }) }] }) }),
   });
@@ -740,27 +838,27 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
 
 test("desktop data layer validates writes from the renderer for memory, schedules and permissions", async () => {
   const data = await import("../src/desktop/data.js");
-  const saved = data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." });
+  const saved = await data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." });
   assert.equal(saved.find((memory) => memory.name === "likes-tea").content, "Green tea, no sugar.");
-  assert.throws(() => data.saveMemoryFromDesktop({ name: "x", description: "y", type: "diary", content: "z" }), /memory type/);
-  assert.throws(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
-  assert.ok(!data.deleteMemoryFromDesktop("likes-tea").some((memory) => memory.name === "likes-tea"));
+  await assert.rejects(() => data.saveMemoryFromDesktop({ name: "x", description: "y", type: "diary", content: "z" }), /memory type/);
+  await assert.rejects(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
+  assert.ok(!(await data.deleteMemoryFromDesktop("likes-tea")).some((memory) => memory.name === "likes-tea"));
 
-  const schedule = data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea.", allowComputer: false }, workspace);
+  const schedule = await data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea." }, workspace);
   const job = schedule.jobs.find((entry) => entry.name === "Tea reminder");
   assert.equal(job.workspace, workspace);
-  assert.equal(data.jobActionFromDesktop(job.id, "pause").jobs.find((entry) => entry.id === job.id).enabled, false);
-  assert.throws(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
-  assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *", prompt: "y" }, workspace), /Invalid scheduled task/);
-  data.jobActionFromDesktop(job.id, "remove");
+  assert.equal((await data.jobActionFromDesktop(job.id, "pause")).jobs.find((entry) => entry.id === job.id).enabled, false);
+  await assert.rejects(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
+  await assert.rejects(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *" }, workspace), /Invalid scheduled task/);
+  await data.jobActionFromDesktop(job.id, "remove");
 
-  const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
+  const permissions = await data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
   assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });
   assert.equal(permissions.details.at(0).exactCommand, "ls");
   assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
-  assert.equal(data.removePermissionFromDesktop(0, permissions.details[0].id).rules.length, 0);
+  assert.equal((await data.removePermissionFromDesktop(0, permissions.details[0].id)).rules.length, 0);
 
   assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
   assert.equal(typeof data.overviewView().memories, "number");
@@ -881,14 +979,15 @@ test("a usage ledger that cannot be read is never replaced by one holding only t
     writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
     recordLedger(usage, null, { path });
     flushLedger(path);
-    assert.equal(readFileSync(`${path}.damaged`, "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+    const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
+    assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
     assert.equal(usageReport("7d", { path }).totals.requests, 1);
     // Any other read failure (here: a folder in its place) leaves it alone.
-    rmSync(path); rmSync(`${path}.damaged`);
+    rmSync(path); rmSync(join(directory, kept()[0]));
     mkdirSync(path);
     recordLedger(usage, null, { path });
     flushLedger(path);
-    assert.equal(existsSync(`${path}.damaged`), false);
+    assert.deepEqual(kept(), []);
     assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

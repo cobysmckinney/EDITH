@@ -1,10 +1,24 @@
 # Configuration
 
-Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+<!-- help: administrators -->
 
-Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
+Most settings are in the desktop app's Settings. They are saved in `~/.wingman/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
 
-A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never written to the file. Keys typed at a prompt or in Settings are saved in the file in plain text. Saved providers, with their own keys, are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
+
+A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never saved. Saved providers are in `~/.wingman/providers.json` (see [Providers and models](providers.md)).
+
+## Saved API keys
+
+API keys typed at a prompt or in Settings (`API_KEY`, `SEARCH_API_KEY` and each saved provider's key) are kept in the system's protected store:
+
+- Windows: `~/.wingman/keys`, one file per key encrypted with DPAPI for your Windows account (only that account on that computer can read it), in a folder only you can open.
+- macOS: the login Keychain, as `Wingman` items.
+- Linux: the desktop's keyring through the Secret Service (`secret-tool`, from libsecret), as `Wingman` items.
+
+Where there is no such store (Linux without `secret-tool`, for example), or it fails, keys stay in `~/.wingman/config` and `providers.json` in plain text, as before. A key you type into one of those files by hand is moved into the store the next time Wingman reads it. `~/.wingman/keys/index.json` says which keys are stored, for which address, without the keys themselves. Keys are read only in Wingman's own processes: never sent to the window, a tool result or a debug pack, and a saved key is still only sent to the address it was saved for.
+
+For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Wingman (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Wingman started after that asks for the key again. `wingman export --with-keys` writes keys in plain text, labelled as such.
 
 ## Environment variables
 
@@ -12,18 +26,22 @@ These are read from the environment only:
 
 | Variable | What it does |
 | --- | --- |
-| `EDITH_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
-| `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
-| `EDITH_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
-| `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
-| `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
-| `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
-| `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
-| `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
-| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and the `edith` command (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
-| `EDITH_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
+| `WINGMAN_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
+| `WINGMAN_CODEX_PATH`, `WINGMAN_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A full path, not a shell command. Wingman does not include Claude Code; see [Providers and models](providers.md). |
+| `WINGMAN_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
+| `WINGMAN_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
+| `WINGMAN_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
+| `WINGMAN_UPDATE_URL` | Another update server (https:// or http://). |
+| `WINGMAN_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |
+| `WINGMAN_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
+| `WINGMAN_INSTALL_DIR`, `WINGMAN_BIN_DIR` | Where the website installer puts Wingman, and the `wingman` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
+| `WINGMAN_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
+| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-wingman.sh` makes, separated by `;`. |
+| `WINGMAN_HOME` | Another folder for Wingman's data, instead of `~/.wingman` (an absolute path). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
+
+Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `EDITH_` name it had before Wingman 27.1 (`EDITH_KEEP_AWAKE`, ...); when both are set, the `WINGMAN_` one is used. A copy of Wingman 6 reads only the `EDITH_` names, and never `WINGMAN_HOME`: it always keeps its data in `~/.edith`, so data in a folder `WINGMAN_HOME` names is not there for 6.4 after an update falls back to it.
 
 <!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->
 
@@ -46,6 +64,7 @@ These are read from the environment only:
 | CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
 | AGENTS_ENABLED | 1 | 1 or 0 |
 | ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
+| SHELL_IDLE_MINUTES | 20 | a whole number of at least 0 (above 1440 counts as 1440) |
 | MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
 | REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
 | RECOVERY_ENABLED | 1 | 1 or 0 |
@@ -84,21 +103,21 @@ These are read from the environment only:
 
 api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on this computer instead, with MODEL naming one of their models; see [Providers and models](providers.md).
 
-*Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, Models (Connection)*
+*Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, AI model (Connection)*
 
 ### API_URL
 
 Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment.
 
-*Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, Models*
+*Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, AI model*
 
 ### API_KEY
 
-The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.
+The endpoint's API key. A key set in the environment is used for that process only and never saved; a key typed at a prompt or in Settings is kept in the system's protected store (see Saved API keys above), or here in plain text where there is none.
 
 A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.
 
-*Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, Models*
+*Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, AI model*
 
 ### MODEL
 
@@ -110,7 +129,7 @@ The model new chats, the terminal and scheduled runs use. Choosing a model in a 
 
 How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes).
 
-*Default: bridge · Values: one of bridge, native · Overridden by the environment variable TOOL_MODE · Changed in: Settings, Models*
+*Default: bridge · Values: one of bridge, native · Overridden by the environment variable TOOL_MODE · Changed in: Settings, AI model*
 
 ### TEMPERATURE
 
@@ -146,15 +165,15 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 1 asks the endpoint for token counts at the end of streamed replies (stream_options.include_usage), 0 never does. Unset, each request decides by the endpoint it goes to, because some gateways reject the field.
 
-*Default: 1 for api.openai.com, else 0 · Values: 1 or 0 · Changed in: Settings, Models*
+*Default: 1 for api.openai.com, else 0 · Values: 1 or 0 · Changed in: Settings, Model details*
 
 ## Tools and approvals
 
 ### CONFIRM_TOOLS
 
-What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
+The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
 
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, General*
+*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (New chats start in)*
 
 ### CONFIRM_TOOLS_SKIP
 
@@ -173,6 +192,12 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it.
 
 *Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
+
+### SHELL_IDLE_MINUTES
+
+Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone.
+
+*Default: 20 · Values: a whole number of at least 0 (above 1440 counts as 1440)*
 
 ## Requests and context
 
@@ -206,7 +231,7 @@ The request budget in characters; when set it is used as it is. Unset, an API en
 
 The model's context window in tokens, for every model. Overrides MAX_CONTEXT_CHARS and the detected window. It becomes characters with the measured characters-per-token ratio (3.5 until measured, never more than 4), keeping 15% (at most 16000 tokens, or MAX_TOKENS) for the reply. /context window `<tokens>` sets one model's window instead.
 
-*Default: none · Values: a whole number from 4000 to 2000000 · Changed in: Settings, Models*
+*Default: none · Values: a whole number from 4000 to 2000000 · Changed in: Settings, Model details*
 
 ### KEEP_RECENT_MESSAGES
 
@@ -226,11 +251,11 @@ The saved history is never shortened: the model repeats a call when it needs an 
 
 When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used.
 
-*Default: model · Values: one of model, deterministic · Changed in: Settings, Models*
+*Default: model · Values: one of model, deterministic · Changed in: Settings, Model details*
 
 ### REQUEST_TIMEOUT_MS
 
-How long one model call may take, in milliseconds. A shell command's timeout is set per call instead.
+How long one model call may wait for the first part of its reply, in milliseconds. Once the reply is coming in, a pause of more than 90 seconds (or this, if shorter) ends it. A shell command's timeout is set per call instead.
 
 *Default: 300000 · Values: a whole number from 1000 to 900000*
 
@@ -250,9 +275,9 @@ How many desktop chats may run a task at once. A change applies to the next mess
 
 ### KEEP_AWAKE
 
-1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it.
+1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it.
 
-*Default: 1 · Values: 1 or 0 · Overridden by the environment variable EDITH_KEEP_AWAKE · Changed in: Settings, General*
+*Default: 1 · Values: 1 or 0 · Overridden by the environment variable WINGMAN_KEEP_AWAKE · Changed in: Settings, General*
 
 ### NOTIFY_CHATS
 
@@ -280,7 +305,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General; the Skills page*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
 
 ### LEARNING_DAILY_LIMIT
 
@@ -322,7 +347,7 @@ Where web_search gets results: duckduckgo needs no key, brave and tavily need SE
 
 ### SEARCH_API_KEY
 
-The key for brave or tavily. It stays in this file and Wingman's main process, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
+The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Wingman's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
 
 *Default: none · Values: text · Changed in: Settings, Web search*
 
@@ -350,13 +375,13 @@ Sign in with an application registered in your own tenant instead of the public 
 
 The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md).
 
-*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Connections*
+*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
 
 ### GRAPH_TENANT
 
 The tenant to sign in to, for guest accounts.
 
-*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Connections (More options)*
+*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
 
 ## Cost estimates
 
@@ -364,18 +389,18 @@ The tenant to sign in to, for guest accounts.
 
 Price per million input tokens, for the cost estimates in /usage and the desktop. Estimates only.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 ### PRICE_CACHED_INPUT_PER_MTOK
 
 Price per million cached input tokens.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 ### PRICE_OUTPUT_PER_MTOK
 
 Price per million output tokens.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 <!-- END GENERATED -->

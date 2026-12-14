@@ -4,7 +4,7 @@ import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsSignature, signArguments, signingEnvironment, signingIdentity, signingIdentityWarning, signingSetup, signScripts, TIMESTAMP_URL } from '../scripts/code-signing.js';
-import { signingMode, signReleaseScripts } from '../scripts/release-ftp.js';
+import { signingMode, signReleaseScripts } from '../scripts/release-build.js';
 
 const SETUP = { signtool: 'C:\\tools\\signtool.exe', dlib: 'C:\\tools\\dlib.dll', metadata: 'C:\\tools\\metadata.json', dotnetRoot: null };
 const BLOCK = '\r\n# SIG # Begin signature block\r\n# fixture\r\n# SIG # End signature block\r\n';

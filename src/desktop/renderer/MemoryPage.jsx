@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { provenanceTag, scopeTags, splitMemories, memoryFacts, filterMemories } from './memory-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 export const MEMORY_TYPES = [
   ['user', 'About you'], ['preference', 'Preference'], ['project', 'Project'], ['reference', 'Reference'], ['fact', 'Fact'],

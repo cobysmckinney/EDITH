@@ -47,7 +47,8 @@ export const AGENT_TOOL_DEFINITIONS = [
     subagents: false,
     function: {
       name: "use_skill",
-      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in WINGMAN TURN CONTEXT until the user moves on to a different task.",
+      description: "Load a workflow from SKILLS & WORKFLOWS when the task matches it, in the same reply as your first action " +
+        "(it only reads). Its instructions are then added to the conversation for the current task.",
       parameters: {
         type: "object",
         properties: { name: { type: "string", description: "Skill name from the skill index." } },
@@ -126,15 +127,24 @@ function readImageFile(pathText) {
   return { image: { path, size: bytes.length, ...info }, bytes };
 }
 
-function imageMessage({ image, bytes }, caption) {
-  return { role: "user", content: [
+// Where each image message's file is, so a request that leaves one out can
+// say how to reopen it (src/agent/request-builder.js).
+const imagePaths = new WeakMap();
+export const imageMessagePath = (message) => imagePaths.get(message) ?? "";
+
+// detail: "high" for an image the model asked for; a tool's screenshot goes
+// at its model profile's imageDetail.
+function imageMessage({ image, bytes }, caption, detail = "high") {
+  const message = { role: "user", content: [
     { type: "text", text: caption },
-    { type: "image_url", image_url: { url: `data:${image.mime};base64,${bytes.toString("base64")}`, detail: "high" } },
+    { type: "image_url", image_url: { url: `data:${image.mime};base64,${bytes.toString("base64")}`, detail } },
   ] };
+  imagePaths.set(message, image.path);
+  return message;
 }
 
-export function imageMessageForFile(path, caption) {
-  return imageMessage(readImageFile(path), caption);
+export function imageMessageForFile(path, caption, detail = "high") {
+  return imageMessage(readImageFile(path), caption, detail);
 }
 
 // Handlers bound to one agent's state accessors.
@@ -160,7 +170,10 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
       const skill = findSkill(args.name);
       if (!skill) return { error: `No skill named ${args.name}. Check the skill index.` };
       activateSkill(skill.name);
-      return { action: "skill_loaded", name: skill.name, note: "Its instructions are in WINGMAN TURN CONTEXT from the next step on." };
+      // The request builder adds the instructions where this conversation
+      // gets them (src/protocol.js, deliveries): after this result, or in
+      // WINGMAN TURN CONTEXT for a provider that may not see history.
+      return { action: "skill_loaded", name: skill.name, note: "Follow its instructions for the current task." };
     },
     view_image(args = {}) {
       try {

@@ -146,6 +146,8 @@ test("the fold summary reads naturally for thinking-only and token-reporting tur
   assert.equal(foldSummary([think, answer], { startedAt: 0, finishedAt: 4_000 }).text, "Thought · 4s");
   const step = { id: "s", role: "STEP", status: "done", at: 0 };
   assert.equal(foldSummary([step, answer], { startedAt: 0, finishedAt: 41_000, usage: "12k tokens" }).text, "1 step · 41s · 12k tokens");
+  // With "Show usage and cost" off (new installs, #749) the tokens stay out.
+  assert.equal(foldSummary([step, answer], { startedAt: 0, finishedAt: 41_000, usage: "12k tokens" }, { showUsage: false }).text, "1 step · 41s");
   assert.equal(outcomeView("Finished"), null);
   assert.equal(outcomeView("Partial").tone, "warning");
   assert.equal(outcomeView("Needs attention").tone, "error");
@@ -280,7 +282,7 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(chatStatusView({ status: "awaiting_approval", promptKind: "confirm" }).label, "Needs approval");
   assert.equal(chatStatusView({ status: "awaiting_approval", promptKind: "input" }).label, "Needs your answer");
   assert.equal(chatStatusView({ status: "error" }).tone, "error");
-  assert.equal(chatStatusView({ status: "done" }).label, "Done");
+  assert.equal(chatStatusView({ status: "done" }).label, "Finished", "not Done: that is what the user marks a chat (#748)");
   assert.equal(chatStatusView({ status: "bogus" }).status, "idle");
   assert.equal(chatTitle({ title: "  " }), "New chat");
   assert.equal(chatTitle({ title: "x".repeat(200) }).length, 80);

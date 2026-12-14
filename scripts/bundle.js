@@ -37,9 +37,13 @@ export function committedElectronManifest() {
   return manifest;
 }
 
+// The zip's name and its top folder. Bundles before 27.1 were
+// EDITH-<version>-vendored-<commit>.zip with an EDITH folder.
+const BUNDLE_FOLDER = "Wingman";
+
 function bundlePath() {
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  return join(outputDirectory, `EDITH-${version}-vendored-${git("rev-parse", "--short", "HEAD")}.zip`);
+  return join(outputDirectory, `${BUNDLE_FOLDER}-${version}-vendored-${git("rev-parse", "--short", "HEAD")}.zip`);
 }
 
 // Which release a copy is (src/update/release.js reads it): the commit and
@@ -51,21 +55,23 @@ export function releaseStamp() {
 
 // Level 0 stores entries without recompressing: the Electron archive is
 // already a zip, so compressing it again only costs time. electronArchive,
-// when given, is added as EDITH/vendor/electron/<its name>.
+// when given, is added as Wingman/vendor/electron/<its name>.
 export function writeArchive(path, stamp = releaseStamp(), { electronArchive = null } = {}) {
   mkdirSync(dirname(path), { recursive: true });
   // --prefix does not apply to a virtual file, so its path names the folder.
   // --add-file uses the last --prefix before it; tracked files the last one.
-  const electron = electronArchive ? ["--prefix=EDITH/vendor/electron/", `--add-file=${electronArchive}`] : [];
-  git("archive", "--format=zip", "-0", `--add-virtual-file=EDITH/release.json:${JSON.stringify(stamp, null, 2)}\n`,
-    ...electron, "--prefix=EDITH/", "-o", path, "HEAD");
+  const electron = electronArchive ? [`--prefix=${BUNDLE_FOLDER}/vendor/electron/`, `--add-file=${electronArchive}`] : [];
+  git("archive", "--format=zip", "-0", `--add-virtual-file=${BUNDLE_FOLDER}/release.json:${JSON.stringify(stamp, null, 2)}\n`,
+    ...electron, `--prefix=${BUNDLE_FOLDER}/`, "-o", path, "HEAD");
 }
 
 export function sha256File(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("error", reject)
-      .on("end", () => resolve(hash.digest("hex")));
+      // Settled once the file is closed (an error rejects first): on Windows a
+      // file still open cannot be replaced under the same name.
+      .on("close", () => resolve(hash.digest("hex")));
   });
 }
 
@@ -105,7 +111,7 @@ function printSummary(path, digest, manifest) {
   console.log("On the Windows computer, after copying the zip from OneDrive:");
   console.log(`  (Get-FileHash .\\${name} -Algorithm SHA256).Hash   # must match the SHA-256 above`);
   console.log(`  Expand-Archive .\\${name} -DestinationPath .`);
-  console.log("  .\\EDITH\\scripts\\install-edith.cmd   # runtime check and shortcuts for every user: as an administrator, with the folder under Program Files (add -PerUser for you alone, anywhere)");
+  console.log(`  .\\${BUNDLE_FOLDER}\\scripts\\install-wingman.cmd   # runtime check and shortcuts for every user: as an administrator, with the folder under Program Files (add -PerUser for you alone, anywhere)`);
 }
 
 async function main() {

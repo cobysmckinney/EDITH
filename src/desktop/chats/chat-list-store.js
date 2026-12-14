@@ -1,6 +1,6 @@
 // The open-chat list (src/desktop/chats.js) as saved in
 // ~/.edith/desktop-chats.json. Independent of Electron.
-import { readStateText, setAsideFile, writeJsonAtomic } from "../json-file.js";
+import { defineStore } from "../../core/store.js";
 import { normalizeDirectory } from "../../workspace.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "../ids.js";
 
@@ -15,22 +15,38 @@ export function validSelection(value) {
   return model && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) ? { providerId: value.providerId, model } : null;
 }
 
-// Where a list that cannot be used is kept: desktop-chats.unreadable.json.
-export const unreadableListPath = (path) => path.replace(/(\.json)?$/, ".unreadable.json");
+// The list through the store layer (src/core/store.js, #909): a list that
+// cannot be used is set aside as desktop-chats.json.unreadable-<time> (the
+// newest few are kept), reported as store_unreadable, and read as none. The
+// file stays { version: 1, activeChatId, chats } as 6.4 reads it, and top-level
+// fields this release does not know are kept when it is saved.
+function parseList(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data) || data.version !== 1 || !Array.isArray(data.chats)) {
+    throw new Error("Not an open-chat list.");
+  }
+  return data;
+}
+
+const listStore = (path) => defineStore({ name: "desktop-chats", path, kind: "record", parse: parseList, empty: () => null });
+
+// How long a save waits for the list's lock. Only the window's process
+// writes the list, so the wait is short and never holds up the window long;
+// a save that gives up is made again with the next change.
+const SAVE_WAIT_MS = 500;
 
 // The saved list's data, or null when there is none. A list that is there
-// but cannot be used is moved aside first, so the next save does not replace
-// it; while it can be neither read nor moved, nothing is saved (`blocked`).
-function readList(path, state) {
-  let text;
-  try { text = readStateText(path); }
-  catch { state.blocked = true; return null; }
-  if (text === null) return null;
-  let data = null;
-  try { data = JSON.parse(text); } catch { /* set aside below */ }
-  if (data && data.version === 1 && Array.isArray(data.chats)) return data;
-  try { setAsideFile(path, unreadableListPath(path)); } catch { state.blocked = true; }
-  return null;
+// but cannot be used is set aside first, so the next save does not replace
+// it; while it can be neither read nor set aside, nothing is saved (`blocked`).
+function readList(store, state) {
+  try {
+    const { value, incident } = store.check();
+    if (incident?.outcome === "unrepaired") state.blocked = true;
+    return value;
+  } catch {
+    state.blocked = true;
+    return null;
+  }
 }
 
 // A saved time (ms since the epoch), or null: a list saved before the times
@@ -41,9 +57,10 @@ const savedTime = (value) => (Number.isFinite(value) && value > 0 ? value : null
 // Wingman shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
   const state = { blocked: false };
+  const store = listStore(path);
   return {
     load() {
-      const data = readList(path, state);
+      const data = readList(store, state);
       if (!data) return null;
       const chats = data.chats.slice(0, MAX_OPEN_CHATS).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
         .map((entry) => ({
@@ -55,6 +72,10 @@ export function createChatListStore(path) {
           selection: validSelection(entry.selection),
           botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
+          // Made Done by itself after days idle (#748); a field 6.4 ignores.
+          settledAuto: entry.settled === true && entry.settledAuto === true,
+          // Made Done by Wingman once the user had seen it (#748); 6.4 ignores it too.
+          settledByModel: entry.settled === true && entry.settledAuto !== true && entry.settledByModel === true,
           createdAt: savedTime(entry.createdAt), lastActivity: savedTime(entry.lastActivity),
           // The folder the chat works in, or null (the default workspace).
           directory: normalizeDirectory(entry.directory),
@@ -64,7 +85,7 @@ export function createChatListStore(path) {
     },
     save(data) {
       if (state.blocked) throw new Error("The saved chat list could not be read; it is left as it is.");
-      writeJsonAtomic(path, { version: 1, ...data });
+      store.update((saved) => ({ ...saved, version: 1, ...data }), { waitMs: SAVE_WAIT_MS });
     },
   };
 }

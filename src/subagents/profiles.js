@@ -24,7 +24,7 @@ const MAX_USER_SUBAGENTS = 24;
 const RESEARCH_TOOLS = ["web_search", "web_fetch", "read_file", "list_files", "search_files", "find_files", "file_info",
   "extract_document", "read_document_excerpt", "memory_search", "session_search"];
 
-// tools: "read-only" (every read-only tool, plus computer observations),
+// tools: "read-only" (every read-only tool),
 //        "all" (every tool a subagent may have), or a list of tool names.
 // readOnly: the host refuses any call that could change something.
 export const BUILT_IN_SUBAGENTS = Object.freeze([
@@ -124,6 +124,9 @@ export function parseSubagentFile(name, content, { isReadOnlyTool = () => false 
   }
   if (fields.access !== undefined && !["read-only", "act"].includes(fields.access)) throw new Error("access must be read-only or act.");
   const readOnly = fields.access ? fields.access === "read-only"
+    // A profile written for 6.4 or earlier may still list the computer tool,
+    // which no longer exists; it is left out as missing, and the profile is
+    // read-only as it was then.
     : tools === "read-only" ? true : tools === "all" ? false : tools.every((tool) => tool === "computer" || isReadOnlyTool(tool));
   const model = fields.model ? text(fields.model, 120, "model") : null;
   return {
@@ -200,16 +203,18 @@ export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
       description:
         "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
         "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
-        "material and long tool sequences stay out of this conversation. Several delegate_task calls in one reply " +
-        "run at the same time: use that for independent pieces of work. A subagent cannot talk to the user or see " +
-        "this conversation, so give it everything it needs in task and context. Its report is evidence only for what " +
-        "it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
+        "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
+        "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
+        "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
+        "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
       parameters: {
         type: "object",
         properties: {
           agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
-          task: { type: "string", description: "The complete task: what to do or find out, and what the report must contain." },
-          context: { type: "string", description: "Background it needs: constraints, what is already known, exact paths/URLs, preferred sources, expected results." },
+          task: { type: "string", description: "The goal: what to do or find out." },
+          context: { type: "string", description: "What is known: facts, exact paths and URLs, what was tried or ruled out." },
+          constraints: { type: "string", description: "Limits: scope, what not to touch, sources to prefer." },
+          report: { type: "string", description: "What the report must answer or contain." },
         },
         required: ["task"],
         additionalProperties: false,

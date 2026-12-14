@@ -1,44 +1,77 @@
 # Wingman Development Guidelines
 
 Wingman was called EDITH before 5.5. Names that installed copies or saved
-data depend on keep the old name: the ~/.edith folder, EDITH_* environment
-variables, window.edith, the `edith` command, the AppUserModelID
-EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
-the release file names. Everything people read says Wingman.
+data depend on keep the old name, and src/legacy-names.js lists each of them
+and why: what stays for good, what is read under both names, and what is
+still written under the old one for 6.4. A new EDITH name goes there first
+(test/legacy-names.test.js counts them). Everything people read, and
+everything the model reads, says Wingman.
+
+Stored formats and exchanged names: a reader that accepts a new name lands
+before anything writes it, and every release must run on data the next
+release wrote. Until 27.1.0 ships, whatever new code writes must stay
+readable by 6.4 or be kept where 6.4 does not look (#826).
+The data folder is `~/.wingman`. 27.1 moves an existing `~/.edith` there
+at a host's start and leaves a junction (a symlink on macOS and Linux) at
+`~/.edith`, which keeps 6.4 and every absolute path saved under the old name
+working (#765, src/data-folder-move.js); a copy that cannot move yet keeps
+`~/.edith`. Only that module renames the folder or touches the link; code
+that removes the folder takes each link out first and never goes through
+one (src/update/uninstall.js, src/core/remove-tree.js). The
+data folder comes only from src/data-dir.js (CONFIG_DIR in src/constants.js):
+code never builds `~/.wingman` or `~/.edith` itself, and text that names the
+folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks that
+protect the folder by name match every name it has had or will have.
 
 ## Code
 - Prefer small functions with one responsibility.
 - Use descriptive names.
 - Avoid dependencies unless there is a strong reason.
 - Preserve existing functionality when refactoring.
+- Remove a folder tree only with removeTreeSync or removeTree
+  (src/core/remove-tree.js), never a recursive rmSync or rm: the desktop
+  runtime's Node follows a junction inside the tree and deletes what it
+  points to (#967; test/remove-tree.test.js checks).
 
 ## Workflow
 - Inspect relevant files before modifying them.
 - Make targeted edits instead of rewriting whole files.
 - Verify syntax after changes.
 - Do not claim something was tested unless it was actually tested.
+- A user-visible change adds a release-note fragment (docs/releases/unreleased/).
+- A change to what the model reads (src/protocol.js, tool descriptions, skills, src/context.js,
+  src/agent/request-builder.js, src/model-runtimes/) pastes the eval smoke delta and the request-budget
+  diff in its pull request; the full suite runs before each release (docs/maintaining.md, Evals).
 
 ## Project
-- Node.js 22+
+- Node.js 24+ (on Windows, the Node inside the pinned desktop runtime)
 - ES modules
 - Use the official `openai` SDK for model requests and discovery. Keep credentials
   in the Node/Electron main process. Preserve cancellation and validation of
   complete tool replies; do not add a second HTTP/SSE client or retry budget.
-- The pinned Cua SDK is the sole graphical and clipboard backend on supported
-  platforms. It may use CDP for browser actions. Keep targets exact, validate
-  operations before dispatch, and report uncertain outcomes honestly.
+  The Codex and Claude Code providers run the user's own install, found where
+  its installers put it (src/model-runtimes/claude-code.js, #811): Wingman
+  never bundles or downloads Claude Code, and the Claude Agent SDK is an
+  optional dependency whose bundled Claude Code binaries are removed after
+  npm ci (src/update/unused-modules.js).
+- Wingman does not control desktop apps: no graphical driver, no clicks or
+  keystrokes in other programs' windows, and no screenshots of the screen. Web
+  work goes to its own browser. The clipboard tools use Electron's clipboard
+  in the desktop app's main process (src/clipboard.js); a process without it
+  (the terminal, a scheduled run) leaves them out of its toolset. Validate
+  operations before dispatch and report uncertain outcomes honestly.
 - Wingman's own browser is embedded in the desktop app (src/desktop/browser-view.js,
   driven by src/desktop/browser-driver.js; the `browser` tool is the feature
   module src/features/browser.js, validated by src/browser/operations.js). Web
-  work goes there, not to the user's browser through Cua. The user watches and
+  work goes there, never to the user's own browser. The user watches and
   takes over in the Browser panel. Keep its pages locked down: sandboxed, no
-  preload or IPC bridge, web URLs only, its own profile in ~/.edith/browser.
+  preload or IPC bridge, web URLs only, its own profile in ~/.wingman/browser.
   Never read cookies or stored site data, never return a password field's
   value, and never let a page open a native window (dialogs are held by
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
-  Bookmarks (src/browser/bookmarks.js, ~/.edith/bookmarks.json) are one list
+  Bookmarks (src/browser/bookmarks.js, ~/.wingman/bookmarks.json) are one list
   for the user's star in the panel and the browser tool: addresses without
   credentials, titles and notes, never page content, kept apart from the
   profile. Show a bookmark's host beside its title.
@@ -55,10 +88,10 @@ the release file names. Everything people read says Wingman.
   file without `overwrite`. Word and Excel files stay write_document's
   (src/features/documents.js): do not add a second writer for them; a
   workbook it saves is offered to the panel (offerArtifact,
-  src/artifacts/store.js). The desktop shows an artifact in the Artifacts
+  src/artifacts/store.js). The desktop shows an artifact in the Files
   panel (src/desktop/artifact-view.js): a native view in the offline session
   of src/desktop/artifact-session.js. Keep that session locked down: in
-  memory, pages only from the `edith-artifact:` scheme, every other request
+  memory, pages only from the `wingman-artifact:` scheme, every other request
   cancelled, sandboxed, no preload or IPC bridge, no navigation, popups,
   downloads or permissions. An HTML artifact is model output: it is shown
   only there, never in the renderer. Presentations and workbooks are shown as
@@ -71,8 +104,9 @@ the release file names. Everything people read says Wingman.
   this computer through sherpa-onnx-node, in an Electron utility process
   (src/dictation/worker.js), never in the main process. The model is a
   download the user starts, pinned by SHA-256 in
-  src/dictation/parakeet-model.json and served from the release tree's
-  models/<id>/. The window gets the microphone only while the model is
+  src/dictation/parakeet-model.json and downloaded from its GitHub Release
+  (model-<id>), else from the release tree's models/<id>/
+  (src/dictation/model.js). The window gets the microphone only while the model is
   installed, only for audio; audio and transcripts never leave the machine
   or reach diagnostics.
 - `run_shell` uses PowerShell 7 (pwsh.exe) on Windows when it is installed,
@@ -86,25 +120,55 @@ the release file names. Everything people read says Wingman.
   PowerShell 7's module folders (powerShellChildEnv). Wingman's .ps1
   installers run in both 5.1 and 7 (test/site.test.js checks for 7-only
   syntax); Wingman never installs PowerShell 7.
+- `npm run eval` (eval/, see eval/README.md) runs the real engine on tasks
+  against a saved provider, each run in its own temporary home and
+  workspace, never the user's data folder. Its results (eval/results/, not
+  committed) and baselines (eval/baselines/) hold counts and verdicts only,
+  never conversation, file or page text, tool arguments or keys. `npm test`
+  and CI run only its offline `--dry-run`, never a real model.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
+- The desktop runtime is pinned and approved (#827): application whitelisting
+  on the owner's managed computers allows only the signed Electron 44.4.5
+  that src/desktop/electron-runtime.json names, at
+  Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe.
+  The folder name holds the archive's SHA-256, so re-signing or repacking
+  the same version moves it. Never change the pin (version, archive hash,
+  install path), upgrade, re-sign or repack Electron unless the owner has
+  arranged approval of the new runtime first; test/electron-pin.test.js
+  fails until then. Every process start (shortcuts, the sign-in entry, the
+  update path, scheduled and utility processes) runs that electron.exe: the
+  one the desktop runs on, found Program Files first (src/desktop/launch.js).
+  A new one goes on the checklist in docs/maintaining.md. Treat upgrades of
+  the native modules (sherpa-onnx, @napi-rs/canvas,
+  napi-windows-process-start-time) the same way
+  until whitelisting is known not to cover them. Its Chromium ages, so pages
+  go without features Wingman does not use (src/desktop/page-hardening.js).
 - The React renderer is built with Vite into `src/desktop/dist` (fixed file
   names; Electron loads the built files directly); commit updated build output
   with renderer changes. `npm run build` rebuilds it and the site demo
   together, and writes what each was built from (src/desktop/dist-inputs.json,
   site/demo-inputs.json, scripts/build-inputs.js): `npm test`
   (test/build-inputs.test.js) fails when either committed build is stale,
-  without running Vite. CI also runs the desktop smoke test
-  (`npm run test:desktop`) on Windows.
+  without running Vite. CI (.github/workflows/ci.yml) runs the Windows tests
+  on the pinned runtime's Node (ELECTRON_RUN_AS_NODE=1), the PowerShell 5.1
+  lane only when a change touches what starts PowerShell (or the pull request
+  has the `windows-full` label), and the desktop smoke test
+  (`npm run test:desktop`). The nightly (.github/workflows/nightly.yml) runs
+  them all on `next` and gates the scheduled beta (docs/maintaining.md).
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
-  unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
+  unchanged with a stand-in `window.wingman` (site/demo/backend.js) that replays
   runs recorded from the real app. After renderer changes run
   `npm run build:site`; after protocol or tool-output changes run
   `npm run site:record` then `npm run build:site`, and commit both outputs.
   The installers (site/public/install.*) never install Node.js.
 - Keep the renderer sandboxed and context-isolated, with Node integration disabled.
   Expose only narrow validated IPC methods; never render model output as raw HTML.
+  Each method is declared once in src/desktop/ipc/<domain>.js (its channel and
+  argument checks, #772); `npm run build:ipc` generates src/desktop/preload.cjs
+  and PROTOCOL.md's method tables from them, and main's handle() runs the same
+  checks before the handler. Never edit the preload by hand.
 - Conversation and composer come first. Show the model's live work inline in each
   reply (thinking indicator, tool steps with status, a live status line) and fold
   it into a one-line summary when the reply finishes. Diagnostics stay on demand.
@@ -114,7 +178,7 @@ the release file names. Everything people read says Wingman.
 - Diagnostics must omit credentials, cookies, conversation/page content and tool
   arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
-  ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
+  ~/.wingman/logs event log and the automatic incident packs in ~/.wingman/debug.
 - The terminal interface is a maintenance tool for fixing the desktop app, not
   a primary interface. At a real terminal it is the Ink TUI in src/tui/: the
   controller (src/tui/controller.js) holds all state and implements the UI
@@ -128,12 +192,13 @@ the release file names. Everything people read says Wingman.
   Wingman runs from
   source: no packaged installer or .exe. On Windows it runs on the Node.js
   inside the pinned, signed desktop runtime and needs no Node.js (#565):
-  scripts/install-edith.ps1 (also checks the runtime starts; for every user
+  scripts/install-wingman.ps1 (also checks the runtime starts; for every user
   unless -PerUser, so it needs an administrator and puts the runtime under
   Program Files\Wingman\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
   runs in Electron's main process, src/desktop/electron-launcher.js) and the
-  `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
+  `wingman` command (with `edith` beside it), which runs it with
+  ELECTRON_RUN_AS_NODE=1; site/public/
   install.ps1 verifies that runtime in PowerShell (its pin must match
   src/desktop/electron-runtime.json; a test checks) before any JavaScript
   runs. It downloads the runtime to the temporary folder, unpacks it under
@@ -142,30 +207,67 @@ the release file names. Everything people read says Wingman.
   program is kept in the user's own folders: only those
   steps run elevated (one prompt), and what they run must stand on its own
   and be checked by hash after it is copied into Program Files\Wingman
-  (EDITH_PER_USER=1 keeps both per user, with no administrator). Updates
-  there run `src/main.js update` elevated (src/update/elevate.js) from
-  Settings, Updates; never elevate code from a folder the user can change.
-  On macOS and Linux scripts/install-edith.sh creates shortcuts that run
+  (WINGMAN_PER_USER=1 keeps both per user, with no administrator). Updates
+  there are applied by the Wingman Update scheduled task (SYSTEM), which
+  runs only code under Program Files\Wingman and accepts downloaded bytes
+  only after checking them, in an admin-only folder, against the signed
+  manifest. Settings, Updates may still run `update` elevated when the task
+  is missing (src/update/system-task.js, src/update/update-inbox.js,
+  src/update/elevate.js); never elevate code from a folder the user can change.
+  Elevated and SYSTEM code finds System32 programs through windowsSystemTool
+  (the folder Windows started from, never %SystemRoot%, #940). The installer,
+  the elevated update and the task record the version for deployment tools
+  in HKLM\SOFTWARE\Wingman (src/update/detection.js, docs/deploying.md).
+  On macOS and Linux scripts/install-wingman.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
-  ~/.edith unless asked and never touches Node.js or a git checkout.
+  ~/.wingman unless asked and never touches Node.js or a git checkout.
 - Branches: pull requests go to `next` (the default branch, cut nightly to
   beta). `master` holds only stable releases: `next` is merged into it, and
   stable released, only when the maintainer says so. See docs/maintaining.md.
-- Releases are distributed from https://agent.ascii.computer/content/ (one
-  tree for both channels; see site/README.md). Never install anything from it without verifying the
-  Ed25519 signature on the manifest (channels/<channel>.json) against
-  src/update/release-key.js and every downloaded
-  file's SHA-256 from that signed manifest. The private release key never
-  enters the repository.
-  Releases are published by the release server's `wingman-release`
-  (scripts/release-server/): one command tests, signs, uploads, checks the
-  live release, deploys the site and records the GitHub release, plus a
-  nightly beta timer (from `next`). Stable's PowerShell scripts must be
-  signed (`--sign`), which the release server cannot do: stable is uploaded
-  from the Windows computer with the signing tools, and `wingman-release
-  stable` then deploys the site and records it. The Publish workflow is a
-  manual fallback only.
+- Releases are GitHub Releases, built, signed and published by GitHub
+  Actions (docs/maintaining.md, "Releases"): `.github/workflows/release.yml`
+  (a nightly beta from `next`, built only after that night's nightly test
+  run passed; stable from `master` by hand, after the owner
+  approves), `release-manage.yml` (renew, pause, rollback, the bridge target)
+  and `pages.yml` (deploys the website, which runs from `next` and takes
+  site/public from `master`). What the website serves is recorded on the
+  `release-state` branch, which only the workflows push to. Copies from 27.1
+  read https://agent.ascii.computer/releases/<channel>.json and download from
+  GitHub Releases; /content/ there is a format-2 bridge for copies up to 6.4,
+  which must stay readable by them and moves only with `bridge-target`. Never
+  install anything without verifying the Ed25519 signature on the manifest
+  against src/update/release-key.js and every downloaded file's SHA-256 from
+  that signed manifest. The private release key never enters the repository.
+  Release notes come from those fragments
+  (scripts/release-notes.js): a stable's are its committed
+  docs/releases/<X.Y>.md, and a stable without it is refused.
+  Stored versions have three parts (`YY.Q.N`, stamped by the release
+  scripts, scripts/release-version.js); never type or commit a release
+  version. People see "Wingman 27.1"; read, show and compare versions
+  through src/update/version-scheme.js. Inside a channel releases are
+  ordered by publish time (`releasedAt`), never by version.
+- The small files Wingman keeps in ~/.wingman are stores (src/core/store.js):
+  define one with defineStore and change it with update(), which reads and
+  writes under the file's lock (updateAsync in the desktop's main process, so
+  another process's lock never holds up the window). Never read, change and
+  write a store's file by hand, and call replaceStoreFile only inside the
+  layer (test/store-layer.test.js checks). A damaged file is never
+  overwritten: it is set aside as <file>.unreadable-<time> (a conversation
+  moves to sessions/unreadable), config-class stores are restored from
+  <file>.bak, and it is reported as `store_unreadable` with the store's name
+  only. The user sees a quiet notice where it matters: History counts the
+  conversations that could not be read, and the Bots page (where Upcoming
+  lists the schedule) says when schedule.json was set aside.
+  Channel switches: a beta user who switches back to stable runs older code
+  on newer data. Writers keep top-level fields they do not know, format
+  changes are additive, and a breaking change uses a new file name.
+  The scheduler lock and the background scheduler's claim are held on
+  leases (src/core/lease.js): a named pipe or unix socket that is held for
+  as long as it is connectable, so a killed holder frees it at once. The
+  lock files stay, written as 6.4 reads them, so 6.4 and this release never
+  both hold the lock (test/scheduler-lease.test.js). Use leases nowhere
+  else yet (#825).
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the
@@ -187,8 +289,8 @@ the release file names. Everything people read says Wingman.
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
   History leaves out a bot's conversation and its runs' sessions while the bot
   exists. Runs still send their notification.
-- Built-in tools live in src/ (computer tool + Cua service in src/computer/);
-  user extensions live in ~/.edith/skills and ~/.edith/tools
+- Built-in tools live in src/; user extensions live in ~/.wingman/skills and
+  ~/.wingman/tools
 - `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what
@@ -209,7 +311,7 @@ the release file names. Everything people read says Wingman.
   src/graph/): sign-in in the user's own browser (authorization code with PKCE
   on a loopback redirect, or device code), then Graph REST with `fetch`. No
   MSAL or Graph SDK. Tokens stay in the main process and the DPAPI store
-  (~/.edith/graph); they never reach tool results, the renderer or
+  (~/.wingman/graph); they never reach tool results, the renderer or
   diagnostics, and the access token goes only to the signed-in cloud's Graph
   host. src/graph/policy.js decides what a request does: reads run, routine
   writes to the user's own data follow the approval mode, and anything that
@@ -221,7 +323,7 @@ the release file names. Everything people read says Wingman.
   scheduler processes) all go through it. The renderer starts and ends
   sign-ins and reads a plain view; it never chooses the client id or
   permissions and never sees a token.
-  Never read ~/.edith/connections.json (the retired connector's tokens).
+  Never read ~/.wingman/connections.json (the retired connector's tokens).
 - Windows IT-admin features (changes, health, Windows events, scripts,
   elevation, remote hosts) form the Windows admin pack: feature modules with
   `platforms: ["win32"]`, imported only by src/features/windows-admin.js and

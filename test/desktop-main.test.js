@@ -5,7 +5,7 @@ import test, { after, afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-desktop-main-"));
 const originalCwd = process.cwd();
@@ -475,10 +475,10 @@ const types = (buffer) => buffer.view().events.map((event) => event.type);
 test("a trimmed snapshot still starts with the command list and the chat's meta (#34)", () => {
   const { buffer, push, say, view } = smallBuffer();
   push("initialize", { commands: COMMANDS });
-  push("meta", { meta: { approvalMode: "ask", foreground: false }, model: "first-model" });
+  push("meta", { meta: { approvalMode: "ask" }, model: "first-model" });
   push("state", { phase: "Ready", busy: false });
   say(10);
-  push("meta", { meta: { approvalMode: "auto", foreground: true }, model: "second-model" });
+  push("meta", { meta: { approvalMode: "auto" }, model: "second-model" });
   say(30);
   const snapshot = buffer.view();
   assert.equal(snapshot.truncated, true);
@@ -486,7 +486,7 @@ test("a trimmed snapshot still starts with the command list and the chat's meta 
   assert.ok(snapshot.events.every((event, index) => index === 0 || event.seq > snapshot.events[index - 1].seq), "still in order");
   const chat = view();
   assert.deepEqual(chat.commands, COMMANDS, "slash commands are known, so /new typed during a task is refused, not sent as a correction");
-  assert.deepEqual(chat.meta, { approvalMode: "auto", foreground: true }, "the latest meta: the mode and Foreground switches show");
+  assert.deepEqual(chat.meta, { approvalMode: "auto" }, "the latest meta: the mode switch shows");
   assert.equal(chat.model, "second-model");
   assert.equal(chat.phase, "Ready");
   assert.equal(chat.entries[0].id, "truncated", "the view still says earlier messages are not shown");
@@ -699,7 +699,10 @@ test("a streamed reply rebuilt from the replay buffer shows once, and the buffer
 
 // --- An open-chat list that cannot be read (#497) -------------------------------
 
-const { unreadableListPath } = await import("../src/desktop/chats/chat-list-store.js");
+const { storeIncidents } = await import("../src/core/store.js");
+// The damaged lists set aside beside the list (desktop-chats.json.unreadable-<time>), oldest first.
+const setAsideLists = (path) => readdirSync(dirname(path)).filter((name) => name.startsWith(`${basename(path)}.unreadable-`)).sort()
+  .map((name) => readFileSync(join(dirname(path), name), "utf8"));
 
 test("an unreadable open-chat list is set aside, not replaced by an empty one (#497)", async () => {
   for (const broken of ['{"version":1,"chats":[{"id":"chat-0000000000a1","tit', '{"version":7,"chats":"later"}']) {
@@ -707,11 +710,33 @@ test("an unreadable open-chat list is set aside, not replaced by an empty one (#
     writeFileSync(listPath, broken);
     const { manager } = await started(listPath);
     manager.activate(manager.activeChatId);
-    assert.equal(readFileSync(unreadableListPath(listPath), "utf8"), broken, "the list is kept beside the new one");
+    assert.deepEqual(setAsideLists(listPath), [broken], "the list is kept beside the new one");
     assert.equal(readList(listPath).chats.length, 1, "a fresh list is written for the new chat");
     await manager.quitAll({ timeoutMs: 500 });
   }
-  assert.equal(unreadableListPath(join("x", "desktop-chats.json")), join("x", "desktop-chats.unreadable.json"));
+});
+
+// #909: the list is a store (src/core/store.js).
+test("a second damaged open-chat list does not replace the first one set aside, and each is reported (#909)", () => {
+  const { listPath } = setup();
+  const reported = () => storeIncidents().filter((incident) => incident.store === "desktop-chats").length;
+  const before = reported();
+  for (const broken of ["FIRST damaged list", "SECOND damaged list"]) {
+    writeFileSync(listPath, broken);
+    assert.equal(createChatListStore(listPath).load(), null);
+  }
+  assert.deepEqual(setAsideLists(listPath), ["FIRST damaged list", "SECOND damaged list"]);
+  assert.equal(reported() - before, 2, "reported as store_unreadable, by the store's name");
+});
+
+test("saving the open-chat list keeps top-level fields this release does not know, as 6.4 reads it (#909)", () => {
+  const { listPath } = setup();
+  writeFileSync(listPath, JSON.stringify({ version: 1, activeChatId: null, chats: [], futureTopLevel: { kept: true } }));
+  const store = createChatListStore(listPath);
+  assert.deepEqual(store.load(), { activeChatId: null, chats: [] });
+  store.save({ activeChatId: "chat-0000000000a1", chats: [{ id: "chat-0000000000a1", title: "One" }] });
+  assert.deepEqual(readList(listPath), { version: 1, activeChatId: "chat-0000000000a1", chats: [{ id: "chat-0000000000a1", title: "One" }], futureTopLevel: { kept: true } });
+  assert.equal(store.load().chats[0].title, "One");
 });
 
 

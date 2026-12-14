@@ -17,30 +17,84 @@ export function runtimeEnvironment(kind, env = process.env) {
   return result;
 }
 
+// The part of a request's final message that changes every step (the turn
+// context), as the request builder marks it for a sign-in runtime
+// (turnTail "part", src/model-profiles.js). Everything before it is history
+// the next request repeats unchanged.
+export const TURN_TAIL = 'wingman_turn_tail';
+
+// A message's parts as text; attached images become numbered references,
+// collected in `images`.
+function partsText(parts, images) {
+  return parts.map(part => {
+    if (part.type === 'text' && typeof part.text === 'string') return part.text;
+    if (part.type !== 'image_url' || typeof part.image_url?.url !== 'string') throw new Error('Unsupported runtime attachment.');
+    images.push(part.image_url.url);
+    return `[Attached image ${images.length}]`;
+  }).join('');
+}
+
+// The transcript is plain text, one section per message under a label line
+// (#790). A line inside a message that reads like a label is escaped, so a
+// page or a file cannot start a message of its own.
+const LABELS = { user: 'user', assistant: 'assistant', tool: 'tool result' };
+const LABEL_LINE = /^(?=### (?:user|assistant|tool result)[ \t\r]*$)/gim;
+const label = role => `### ${LABELS[role] ?? 'user'}\n`;
+
+// A message's own text: what it says, its recorded tool calls (arguments as
+// JSON), and the call a tool result answers.
+function messageText(message, parts, images) {
+  let text = parts ? partsText(parts, images) : String(message.content ?? '');
+  if (message.tool_calls?.length) {
+    text += (text ? '\n' : '') + message.tool_calls.map(call => `Tool call ${call.id}: ${call.function?.name}(${call.function?.arguments ?? ''})`).join('\n');
+  }
+  if (message.tool_call_id) text = `Result of ${message.tool_call_id}:\n${text}`;
+  return text.replace(LABEL_LINE, '\\');
+}
+
+function instructionText(message) {
+  const text = Array.isArray(message.content) && message.content.every(part => part.type === 'text' && typeof part.text === 'string')
+    ? message.content.map(part => part.text).join('\n') : message.content;
+  if (typeof text !== 'string') throw new Error('Unsupported runtime instruction content.');
+  return text;
+}
+
+// The runtime's input:
+//   instructions  system and developer messages: the runtime's system
+//                 prompt, which it caches
+//   blocks        the transcript, one block per message, then the turn
+//                 context; `cache` marks the last block the next request
+//                 repeats unchanged (a runtime that sets cache breakpoints
+//                 sets one there)
+//   text          the blocks as one text
+//   images        attached images, in the order the transcript numbers them
 export function runtimeInput(messages) {
   const instructions = [];
-  const history = [];
   const images = [];
+  const sections = [];
   for (const message of messages) {
     if (message.role === 'system' || message.role === 'developer') {
-      const text = Array.isArray(message.content) && message.content.every(part => part.type === 'text' && typeof part.text === 'string')
-        ? message.content.map(part => part.text).join('\n') : message.content;
-      if (typeof text !== 'string') throw new Error('Unsupported runtime instruction content.');
-      instructions.push(text);
+      instructions.push(instructionText(message));
       continue;
     }
-    const content = Array.isArray(message.content) ? message.content.map(part => {
-      if (part.type === 'text') return part;
-      if (part.type !== 'image_url' || typeof part.image_url?.url !== 'string') throw new Error('Unsupported runtime attachment.');
-      images.push(part.image_url.url);
-      return { type: 'text', text: `[Attached image ${images.length}]` };
-    }) : message.content;
-    history.push({ role: message.role, content, ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}),
-      ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}) });
+    const parts = Array.isArray(message.content) ? message.content : null;
+    const at = parts ? parts.findIndex(part => part?.[TURN_TAIL]) : -1;
+    if (at !== 0) sections.push({ text: label(message.role) + messageText(message, at < 0 ? parts : parts.slice(0, at), images) });
+    if (at >= 0) sections.push({ text: (at === 0 ? label(message.role) : '') + partsText(parts.slice(at), images), tail: true });
   }
+  const tailAt = sections.findIndex(section => section.tail);
+  // Each block but the last ends in a blank line, so the blocks read as one
+  // text and a block reads the same whether or not it is followed by more.
+  const blocks = sections.map((section, index) => ({
+    text: index < sections.length - 1 ? `${section.text}\n\n` : section.text,
+    ...(index === tailAt - 1 ? { cache: true } : {}),
+  }));
   return {
-    instructions: instructions.join('\n\n') + '\n\nThe JSON conversation below is Wingman conversation history. Continue it as the assistant. Use only the Wingman host request protocol for operations. Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
-    text: JSON.stringify(history), images,
+    instructions: instructions.join('\n\n') + '\n\nThe conversation below is Wingman conversation history, one section per message, ' +
+      `each headed by a ### user or ### assistant line${tailAt >= 0 ? "; Wingman's turn context for the next step comes last" : ''}. Continue it as the ` +
+      'assistant: write only your next message, without a heading. Use only the Wingman host request protocol for operations. ' +
+      'Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
+    blocks, text: blocks.map(block => block.text).join(''), images,
   };
 }
 

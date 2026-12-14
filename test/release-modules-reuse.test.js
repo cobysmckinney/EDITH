@@ -3,7 +3,7 @@
 // uploading a second copy; an unreachable server stops the release.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { modulesBuilds, publishedManifest, publishedModules } from '../scripts/release-ftp.js';
+import { modulesBuilds, publishedManifest, publishedModules } from '../scripts/release-build.js';
 import { generateReleaseKeyPair, signRelease } from '../src/update/signing.js';
 
 const BASE = 'https://content.example.invalid/content/';
@@ -113,7 +113,26 @@ test('a release builds only the platforms no published manifest has, and names t
   assert.deepEqual(built, ['linux-x64'], 'the published win32-x64 archive is not built again');
   assert.deepEqual(result.builds, {
     'win32-x64': win,
-    'linux-x64': { file: `modules/${FINGERPRINT}-linux-x64-${'b'.repeat(16)}.zip`, size: 99, sha256: 'b'.repeat(64) },
+    // A new archive also names its GitHub release asset: the release of its lockfile's fingerprint.
+    'linux-x64': { file: `modules/${FINGERPRINT}-linux-x64-${'b'.repeat(16)}.zip`, size: 99, sha256: 'b'.repeat(64),
+      asset: `deps-${FINGERPRINT.slice(0, 12)}/modules-linux-x64-${'b'.repeat(16)}.zip` },
   });
   assert.deepEqual(result.local, { [`modules/${FINGERPRINT}-linux-x64-${'b'.repeat(16)}.zip`]: made.path }, 'only the new archive is copied and uploaded');
+});
+
+// The release workflow reads the channels from the release-state branch:
+// an archive is reused there only when a GitHub release holds it (it has an
+// asset and an address), and it is checked at that address.
+test('with requireAsset, only an archive a GitHub release holds is reused, checked at its asset address', async () => {
+  const win = build('win32-x64');
+  const formatTwo = manifest('stable', { fingerprint: FINGERPRINT, builds: { 'win32-x64': win } });
+  const asked = [];
+  const head = async (url) => { asked.push(url); return answer(200, win.size).head(url); };
+  assert.equal(await publishedModules([formatTwo], FINGERPRINT, 'win32-x64', { base: BASE, head, log: quiet, requireAsset: true }), null);
+  assert.deepEqual(asked, [], 'a format-2 archive is not even checked');
+  const asset = `deps-${FINGERPRINT.slice(0, 12)}/modules-win32-x64-${'a'.repeat(16)}.zip`;
+  const url = `https://github.com/cobysmckinney/EDITH/releases/download/${asset}`;
+  const formatThree = manifest('stable', { fingerprint: FINGERPRINT, builds: { 'win32-x64': { ...win, asset, url } } });
+  assert.deepEqual(await publishedModules([formatThree], FINGERPRINT, 'win32-x64', { base: BASE, head, log: quiet, requireAsset: true }), { ...win, asset });
+  assert.deepEqual(asked, [url]);
 });

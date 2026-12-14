@@ -407,6 +407,161 @@ function Get-Assignments($ast) {
   return , $list
 }
 
+# A variable's name without its scope ($script:x is x), lowercase.
+function Get-VariableKey([string]$path) {
+  return ($path -replace '^(global|script|local|private|using):', '').ToLowerInvariant()
+}
+
+# The texts an expression always has: one string or number, or an array of
+# them ('a', 'b'), as written. $null for anything else.
+function Get-ConstantTexts($node) {
+  while ($true) {
+    if ($node -is [System.Management.Automation.Language.PipelineAst] -and $node.PipelineElements.Count -eq 1) { $node = $node.PipelineElements[0]; continue }
+    if ($node -is [System.Management.Automation.Language.CommandExpressionAst] -and $node.Redirections.Count -eq 0) { $node = $node.Expression; continue }
+    if ($node -is [System.Management.Automation.Language.ParenExpressionAst]) { $node = $node.Pipeline; continue }
+    break
+  }
+  if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return , @([string]$node.Value) }
+  if ($node -is [System.Management.Automation.Language.ConstantExpressionAst]) { return , @([string]$node.Value) }
+  if ($node -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+    $texts = @()
+    foreach ($item in $node.Elements) {
+      if ($item -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $item -is [System.Management.Automation.Language.ConstantExpressionAst]) { $texts += , [string]$item.Value }
+      else { return $null }
+    }
+    return , $texts
+  }
+  return $null
+}
+
+# The variable an assignment's target sets or changes: $x, [int]$x, and the
+# variable under $x.Name or $x[0]. $null when there is none.
+function Get-TargetVariable($node) {
+  while ($node) {
+    if ($node -is [System.Management.Automation.Language.VariableExpressionAst]) { return $node }
+    if ($node -is [System.Management.Automation.Language.AttributedExpressionAst]) { $node = $node.Child; continue }
+    if ($node -is [System.Management.Automation.Language.MemberExpressionAst]) { $node = $node.Expression; continue }
+    if ($node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node = $node.Target; continue }
+    return $null
+  }
+  return $null
+}
+
+# How the script sets the variables named in $names (keys from
+# Get-VariableKey), for the call operator (& $v, . $v): name -> @{ values;
+# built }. values are the constant texts plain assignments give it ($v =
+# 'C:\x.exe'); built is true when it is set any other way: an expression,
+# +=, a property or an element, a foreach loop, a parameter, [ref], or a
+# command that is given its name (Set-Variable v, -OutVariable v). A name
+# the script never sets is not in the result: its value comes from outside.
+function Add-VariableWrite($writes, $names, $variable, $texts) {
+  $key = Get-VariableKey $variable
+  if (-not $names.ContainsKey($key)) { return }
+  if (-not $writes.ContainsKey($key)) { $writes[$key] = @{ values = @(); built = $false } }
+  if ($null -eq $texts) { $writes[$key].built = $true } else { $writes[$key].values += $texts }
+}
+
+function Get-VariableWrites($ast, $names) {
+  $writes = @{}
+  $nodes = $ast.FindAll({ param($node)
+      $node -is [System.Management.Automation.Language.AssignmentStatementAst] -or $node -is [System.Management.Automation.Language.UnaryExpressionAst] -or
+      $node -is [System.Management.Automation.Language.ForEachStatementAst] -or $node -is [System.Management.Automation.Language.ParameterAst] -or
+      $node -is [System.Management.Automation.Language.ConvertExpressionAst] -or $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)
+  foreach ($node in $nodes) {
+    if ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+      $several = $node.Left -is [System.Management.Automation.Language.ArrayLiteralAst]
+      $targets = if ($several) { $node.Left.Elements } else { @($node.Left) }
+      foreach ($target in $targets) {
+        $variable = Get-TargetVariable $target
+        if (-not $variable) { continue }
+        $inner = $target
+        while ($inner -is [System.Management.Automation.Language.AttributedExpressionAst]) { $inner = $inner.Child }
+        # Only "$v = <constant>" gives $v a text that is known.
+        $plain = -not $several -and [string]$node.Operator -eq 'Equals' -and $inner -is [System.Management.Automation.Language.VariableExpressionAst]
+        $texts = if ($plain) { Get-ConstantTexts $node.Right } else { $null }
+        Add-VariableWrite $writes $names $variable.VariablePath.UserPath $texts
+      }
+    } elseif ($node -is [System.Management.Automation.Language.UnaryExpressionAst]) {
+      $variable = Get-TargetVariable $node.Child
+      if ([string]$node.TokenKind -match 'PlusPlus|MinusMinus' -and $variable) { Add-VariableWrite $writes $names $variable.VariablePath.UserPath $null }
+    } elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) {
+      Add-VariableWrite $writes $names $node.Variable.VariablePath.UserPath (Get-ConstantTexts $node.Condition)
+    } elseif ($node -is [System.Management.Automation.Language.ParameterAst]) {
+      Add-VariableWrite $writes $names $node.Name.VariablePath.UserPath $null
+    } elseif ($node -is [System.Management.Automation.Language.ConvertExpressionAst]) {
+      $variable = Get-TargetVariable $node.Child
+      if ($variable -and $node.Type.TypeName.FullName -match '^(System\.Management\.Automation\.PSReference|ref)$') { Add-VariableWrite $writes $names $variable.VariablePath.UserPath $null }
+    } else {
+      # A command or a method given the variable's name can set it
+      # (Set-Variable v, -OutVariable v, Set-Item variable:v, PSVariable.Set('v')).
+      # A text standing as a value ($v = 'x', 'a', 'b') names nothing.
+      $parent = $node.Parent
+      $isCommandName = $parent -is [System.Management.Automation.Language.CommandAst] -and $parent.CommandElements[0] -eq $node
+      $isValue = $parent -is [System.Management.Automation.Language.CommandExpressionAst] -or $parent -is [System.Management.Automation.Language.ArrayLiteralAst]
+      if (-not $isCommandName -and -not $isValue) { Add-VariableWrite $writes $names ([string]$node.Value -replace '^variable:\\?', '') $null }
+    }
+  }
+  return $writes
+}
+
+# Values PowerShell gives a variable itself: the pipeline object, the
+# arguments of a script or function, its input.
+$automaticInputs = @{ '_' = $true; 'psitem' = $true; 'args' = $true; 'input' = $true; 'this' = $true }
+
+# What a name already runs, for Get-ShadowingFunctions: 'alias', the kind
+# of a command this PowerShell has loaded or finds on PATH, or 'unknown'.
+# This runs on the run_shell gate, so it searches no modules: a module
+# search waits on PowerShell's module analysis cache, which can take many
+# seconds where that cache is cold. The cmdlets the built-in aliases name
+# (Get-ChildItem, Remove-Item...) count as existing.
+$aliasTargets = @{}
+foreach ($target in $aliasTable.Values) { $aliasTargets[([string]$target).ToLowerInvariant()] = $true }
+$existingCache = @{}
+function Get-ExistingCommandKind([string]$name) {
+  $key = $name.ToLowerInvariant()
+  if ($aliasTable.ContainsKey($key)) { return 'alias' }
+  if ($aliasTargets.ContainsKey($key)) { return 'cmdlet' }
+  if ($existingCache.ContainsKey($key)) { return $existingCache[$key] }
+  if ($name -match '[*?\[\]`]' -or $name.Length -eq 0) { return 'unknown' }
+  # Nothing is imported or searched to answer. Get-Command searches the
+  # modules for a name it does not find, and GetCommand reads the preference
+  # of the global scope only, so it is set there for the lookup and put back.
+  $hadPreference = Test-Path -LiteralPath 'variable:global:PSModuleAutoLoadingPreference'
+  $savedPreference = $global:PSModuleAutoLoadingPreference
+  $global:PSModuleAutoLoadingPreference = 'None'
+  $found = $null
+  try {
+    $found = $ExecutionContext.InvokeCommand.GetCommand($name, [System.Management.Automation.CommandTypes]'Application, ExternalScript')
+    if (-not $found) { $found = $ExecutionContext.InvokeCommand.GetCommand($name, [System.Management.Automation.CommandTypes]'Cmdlet, Function, Filter') }
+  } catch { $found = $null }
+  finally {
+    if ($hadPreference) { $global:PSModuleAutoLoadingPreference = $savedPreference }
+    else { Remove-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction SilentlyContinue }
+  }
+  if (-not $found) { return 'unknown' }
+  $kind = ([string]$found.CommandType).ToLowerInvariant()
+  $existingCache[$key] = $kind
+  return $kind
+}
+
+# Functions the script defines under the name of a command that exists: a
+# later call of that name, also in a later run_shell call of the chat's
+# session, runs the script's function instead. At most 50 names.
+function Get-ShadowingFunctions($ast) {
+  $list = @()
+  $seen = @{}
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+    $name = $node.Name -replace '^(global|script|local|private):', ''
+    $key = $name.ToLowerInvariant()
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    if ($seen.Count -gt 50) { break }
+    $kind = Get-ExistingCommandKind $name
+    if ($kind -ne 'unknown') { $list += , @{ name = $name; line = $node.Extent.StartLineNumber; kind = $kind } }
+  }
+  return , $list
+}
+
 # The script's own functions a call is sure to reach: name (lowercase) and
 # the offset from which the function exists. Only a definition that is a
 # statement of the script's top level has certainly run by then; one in a
@@ -503,6 +658,13 @@ function Invoke-Parse($request) {
   $dynamic = @()
   $commandAsts = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
   $truncated = $commandAsts.Count -gt $MaxCommands
+  # The variables the call operator runs (& $v, . $v), and how the script sets them.
+  $calledVariables = @{}
+  foreach ($command in $commandAsts) {
+    $first = $command.CommandElements[0]
+    if ($first -is [System.Management.Automation.Language.VariableExpressionAst]) { $calledVariables[(Get-VariableKey $first.VariablePath.UserPath)] = $true }
+  }
+  $variableWrites = if ($calledVariables.Count) { Get-VariableWrites $ast $calledVariables } else { @{} }
   foreach ($command in ($commandAsts | Select-Object -First $MaxCommands)) {
     $operator = switch ([string]$command.InvocationOperator) { 'Ampersand' { '&' } 'Dot' { '.' } default { '' } }
     $written = $command.GetCommandName()
@@ -526,7 +688,26 @@ function Invoke-Parse($request) {
       $entry.kind = 'dynamic'
       $isBlock = $first -is [System.Management.Automation.Language.ScriptBlockExpressionAst]
       $isVariable = $first -is [System.Management.Automation.Language.VariableExpressionAst]
-      if (-not $isBlock) { $dynamic += , @{ kind = 'call-operator'; line = $entry.line; text = $entry.name; variable = $isVariable } }
+      $call = @{ kind = 'call-operator'; line = $entry.line; text = $entry.name; variable = $isVariable }
+      if ($isVariable) {
+        # built: the script builds the name it runs ($c = 'Stop-' + 'Computer';
+        # & $c), or it is the pipeline's object or an argument. Constant
+        # texts are the commands it runs, aliases resolved, so they are
+        # checked like commands written out.
+        $key = Get-VariableKey $first.VariablePath.UserPath
+        $write = $variableWrites[$key]
+        if ($automaticInputs.ContainsKey($key) -or ($write -and $write.built)) { $call.built = $true }
+        elseif ($write) {
+          $entry.targets = @()
+          foreach ($text in $write.values) {
+            $targetKey = ([string]$text).ToLowerInvariant()
+            $target = if ($aliasTable.ContainsKey($targetKey)) { [string]$aliasTable[$targetKey] } else { [string]$text }
+            $entry.targets += , $target
+            if ($target -match '\.ps1$') { $scripts += , @{ path = $target; dotSourced = ($operator -eq '.'); via = 'invoke'; line = $entry.line } }
+          }
+        }
+      }
+      if (-not $isBlock) { $dynamic += , $call }
     } else {
       $entry.name = $written
       $resolved = $written
@@ -632,7 +813,7 @@ function Invoke-Parse($request) {
 
   $result = @{
     errors = $errorList; ps7Syntax = (Get-Ps7Syntax $ast); commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
-    dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated
+    dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated; shadows = (Get-ShadowingFunctions $ast)
     scriptBlocks = @{ count = $blocks.Count; maxDepth = $maxDepth }
   }
   if ($request.readOnly) {

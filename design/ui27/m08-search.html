@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M8 · Search · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, page, icon, CRM_MESSAGES } = K;
+
+const results = `<div class="page-header"><div><h1>History</h1><p>Chats you marked Done, and every chat Wingman remembers.</p></div></div>
+  <div class="page-toolbar"><label class="search-field" style="border-color:var(--focus)">${icon('search', 15)}<input type="search" value="room" aria-label="Search History"></label></div>
+  <ul class="session-list">
+    <li class="session-row"><button class="session-open"><span class="session-text"><span class="session-heading"><span class="session-title">Book the training <mark>room</mark></span></span><span class="session-details">In Chats · working</span><span class="session-snippet">Book training <mark>room</mark> B-214 for Thursday 8 to 12, for the new-starter session.</span></span></button></li>
+    <li class="session-row"><button class="session-open"><span class="session-text"><span class="session-heading"><span class="session-title">Find a venue for the offsite</span></span><span class="session-details">Done · 28 Nov</span><span class="session-snippet">The conference <mark>room</mark> at the north campus seats 40 and is free on the 14th.</span></span></button></li>
+  </ul><p class="session-search-note">2 chats match. Searching inside their text.</p>`;
+
+const item = (glyph, label, hint = '', hover = false) => `<button class="u-menu-item${hover ? ' u-hover' : ''}">${icon(glyph, 16)}<span><span>${label}</span></span>${hint ? `<small style="margin-left:auto">${hint}</small>` : ''}</button>`;
+const palette = `<div class="u-scrim"></div><div class="u-palette" role="dialog" aria-label="Search everything">
+  <div class="u-palette-input">${icon('search', 18)}<span>room</span></div>
+  <div class="u-palette-list">
+    <div class="u-menu-head">Chats</div>${item('chat', 'Book the training <mark>room</mark>', 'Working', true)}
+    <div class="u-menu-head">History</div>${item('clock', 'Find a venue for the offsite', 'Done · 28 Nov')}
+    <div class="u-menu-head">Settings</div>${item('settings', 'When you close the window', 'General')}
+    <div class="u-menu-head">Bots and skills</div>${item('bot', 'Book a <mark>room</mark> every Monday', 'Bot')}${item('layers', 'Facilities <mark>room</mark> booking', 'Skill')}
+    <div class="u-menu-head">Actions</div>${item('plus', 'New chat', 'Ctrl+N')}
+  </div><div class="u-palette-foot"><span>↑↓ to move</span><span>Enter to open</span><span>Esc to close</span></div></div>`;
+
+board({
+  id: 'M8',
+  title: 'Search, and the command palette (deferred)',
+  issues: [746],
+  lead: 'The search box at the top of the sidebar is visible, so people who never press Ctrl+K still find it. In 27.1 it opens History search, as Ctrl+K does today. The palette over chats, History, places, Settings, skills, bots and actions is deferred (tracker #825, "Cut or deferred"); it is kept here so the box\'s place is decided once.',
+  scenes: [
+    {
+      title: '27.1: the box opens History search',
+      lead: 'Typing searches chat titles and the text inside them, open chats and Done ones.',
+      html: () => windowFrame({ sidebar: { selected: '', place: 'history' }, main: page(results) }),
+    },
+    {
+      title: 'Later: the palette',
+      lead: 'Same box, same shortcut; results grouped by kind. Keyboard only, a listbox a screen reader announces, no model output rendered as HTML.',
+      html: () => windowFrame({ sidebar: { selected: 'crm' }, main: chat({ header: {}, messages: CRM_MESSAGES() }), overlay: palette }),
+    },
+  ],
+  questions: [
+    { q: 'Keep the visible search box in 27.1, opening History search until the palette exists?', rec: 'yes.' },
+  ],
+});
+</script>
+</body>
+</html>

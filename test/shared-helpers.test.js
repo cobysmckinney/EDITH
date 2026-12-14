@@ -3,13 +3,13 @@
 // and the store for screenshots kept for one model request.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { abortableSleep } from "../src/abortable-sleep.js";
 import { readLimited, networkReason } from "../src/http-body.js";
 import { isAdminConsentError } from "../src/graph/oauth.js";
-import { createImageStore, pruneStaleImageFolders, MAX_IMAGES } from "../src/image-store.js";
+import { createImageStore, pruneStaleImageFolders, pruneRetiredCuaFolders, MAX_IMAGES } from "../src/image-store.js";
 
 test("an abortable sleep rejects with the signal's reason, or ends early when asked to", async () => {
   await abortableSleep(1);
@@ -56,7 +56,7 @@ test("every image store keeps the newest few within one byte limit", () => {
   const directory = mkdtempSync(join(tmpdir(), "edith-images-"));
   const store = createImageStore({ kind: "cua-screens", file: "screen", directory, keep: 3, maxBytes: 10 });
   const first = store.save(Buffer.from("1234"), "png");
-  assert.match(basename(dirname(first)), new RegExp(`^edith-cua-screens-${process.pid}-[A-Za-z0-9]{6}$`));
+  assert.match(basename(dirname(first)), new RegExp(`^wingman-cua-screens-${process.pid}-[A-Za-z0-9]{6}$`));
   assert.match(basename(first), /^screen-1\.png$/);
   const second = store.save(Buffer.from("1234"), "jpg");
   // 12 bytes is over the limit: the oldest goes.
@@ -75,7 +75,21 @@ test("every image store keeps the newest few within one byte limit", () => {
 
 test("folders of a kind whose process is gone are removed; other kinds stay", () => {
   const directory = mkdtempSync(join(tmpdir(), "edith-images-"));
-  for (const name of ["edith-cua-screens-4343-AbC123", "edith-browser-pages-4343-AbC123", "edith-cua-screens-4343-toolong1", "edith-cua-AbC123"]) mkdirSync(join(directory, name));
+  // Under either name: releases before 27.1 wrote edith-<kind>- (#768).
+  for (const name of ["edith-cua-screens-4343-AbC123", "wingman-cua-screens-4343-XyZ789", "edith-browser-pages-4343-AbC123", "wingman-browser-pages-4343-AbC123",
+    "edith-cua-screens-4343-toolong1", "edith-cua-AbC123", "other-cua-screens-4343-AbC123"]) mkdirSync(join(directory, name));
   pruneStaleImageFolders("cua-screens", directory, { pid: 1, alive: () => false });
-  assert.deepEqual(readdirSync(directory).sort(), ["edith-browser-pages-4343-AbC123", "edith-cua-AbC123", "edith-cua-screens-4343-toolong1"]);
+  assert.deepEqual(readdirSync(directory).sort(), ["edith-browser-pages-4343-AbC123", "edith-cua-AbC123", "edith-cua-screens-4343-toolong1",
+    "other-cua-screens-4343-AbC123", "wingman-browser-pages-4343-AbC123"]);
+});
+
+// The computer tool is gone (27.1, #828); what 6.x left behind still goes (#768).
+test("screenshot folders of the retired Cua driver are removed; fresh, running and other folders stay", () => {
+  const directory = mkdtempSync(join(tmpdir(), "edith-images-"));
+  const names = ["edith-cua-screens-4343-AbC123", "edith-cua-screens-4444-AbC123", "edith-cua-OldOne", "edith-cua-NewOne", "edith-browser-pages-4343-AbC123"];
+  for (const name of names) mkdirSync(join(directory, name));
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+  utimesSync(join(directory, "edith-cua-OldOne"), twoDaysAgo, twoDaysAgo);
+  pruneRetiredCuaFolders(directory, { pid: 1, alive: (owner) => owner === 4444 });
+  assert.deepEqual(readdirSync(directory).sort(), ["edith-browser-pages-4343-AbC123", "edith-cua-NewOne", "edith-cua-screens-4444-AbC123"]);
 });

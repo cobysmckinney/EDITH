@@ -1,8 +1,7 @@
 // Learning-loop data and actions for the desktop Skills page and the chat's
 // "learned" notices. Every argument from the renderer is validated here.
-import { saveConfig } from '../config.js';
 import { readUserSkillFiles, skillLoadFailuresView } from '../extensions.js';
-import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
+import { readLearningConfig, listSuggestions } from '../learning/state.js';
 import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
 import { renderSkillBody } from '../learning/skill-file.js';
@@ -43,8 +42,9 @@ function suggestionView(item) {
   return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '', ...proposalFields(item) };
 }
 
-// The queue as the Learning pages show it. One that cannot be read shows as
-// empty; the file is left as it is (listSuggestions throws for every change).
+// The queue as the Learning pages show it. A damaged queue was set aside by
+// the store layer; one that cannot be read at all (held by another program)
+// shows as empty and is left as it is.
 function viewedSuggestions() {
   try { return listSuggestions(); } catch { return []; }
 }
@@ -68,13 +68,6 @@ export function learningView() {
 // theirs in their own file and arrive with the skill list).
 export function statsFor(name) {
   try { return skillStats(name); } catch { return null; }
-}
-
-export function setLearningMode(mode) {
-  if (!LEARNING_MODES.includes(mode)) throw new Error('Choose auto, suggest or off.');
-  saveConfig({ LEARNING: mode });
-  recordDiagnostic('learning_mode', { mode });
-  return learningView();
 }
 
 export function historyView(name) {

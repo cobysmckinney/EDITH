@@ -1016,6 +1016,44 @@ test("classifyParsedCommands checks the method calls the parser lists", async ()
   assert.equal(classifyParsedCommands({ commands: [], members: [{ name: "ToString", static: false, text: "$p?.ToString()" }] }, WIN).risky, false);
 });
 
+test("& $v is judged by what the command assigns to $v; aliases and default parameters are flagged (#903)", () => {
+  const dynamic = "Runs dynamically built code";
+  const redefines = "Redefines commands or their defaults";
+  for (const command of ["$c = \"Stop-\" + \"Computer\"; & $c -Force", "$c = 'x'; $c += 'y'; & $c", "Set-Variable c ('Stop-' + 'Computer'); & $c",
+    "Get-Date -OutVariable c; & $c", "$s = 'Sto'; $c = $s + 'p-Computer'; . $c", "$c = \"$env:ProgramFiles\\x.exe\"; & $c",
+    "$c = (Get-Command git).Source; & $c", "$c='Stop-'+'Computer'; & $c", "gci *.exe | % { & $_ }", "$r = 'x'; [ref]$r | Out-Null; & $r"]) {
+    assert.ok(labels(command, WIN).includes(dynamic), `${command} => ${labels(command, WIN).join(" | ") || "nothing"}`);
+  }
+  // A constant is classified as the command it names.
+  for (const command of ["$c = 'Stop-Computer'; & $c -Force", "$c = \"Stop-Computer\"\n& $c", "$c='Stop-Computer'; & $c"]) {
+    assert.ok(labels(command, WIN).includes("Shuts down, restarts or logs off"), `${command} => ${labels(command, WIN).join(" | ") || "nothing"}`);
+  }
+  for (const command of ["Set-Alias git Stop-Computer", "sal git Stop-Computer", "New-Alias -Name ls -Value Remove-Item", "$alias:git = 'Stop-Computer'",
+    "${function:git} = { Stop-Computer }", "New-Item -Path alias:git -Value Stop-Computer", "Set-Item function:git { 1 }",
+    "$PSDefaultParameterValues['Remove-Item:Recurse'] = $true", "$PSDefaultParameterValues.Add('Remove-Item:Force', $true)",
+    "$d = $global:PSDefaultParameterValues; $d['Remove-Item:Recurse'] = $true"]) {
+    assert.ok(labels(command, WIN).includes(redefines), `${command} => ${labels(command, WIN).join(" | ") || "nothing"}`);
+  }
+  // Ordinary uses keep working: a constant path, a variable from an earlier
+  // call, reading the alias table, aliases in bash.
+  for (const [command, options] of [["& $exe --version", WIN], ["$exe = 'C:\\Program Files\\Git\\cmd\\git.exe'; & $exe status", WIN],
+    ["$python = 'python'; & $python -V", WIN], ["$exe = 'C:\\tools\\x.exe'; if (Test-Path $exe) { & $exe }", WIN], [". $PROFILE", WIN],
+    ["Get-Alias ls", WIN], ["Get-Content -Path C:\\x.txt | Select-String foo", WIN], ["alias ll='ls -l'", BASH]]) {
+    assert.deepEqual(labels(command, options), [], command);
+  }
+});
+
+test("classifyParsedCommands follows the parser's & $v targets and shadowing functions (#903)", async () => {
+  const { classifyParsedCommands } = await import("../src/command-safety.js");
+  const call = { name: "$c", resolved: null, kind: "dynamic", elements: [{ kind: "parameter", name: "Force" }] };
+  const found = (parsed) => classifyParsedCommands({ commands: [], dynamic: [], ...parsed }, WIN).findings.map((finding) => finding.label);
+  assert.deepEqual(found({ commands: [call], dynamic: [{ kind: "call-operator", variable: true, text: "$c" }] }), []);
+  assert.deepEqual(found({ commands: [call], dynamic: [{ kind: "call-operator", variable: true, text: "$c", built: true }] }), ["Runs dynamically built code"]);
+  assert.ok(found({ commands: [{ ...call, targets: ["Stop-Computer"] }] }).includes("Shuts down, restarts or logs off"));
+  assert.deepEqual(found({ commands: [{ ...call, targets: ["C:\\tools\\x.exe"] }] }), []);
+  assert.deepEqual(found({ shadows: [{ name: "git", kind: "application", line: 1 }] }), ["Redefines commands or their defaults"]);
+});
+
 test("pwsh -CommandWithArgs runs its command and the words after it", () => {
   const cwa = labels("pwsh -cwa '& $args[0] $args[1]' shutdown /s", WIN);
   assert.ok(cwa.includes("Runs dynamically built code"), cwa.join());

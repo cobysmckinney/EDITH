@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
+import { useDismiss, onMenuKeys } from './ui.jsx';
 import { insertDictation } from './dictation-recorder.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
+import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // note: said under the chips while they cannot be sent (a task is running).
 function AttachmentChips({ attachments, note, onRemove }) {
@@ -30,30 +32,38 @@ function AttachmentChips({ attachments, note, onRemove }) {
 // While a task runs, plain text is a follow-up for it (onUpdate); "/btw
 // question" asks a side question at any time (onSide), answered in the side
 // panel: sideOpen says it is showing, and Escape closes it (onCloseSide).
-// How the chat approves changes; switchable while a task runs.
-const MODES = [
-  { id: 'ask', label: 'Ask', title: 'Every change waits for your approval' },
-  { id: 'auto', label: 'Auto', title: 'Changes run without asking (risky commands and Administrator actions still ask)' },
-  { id: 'plan', label: 'Plan', title: 'Read-only: Wingman presents a plan first; approving it switches to Auto and runs it' },
-];
-function ModeSwitch({ mode, onMode }) {
-  if (!mode) return null;
-  return <div className="mode-switch" role="radiogroup" aria-label="Approval mode">
-    {MODES.map(item => <button key={item.id} type="button" role="radio" aria-checked={mode === item.id} title={item.title}
-      className={'mode-option mode-' + item.id + (mode === item.id ? ' selected' : '')} onClick={() => mode !== item.id && onMode(item.id)}>{item.label}</button>)}
-  </div>;
+// How the chat approves changes; switchable while a task runs. One name
+// for each, here and in Settings, with what it does (board M4); the names
+// live in src/approval-wording.js.
+export const MODES = Object.entries(MODE_NAMES).map(([id, { label, description }]) => ({ id, label, description }));
+
+// A menu under (here: over) its button that closes on Escape or a press
+// outside it, giving the keyboard back to the button.
+function useToolMenu() {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  useDismiss(open, root, () => setOpen(false), { escape: true, returnTo: trigger });
+  return { open, setOpen, root, trigger };
 }
 
-// Foreground control for the whole app: lets the computer tool bring apps
-// to the front and take focus. Only the user can switch it.
-function ForegroundSwitch({ foreground, onForeground }) {
-  if (typeof foreground !== 'boolean') return null;
-  return <button type="button" role="switch" aria-checked={foreground} className={'mode-switch foreground-switch' + (foreground ? ' on' : '')}
-    title={foreground ? 'Wingman may bring apps to the front and take focus (all chats). Click to turn off.'
-      : 'Wingman works in the background. Click to let it bring apps to the front (all chats).'}
-    onClick={() => onForeground(!foreground)}>
-    <span className="mode-option selected">{foreground ? 'Foreground on' : 'Foreground off'}</span>
-  </button>;
+// The mode chip: the chat's mode by name, and a menu that says what each does.
+function ModeChip({ mode, onMode }) {
+  const { open, setOpen, root, trigger } = useToolMenu();
+  if (!mode) return null;
+  const current = MODES.find(item => item.id === mode) ?? MODES[0];
+  return <div className="tool-menu-root" ref={root}>
+    <button ref={trigger} id="mode-chip" type="button" className={`mode-chip mode-${current.id}`} aria-haspopup="menu" aria-expanded={open}
+      aria-label={`How much Wingman asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
+      {current.label}<Icon name="chevron" size={14} /></button>
+    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How much Wingman asks in this chat" onKeyDown={onMenuKeys}>
+      <p className="tool-menu-head">This chat</p>
+      {MODES.map(item => <button key={item.id} type="button" role="menuitemradio" aria-checked={item.id === current.id}
+        className={`header-menu-item mode-option mode-${item.id}`} onClick={() => { setOpen(false); if (item.id !== current.id) onMode(item.id); }}>
+        <span>{item.label}<small>{item.description}</small></span>{item.id === current.id && <Icon name="check" size={16} />}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 // The last part of a folder path ("C:" for a drive root).
@@ -62,43 +72,50 @@ function folderName(path) {
   return parts.at(-1) ?? String(path ?? '');
 }
 
-// The folder this chat works in, shown just above the message box. Without
-// one Wingman works in its default workspace. The main process shows the
-// folder dialog; this only asks for it.
-// ready: the chat has started (its meta arrived). disabled: a task is
-// running or a question is waiting, when the folder cannot change.
-// onOpen: shows the folder (or the default workspace) in the file manager.
-export function FolderBar({ directory, ready, disabled, onPick, onClear, onOpen }) {
-  if (!ready) return null;
-  const locked = disabled ? ' Finish or stop the current task to change it.' : '';
-  if (!directory) {
-    return <div className="folder-bar">
-      <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
-        title={`Choose a folder for Wingman to work in. Without one it works in its default workspace.${locked}`}>
-        <Icon name="folder" size={14} /><span>Work in a folder…</span>
-      </button>
-      {onOpen && <button id="folder-open" type="button" className="text-button small-button folder-open" onClick={onOpen}
-        title="Open the default workspace, where Wingman saves files when no folder is chosen">Open workspace</button>}
-    </div>;
-  }
-  return <div className="folder-bar chosen">
-    <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
-      aria-label={`Working in ${directory}. Choose a different folder`} title={`Wingman works in ${directory}. Click to choose a different folder.${locked}`}>
-      <Icon name="folder" size={14} /><span className="folder-name">{folderName(directory)}</span><span className="folder-path">{directory}</span>
-    </button>
-    <button id="folder-clear" type="button" className="icon-button folder-clear" onClick={onClear} disabled={disabled}
-      aria-label="Stop working in this folder" title="Stop working in this folder (back to the default workspace)">×</button>
-    {onOpen && <button id="folder-open" type="button" className="text-button small-button folder-open" onClick={onOpen}
-      title={`Open ${directory} in the file manager`}>Open folder</button>}
+// The paperclip's menu: attach files, or choose the folder Wingman works in
+// (without one it works in its default workspace), or open that folder.
+// The main process shows the dialogs; this only asks for them.
+// folder: { directory, ready, onPick, onClear, onOpen }. locked: a task runs
+// or a question waits, when neither files nor the folder can change.
+function AttachMenu({ folder, locked, onAttach }) {
+  const { open, setOpen, root, trigger } = useToolMenu();
+  const act = action => () => { setOpen(false); action(); };
+  const lockedNote = locked ? 'Finish or stop the current task first' : '';
+  return <div className="tool-menu-root" ref={root}>
+    <button ref={trigger} id="attach" type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open}
+      aria-label="Attach files or work in a folder" title="Attach files, or choose a folder to work in" onClick={() => setOpen(value => !value)}><Icon name="clip" /></button>
+    {open && <div className="tool-menu attach-menu" role="menu" aria-label="Attach" onKeyDown={onMenuKeys}>
+      <button id="attach-files" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(onAttach)}>
+        <Icon name="clip" size={16} /><span>Attach files…<small>{lockedNote || 'Or drop or paste them on the message box'}</small></span></button>
+      {folder?.ready && <button id="folder-pick" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(folder.onPick)}>
+        <Icon name="folder" size={16} /><span>{folder.directory ? 'Work in a different folder…' : 'Work in a folder…'}<small>{lockedNote || 'Wingman reads and saves files there'}</small></span></button>}
+      {folder?.ready && folder.onOpen && <button id="folder-open" type="button" role="menuitem" className="header-menu-item" onClick={act(folder.onOpen)}>
+        <Icon name="external" size={16} /><span>{folder.directory ? `Open ${folderName(folder.directory)}` : "Open Wingman's workspace"}</span></button>}
+    </div>}
   </div>;
 }
 
+// The folder the chat works in, as a chip beside the mode; × goes back to
+// the default workspace.
+function FolderChip({ folder, locked }) {
+  if (!folder?.ready || !folder.directory) return null;
+  return <span className="folder-chip" title={`Wingman works in ${folder.directory}`}>
+    <Icon name="folder" size={14} /><span className="folder-name">{folderName(folder.directory)}</span>
+    <button id="folder-clear" type="button" className="icon-button" onClick={folder.onClear} disabled={locked}
+      aria-label={`Stop working in ${folder.directory}`} title={locked ? 'Finish or stop the current task to change the folder' : 'Stop working in this folder (back to the default workspace)'}>×</button>
+  </span>;
+}
+
 // recipient: who the message goes to (a bot's name in the chat with that bot).
+// done: the chat is Done; a message brings it back to Chats.
+// folder: the chat's folder and its actions (AttachMenu, FolderChip).
+// model: the model picker, or null when there is nothing to choose.
 // sentHistory(): this chat's own sent messages, oldest first, for Up-arrow
 // recall; read when an arrow is pressed, not on every streamed frame.
 // onUnsent(text, attachments): a send that failed after this box went away
 // (another chat was shown) hands its message back that way.
-export function Composer({ chatId, busy, waiting, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
+export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND,
+  done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -138,9 +155,15 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
 
   // While a task runs only /stop and /btw apply, so only they are suggested.
   const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
+  // The list can shrink under the highlight (a task starts, the commands change).
+  const highlighted = activeSuggestion(selected, suggestions.length);
   // The highlighted command stays in view while the arrows move through a long list.
-  useEffect(() => { document.getElementById(`suggestion-${selected}`)?.scrollIntoView?.({ block: 'nearest' }); }, [selected, suggestions.length]);
-  const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
+  useEffect(() => { document.getElementById(`suggestion-${highlighted}`)?.scrollIntoView?.({ block: 'nearest' }); }, [highlighted, suggestions.length]);
+  const choose = index => {
+    const item = suggestions[index];
+    if (!item) return;
+    setText(`${item.command} `); setSelected(0); input.current?.focus();
+  };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
     const action = pasteAction({ hasFiles: files.length > 0, text: event.clipboardData?.getData('text/plain'), busy });
@@ -231,11 +254,11 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recall(event)) return;
     if (suggestions.length && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
       event.preventDefault();
-      if (event.key === 'Tab') choose(selected);
-      else setSelected((selected + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
+      if (event.key === 'Tab') choose(highlighted);
+      else setSelected((highlighted + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (suggestions.length && !sendsAsTyped(text, suggestions[selected])) choose(selected);
+      if (suggestions.length && !sendsAsTyped(text, suggestions[highlighted])) choose(highlighted);
       else event.currentTarget.form?.requestSubmit();
     } else if (event.key === 'Escape' && suggestions.length) {
       event.preventDefault(); setText('');
@@ -244,7 +267,8 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     }
   };
   const aside = sideQuestion(text) !== null;
-  const placeholder = dictating ? 'Listening… your words appear here as you speak' : waiting ? 'Answer the question above first' : busy ? 'Send a follow-up, or /btw to ask a side question' : `Message ${recipient}…  Type / for commands`;
+  const placeholder = dictating ? 'Listening… your words appear here as you speak' : answering ? ANSWER_PLACEHOLDER : waiting ? `${recipient} is finishing this task in the background…` : busy ? 'Send a follow-up, or /btw to ask a side question'
+    : done ? `Message ${recipient} to continue this chat…` : `Message ${recipient}…`;
   const inputLabel = aside ? 'Ask a side question' : busy ? 'Follow up on the running task' : `Message ${recipient}`;
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
@@ -256,27 +280,28 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
       else addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files)));
     }}>
     {suggestions.length > 0 && <div id="suggestions" role="listbox" aria-label="Commands">
-      {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === selected} key={item.command} onClick={() => choose(index)}>
+      {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === highlighted} key={item.command} onClick={() => choose(index)}>
         <strong>{item.command}</strong>{item.usage && <code className="suggestion-usage">{item.usage}</code>}<span>{item.description}</span>
       </button>)}
     </div>}
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <div className="composer-row">
-      <button id="attach" type="button" className="icon-button attach-button" onClick={() => addAttachments(api.chats.attachDialog(chatId))}
-        aria-label="Attach files" title="Attach files, or drop or paste them here" disabled={waiting || busy}><Icon name="clip" /></button>
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
-        aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
-      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
-      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={dictating || !text.trim()}
+        aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
+      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
         title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>
-    <div className="composer-switches">
-      <ModeSwitch mode={mode} onMode={onMode} />
-      <ForegroundSwitch foreground={foreground} onForeground={onForeground} />
+    <div className="composer-tools">
+      <AttachMenu folder={folder} locked={waiting || busy} onAttach={() => addAttachments(api.chats.attachDialog(chatId))} />
+      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
+      <ModeChip mode={mode} onMode={onMode} />
+      <FolderChip folder={folder} locked={waiting || busy} />
+      <span className="composer-tools-spacer" />
+      {model}
     </div>
   </form>;
 }

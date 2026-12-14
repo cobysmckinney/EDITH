@@ -34,3 +34,8 @@ coverage/
 
 # Side-by-side releases of an installed copy (src/update/versions.js)
 /versions/
+
+# Eval results (npm run eval): counts only, but local runs, never committed.
+# The eval fixtures' sample logs are part of the tasks.
+/eval/results/
+!/eval/fixtures/**/*.log

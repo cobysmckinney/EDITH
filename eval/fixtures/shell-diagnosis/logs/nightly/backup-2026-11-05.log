@@ -1,0 +1,5 @@
+2026-11-05 02:00:01 start nightly backup of /srv/photos
+2026-11-05 02:00:03 step prepare ok (4128 files)
+2026-11-05 02:09:12 step compress ok (6.2 GB -> 5.8 GB)
+2026-11-05 02:31:55 step upload ok (5.8 GB)
+2026-11-05 02:31:56 finished ok

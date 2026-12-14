@@ -5,11 +5,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
-import { activateVersion, checkChannel, pruneVersions, selectChannel } from "../src/update/updater.js";
+import { currentRelease } from "../src/update/release.js";
+import { activateVersion, checkChannel, pruneVersions, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionRoot, readActive, versionPath } from "../src/update/versions.js";
 
 const keys = generateReleaseKeyPair();
@@ -120,7 +121,7 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   stagedRelease(root, { commit: "aaaaaaaaaaaa", version: "5.0.0", releasedAt: "2026-03-01T00:00:00Z" });
   writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "cccccccccccc", beta: "aaaaaaaaaaaa" }));
   selectChannel(root, "beta");
-  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null, previous: { stable: null, beta: null } });
   assert.equal(started(), versionPath(root, "cccccccccccc"));
 
   // A beta newer than stable is kept through channel switches and older stable releases.
@@ -133,7 +134,8 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   // A stable release that beta users receive becomes both channels' release.
   const promoted = stagedRelease(root, { commit: "eeeeeeeeeeee", version: "5.3.0", releasedAt: "2026-11-25T00:00:00Z" });
   activate("beta", promoted, "stable");
-  assert.deepEqual(readActive(root), { channel: "beta", stable: "eeeeeeeeeeee", beta: "eeeeeeeeeeee" });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "eeeeeeeeeeee", beta: "eeeeeeeeeeee",
+    previous: { stable: "cccccccccccc", beta: "dddddddddddd" } }, "each channel remembers the release it ran before");
 
   // Without both release dates nothing is dropped.
   mkdirSync(join(versionPath(root, "ffffffffffff"), "src"), { recursive: true });
@@ -142,4 +144,35 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "eeeeeeeeeeee", beta: "ffffffffffff" }));
   selectChannel(root, "beta");
   assert.equal(readActive(root).beta, "ffffffffffff");
+});
+
+// A stable release is a tested beta commit with a stable version (#925). A
+// copy that still has that commit on disk from beta reuses the folder, and
+// its release.json then says what the stable release is.
+test("a beta release promoted to stable and reused from disk says it is the stable release, and overtakes the older beta", async (t) => {
+  const root = installedCopy(t, { releasedAt: "2026-01-01T00:00:00Z" });
+  const resultPath = join(root, "last-update.json");
+  const A = "aaaaaaa11111", B = "bbbbbbb22222";
+  // On beta: A, then B; A stays on disk as beta's release before B.
+  const betaA = { ...stagedRelease(root, { commit: A, version: "27.1.0-beta.20270308", releasedAt: "2027-03-08T03:00:00Z" }), channel: "beta" };
+  writeFileSync(join(versionPath(root, A), "release.json"), JSON.stringify(betaA));
+  selectChannel(root, "beta");
+  activateVersion(root, "beta", betaA, { resultPath });
+  activateVersion(root, "beta", { ...stagedRelease(root, { commit: B, version: "27.1.0-beta.20270309", releasedAt: "2027-03-09T03:00:00Z" }), channel: "beta" }, { resultPath });
+  assert.equal(readActive(root).previous.beta, A);
+  // A is promoted: stable 27.1.0, published later than B.
+  const promoted = channelFiles("stable", { commit: A, version: "27.1.0", releasedAt: "2027-03-12T10:00:00Z" });
+  const { latest } = await checkChannel(root, "stable", { ...(await releaseServer(t, promoted)).options, now: Date.parse("2027-03-12T12:00:00Z") });
+  const staged = await stageVersion(latest, { root, record: () => {} });
+  assert.deepEqual(staged, { directory: versionPath(root, A), reused: true });
+  assert.deepEqual(currentRelease(versionPath(root, A)), { version: "27.1.0", commit: A, releasedAt: "2027-03-12T10:00:00Z", checkout: false, channel: "stable" });
+  selectChannel(root, "stable");
+  activateVersion(root, "stable", latest, { resultPath });
+  assert.deepEqual([readActive(root).stable, readActive(root).beta], [A, null], "27.1.0 overtook beta B: beta runs stable's release");
+  // Nothing written when release.json already says it.
+  const stamp = join(versionPath(root, A), "release.json");
+  const written = statSync(stamp).mtimeMs;
+  await stageVersion(latest, { root, record: () => {} });
+  assert.equal(statSync(stamp).mtimeMs, written);
+  assert.deepEqual(readdirSync(versionPath(root, A)).filter((name) => name.endsWith(".tmp")), [], "no temporary file is left");
 });

@@ -87,12 +87,19 @@ export function inactiveToolGroups(definitions, active) {
 }
 
 // The compact system-prompt catalog of groups that are not loaded yet.
-export function toolGroupCatalog(definitions, active) {
+// inResult: every group is listed whether loaded or not, and a loaded
+// group's tools come with its load result (src/protocol.js, deliveries), so
+// the catalog stays the same when one is loaded (#789).
+export function toolGroupCatalog(definitions, active, { inResult = false } = {}) {
   const groups = inactiveToolGroups(definitions, active);
   if (!groups.length) return "";
   return "TOOL GROUPS (load on demand)\n" +
-    "More tools are available than are listed. load_tools({\"groups\":[\"id\"]}) adds a group's tools from your " +
-    "next step for the rest of this conversation; calling one of its tools directly also loads it.\n" +
+    (inResult
+      ? "More tools are available than are listed. load_tools({\"groups\":[\"id\"]}) loads a group for the rest of this " +
+        "conversation: its tools and their arguments come with the result, for use from your next step. Calling one of " +
+        "its tools directly also loads it.\n"
+      : "More tools are available than are listed. load_tools({\"groups\":[\"id\"]}) adds a group's tools from your " +
+        "next step for the rest of this conversation; calling one of its tools directly also loads it.\n") +
     groups.map((group) => `- ${group.id}: ${group.title}. ${group.summary} Tools: ${group.tools.join(", ")}.`).join("\n");
 }
 

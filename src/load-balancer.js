@@ -16,6 +16,7 @@ import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, prov
 import { normalizeToolMode } from "./config.js";
 import { nextDayStart, unstatedLimitEnd, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { modelProfile } from "./model-profiles.js";
 
 export const MAX_COOLDOWN_MS = 10 * 60_000;
 // How long a provider rests after a failure, by kind, when it gives no
@@ -209,10 +210,13 @@ function selectedEndpoint(state, selection) {
 //   routes:   balanced or fallback providers (see balanceRoutes);
 //   blocked:  the provider, when it is switched off by a usage limit and no
 //             other provider serves the model (the request fails at once);
-//   readError: why providers.json could not be read, if it could not.
+//   provider: the saved provider the request's endpoint is (null: none is);
+//   readError: why providers.json could not be read, if it could not;
+//   selectionMissing: the chat chose a provider that is no longer saved
+//             (deleted while it worked); the plan shows the default.
 export function requestPlan(env = process.env, read = readProviders, selection = null) {
   const { state, error: readError } = safeRead(read);
-  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, readError };
+  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, provider: null, readError, selectionMissing: false };
   const endpoint = selectedEndpoint(state, selection);
   const view = endpoint ? { ...state, active: endpoint.id } : state;
   const model = endpoint?.model ?? env.MODEL;
@@ -221,7 +225,50 @@ export function requestPlan(env = process.env, read = readProviders, selection =
     : { model, toolMode: normalizeToolMode(env.TOOL_MODE || "bridge"), kind: env.MODEL_RUNTIME || "api" });
   // Without routes the request goes to its own endpoint: the chat's provider or the default one.
   const target = endpoint ? view.providers.find((provider) => provider.id === endpoint.id) : defaultProvider(state, env);
-  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null, readError: null };
+  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null,
+    provider: target ?? null, readError: null, selectionMissing: Boolean(selection && !endpoint) };
+}
+
+// The model profile (src/model-profiles.js) of a request with this plan:
+// its endpoint's, with the profile chosen for that provider in Settings,
+// Models. Balanced routes are API providers in the same tool mode; the
+// request is built once for the chat's own endpoint, so its profile decides.
+// When the endpoint's provider is switched off and the request goes to
+// other providers in its place (a Claude Code or Codex sign-in off for its
+// usage limit, served by an API provider), the first of them decides: a
+// runtime's layout is not an API's (#991).
+//   toolMode: the chat's tool mode (by default the endpoint's);
+//   promptCaching: PROMPT_CACHING;
+//   refusesInstructions: whether this endpoint refused a system or
+//   developer message in this process (#791); the provider's own flag from
+//   the connection check counts too.
+export function planProfile(plan, env = process.env, { toolMode, promptCaching = false, refusesInstructions = false } = {}) {
+  const standIn = standInRoute(plan);
+  if (standIn) return routeProfile(plan, standIn, env, { toolMode, promptCaching, refusesInstructions });
+  const kind = plan?.endpoint?.kind ?? (env.MODEL_RUNTIME || "api");
+  const own = (plan?.provider?.kind ?? "api") === kind;
+  const endpoint = { kind, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
+    profile: own ? plan?.provider?.profile ?? null : null,
+    instructionRole: refusesInstructions || (own && plan?.provider?.instructionRole === "user") ? "user" : null };
+  return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
+}
+
+// The route a request goes to in place of its own provider, which is
+// switched off (not among the routes): the first route, or null.
+function standInRoute(plan) {
+  const routes = Array.isArray(plan?.routes) ? plan.routes : [];
+  if (!routes.length || !plan.provider || routes.some((route) => route.id === plan.provider.id)) return null;
+  return routes[0];
+}
+
+// planProfile for a route: an API provider, with its own chosen profile and
+// instruction role.
+function routeProfile(plan, route, env, { toolMode, promptCaching, refusesInstructions }) {
+  const provider = plan.state?.providers?.find((entry) => entry.id === route.id) ?? null;
+  const endpoint = { kind: "api", apiUrl: route.apiUrl ?? "", model: route.model ?? plan.model ?? env.MODEL ?? "",
+    profile: provider?.profile ?? null,
+    instructionRole: refusesInstructions || provider?.instructionRole === "user" ? "user" : null };
+  return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
 }
 
 // What the model picker shows for a chat: the providers its requests use
@@ -249,12 +296,17 @@ export function recordUsageLimit(id, { now = new Date(), resetAt = null, disable
 function blockedError(provider, model) {
   return Object.assign(new Error(`${provider.name} reached its usage limit and is off until ${untilLabel(provider.disabledUntil)}. ` +
     `No other saved provider serves ${model || "this model"}. Choose another provider or model in the model picker, or re-enable ` +
-    `${provider.name} in Settings, Models.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
+    `${provider.name} in Settings, AI model.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
 function unreadableProvidersError(cause) {
   const reason = cause?.message ? `${cause.message} ` : "The saved providers could not be read. ";
   return new Error(`${reason}This chat uses its own provider, so the request was not sent to the default one.`, { cause });
+}
+
+function missingProviderError() {
+  return new Error("The provider this chat uses is no longer saved (it was deleted in Settings, AI model), so the request was not " +
+    "sent to the default one. Choose a provider and model for this chat in the model picker.");
 }
 
 // The saved provider whose usage limit an endpoint reported: a route or a
@@ -277,8 +329,9 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     : requestPlan(env, read, selection);
   // A chat that chose its own provider is never sent to the default one
   // (perhaps a cloud service instead of a local model) because the saved
-  // providers could not be read.
+  // providers could not be read or its provider was deleted while it worked.
   if (selection && plan.readError) throw unreadableProvidersError(plan.readError);
+  if (plan.selectionMissing) throw missingProviderError();
   if (plan.blocked) throw blockedError(plan.blocked, plan.model);
   const balancer = rest.balancer ?? providerBalancer;
   // A provider this process switched off is among the routes again: its limit
@@ -309,6 +362,6 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     const resumeAt = resets.length ? new Date(Math.min(...resets.map((until) => until.getTime()))) : null;
     const others = limited.length > 1 ? ` (as did ${limited.length - 1} other provider${limited.length === 2 ? "" : "s"} for this model)` : "";
     throw Object.assign(new Error(`${last.name} reached its usage limit${others}${last.until ? `, so Wingman switched it off until ${untilLabel(last.until)}` : ""}. ` +
-      "Choose another provider in the model picker, or re-enable it in Settings, Models, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
+      "Choose another provider in the model picker, or re-enable it in Settings, AI model, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
   }
 }

@@ -1,0 +1,9 @@
+From: Voltaire Energy <accounts@voltaire-energy.example>
+Date: 2026-12-04
+Subject: Invoice VE-88412
+
+Dear customer,
+
+Invoice VE-88412 for your electricity use from 2026-11-01 to 2026-11-30: 112.30 EUR, due 2026-12-28.
+
+Voltaire Energy accounts

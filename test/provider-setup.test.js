@@ -32,6 +32,7 @@ const providers = await import("../src/providers.js");
 const { resolveContextBudget, describeContextBudget } = await import("../src/context-window.js");
 const { interactiveSetup } = await import("../src/agent/setup.js");
 const { createAgent } = await import("../src/agent.js");
+const { isWarningActivity } = await import("../src/terminal-ui-shared.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
@@ -79,7 +80,7 @@ function addProvider(fields) {
 // ------------------------------------------------------------- presets --
 
 test("service presets name a base URL, a starting tool mode and where to get a key", () => {
-  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "ollama", "lmstudio"]);
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "ollama", "lmstudio"]);
   for (const preset of PROVIDER_PRESETS) {
     assert.match(preset.apiUrl, /^https?:\/\/[^/]+.*\/v1$/);
     assert.ok(["native", "bridge"].includes(preset.toolMode));
@@ -91,6 +92,70 @@ test("service presets name a base URL, a starting tool mode and where to get a k
   assert.equal(presetForUrl("https://gateway.example/v1"), OTHER_PRESET);
   assert.equal(findPreset("ollama").keyless, true);
   assert.equal(DEFAULT_TOOL_MODE, "bridge");
+  assert.equal(findPreset("anthropic").apiUrl, "https://api.anthropic.com/v1");
+  assert.equal(presetForUrl("https://api.anthropic.com/v1/"), "anthropic");
+});
+
+// #812: Azure OpenAI, commercial and Government, reached by resource name.
+test("Azure presets build the address from the resource name and recognise it again", async () => {
+  const { hasResource, presetAddress, resourceOf } = await import("../src/provider-presets.js");
+  const azure = findPreset("azure"), government = findPreset("azure-government");
+  assert.equal(hasResource(azure), true);
+  assert.equal(hasResource(findPreset("openai")), false);
+  assert.equal(presetAddress(azure, "contoso-ai"), "https://contoso-ai.openai.azure.com/openai/v1");
+  assert.equal(presetAddress(government, " Contoso-AI "), "https://contoso-ai.openai.azure.us/openai/v1");
+  assert.equal(presetAddress(findPreset("openai"), "ignored"), "https://api.openai.com/v1");
+  // Not a resource name: no address.
+  for (const name of ["", "a", "-lead", "trail-", "has.dot", "has space", "x".repeat(65), "evil.com/x?"]) assert.equal(presetAddress(azure, name), "", name);
+  assert.equal(presetAddress(azure, "x".repeat(64)).length > 0, true);
+  // A saved address finds its preset and resource again, Government apart from commercial.
+  assert.equal(presetForUrl("https://contoso-ai.openai.azure.us/openai/v1/"), "azure-government");
+  assert.equal(presetForUrl("https://CONTOSO-AI.openai.azure.com/openai/v1"), "azure");
+  assert.equal(resourceOf(government, "https://contoso-ai.openai.azure.us/openai/v1"), "contoso-ai");
+  assert.equal(resourceOf(azure, "https://contoso-ai.openai.azure.us/openai/v1"), "");
+  // Another path, host, port or scheme is not the preset.
+  for (const url of ["https://contoso-ai.openai.azure.com/openai/deployments/gpt/v1", "https://a.b.openai.azure.com/openai/v1",
+    "https://contoso-ai.openai.azure.com:8443/openai/v1", "http://contoso-ai.openai.azure.com/openai/v1", "https://openai.azure.com.evil.test/openai/v1",
+    "https://contoso-ai.openai.azure.com/openai/v1?x=1", "not a url"]) {
+    assert.equal(presetForUrl(url), OTHER_PRESET, url);
+  }
+  // The form and terminal setup both use the resource name.
+  const form = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
+  assert.match(form, /hasResource\(preset\) && <div className="wide"><Field label="Resource name"/);
+  assert.match(form, /presetAddress\(findPreset\(previous\.service\), resource\)/);
+  assert.match(readFileSync(new URL("../src/agent/setup.js", import.meta.url), "utf8"), /hasResource\(preset\) \? await askResourceAddress\(ui, preset\)/);
+});
+
+// #812: a local server being added starts in native mode when the check passes.
+test("adding a local server runs the tool check first unless a check or the person already chose", async () => {
+  const { needsToolCheck } = await import("../src/provider-presets.js");
+  const ollama = findPreset("ollama");
+  assert.equal(ollama.toolMode, "bridge", "until a check passes");
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: " llama3 ", check: null, modeChosen: false }), true);
+  // A check of this model already chose a mode; one of another model did not.
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "llama3", toolMode: "native" } }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "qwen3", toolMode: "native" } }), true);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "llama3", toolMode: null } }), true);
+  // Not for: a chosen mode, no model, an edit, a cloud service, Other.
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", modeChosen: true }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: " " }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: { id: "p1" }, model: "llama3" }), false);
+  assert.equal(needsToolCheck({ preset: findPreset("openai"), provider: null, model: "gpt" }), false);
+  assert.equal(needsToolCheck({ preset: null, provider: null, model: "gpt" }), false);
+
+  // The form saves with the check's mode: native when it passes, the bridge when it fails.
+  const form = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
+  assert.match(form, /needsToolCheck\(\{ preset, provider, model: values\.model, check, modeChosen \}\)\) \{\s*checked = await runCheck\(values\.model\.trim\(\)\);\s*toolMode = checked\?\.toolMode \?\? toolMode;/);
+  // So does what it found about system messages (#791).
+  assert.match(form, /if \(values\.kind === 'api' && typeof checked\?\.instructionRole === 'string'\) fields\.instructionRole = checked\.instructionRole;/);
+  assert.match(form, /apiKey: keyToSend\(\), toolMode, model:/);
+  // What that check (the form's api.checkProvider) answers for a local server.
+  const checked = (nativeOk) => checkProviderFields({ kind: "api", apiUrl: ollama.apiUrl, apiKey: PLACEHOLDER_KEY, model: "llama3" }, {
+    listModels: async () => ["llama3"],
+    callModel: async (_history, _onText, _signal, options) => (!nativeOk ? final("I have no tools.") : options.toolChoice === "none" ? final("Listed.") : listingCall()),
+  });
+  assert.equal((await checked(true)).toolMode, "native");
+  assert.equal((await checked(false)).toolMode, "bridge");
 });
 
 test("desktop and terminal agree on the tool mode when no check ran", () => {
@@ -164,10 +229,10 @@ test("each common failure gets its own sentence naming the provider or host and 
   const missing = say({ status: 404, message: "404 The model `vendor/model` does not exist" });
   const refused = say({ message: "Connection error.", cause: connectionFailure("ECONNREFUSED") }, local);
   const dns = say({ message: "Connection error.", cause: connectionFailure("ENOTFOUND") }, { name: "Gateway", apiUrl: "https://nowhere.invalid/v1" });
-  assert.match(auth, /^OpenRouter rejected the API key \(HTTP 401\)\. Open Settings → Models to update the key\.$/);
+  assert.match(auth, /^OpenRouter rejected the API key \(HTTP 401\)\. Open Settings, AI model to update the key\.$/);
   assert.match(missing, /^OpenRouter does not serve the model "vendor\/model" \(HTTP 404\)\. Choose another model with the model picker\.$/);
   assert.match(refused, /^Nothing is answering at localhost:11434 \(connection refused\)\. Check that the server at localhost:11434 is running\.$/);
-  assert.match(dns, /^The address nowhere\.invalid could not be found \(ENOTFOUND\)\. Check the address in Settings → Models/);
+  assert.match(dns, /^The address nowhere\.invalid could not be found \(ENOTFOUND\)\. Check the address in Settings, AI model/);
   assert.equal(new Set([auth, missing, refused, dns]).size, 4);
   assert.match(say({ status: 404, message: "404 Not Found" }), /no chat endpoint at https:\/\/openrouter\.ai\/api\/v1.*end in \/v1/);
 });
@@ -280,6 +345,36 @@ test("the connection check reports a rejected key and an unreachable address in 
   assert.match(noList.message, /no model list at this address \(HTTP 404\).*end in \/v1/);
 });
 
+test("the connection check sends a system message; a provider that refuses it is checked again without and gets the instructions as user text (#791)", async () => {
+  const listModels = async () => ["m"];
+  const roles = [];
+  const refusing = async (history, _onText, _signal, options) => {
+    roles.push(history[0].role);
+    if (history[0].role === "system") {
+      throw Object.assign(new Error("Gateway refused the request (HTTP 400)."), { status: 400, failureKind: "bad_request",
+        cause: new Error("400 Unsupported value: 'messages[0].role' does not support 'system' with this model.") });
+    }
+    return options.toolChoice === "none" ? final("Listed.") : listingCall();
+  };
+  const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: refusing });
+  assert.deepEqual([refused.nativeTools, refused.toolMode, refused.instructionRole], ["pass", "native", "user"]);
+  assert.match(refused.message, /Gateway refuses a system message, so Wingman sends its instructions as user text./);
+  assert.deepEqual(roles, ["system", "user", "user"]);
+  // One that takes it says so; OpenAI's reasoning models get a developer message.
+  const seen = [];
+  const taking = async (history, _onText, _signal, options) => { seen.push(history[0].role); return options.toolChoice === "none" ? final("Listed.") : listingCall(); };
+  const took = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: taking });
+  assert.deepEqual([took.nativeTools, took.instructionRole], ["pass", ""]);
+  assert.deepEqual(seen, ["system", "system"]);
+  seen.length = 0;
+  await checkProvider({ kind: "api", apiUrl: "https://api.openai.com/v1", apiKey: "x", model: "o3" }, { listModels: async () => ["o3"], callModel: taking });
+  assert.deepEqual(seen, ["developer", "developer"]);
+  // A check that could not tell says nothing about it.
+  const offline = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" },
+    { listModels, callModel: async () => { throw Object.assign(new Error("Connection error."), { cause: connectionFailure("ECONNRESET") }); } });
+  assert.equal("instructionRole" in offline, false);
+});
+
 test("a gateway that drops tool calls, or refuses them, gets the text bridge", async () => {
   const listModels = async () => ["m"];
   const dropped = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: async () => final("I have no tools.") });
@@ -333,7 +428,7 @@ test("a blank key in the check uses the saved key only for the address it was sa
 test("desktop first-run setup is the Settings form, not prompt cards", async () => {
   const asked = [];
   const ui = { setupInSettings: true, pickSetting: async () => { asked.push("choice"); return "api"; }, ask: async () => { asked.push("ask"); return "x"; } };
-  await assert.rejects(interactiveSetup(ui), (error) => error.setupInSettings === true && /Settings, Models/.test(error.message));
+  await assert.rejects(interactiveSetup(ui), (error) => error.setupInSettings === true && /Settings, AI model/.test(error.message));
   assert.deepEqual(asked, []);
 });
 
@@ -410,7 +505,7 @@ test("at the limit of saved windows the newest are kept, and what is written is 
   providers.setProviderWindow(gateway.id, "newer-model", 100_000);
   assert.deepEqual(["model-1", "model-2", "newer-model"].map((model) => providers.providerWindow(saved(), model)), [9_999, null, 100_000]);
 
-  // Settings, Models: the form's window is saved too.
+  // Settings, AI model: the form's window is saved too.
   const edited = providers.saveProvider({ id: gateway.id, name: "Gateway", apiUrl: address, model: "form-model", contextTokens: "64000" });
   assert.equal(edited.windows["form-model"], 64_000);
   assert.deepEqual([providers.providerWindow(saved(), "form-model"), providers.providerWindow(saved(), "model-3")], [64_000, null]);
@@ -440,6 +535,14 @@ test("the saved window is used for the request's endpoint before CONTEXT_TOKENS,
   assert.match(describeContextBudget(resolveContextBudget({}, {}), "m"), /\/context window <tokens>/);
 });
 
+test("an endpoint from the environment, with no provider saved, has no saved window", () => {
+  // The connection given only as API_URL/API_KEY/MODEL in the environment:
+  // nothing is saved, so there is no active provider to compare with.
+  const none = { providers: [], active: "", balance: { enabled: false } };
+  assert.equal(providers.endpointProvider(none, { apiUrl: "https://a.invalid/v1" }), null);
+  assert.equal(providers.configuredWindow(none, [{ apiUrl: "https://a.invalid/v1", model: "model-a" }]), null);
+});
+
 test("two chats on two models are budgeted for their own windows, without CONTEXT_TOKENS", async () => {
   const a = addProvider({ name: "A", apiUrl: "https://a.invalid/v1", model: "model-a", contextTokens: "16384" });
   const b = addProvider({ name: "B", apiUrl: "https://b.invalid/v1", model: "model-b", contextTokens: "65536" });
@@ -455,19 +558,26 @@ test("two chats on two models are budgeted for their own windows, without CONTEX
   assert.doesNotMatch(readFileSync(CONFIG_PATH, "utf8"), /CONTEXT_TOKENS/);
 });
 
-test("an unknown window is pointed out once per model, with how to set it", async () => {
+test("an unknown window is never a chat message: the activity says how to set it, and the UI is told which model (#742)", async () => {
   const p = addProvider({ name: "Self-hosted", apiUrl: "https://selfhosted.invalid/v1", model: "unknown-window-model" });
-  const { agent, ui } = await agentWith(async () => final("ok"));
+  const ui = mockUi();
+  ui.contextWindow = (value) => ui.events.push(["contextWindow", value]);
+  const { agent } = await agentWith(async () => final("ok"), { ui });
   agent.useChatModel({ providerId: p.id, model: "unknown-window-model" });
   await agent.submit("one");
   await agent.submit("two");
-  const notes = messages(ui, "SYSTEM").filter((text) => /does not report its context window/.test(text));
-  assert.equal(notes.length, 1);
-  assert.match(notes[0], /^unknown-window-model on Self-hosted does not report its context window, so Wingman assumes 32,000 tokens.*\/context window <tokens>.*Settings → Models/);
-  const other = await agentWith(async () => final("ok"));
-  other.agent.useChatModel({ providerId: p.id, model: "unknown-window-model" });
-  await other.agent.submit("three");
-  assert.equal(messages(other.ui, "SYSTEM").filter((text) => /does not report/.test(text)).length, 0, "once per model for the process");
+  assert.deepEqual(messages(ui, "SYSTEM").filter((text) => /context window/i.test(text)), [], "no SYSTEM notice in the chat");
+  const told = ui.events.filter(([name]) => name === "contextWindow").map(([, value]) => value);
+  assert.equal(told.length, 2, "before each request");
+  assert.deepEqual(told[0], { providerId: p.id, provider: "Self-hosted", model: "unknown-window-model", assumedTokens: 32_000 });
+  const activity = ui.events.filter(([name]) => name === "activity").map(([, text]) => text);
+  assert.ok(activity.some((text) => /^Context window unknown for unknown-window-model; assuming 32,000 tokens.*\/context window <tokens>.*Settings, AI model/.test(text)), activity.join("\n"));
+  // The terminals show that line even with the activity log off.
+  assert.equal(isWarningActivity(activity.find((text) => text.startsWith("Context window unknown"))), true);
+  // Once a window is saved, the UI hears that it is known.
+  await agent.submit("/context window 131072");
+  await agent.submit("three");
+  assert.equal(ui.events.filter(([name]) => name === "contextWindow").at(-1)[1], null);
 });
 
 test("/context window saves this chat's model window, and /context names it as the source", async () => {
@@ -500,4 +610,13 @@ test("a server's stated context limit is saved for its model and explained, with
   const next = await agentWith(async (_messages, _onText, _signal, options) => { budgets.push(options.tuning.contextBudget); return final("ok"); });
   await next.agent.submit("again");
   assert.deepEqual([budgets[0].source, budgets[0].tokens], ["model", 16_384]);
+});
+
+test("the desktop's window setter saves and clears one model's window, and refuses a bad value (#742)", async () => {
+  const p = addProvider({ name: "Async box", apiUrl: "https://async-box.invalid/v1", model: "async-model" });
+  await providers.setProviderWindowAsync(p.id, "async-model", 65_536);
+  assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows["async-model"], 65_536);
+  await assert.rejects(providers.setProviderWindowAsync(p.id, "async-model", 12), /A context window is between/);
+  await providers.setProviderWindowAsync(p.id, "async-model", null);
+  assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows?.["async-model"], undefined);
 });

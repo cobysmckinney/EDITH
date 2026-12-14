@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
-import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
+import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
+import { unreadableSessionsText } from "../unreadable-sessions.js";
 import { notifyConversationRestored } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
@@ -21,11 +22,12 @@ import { buildRequestMessages } from "../protocol.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
-import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
+import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
 import { deleteBot } from "../bots.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
-import { historyEntries, resumeSummary } from "./history-view.js";
+import { historyEntries, interruptedOperations, resumeSummary } from "./history-view.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 export function installCommandHandlers(ctx) {
   const { ui, dependencies, callApi, getModels, recoveryOwner, usage, display, checkCurrent } = ctx;
@@ -37,10 +39,13 @@ export function installCommandHandlers(ctx) {
     try {
       if (command === "/save") {
         if (argument) throw new Error("Usage: /save");
-        // A save the user asks for keeps the conversation (Keep): History's
+        // A save the user asks for pins the conversation (Pin; "kept" in stored data): History's
         // budget never removes it, and its later records are kept too.
         ctx.conversationKept = true;
         const saved = saveSession({ ...ctx.sessionState(), kept: true });
+        // With recovery off, this save is the session a host reopens or
+        // deletes the conversation by (reopenSessionId).
+        ctx.noteConversationSaved(saved.id);
         ui.activity(`Conversation saved to ${saved.file}`);
         return display("Sessions", `Conversation saved as ${saved.id}.`);
       }
@@ -56,8 +61,11 @@ export function installCommandHandlers(ctx) {
         }
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
-        return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.kept ? " [kept]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+        const listing = entries.length ? entries.map((entry) =>
+          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.";
+        // Conversations the store layer set aside (#778): the line History shows.
+        const unreadable = unreadableSessionsText(unreadableSessions());
+        return display("Sessions", unreadable ? `${unreadable}.\n\n${listing}` : listing);
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
@@ -73,10 +81,6 @@ export function installCommandHandlers(ctx) {
       if (readTunables().tunables.recoveryEnabled) {
         (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       }
-      await ctx.computerSession.reset();
-      // A request that started while the desktop session was resetting would
-      // be orphaned by the swap below and leave the chat busy for good.
-      if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
       ctx.cancelSideQuestion();
       ctx.generation++;
@@ -110,7 +114,7 @@ export function installCommandHandlers(ctx) {
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
       ui.message("SESSION", resumeSummary({ savedModel: saved.model, currentModel: ctx.currentModel(), savedWorkspace: saved.workspace,
-        foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode }));
+        foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode, interrupted: interruptedOperations(ctx.conversation) }));
       ui.activity(`Resumed ${saved.id}: tool mode ${ctx.toolMode} (in memory only); endpoint and key unchanged.`);
       if (directoryWarning) ui.message("SYSTEM", directoryWarning);
       // What features show beside the conversation (its artifacts) comes back.
@@ -121,9 +125,17 @@ export function installCommandHandlers(ctx) {
   }
 
   function schedulerRunnerText(status) {
-    if (status.blocked) return `Scheduling is blocked: ${status.reason ?? "the scheduler lock at ~/.edith/scheduler.lock could not be checked."}`;
+    if (status.blocked) return `Scheduling is blocked: ${status.reason ?? `the scheduler lock at ${DATA_DIR_LABEL}/scheduler.lock could not be checked.`}`;
     return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
       : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";
+  }
+
+  // A damaged schedule.json that was set aside (#778): one line before the list.
+  function scheduleFileText() {
+    let notice = null;
+    try { notice = scheduleFileNotice(); } catch { /* nothing to say */ }
+    return notice ? "The scheduled tasks file could not be read, so Wingman carried on from its last good copy. " +
+      `The damaged file is kept as ${notice.kept} in ${DATA_DIR_LABEL}.\n\n` : "";
   }
 
   function scheduleListText() {
@@ -133,7 +145,7 @@ export function installCommandHandlers(ctx) {
     catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
     const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
       : "No scheduled tasks. Ask Wingman to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
-    return `${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
+    return `${scheduleFileText()}${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
   // A bot is a scheduled job with a notebook, a chat queue and run records
@@ -143,9 +155,12 @@ export function installCommandHandlers(ctx) {
     return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
   }
 
+  // A bare /schedule in the desktop opens the Bots page's Upcoming view
+  // (ui.openSchedule); /schedule list prints the jobs with their ids.
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
+      if (!argument.trim() && ui.openSchedule) return ui.openSchedule();
       if (action === "list") return display("Schedule", scheduleListText());
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
       if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);
@@ -166,10 +181,10 @@ export function installCommandHandlers(ctx) {
     const line = (label, total) => `${label.padEnd(14)}${total.requests ? `${formatUsage(total)} · ${total.requests} requests` : "no usage recorded"}`;
     const prices = readTunables().tunables.prices;
     const notes = [];
-    if (usage.session.requests === 0 && usage.turn.requests === 0) notes.push("No token counts yet. If replies have finished, the endpoint may not report usage; set STREAM_USAGE=1 in ~/.edith/config if it supports stream_options.");
+    if (usage.session.requests === 0 && usage.turn.requests === 0) notes.push(`No token counts yet. If replies have finished, the endpoint may not report usage; set STREAM_USAGE=1 in ${DATA_DIR_LABEL}/config if it supports stream_options.`);
     notes.push(Number.isFinite(prices.input) && Number.isFinite(prices.output)
       ? "Costs are estimates from the PRICE_* settings."
-      : "Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ~/.edith/config for cost estimates.");
+      : `Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ${DATA_DIR_LABEL}/config for cost estimates.`);
     if (usage.charsPerToken) notes.push(`Measured ${usage.charsPerToken.toFixed(2)} characters per token.`);
     notes.push(describeContextBudget(ctx.applyContextBudget(readTunables().tunables), ctx.currentModel()));
     return display("Usage", [
@@ -246,7 +261,7 @@ export function installCommandHandlers(ctx) {
         { key: "agents_path", label: `AGENTS.md path  ${agentsPath}` },
       ];
       if (legacyImportAvailable) {
-        items.push({ key: "legacy_import", label: "Import legacy ~/.edith/notes.md into AGENTS.md" });
+        items.push({ key: "legacy_import", label: `Import legacy ${DATA_DIR_LABEL}/notes.md into AGENTS.md` });
       }
       items.push({ key: "close", label: "Close settings" });
 
@@ -329,21 +344,22 @@ export function installCommandHandlers(ctx) {
     const customErrors = ctx.userTools.filter((t) => t.error).map((t) => `${t.filename} (${t.error})`);
     return (
       `Mode: ${ctx.toolMode}\n` +
+      `Model profile: ${ctx.requestProfile(ctx.toolMode, {}).label} (chosen per provider in the desktop app's Settings, AI model)\n` +
       `Built-in tools: ${builtInNames}\n` +
       (groups ? `Tool groups (sent once loaded with load_tools or by calling one of their tools; reset by /new):\n${groups}\n` : "") +
       `Shell (${SHELL_TOOL_NAME}): ${SHELL_DESCRIPTION}. ` +
       `Timeout ${DEFAULT_SHELL_TIMEOUT_MS / 1000}s default, ${MAX_SHELL_TIMEOUT_MS / 1000}s max; ` +
       `long output keeps the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ` +
       `${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters of each stream.\n` +
-      `Computer (computer): Cua SDK only; use status, list_windows and exact handles.\n` +
-      `Custom tools (~/.edith/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
+      `Custom tools (${DATA_DIR_LABEL}/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
-      `Skills (built in, plus ~/.edith/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Wingman sends no competing system/developer prompt. Runtime environment, skills, " +
-      "and AGENTS.md are supplied as user-level context.\n\n" +
+      `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
+      "Wingman's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
+      "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
-      "edith: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
+      "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
       "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
     );
@@ -376,9 +392,11 @@ export function installCommandHandlers(ctx) {
     const tunables = ctx.readRequestTunables();
     const options = ctx.apiOptions(current, tunables);
     const definitions = probeDefinitions();
+    // Laid out as this chat's requests are, without cache markers.
+    const profile = ctx.requestProfile(mode, { ...tunables, promptCaching: false });
     // The probe's history, fitted to the budget, in Wingman's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages({ history: items, mode, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+      const build = (items) => buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
         categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
@@ -429,10 +447,10 @@ export function installCommandHandlers(ctx) {
       "a couple at a time, about the exact goal, the concrete steps, which applications or " +
       "websites are involved, decision points and edge cases, what must be confirmed with me " +
       "before acting (anything irreversible), and what should vary between runs (parameters) " +
-      "versus stay fixed. If the task involves a website or application, you may use the " +
-      "computer tool yourself to look around read-only (list_windows, get_window_state, " +
-      "get_browser_state) and ground your questions in what you actually see rather than only in " +
-      "my description - do not take any state-changing action without asking first. Do not write " +
+      "versus stay fixed. If the task involves a website, you may open it with the browser tool " +
+      "(where it is available) to look around read-only and ground your questions in what you " +
+      "actually see rather than only in my description - do not take any state-changing action " +
+      "without asking first. Do not write " +
       "the skill file until you are confident you understand the whole task and I've confirmed it. " +
       "When ready, write a generalized, step-by-step skill (not a one-time transcript) in the same " +
       "structure as Wingman's built-in workflows: a title, a first paragraph saying what it does " +

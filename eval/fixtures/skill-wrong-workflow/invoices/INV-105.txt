@@ -1,0 +1,5 @@
+Invoice INV-105
+Customer: Okonkwo Catering
+Issued: 2026-11-03
+Amount: 315.50 EUR
+Status: open

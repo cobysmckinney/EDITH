@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, Toggle, Switch, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // The whole settings object the main process expects, from a view, with
 // one subagent's fields changed. Values equal to its defaults are dropped

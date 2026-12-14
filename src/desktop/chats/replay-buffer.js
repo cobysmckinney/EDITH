@@ -7,13 +7,14 @@ import { appendTail } from "../step-progress.js";
 export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
 // One-off view nudges that must not repeat when a chat is shown again. A side
 // answer (/btw) is not part of the conversation, so it is not replayed either.
-const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help"]);
+const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help", "open-schedule"]);
 
 // Rough size of an event for the replay budget.
 function eventSize(event) {
   if (event.type === "append") return event.text.length;
   if (event.type === "message") return event.entry.text.length + 64;
   if (event.type === "step-finish") return String(event.detail ?? "").length + String(event.summary ?? "").length + 64;
+  if (event.type === "step-start") return String(event.target ?? "").length + 128;
   return 128;
 }
 
@@ -23,7 +24,7 @@ function eventSize(event) {
 // run whose end was not trimmed, its steps still running, a prompt still
 // open and a follow-up still queued. Bounded: one event per kind and at most
 // MAX_CARRIED_STEPS running steps.
-const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible", "continuation"]);
+const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible", "continuation", "context-window"]);
 const MAX_CARRIED_STEPS = 64;
 function createCarriedState() {
   const kept = new Map();

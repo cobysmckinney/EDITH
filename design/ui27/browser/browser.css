@@ -1,0 +1,233 @@
+/* Browser QoL mockups: the proposed pieces of the three directions, on top
+   of src/desktop/style.css and ../ui27.css. Classes start with b-. Only the
+   tokens style.css defines: no new colours, no new decoration. Not shipped. */
+
+/* ---------- Board chrome ---------- */
+.b-facts ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: grid; gap: 4px; }
+.b-facts strong { color: var(--ink); }
+.scene-letter { min-width: 34px; }
+.b-tile { border: 0; }
+.b-tile > .browser-panel { border-left: 0; }
+
+/* ---------- Common ---------- */
+.b-body { flex: 1; min-height: 0; display: flex; }
+.b-stage { position: relative; flex: 1; min-width: 0; }
+.b-pointer { position: absolute; z-index: 6; pointer-events: none; filter: drop-shadow(0 1px 1px #0005); }
+.b-site { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--raised); color: var(--muted); font: 700 10px/1 var(--sans); }
+.browser-tab.selected .b-site, .b-row:hover .b-site, .b-row.b-on .b-site { background: var(--line); color: var(--ink); }
+.b-site.b-big { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; }
+.b-kbd { padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--faint); font: 11px/16px var(--sans); white-space: nowrap; }
+.b-tag { flex: none; padding: 0 6px; border-radius: 9px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.b-tag.b-agent { background: var(--working-tint); color: var(--working); }
+.b-muted { color: var(--faint); }
+
+/* A link in a page (site colours) and the one under the pointer. */
+.u-web a.b-wl { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+.u-web a.b-wl-hover { text-decoration-thickness: 2px; background: #1d4ed814; }
+/* Wingman's target, drawn by the overlay view (direction B only). */
+.b-ring { outline: 2px solid var(--working); outline-offset: 3px; }
+
+/* ---------- Toolbar ---------- */
+.b-toolbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 8px; background: var(--ground); }
+.b-toolbar .icon-button { width: 30px; height: 30px; }
+.b-toolbar .icon-button[aria-expanded=true], .b-toolbar .icon-button.b-pressed { background: var(--raised); color: var(--ink); }
+.b-forward svg { transform: none; }
+.b-back-hold { position: relative; }
+.b-back-hold::after { content: ''; position: absolute; right: 4px; bottom: 4px; border: 3px solid transparent; border-right-color: var(--faint); border-bottom-color: var(--faint); }
+
+/* The address at rest: host plainly, the path muted; full when focused. */
+.b-addr { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; margin: 0 4px; padding: 0 6px 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); font-size: 13px; white-space: nowrap; }
+.b-addr .b-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b-host { color: var(--ink); }
+.b-path { color: var(--faint); }
+.b-addr.b-focus { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); background: var(--ground); }
+.b-addr.b-focus .b-text { color: var(--ink); }
+.b-sel { background: var(--working-tint); color: var(--ink); }
+.b-caret { display: inline-block; width: 1px; height: 15px; margin-left: 1px; vertical-align: -3px; background: var(--ink); }
+.b-addr .icon-button { width: 26px; height: 26px; }
+.b-addr .b-star-on { color: var(--ink); }
+.b-addr .b-star-on svg { fill: currentColor; }
+.b-site-button { display: inline-flex; align-items: center; color: var(--faint); }
+.b-notsecure { flex: none; display: inline-flex; align-items: center; gap: 4px; padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--line-strong); color: var(--danger); font-size: 12px; font-weight: 600; }
+.b-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 600; }
+.b-chip.b-ink { background: var(--ink); color: var(--ground); }
+
+/* Load progress: a hairline under the toolbar, in stages (RESEARCH.md). */
+.b-progress { flex: none; position: relative; height: 2px; background: transparent; }
+.b-progress > span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+
+/* The ring on a button while a download runs. */
+.b-dl-button { position: relative; }
+.b-dl-button .b-dl-ring { position: absolute; inset: 3px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--ink); border-right-color: var(--ink); }
+.b-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--ground); }
+
+/* ---------- Tabs (horizontal) ---------- */
+.b-tabs { flex: none; display: flex; align-items: center; gap: 2px; min-height: 40px; padding: 0 8px 0 10px; }
+.b-tabs .browser-tab { flex: 0 1 170px; min-width: 104px; height: 30px; border-radius: var(--radius); }
+.b-tabs .browser-tab.selected { background: var(--raised); }
+/* Close shows on the selected tab and on hover, as in Chrome: more title. */
+.b-tabs .browser-tab:not(.selected):not(:hover) .browser-tab-close { display: none; }
+.b-tabs .browser-tab:not(.selected) .browser-tab-open { padding-right: 10px; }
+.b-tabs .browser-tab-open { gap: 7px; }
+.b-tabs .browser-tab.u-unloaded .b-site { opacity: .55; }
+.b-more-tabs { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border-radius: var(--radius); color: var(--muted); font-size: 12px; font-weight: 600; }
+.b-more-tabs[aria-expanded=true] { background: var(--raised); color: var(--ink); }
+.b-tabs > .icon-button { width: 30px; height: 30px; }
+.b-tab-group { flex: none; align-self: center; margin: 0 4px 0 2px; color: var(--faint); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.b-tab-sep { flex: none; align-self: center; width: 1px; height: 18px; margin: 0 4px; background: var(--line-strong); }
+
+/* ---------- Bookmarks bar ---------- */
+.b-bmbar { flex: none; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 8px 2px; background: var(--ground); overflow: hidden; }
+.b-bm { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 116px; height: 24px; padding: 0 8px 0 6px; border-radius: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.b-bm span { overflow: hidden; text-overflow: ellipsis; }
+.b-bm:hover, .b-bm.b-on { background: var(--hover); color: var(--ink); }
+.b-bm svg { flex: none; color: var(--faint); }
+.b-bmbar .b-spacer { flex: 1; }
+
+/* ---------- Status line (A) and activity line (C) ---------- */
+.b-status { flex: none; display: flex; align-items: center; gap: 10px; height: 26px; padding: 0 6px 0 12px; border-top: 1px solid var(--line); background: var(--ground); color: var(--muted); font-size: 12px; white-space: nowrap; }
+.b-status .b-status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b-status .b-host { font-weight: 600; }
+.b-status .text-button { height: 22px; padding: 0 6px; font-size: 12px; }
+.b-status .b-sep { width: 1px; height: 14px; background: var(--line-strong); }
+.b-status.b-working { color: var(--working); }
+.b-status.b-working .b-host { color: var(--ink); }
+.b-status.b-yours { background: var(--raised); color: var(--ink); }
+.b-status .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
+.b-activity { height: 32px; }
+.b-activity .small-button { height: 24px; padding: 0 10px; font-size: 12px; }
+
+/* ---------- Popovers ---------- */
+/* Drawn over the page area. In A they sit over a still picture of the page
+   (freeze frame); in B in the overlay view; C has none (see each board). */
+.b-pop { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 1px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 16px 40px var(--shadow); text-align: left; font-size: 13px; color: var(--ink); }
+.b-pop-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; font-weight: 600; }
+.b-pop-head small { margin-left: auto; color: var(--faint); font-weight: 500; font-size: 12px; }
+.b-group { padding: 8px 8px 3px; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.b-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: 6px; color: var(--ink); font-size: 13px; text-align: left; }
+.b-row:hover, .b-row.b-on { background: var(--hover); }
+.b-row > svg { flex: none; color: var(--muted); }
+.b-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.b-row-text > span, .b-row-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-row-text small { color: var(--faint); font-size: 12px; }
+.b-row-text mark { background: none; color: var(--ink); font-weight: 700; }
+.b-row-end { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
+.b-pop-foot { display: flex; align-items: center; gap: 12px; padding: 6px 8px 2px; border-top: 1px solid var(--line); margin-top: 4px; color: var(--faint); font-size: 12px; }
+.b-field { display: flex; flex-direction: column; gap: 3px; padding: 4px 8px; }
+.b-field label { color: var(--faint); font-size: 12px; font-weight: 600; }
+.b-input { display: flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--ground); color: var(--ink); font-size: 13px; }
+.b-input.b-focus { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.b-input.b-faint { color: var(--faint); }
+.b-input.b-area { align-items: flex-start; min-height: 52px; padding: 7px 10px; }
+.b-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 8px 4px; }
+.b-actions .b-left { margin-right: auto; }
+.b-help { padding: 0 8px; color: var(--faint); font-size: 12px; line-height: 1.4; }
+
+/* The operating system's tooltip: drawn by the OS, so it floats above the
+   page. Plain box, the system's own look. */
+.b-ostip { position: absolute; z-index: 9; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--ground); color: var(--ink); font-size: 12px; box-shadow: 0 4px 10px var(--shadow); white-space: nowrap; }
+/* A native menu (Electron Menu.popup): plain rows, drawn by the OS. */
+.b-native { position: absolute; z-index: 9; min-width: 230px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 12px 30px var(--shadow); font-size: 13px; }
+.b-native div { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px; border-radius: 4px; color: var(--ink); white-space: nowrap; }
+.b-native div.b-on { background: var(--hover); }
+.b-native div i { margin-left: auto; padding-left: 18px; color: var(--faint); font-style: normal; font-size: 12px; }
+.b-native div.b-current { font-weight: 700; }
+.b-native div.b-dim { color: var(--faint); font-style: italic; }
+.b-native hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+
+/* The hover bubble of direction B: bottom left of the page, the app's look. */
+.b-bubble { position: absolute; z-index: 7; left: 0; bottom: 0; max-width: 78%; padding: 4px 10px; border: 1px solid var(--line-strong); border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; background: var(--ground); color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b-bubble .b-host { font-weight: 600; }
+.b-bubble.b-working { color: var(--working); }
+.b-bubble.b-working .b-host { color: var(--ink); }
+.b-scrim { position: absolute; inset: 0; z-index: 7; background: var(--scrim); }
+
+/* Find bar extras (the bar itself is the app's .browser-find). */
+.browser-find .b-chip { margin-left: 2px; }
+.b-findfloat { position: absolute; z-index: 8; top: 8px; right: 10px; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 10px 26px var(--shadow); font-size: 12px; color: var(--muted); }
+.b-findfloat .b-input { min-height: 28px; width: 170px; }
+.b-findfloat .icon-button { width: 26px; height: 26px; }
+.b-hit { background: #fde68a; color: #111827; border-radius: 2px; }
+.b-hit.b-current { background: #f59e0b; }
+
+/* Downloads list rows. */
+.b-dl { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; }
+.b-dl:hover { background: var(--hover); }
+.b-dl > svg { flex: none; color: var(--muted); }
+.b-dl .b-row-text { gap: 2px; }
+.b-dl .u-meter { margin-top: 3px; }
+.b-dl .icon-button { width: 26px; height: 26px; }
+.b-dl .text-button { height: 26px; padding: 0 6px; font-size: 12px; }
+
+/* The panel's own error page, larger host. */
+.b-failed { align-self: center; justify-self: center; margin: auto; }
+.b-failed .b-failed-host { font: 600 13px var(--sans); color: var(--muted); }
+.b-failed-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.b-failed .b-wing { max-width: 30em; padding: 8px 12px; border-radius: var(--radius); background: var(--working-tint); color: var(--ink); font-size: 12.5px; text-align: left; }
+.b-failed.b-danger svg { color: var(--danger); }
+
+/* ---------- Direction B: the tab rail and the command field ---------- */
+.b-rail { flex: none; display: flex; flex-direction: column; gap: 3px; width: 44px; padding: 6px 4px; border-right: 1px solid var(--line); background: var(--ground); overflow: hidden; }
+.b-rail.b-wide { width: 196px; }
+.b-rail-item { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 9px; border-radius: var(--radius); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.b-rail-item > span:not(.b-site):not(.browser-agent-dot):not(.browser-tab-alert) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b-rail-item:hover { background: var(--hover); }
+.b-rail-item.b-on { background: var(--raised); color: var(--ink); font-weight: 600; }
+.b-rail-item.b-on .b-site { background: var(--ink); color: var(--ground); }
+.b-rail-item.u-unloaded { color: var(--faint); font-style: italic; }
+.b-rail-item.u-unloaded .b-site { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--faint); }
+.b-rail-item .browser-agent-dot, .b-rail-item .b-mini { position: absolute; left: 22px; top: 5px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--ground); }
+.b-rail.b-wide .b-rail-item .browser-agent-dot { position: static; box-shadow: none; }
+.b-rail-item .browser-tab-alert { position: absolute; left: 20px; top: 3px; width: 12px; height: 12px; flex-basis: 12px; font-size: 9px; box-shadow: 0 0 0 2px var(--ground); }
+.b-rail-head { display: flex; align-items: center; justify-content: space-between; height: 22px; padding: 0 6px 0 10px; color: var(--faint); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.b-rail-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.b-rail-spacer { flex: 1; }
+.b-rail .b-rail-new { color: var(--faint); }
+.b-cmd { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 4px; padding: 0 8px 0 10px; border-radius: var(--radius); background: var(--raised); color: var(--ink); font-size: 13px; white-space: nowrap; }
+.b-cmd .b-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b-cmd .b-kbd { flex: none; }
+.b-cmd.b-focus { background: var(--ground); box-shadow: inset 0 0 0 1px var(--ink); }
+.b-palette { position: absolute; z-index: 8; left: 50%; top: 10px; transform: translateX(-50%); width: min(500px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); box-shadow: 0 25px 70px var(--shadow); }
+.b-palette-input { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 14px; }
+.b-palette-input svg { color: var(--faint); }
+.b-scopes { display: flex; gap: 4px; padding: 8px 10px 0; flex-wrap: wrap; }
+.b-scopes button { height: 24px; padding: 0 9px; border-radius: 12px; color: var(--muted); font-size: 12px; }
+.b-scopes button[aria-pressed=true] { background: var(--ink); color: var(--ground); font-weight: 600; }
+.b-palette-list { padding: 4px 6px 6px; }
+.b-palette .b-pop-foot { margin: 0; padding: 7px 12px; }
+
+/* ---------- Direction C: the Library and the tab groups ---------- */
+.b-library { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); text-align: left; }
+.b-lib-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.b-lib-head h3 { font: 600 15px var(--sans); }
+.b-lib-head .b-input { flex: 1; }
+.b-lib-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px 8px; border-bottom: 1px solid var(--line); overflow: hidden; }
+.b-lib-tabs button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.b-lib-tabs button[aria-pressed=true] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.b-lib-tabs .u-count { color: var(--faint); font-weight: 500; }
+.b-lib-body { flex: 1; min-height: 0; overflow: hidden; padding: 4px 8px 8px; }
+.b-lib-body .b-group { padding-left: 8px; }
+.b-editstrip { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding: 8px 10px 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); }
+.b-editstrip .b-field { padding: 0; }
+.b-editstrip .b-wide { grid-column: 1 / -1; }
+.b-editstrip .b-actions { grid-column: 1 / -1; padding: 0; }
+.b-editstrip .b-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.b-editstrip .b-head small { color: var(--faint); font-weight: 500; font-size: 12px; }
+
+/* A handed-back note. */
+.b-handback { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px 8px 12px; border-top: 1px solid var(--line); background: var(--raised); font-size: 13px; }
+.b-handback .b-input { flex: 1 1 220px; }
+
+/* Text explanation tiles. */
+.b-explain { padding: 16px 18px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.b-explain h3 { margin-bottom: 6px; color: var(--ink); font-size: 14px; font-weight: 650; }
+.b-explain ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.b-explain strong { color: var(--ink); }
+
+@media (max-width: 760px) {
+  .b-tabs .browser-tab { min-width: 74px; }
+  .b-bm { max-width: 110px; }
+  .b-bmbar .b-bm:nth-child(3) { display: none; }
+  .b-tab-sep + .b-tab-group { display: none; }
+  .b-rail.b-wide { width: 170px; }
+}

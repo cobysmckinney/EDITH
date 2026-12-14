@@ -9,7 +9,8 @@
 // Approval follows what a request does (../graph/policy.js): reads run
 // freely, routine changes to the user's own data follow the chat's approval
 // mode, and anything that reaches other people or cannot be undone always
-// asks the user and is refused in unattended runs.
+// asks the user and is refused in unattended runs. Removing the sign-in always
+// asks too, and subagents can neither sign in nor out.
 import { recordDiagnostic } from "../diagnostics.js";
 import { CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
 import { SIGN_IN_METHODS } from "../graph/session.js";
@@ -17,6 +18,7 @@ import { sharedGraphConnection } from "../graph/connection.js";
 import { classifyGraphRequest, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
 import { sendGraphRequest, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
 import { graphApprovalDetail } from "../graph/approval.js";
+import { todoListReason } from "../graph/todo-lists.js";
 import { isAdminConsentError } from "../graph/oauth.js";
 
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
@@ -74,19 +76,21 @@ export function graphTarget(args = {}) {
 }
 
 // The feature, built around the process's Microsoft 365 connection
-// (../graph/connection.js). Tests pass their own.
-export function createGraphFeature({ connection = sharedGraphConnection() } = {}) {
+// (../graph/connection.js). Tests pass their own, and may pass the lookup
+// that reads an item before a request is approved.
+export function createGraphFeature({ connection = sharedGraphConnection(), lookup: lookupItem = null } = {}) {
   const { session } = connection;
+  const lookup = lookupItem ?? ((args, signal) => sendGraphRequest(args, { session, signal }));
 
   function statusView() {
-    const { signedIn, account, problem, persistent } = session.status();
+    const { signedIn, account, problem, persistent, storage } = session.status();
     if (!account) {
       return { signed_in: false, ...(problem ? { problem } : {}), clouds: CLOUD_NAMES, note: "Call graph_sign_in to connect the user's Microsoft 365 account." };
     }
     return {
       signed_in: signedIn, account: account.username, name: account.name, cloud: account.cloud, tenant: account.tenant,
       permissions: account.permissions, signed_in_at: account.signed_in_at,
-      storage: persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Wingman closes (no encrypted store on this platform yet)",
+      storage: storage || (persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Wingman closes (no encrypted store on this platform yet)"),
       ...(problem ? { problem, sign_in_required: true } : {}),
     };
   }
@@ -126,10 +130,16 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   }
 
   // Unattended runs cannot ask, so an always-ask request is refused with the reason.
-  function assessRequest(args = {}, { headless = false } = {}) {
+  // A routine write to a To Do list asks when the list is shared (todoListReason).
+  async function assessRequest(args = {}, { headless = false, signal } = {}) {
     let verdict;
     try { verdict = classifyGraphRequest(args); } catch (error) { return { blocked: { error: error.message, not_executed: true } }; }
-    if (verdict.effect !== "outward") return null;
+    if (verdict.effect === "read") return null;
+    if (verdict.effect === "write") {
+      const shared = await todoListReason(args, { lookup, signal });
+      if (!shared) return null;
+      verdict = { effect: "outward", reasons: [shared] };
+    }
     if (!headless) return { policy: { reasons: verdict.reasons } };
     return { blocked: {
       error: `Not executed: this Microsoft 365 request ${verdict.reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one ` +
@@ -145,7 +155,7 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   async function graphRequest(args = {}, { signal, headless } = {}) {
     const unattended = headless?.() === true;
     // Defense in depth: the dispatcher already assessed this call.
-    const assessment = assessRequest(args, { headless: unattended });
+    const assessment = await assessRequest(args, { headless: unattended, signal });
     if (assessment?.blocked) return assessment.blocked;
     const result = await sendGraphRequest(args, { session, signal, onRequest: recordRequest });
     // A scheduled run that finds the sign-in expired tells the user (once).
@@ -153,16 +163,17 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
     return result;
   }
 
-  const lookup = (args, signal) => sendGraphRequest(args, { session, signal });
-
   const definitions = [
     definition("graph_status", "Whether Wingman is signed in to Microsoft 365 (Microsoft Graph): the account, cloud, granted permissions and how the sign-in is stored. Never shows tokens."),
     definition("graph_sign_in",
       "Sign the user in to Microsoft 365 so graph_request can work with their mail, calendar, contacts, tasks and files. Opens Microsoft's sign-in page in " +
       "the user's own browser and waits for them to finish (up to 10 minutes); passwords, smart cards, MFA and Windows Security prompts happen there, never " +
       "in chat. The sign-in is saved encrypted for this Windows account and used by every chat and bot until graph_sign_out. Signing in again replaces " +
-      "the current account; with scopes it adds permissions to the current account instead. Never ask the user to type a password or code into chat.", SIGN_IN_PARAMETERS),
-    definition("graph_sign_out", "Remove the Microsoft 365 sign-in from this computer. Does not revoke consent in the Microsoft account or organization."),
+      "the current account; with scopes it adds permissions to the current account instead. Never ask the user to type a password or code into chat.", SIGN_IN_PARAMETERS,
+      [], { subagents: false }),
+    // Every chat, bot and scheduled run shares the sign-in, and only the user can restore it.
+    definition("graph_sign_out", "Remove the Microsoft 365 sign-in from this computer. Does not revoke consent in the Microsoft account or organization.",
+      {}, [], { approval: "always", subagents: false }),
     definition("graph_request",
       "Call the Microsoft Graph REST API as the signed-in user: mail, calendar, contacts, To Do, OneDrive, people and the rest of Microsoft 365. " +
       "GET requests are read-only. Routine changes to the user's own data follow the chat's approval mode: creating and editing drafts (createReply, " +

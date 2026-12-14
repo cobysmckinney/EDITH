@@ -2,7 +2,7 @@
 
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const fixture = mkdtempSync(join(tmpdir(), "edith-commands-"));
@@ -49,24 +49,32 @@ async function agentWith(api, tools = [], ui = mockUi(), extra = {}) {
   return { agent, ui };
 }
 
-// 23. A corrupt schedule file is reported, never thrown at the caller.
-test("/schedule and the desktop schedule view report an unreadable schedule file", async () => {
-  const { SCHEDULE_PATH } = await import("../src/constants.js");
+// 23. A corrupt schedule file is set aside and said so, never thrown at the
+// caller (#778): the tasks go on from the last good copy.
+test("/schedule and the desktop schedule view say when the schedule file was set aside", async () => {
+  const { SCHEDULE_PATH, CONFIG_DIR } = await import("../src/constants.js");
   const { scheduleView } = await import("../src/desktop/data.js");
+  const { updateJobs } = await import("../src/schedule.js");
+  const kept = () => readdirSync(CONFIG_DIR).filter((name) => name.startsWith("schedule.json.unreadable-"));
+  updateJobs(() => [{ id: "kept1234", name: "Kept task", schedule: "every 1h", prompt: "Report.", enabled: true }]);
   writeFileSync(SCHEDULE_PATH, '{"jobs": [ {"id": "a"');
   try {
     const view = scheduleView();
-    assert.deepEqual(view.jobs, []);
-    assert.match(view.error, /not valid JSON/);
+    assert.deepEqual(view.jobs.map((job) => job.id), ["kept1234"], "from the last good copy");
+    assert.equal(view.error, undefined);
+    assert.equal(view.scheduler.fileNotice.kept, kept()[0]);
+    assert.equal(typeof view.scheduler.fileNotice.folder, "string");
     assert.equal(typeof view.scheduler.blocked, "boolean");
     const { agent, ui } = await agentWith(async () => final());
     await agent.submit("/schedule");
     const shown = ui.events.filter(([name]) => name === "notice").map((event) => event[2]).join("\n");
-    assert.match(shown, /Scheduled tasks could not be read: .*not valid JSON/);
+    assert.match(shown, /could not be read, so Wingman carried on from its last good copy/);
+    assert.ok(shown.includes(kept()[0]));
+    assert.match(shown, /Kept task/);
     assert.match(shown, /scheduler/i);
     agent.quit();
   } finally {
-    rmSync(SCHEDULE_PATH, { force: true });
+    for (const name of [...kept(), "schedule.json", "schedule.json.bak"]) rmSync(join(CONFIG_DIR, name), { force: true });
   }
 });
 

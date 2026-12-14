@@ -10,7 +10,8 @@
 import { app, BrowserWindow } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { removeTreeSync } from '../../src/core/remove-tree.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -22,13 +23,15 @@ const SHOWN_HOME = 'C:\\Users\\alex';
 const realHome = os.homedir();
 const realUser = os.userInfo().username;
 
-const fixture = mkdtempSync(join(os.tmpdir(), 'edith-site-'));
+const fixture = mkdtempSync(join(os.tmpdir(), 'wingman-site-'));
 const home = join(fixture, 'alex');
 mkdirSync(home);
 os.homedir = () => home;
 // The workspace is the working folder: the fixture home, not this checkout.
 process.chdir(home);
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -42,7 +45,10 @@ for (const [name, fields] of Object.entries(INVOICES)) writeFileSync(join(invoic
 mkdirSync(join(home, 'Downloads'), { recursive: true });
 writeFileSync(join(home, 'Downloads', 'crm-quotes.csv'), 'vendor,seat_price_usd,min_seats,term_months,notes\n' +
   'Northwind CRM,42,10,12,EU hosting is a paid add-on\nFabrikam Cloud,38,25,36,US data centers only\nContoso Relate,45,5,1,Monthly billing; Frankfurt region\n');
-for (const name of ['2024-01-nightly', '2024-06-release', '2024-11-hotfix']) mkdirSync(join(home, 'builds', name, 'bin'), { recursive: true });
+// The build folders the cleanup scenario deletes, made again before each
+// of its branches so the approval counts them every time.
+const makeBuilds = () => { for (const name of ['2024-01-nightly', '2024-06-release', '2024-11-hotfix']) mkdirSync(join(home, 'builds', name, 'bin'), { recursive: true }); };
+makeBuilds();
 
 // --- Scripted model and search ------------------------------------------------
 const textOf = content => (typeof content === 'string' ? content : JSON.stringify(content ?? ''));
@@ -115,11 +121,17 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- Configuration, memories, schedule and bots --------------------------------
-const edith = join(home, '.edith');
-mkdirSync(join(edith, 'memory'), { recursive: true });
-writeFileSync(join(edith, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
+// Imported once home is the fixture: the resolver reads it when loaded.
+// The data folder as a first start of 27.1 makes it (#765): ~/.wingman with
+// its marker, and ~/.edith a link to it.
+const { dataDir } = await import('../../src/data-dir.js');
+const { createFresh, dataFolders } = await import('../../src/data-folder-move.js');
+createFresh(dataFolders(home));
+const dataFolder = dataDir({ home });
+mkdirSync(join(dataFolder, 'memory'), { recursive: true });
+writeFileSync(join(dataFolder, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
   `SEARCH_PROVIDER=searxng\nSEARCH_URL=${base}/\nPRICE_INPUT_PER_MTOK=0.2\nPRICE_OUTPUT_PER_MTOK=0.6\n`);
-const memory = (name, description, type, text, updated) => writeFileSync(join(edith, 'memory', `${name}.md`),
+const memory = (name, description, type, text, updated) => writeFileSync(join(dataFolder, 'memory', `${name}.md`),
   `---\nname: ${name}\ndescription: ${description}\ntype: ${type}\nupdated: ${updated}\n---\n\n${text}\n`);
 memory('prefers-short-replies', 'Prefers short, direct replies', 'preference', 'Keep answers under ten lines unless asked for detail.', '2026-11-02T10:00:00.000Z');
 memory('finance-approver', 'Invoices over $5,000 go to Priya in finance', 'reference', 'Send invoices above $5,000 to Priya (finance) for approval before paying.', '2026-11-10T09:30:00.000Z');
@@ -129,16 +141,16 @@ memory('travel-preferences', 'Aisle seats, no red-eyes, hotels near the venue', 
 const hoursFromNow = hours => new Date(Date.now() + hours * 3_600_000).toISOString();
 const job = (id, name, schedule, prompt, extra = {}) => ({ id, name, schedule, prompt, workspace: home, allow_computer: false, enabled: true,
   created_at: hoursFromNow(-24 * 21), next_run_at: hoursFromNow(14), last_run_at: hoursFromNow(-10), last_status: 'Finished', runs: 16, ...extra });
-writeFileSync(join(edith, 'schedule.json'), JSON.stringify({ jobs: [
+writeFileSync(join(dataFolder, 'schedule.json'), JSON.stringify({ jobs: [
   job('a1a1a1a1', 'Morning inbox briefing', '0 8 * * 1-5', 'Summarize unread email and flag anything from finance.'),
   job('a2a2a2a2', 'Weekly status report', '0 16 * * 5', 'Draft my weekly status report from this week\'s chats.', { runs: 3 }),
   job('a3a3a3a3', 'Watch competitor pricing', 'every 1d', 'Check the three competitor pricing pages and tell me what changed.', { runs: 21, next_run_at: hoursFromNow(5), last_run_at: hoursFromNow(-19) }),
-  job('b1b1b1b1', 'Supplier portal bot', null, 'Check the supplier portal for new orders and log them.', { kind: 'bot', allow_computer: true, next_run_at: null, runs: 9, last_run_at: hoursFromNow(-3) }),
-  job('b2b2b2b2', 'Timesheet bot', null, 'Fill in this week\'s timesheet from my calendar.', { kind: 'bot', allow_computer: true, next_run_at: null, runs: 4, last_run_at: hoursFromNow(-75) }),
+  job('b1b1b1b1', 'Supplier portal bot', null, 'Check the supplier portal for new orders and log them.', { kind: 'bot', next_run_at: null, runs: 9, last_run_at: hoursFromNow(-3) }),
+  job('b2b2b2b2', 'Timesheet bot', null, 'Fill in this week\'s timesheet from my calendar.', { kind: 'bot', next_run_at: null, runs: 4, last_run_at: hoursFromNow(-75) }),
 ] }));
-mkdirSync(join(edith, 'bots'), { recursive: true });
-writeFileSync(join(edith, 'bots', 'b1b1b1b1.md'), '## Where things are\n- Orders tab, sorted newest first\n- "Export" is under the ⋯ menu, top right\n\n## What worked\n- Filter by status "New" before exporting\n');
-writeFileSync(join(edith, 'bots', 'b2b2b2b2.md'), '## Where things are\n- Timesheet is under Me → Time, one row per project\n\n## What worked\n- Copy meeting titles from the calendar as the description\n');
+mkdirSync(join(dataFolder, 'bots'), { recursive: true });
+writeFileSync(join(dataFolder, 'bots', 'b1b1b1b1.md'), '## Where things are\n- Orders tab, sorted newest first\n- "Export" is under the ⋯ menu, top right\n\n## What worked\n- Filter by status "New" before exporting\n');
+writeFileSync(join(dataFolder, 'bots', 'b2b2b2b2.md'), '## Where things are\n- Timesheet is under Me → Time, one row per project\n\n## What worked\n- Copy meeting titles from the calendar as the description\n');
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 
 // --- Making the recording safe to publish ----------------------------------------
@@ -182,15 +194,15 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await pause(25); }
     throw new Error(`Timed out: ${code}`);
   }
-  await until("window.edith.chats.list().then(view => view.chats.some(chat => chat.ready))");
+  await until("window.wingman.chats.list().then(view => view.chats.some(chat => chat.ready))");
   await js(`window.__events = [];
-    window.edith.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
+    window.wingman.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
     true`);
 
   // What each page loads. Taken before the scenarios run, so the demo starts
   // from the fixture; usage is taken after, so it has numbers.
   const pageData = keys => js(`(async () => {
-    const api = window.edith, out = {};
+    const api = window.wingman, out = {};
     const chatId = (await api.chats.list()).chats[0].id;
     const calls = {
       overview: () => api.overview(), providers: () => api.providers(), providerModels: () => api.providerModels('default'),
@@ -209,6 +221,10 @@ try {
   const data = await pageData(null);
   // The demo has no saved conversations of its own.
   data.sessions = [];
+  // Whether (and where) Claude Code is installed on the recording computer
+  // is not the demo's (#811): its Settings, AI model shows the found-install
+  // wording without it.
+  if (data.providers) delete data.providers.claudeCode;
   // What a scenario added to memory or the schedule, so the demo's pages
   // show it after the scenario plays.
   const added = (before, after, key) => after.filter(item => !before.some(old => old[key] === item[key]));
@@ -218,20 +234,21 @@ try {
     for (const branch of scenario.branches ?? [null]) {
       const label = branch ? `${scenario.id}:${branch}` : scenario.id;
       console.log(`Recording ${label}...`);
+      makeBuilds();
       const before = await pageData(['memories', 'schedule']);
-      const chatId = await js("window.edith.chats.create({ activate: true }).then(chat => chat.id)");
-      await until(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
-      const startup = (await js(`window.edith.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
+      const chatId = await js("window.wingman.chats.create({ activate: true }).then(chat => chat.id)");
+      await until(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
+      const startup = (await js(`window.wingman.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
         .map(({ chatId: _chat, seq: _seq, ...event }) => event);
       await js("window.__events.length = 0; window.__started = performance.now(); true");
-      await js(`window.edith.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
+      await js(`window.wingman.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
       for (let answered = false; ;) {
         const done = await js(`window.__events.some(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'finished')`);
         if (done) break;
         const prompt = await js(`window.__events.find(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'prompt')?.event.id ?? null`);
         if (prompt !== null && !answered) {
           await pause(400);
-          await js(`window.edith.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
+          await js(`window.wingman.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
           answered = true;
         }
         await pause(50);
@@ -239,7 +256,7 @@ try {
       await pause(300);
       const recorded = await js(`window.__events.filter(item => item.event.chatId === ${JSON.stringify(chatId)})
         .map(item => ({ at: Math.round(item.at - window.__started), event: item.event }))`);
-      const view = await js("window.edith.chats.list()");
+      const view = await js("window.wingman.chats.list()");
       const summary = view.chats.find(chat => chat.id === chatId);
       const after = await pageData(['memories', 'schedule']);
       scenarios.push({ id: scenario.id, branch, request: scenario.request, title: summary?.title ?? null, startup,
@@ -251,7 +268,7 @@ try {
 
   const recording = sanitize({ format: 1, model: MODEL, recordedAt: new Date().toISOString(), data, scenarios }, homeForms());
   const text = `${JSON.stringify(recording)}\n`;
-  if (process.env.EDITH_RECORD_REJECTED) writeFileSync(process.env.EDITH_RECORD_REJECTED, text);
+  if (process.env.WINGMAN_TEST_RECORD_REJECTED) writeFileSync(process.env.WINGMAN_TEST_RECORD_REJECTED, text);
   assertPrivate(text);
   writeFileSync(OUTPUT, text);
   console.log(`Saved ${scenarios.length} scenarios and ${Object.keys(data).length} data views to ${OUTPUT} (${(text.length / 1024).toFixed(0)} KB).`);
@@ -261,7 +278,8 @@ try {
 } finally {
   clearTimeout(timeout);
   server.close();
-  try { rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold a file; it is a temp folder */ }
+  // Not a recursive rmSync: the fixture holds the ~/.edith junction (#967).
+  try { removeTreeSync(fixture, { maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold a file; it is a temp folder */ }
   app.exit(status);
 }
 }

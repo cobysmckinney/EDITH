@@ -1,14 +1,16 @@
-// The pieces the Schedule and Bots pages share: the schedule controls, the
-// scheduler line and a run in a run list.
+// The pieces of the Bots page that bots and scheduled tasks share: the
+// schedule controls, the scheduler line and a run in a run list.
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Field, whenLabel, LineDiff } from './ui.jsx';
-import { schedulerNotice, offerBackground, backgroundOfferDismissed, dismissBackgroundOffer, DAYS } from './schedule-view.js';
+import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
+  scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
+import { refusedStepsLine } from '../../approval-wording.js';
 
-const api = window.edith;
+const api = window.wingman;
 
-// The schedule controls shared by the Schedule and Bots editors.
+// The schedule controls of the Bots page's editor, for bots and tasks alike.
 export function WhenFields({ form, change, allowManual = false }) {
   return <>
     <Field label="When">
@@ -43,7 +45,21 @@ export function WhenFields({ form, change, allowManual = false }) {
   </>;
 }
 
-// The scheduler line under the Schedule and Bots lists (Bots renames it).
+// The quiet banner at the top of the Bots page when
+// schedule.json could not be read and was set aside (#778). notice:
+// scheduler.fileNotice from main.
+export function ScheduleFileNotice({ notice }) {
+  const [dismissed, setDismissed] = useState(null);
+  const message = scheduleFileNoticeText(notice);
+  if (!message || dismissed === notice.kept || scheduleFileNoticeDismissed(notice)) return null;
+  const close = () => { dismissScheduleFileNotice(notice); setDismissed(notice.kept); };
+  return <div className="store-notice" role="status">
+    <span>{message}</span>
+    <button type="button" className="outline-button small-button" onClick={close}>Dismiss</button>
+  </div>;
+}
+
+// The scheduler line under the Bots page's list (rename: botsPageNotice).
 export function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
   const notice = schedulerNotice(scheduler, background);
   // Only the dismissal is state: the first task or bot may be created while
@@ -55,7 +71,7 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
     {!dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
-      <span>{rename('Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.')}</span>
+      <span>{rename(backgroundOfferText(background))}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
       {error && <span className="form-error" role="alert">{error}</span>}
@@ -88,14 +104,17 @@ export function RunItem({ run, bot = null, onOpenSession }) {
   const [changes, setChanges] = useState(false);
   const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
   const errors = Array.isArray(run.errors) ? run.errors.filter(error => typeof error === 'string' && error) : [];
+  // Steps refused for want of an approval, with the mode the run worked in.
+  const refused = refusedStepsLine(run.approval);
   return <li className="bot-run">
-    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length}>
+    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
       <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
       <span>{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
       {run.report && <div className="report"><Markdown text={run.report} /></div>}
+      {refused && <p className="row-text">{refused}</p>}
       {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />

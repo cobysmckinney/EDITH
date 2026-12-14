@@ -154,7 +154,7 @@ test("closing 30 chats in a row leaves 30 conversations (#210)", () => {
 
 // --- The renderer's view of History -----------------------------------------------
 
-test("History groups kept conversations first, then by period", () => {
+test("History groups pinned conversations first, then by period (#748)", () => {
   const now = new Date(2026, 10, 27, 15); // Friday 27 November 2026
   const at = (...date) => new Date(...date).toISOString();
   const items = [
@@ -167,13 +167,18 @@ test("History groups kept conversations first, then by period", () => {
     { id: "last-year", savedAt: at(2025, 9, 20, 9) },
   ];
   const groups = view.groupHistory(items, now);
-  assert.deepEqual(groups.map((group) => group.name).slice(0, 5), ["Kept", "Today", "Yesterday", "This week", "This month"]);
+  assert.deepEqual(groups.map((group) => group.name).slice(0, 5), ["Pinned", "Today", "Yesterday", "This week", "This month"]);
   assert.deepEqual(groups.map((group) => group.items.map((item) => item.id)),
     [["kept"], ["today"], ["yesterday"], ["week"], ["month"], ["october"], ["last-year"]]);
   assert.match(groups[5].name, /2026/);
   assert.match(groups[6].name, /2025/);
   assert.match(view.rowDate(at(2025, 9, 20, 9), now), /2025/);
   assert.doesNotMatch(view.rowDate(at(2026, 9, 20, 9), now), /2026/);
+  // A row still in Chats says so; one Done by itself after idle days says that.
+  assert.equal(view.rowPlace({ done: false }), "In Chats");
+  assert.equal(view.rowPlace({ done: true, auto: true }), "Done automatically after idle days");
+  assert.equal(view.rowPlace({ done: true }), "");
+  assert.equal(view.rowPlace(undefined), "", "a conversation in no open chat");
 });
 
 test("History rows show folder, model and length; a search adds content matches with their snippet", () => {
@@ -214,4 +219,12 @@ test("launch timings count from the launcher, once per phase, with no content", 
 test("the launcher passes its start time to the desktop process", () => {
   const source = readFileSync(new URL("../src/desktop/launch.js", import.meta.url), "utf8");
   assert.match(source, /\[LAUNCHED_AT_ENV\]: String\(launchedAt\)/);
+});
+
+test("History's row for conversations that could not be read (#778)", () => {
+  assert.equal(view.unreadableSessionsText(undefined), "");
+  assert.equal(view.unreadableSessionsText({ count: 0, folder: "~/.edith/sessions/unreadable" }), "");
+  assert.equal(view.unreadableSessionsText({ count: 1, folder: "~/.edith/sessions/unreadable" }), "1 conversation could not be read (kept in ~/.edith/sessions/unreadable)");
+  assert.equal(view.unreadableSessionsText({ count: 3, folder: "~/.edith/sessions/unreadable" }), "3 conversations could not be read (kept in ~/.edith/sessions/unreadable)");
+  assert.equal(view.unreadableSessionsText({ count: 2 }), "2 conversations could not be read (kept in sessions/unreadable)");
 });

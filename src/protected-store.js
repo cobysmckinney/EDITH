@@ -3,11 +3,11 @@
 // handed its secret on stdin (never on a command line or in the environment)
 // and the ACL that restricts a file or folder to the current Windows user.
 //
-// Used by stored host credentials (src/credentials.js, Windows admin pack)
-// and by the Microsoft 365 sign-in store (src/graph/token-store.js), which
-// exists on every platform. This module therefore imports nothing from the
-// pack.
-import { spawn } from "node:child_process";
+// Used by stored host credentials (src/credentials.js, Windows admin pack),
+// by the Microsoft 365 sign-in store (src/graph/token-store.js) and by saved
+// API keys (src/key-store.js), which exist on every platform. This module
+// therefore imports nothing from the pack.
+import { spawn, spawnSync } from "node:child_process";
 import { POWERSHELL_EXECUTABLE, powerShellArguments } from "./shell.js";
 import { shellEnvironment } from "./shell-environment.js";
 
@@ -38,6 +38,18 @@ function Protect-EdithPath([string]$Path, [bool]$Directory) {
 }
 `;
 
+// Loads [Security.Cryptography.ProtectedData]: in PowerShell 7 (.NET) it is
+// its own assembly, shipped with pwsh; in Windows PowerShell 5.1 it is in
+// System.Security. Both editions make the same DPAPI call, so what one
+// sealed the other opens.
+export const PROTECTED_DATA_FUNCTION = String.raw`
+function Import-EdithProtectedData {
+  if ('System.Security.Cryptography.ProtectedData' -as [type]) { return }
+  try { Add-Type -AssemblyName System.Security.Cryptography.ProtectedData } catch { }
+  if (-not ('System.Security.Cryptography.ProtectedData' -as [type])) { Add-Type -AssemblyName System.Security }
+}
+`;
+
 // JSON for a PowerShell child's stdin. ASCII only: Windows PowerShell
 // decodes redirected stdin with the OEM code page, which would silently turn
 // "ä" or "€" into different characters.
@@ -63,4 +75,17 @@ export function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spaw
     child.stdin.on("error", () => {});
     child.stdin.end(input, "utf8");
   });
+}
+
+// runWithStdin for the synchronous stores (saved API keys are read where
+// the configuration is, which is synchronous). Same result shape.
+export function runWithStdinSync(script, input, { timeoutMs = STORE_TIMEOUT_MS, spawnProcessSync = spawnSync, maxOutputChars = 4000 } = {}) {
+  let result;
+  try {
+    result = spawnProcessSync(POWERSHELL_EXECUTABLE, powerShellArguments(script), { env: shellEnvironment(), windowsHide: true, input, encoding: "utf8",
+      timeout: timeoutMs, maxBuffer: Math.max(maxOutputChars * 4, 1_000_000) });
+  } catch (error) { return { code: -1, stdout: "", stderr: error.message }; }
+  const tail = (text) => String(text ?? "").slice(-maxOutputChars);
+  if (result.error) return { code: -1, stdout: tail(result.stdout), stderr: result.error.message };
+  return { code: result.status ?? -1, stdout: tail(result.stdout), stderr: tail(result.stderr) };
 }

@@ -1,11 +1,12 @@
-// What History shows of saved conversations: their groups (kept ones first,
+// What History shows of saved conversations: their groups (pinned ones first,
 // then by period), each row's details and date, and the rows a search finds
 // (title matches at once, words inside conversations from the main process).
 // No React here, so it can be tested on its own.
 
 import { formatDate } from './date-format.js';
 
-const KEPT_GROUP = 'Kept';
+// Pinned is "kept" in code and stored data.
+const KEPT_GROUP = 'Pinned';
 
 const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 // Weeks start on Monday.
@@ -24,7 +25,7 @@ function periodOf(savedAt, now = new Date()) {
   return formatDate(value, { month: 'long', year: 'numeric' });
 }
 
-// [{ name, items }]: kept conversations first, then each period in the
+// [{ name, items }]: pinned conversations first, then each period in the
 // order the (newest-first) items reach it. Empty groups are left out.
 export function groupHistory(items, now = new Date()) {
   const groups = new Map();
@@ -55,6 +56,17 @@ export function rowDetails(item) {
   return details;
 }
 
+// Where a conversation is, beside its row: 'In Chats' while a chat in the
+// sidebar has it, 'Done automatically after idle days' when it went to
+// History by itself, 'Done by Wingman' when Wingman marked it Done (#748),
+// '' otherwise. chat: { done, auto, byWingman } or undefined.
+export function rowPlace(chat) {
+  if (!chat) return '';
+  if (!chat.done) return 'In Chats';
+  if (chat.auto) return 'Done automatically after idle days';
+  return chat.byWingman ? 'Done by Wingman' : '';
+}
+
 // The line under the search field about the search inside conversations for
 // this query: still indexing, or failed (the rows are then title matches only).
 export function contentSearchNote(query, content) {
@@ -73,3 +85,7 @@ export function searchRows(items, query, content = null) {
   return items.filter(item => (item.title || '').toLowerCase().includes(needle) || snippets.has(item.id))
     .map(item => (snippets.get(item.id) ? { ...item, snippet: snippets.get(item.id) } : item));
 }
+
+// The one History row for conversations that could not be read (#778), or
+// '' when there are none: the same words the terminal's /sessions uses.
+export { unreadableSessionsText } from '../../unreadable-sessions.js';

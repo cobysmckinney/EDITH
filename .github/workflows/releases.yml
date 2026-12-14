@@ -1,10 +1,10 @@
 name: Release
 
 # Builds the vendored source bundle: committed source plus the pinned Electron
-# archive (downloaded from the release server and verified against
+# archive (downloaded from its GitHub Release and verified against
 # src/desktop/electron-runtime.json). There is no packaged installer; Wingman
 # runs from source with Node.js
-# (scripts/install-edith.sh creates a shortcut for that).
+# (scripts/install-wingman.sh creates a shortcut for that).
 on:
   workflow_dispatch:
   push:
@@ -20,10 +20,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm run release:vendored
       - uses: actions/upload-artifact@v4
         with:
-          name: EDITH-vendored
+          name: Wingman-vendored
           path: release/vendored/*.zip
           if-no-files-found: error

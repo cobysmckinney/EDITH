@@ -1,0 +1,161 @@
+// The window's chat store (chat-store.js) kept in step with the main
+// process, the data the window loads for it, and how a problem is shown.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLoader } from './ui.jsx';
+import { readStoredText, writeStoredText } from './stored-flag.js';
+import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
+  errorNeedsToast } from './chat-store.js';
+
+const api = window.wingman;
+const TOAST_MS = 6000;
+
+export function storeReducer(store, action) {
+  switch (action.type) {
+    case 'events': return receiveEvents(store, action.events, action.now);
+    case 'hydrate': return hydrate(store, action.chatId, action.snapshot, action.now);
+    case 'select': return selectChat(store, action.chatId);
+    case 'error': return localError(store, action.chatId, action.text, action.now);
+    case 'reasoning': return setReasoning(store, action.chatId, action.visible);
+    case 'drawer': return { ...store, drawerOpen: action.open ?? !store.drawerOpen };
+    case 'setup-done': return { ...store, setupRequired: false };
+    case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
+    case 'side-dismiss': return dismissSide(store, action.chatId, action.id);
+    case 'input-restored': return inputRestored(store, action.chatId, action.nonce);
+    case 'restore-unsent': return unsentInput(store, action.chatId, action.text, action.nonce);
+    default: return store;
+  }
+}
+
+// Subscribes to every chat's events. Streamed text is batched to at most one
+// store update per frame; any other event flushes the batch first, so events
+// still apply in order.
+export function useChatEvents(dispatch) {
+  useEffect(() => {
+    let queue = [], frame = 0;
+    const flush = () => {
+      cancelAnimationFrame(frame); frame = 0;
+      if (!queue.length) return;
+      const events = queue; queue = [];
+      dispatch({ type: 'events', events, now: Date.now() });
+    };
+    const unsubscribe = api.chats.onEvent(event => {
+      queue.push(event);
+      if (event?.type === 'append') { if (!frame) frame = requestAnimationFrame(flush); return; }
+      flush();
+    });
+    return () => { cancelAnimationFrame(frame); unsubscribe(); };
+  }, []);
+}
+
+// Fetches the snapshot of every chat the store has not rebuilt yet (new
+// chats, and all chats after a reload): the shown chat at once, then the
+// others one at a time while the page is idle, so a start with many open
+// chats shows the first one without waiting for the rest.
+const IDLE_SNAPSHOT_MS = 2000;
+// Runs `run` when the page is idle; returns a function that cancels it. The
+// website's demo also runs in browsers without requestIdleCallback.
+function whenIdle(run) {
+  if (typeof requestIdleCallback !== 'function') { const timer = setTimeout(run, 50); return () => clearTimeout(timer); }
+  const handle = requestIdleCallback(run, { timeout: IDLE_SNAPSHOT_MS });
+  return () => cancelIdleCallback(handle);
+}
+// A chat whose snapshot fails is left for a while, then asked again; picking
+// it asks at once.
+const SNAPSHOT_RETRY_MS = 30_000;
+function useFailedChats() {
+  const [failed, setFailed] = useState(() => new Set());
+  const mark = useCallback((chatId, isFailed) => setFailed(previous => {
+    if (previous.has(chatId) === isFailed) return previous;
+    const next = new Set(previous);
+    if (isFailed) next.add(chatId); else next.delete(chatId);
+    return next;
+  }), []);
+  return [failed, mark];
+}
+export function useSnapshots(store, dispatch) {
+  const pending = useRef(new Set());
+  const [failed, markFailed] = useFailedChats();
+  const fetchSnapshot = chatId => {
+    if (pending.current.has(chatId)) return;
+    pending.current.add(chatId);
+    api.chats.snapshot(chatId)
+      .then(snapshot => dispatch({ type: 'hydrate', chatId, snapshot, now: Date.now() }))
+      // Closed meanwhile (its status update removes it), or it did not answer.
+      .catch(() => { markFailed(chatId, true); setTimeout(() => markFailed(chatId, false), SNAPSHOT_RETRY_MS); })
+      .finally(() => pending.current.delete(chatId));
+  };
+  useEffect(() => { markFailed(store.selectedChatId, false); }, [store.selectedChatId]);
+  const { shown, next } = snapshotTargets(chatsNeedingSnapshot(store), store.selectedChatId, failed);
+  useEffect(() => { if (shown) fetchSnapshot(shown); }, [shown]);
+  useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
+}
+
+// A problem the window ran into: in the conversation of the chat it is
+// about (chatId; the shown chat by default), and also as a toast when that
+// conversation is not on screen (another tab or chat, or the browser or a
+// document has the whole place) or a run is writing its reply there (the
+// chat's Activity log keeps it; localError). shownRef: { page, solo }, what
+// the window shows (useWorkspaceLayout keeps it current).
+// A problem's toast stays until it is dismissed; a notice (setToast: text
+// size and the like) goes away by itself (toastTimesOut).
+export const toastTimesOut = kind => kind !== 'error';
+export function useProblems(storeRef, dispatch) {
+  const [shown, setShown] = useState({ text: '', kind: 'info' });
+  const shownRef = useRef({ page: 'none', solo: false });
+  const setToast = useCallback(text => setShown({ text: String(text ?? ''), kind: 'info' }), []);
+  const report = useCallback((error, chatId) => {
+    const text = error?.message || String(error);
+    const { selectedChatId, chats } = storeRef.current;
+    const target = chatId && chats[chatId] ? chatId : selectedChatId;
+    dispatch({ type: 'error', chatId: target, text, now: Date.now() });
+    if (errorNeedsToast(storeRef.current, target, shownRef.current)) setShown({ text, kind: 'error' });
+  }, []);
+  const dismissToast = useCallback(() => setShown({ text: '', kind: 'info' }), []);
+  useEffect(() => {
+    if (!shown.text || !toastTimesOut(shown.kind)) return undefined;
+    const timer = setTimeout(dismissToast, TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return { toast: shown.text, toastKind: shown.kind, setToast, dismissToast, report, shownRef };
+}
+
+const WELCOME_SINCE_KEY = 'wingman.welcomeSince';
+const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
+const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
+
+// The welcome brief, which lists the runs since the user last left this window.
+export function useOverview(refresh) {
+  const [overviewSince, setOverviewSince] = useState(readWelcomeSince);
+  useEffect(() => {
+    const leave = () => writeWelcomeSince(new Date().toISOString());
+    const back = () => setOverviewSince(readWelcomeSince());
+    window.addEventListener('blur', leave);
+    window.addEventListener('beforeunload', leave);
+    window.addEventListener('focus', back);
+    return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
+  }, []);
+  return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
+}
+
+// Bots pinned in the sidebar, and the scheduled tasks listed with them
+// (#757); each null until loaded. A bot's row opens the chat with that bot.
+// reloadBots reads both again.
+export function useBots(refresh) {
+  const { data, reload } = useLoader(api.bots.view, refresh);
+  const { data: schedule, reload: reloadSchedule } = useLoader(api.schedule, refresh);
+  const bots = useMemo(() => (data ? (Array.isArray(data.bots) ? data.bots : []) : null), [data]);
+  const tasks = useMemo(() => (schedule ? (Array.isArray(schedule.jobs) ? schedule.jobs : []) : null), [schedule]);
+  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), []);
+  return { bots, tasks, reloadBots };
+}
+
+// The model providers, for the pickers and Settings. load() fetches them; the
+// shown chat's model changing (a /model command) and a finished run (which
+// may have switched a provider off at its usage limit) load them again.
+export function useProviders(report, model, refresh) {
+  const [providers, setProviders] = useState(null);
+  const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
+  useEffect(() => { if (model) loadProviders(); }, [model]);
+  useEffect(() => { if (refresh) loadProviders(); }, [refresh]);
+  return { providers, setProviders, loadProviders };
+}

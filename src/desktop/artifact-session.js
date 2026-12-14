@@ -1,14 +1,15 @@
 // The session artifacts are shown and printed in: in memory, and offline.
 // Its pages come only from documents this process publishes under the
-// edith-artifact: scheme. Every other request is cancelled, and for anything
+// wingman-artifact: scheme. Every other request is cancelled, and for anything
 // that does not pass through request filtering (preconnects, WebRTC) the
 // session's proxy is a closed local port, so nothing a page does can reach
 // the network or this computer's own services. A page here has no preload
 // and no bridge to Wingman.
 import { session } from "electron";
 import { randomBytes } from "node:crypto";
+import { hardenedPagePreferences } from "./page-hardening.js";
 
-const ARTIFACT_SCHEME = "edith-artifact";
+const ARTIFACT_SCHEME = "wingman-artifact";
 // Chromium's own PDF viewer, which shows a PDF artifact.
 const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
 const ALLOWED_PREFIXES = [`${ARTIFACT_SCHEME}:`, PDF_VIEWER, "chrome://resources/", "blob:", "data:", "about:"];
@@ -28,10 +29,11 @@ export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'
 const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
 const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
 
-// Web preferences of every page in the session.
+// Web preferences of every page in the session. Web features Wingman does
+// not use are off whatever extra says (src/desktop/page-hardening.js).
 export function artifactWebPreferences(artifactSession, extra = {}) {
   return { session: artifactSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, disableDialogs: true,
-    navigateOnDragDrop: false, ...extra };
+    navigateOnDragDrop: false, ...extra, ...hardenedPagePreferences() };
 }
 
 // Keeps a page where it is: no popups, no leaving for another address.
@@ -49,7 +51,7 @@ export function lockPage(contents, onLink = () => {}) {
 }
 
 // partition: a name without "persist:", so nothing is kept on disk.
-export function createArtifactSession(partition = "edith-artifacts") {
+export function createArtifactSession(partition = "wingman-artifacts") {
   const artifactSession = session.fromPartition(partition);
   const documents = new Map();
   const ready = artifactSession.setProxy(NO_PROXY).catch(() => {});

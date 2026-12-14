@@ -3,7 +3,7 @@
 // own icon and taskbar identity, the detached launch, and the window settings.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAttentionNotifier, outcomeText } from "../src/desktop/attention.js";
@@ -123,7 +123,7 @@ test("the renderer counts chats that wait on the user and follows a clicked noti
     { id: "chat-000000000003", status: "error" }, { id: "chat-000000000004", status: "working" },
     { id: "chat-000000000005", status: "done", settled: true }, { id: "chat-000000000006", status: "idle" },
   ];
-  assert.equal(waitingOnUser(list), 3);
+  assert.equal(waitingOnUser(list), 2, "an approval and a problem; a result not read yet does not wait on the user");
   let store = receiveEvents(createStore(), [{ type: "chats:status", chats: list.map((item) => ({ ...item, title: "t" })), activeChatId: list[0].id }]);
   assert.equal(store.showChatRequest, 0);
   store = receiveEvents(store, [{ type: "show-chat", id: "chat-000000000003" }]);
@@ -211,11 +211,15 @@ test("the desktop's small stores share one atomic JSON writer", (t) => {
   writeJsonAtomic(path, { a: 1 });
   assert.deepEqual(readJsonFile(path), { a: 1 });
   assert.equal(readJsonFile(join(folder(t), "missing.json")), null);
-  for (const file of ["../src/desktop/tour.js", "../src/desktop/chats/chat-list-store.js", "../src/desktop/window-state.js"]) {
+  for (const file of ["../src/desktop/tour.js", "../src/desktop/window-state.js"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.match(source, /writeJsonAtomic/, file);
     assert.doesNotMatch(source, /renameSync/, file);
   }
+  // The open-chat list is read, changed and written back: a store (#909).
+  const chatList = readFileSync(new URL("../src/desktop/chats/chat-list-store.js", import.meta.url), "utf8");
+  assert.match(chatList, /defineStore\(/);
+  assert.doesNotMatch(chatList, /writeJsonAtomic|renameSync/);
 });
 
 // --- Wingman's own icon and taskbar identity (#218) ------------------------------
@@ -240,6 +244,17 @@ test("a shortcut gets the ID, the icon, --detach and the Wingman description, an
   assert.equal(update.target, undefined, "the target is never changed");
   assert.equal(shortcutUpdate({ target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION }, { launcherRoot: root, icon }), null);
   assert.equal(shortcutUpdate({ target: node, args: "other.js", icon }, { launcherRoot: root, icon }), null);
+});
+
+test("an icon reached through the ~/.edith link the data folder's move leaves is re-pointed at ~/.wingman, once", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "edith-icon-link-"));
+  t.after(() => { try { rmdirSync(join(home, ".edith")); } catch { try { unlinkSync(join(home, ".edith")); } catch {} } rmSync(home, { recursive: true, force: true }); });
+  mkdirSync(join(home, ".wingman"));
+  symlinkSync(join(home, ".wingman"), join(home, ".edith"), process.platform === "win32" ? "junction" : "dir");
+  const icon = stableIconPath({ configDir: join(home, ".wingman") });
+  const link = { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION };
+  assert.deepEqual(shortcutUpdate({ ...link, icon: join(home, ".edith", "wingman.ico") }, { launcherRoot: root, icon }), { icon, iconIndex: 0 });
+  assert.equal(shortcutUpdate({ ...link, icon }, { launcherRoot: root, icon }), null);
 });
 
 // A stand-in for Electron's shell whose shortcuts are JSON files, so a
@@ -429,8 +444,8 @@ test("the installer's .cmd launcher is pointed at the runtime this desktop runs 
   // A .cmd file cannot hold these characters: left for the installer.
   writeFileSync(join(desktop, "Wingman.cmd"), launcherCommandText({ executable: old, launcherRoot: root }));
   assert.equal(refreshLauncherCommands({ folders: [desktop], launcherRoot: root, executable: join("C:", "Users", "Zoë", "electron.exe") }), 0);
-  // The installer writes these lines (scripts/install-edith.ps1).
-  const installer = readFileSync(new URL("../scripts/install-edith.ps1", import.meta.url), "utf8");
+  // The installer writes these lines (scripts/install-wingman.ps1).
+  const installer = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
   assert.ok(installer.includes("$lines = @('@echo off', 'set ELECTRON_RUN_AS_NODE=', 'cd /d \"%USERPROFILE%\"', \"start `\"Wingman`\" `\"$Executable`\" `\"$MainJs`\" desktop\")"));
 });
 
@@ -480,7 +495,7 @@ test("the icon files are a real ICO and PNG", () => {
   const ico = readFileSync(ICON_ICO);
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1]);
   assert.ok(ico.readUInt16LE(4) >= 4, "several sizes");
-  const png = readFileSync(new URL("../src/desktop/icons/edith.png", import.meta.url));
+  const png = readFileSync(new URL("../src/desktop/icons/wingman.png", import.meta.url));
   assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
 });
 

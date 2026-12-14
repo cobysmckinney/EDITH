@@ -1,17 +1,20 @@
-// Saved model providers: API endpoints and local sign-in runtimes, with tool mode
-// and recently used models. The active provider is also written to the
+// Saved model providers: API endpoints and local sign-in runtimes, with tool mode,
+// recently used models and, when the person chose one, a model profile
+// (`profile`, src/model-profiles.js; absent: detected from the address). The active provider is also written to the
 // config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Wingman
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS_PATH } from "./constants.js";
-import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
+import { keyStore } from "./key-store.js";
 import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
+import { claudeCodeStatus, CLAUDE_CODE_SETUP_URL } from "./model-runtimes/claude-code.js";
+import { isProfileId, profileChoices, profileView } from "./model-profiles.js";
 import { modelKey, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "./context-window.js";
 
 const MAX_PROVIDERS = 20;
@@ -93,6 +96,20 @@ export function isProviderDisabled(provider, now = Date.now()) {
   return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
 }
 
+// The model profile chosen for a provider of this kind, as saved: only a
+// choice among several (a sign-in runtime has one), else nothing. Releases
+// up to 6.4 ignore the field (#826).
+function chosenProfile(profile, kind) {
+  return isProfileId(profile) && profileChoices(kind).length > 1 && profileChoices(kind).includes(profile) ? { profile } : {};
+}
+
+// How a provider takes Wingman's instructions (#791): "user" when it refuses
+// system and developer messages (found by the connection check), else
+// nothing. Releases up to 6.4 ignore the field (#826).
+function instructionRoleField(role) {
+  return role === "user" ? { instructionRole: "user" } : {};
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
@@ -105,7 +122,8 @@ function validProvider(entry) {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
       toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...disabledFields(entry),
+      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...chosenProfile(entry.profile, kind),
+      ...instructionRoleField(entry.instructionRole), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -118,23 +136,19 @@ function providerFromConfig(config) {
     toolMode: config.TOOL_MODE ?? DEFAULT_TOOL_MODE, models: config.MODEL ? [config.MODEL] : [] });
 }
 
-// What providers.json holds, or null when there is no such file. A file that
-// is there but cannot be read as a provider list is an error, never "no
-// providers": read as empty, the next change replaced it with the one
-// provider from the config file, and every other provider and key was lost.
-function readStoredProviders(path) {
-  let text;
-  try { text = readFileSync(path, "utf8"); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  let stored;
-  // The parser's own message quotes the file, which holds keys: not passed on.
-  try { stored = JSON.parse(text.replace(/^\uFEFF/, "")); }
-  catch { throw new Error(`The saved providers file ${path} is not valid JSON; fix or remove it. It was left unchanged.`); }
-  if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) {
-    throw new Error(`The saved providers file ${path} has an unexpected format; fix or remove it. It was left unchanged.`);
-  }
+// providers.json as stored, or null when there is no such file. A file that
+// cannot be read as a provider list is damaged (src/core/store.js): it is
+// set aside as it is, keys and all, and its last good copy takes its place.
+// It is never read as "no providers" and then written over: the next change
+// would have replaced it with the one provider from the config file (#79).
+// The parser's own message quotes the file, which holds keys: it goes nowhere.
+function parseProviders(text) {
+  const stored = JSON.parse(text);
+  if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) throw new Error("Not a provider list.");
   return stored;
 }
+
+const providersStore = (path) => defineStore({ name: "providers", path, parse: parseProviders, empty: () => null });
 
 // The file's provider entries: the ones this version shows, and the rest (an
 // entry it cannot read, such as a newer version's or a hand edit gone wrong,
@@ -148,40 +162,101 @@ function storedEntries(stored) {
   return { shown, kept };
 }
 
-function providerState(stored, config) {
-  const providers = storedEntries(stored).shown;
+// Provider keys are kept in the protected store (src/key-store.js) under
+// "provider:<id>", each for the address it was saved for.
+const keyName = (provider) => `provider:${provider.id}`;
+const holdsKey = (provider) => (provider.kind ?? "api") === "api";
+
+// The providers with their keys: a key found in the file is moved to the
+// store, a key held only there is read back while the provider's address is
+// the one it was saved for. strip: whether the file still has keys the store
+// now holds (removed by the next write).
+function withStoredKeys(providers) {
+  const store = keyStore();
+  if (!store.active) return { providers, strip: false };
+  const items = providers.filter(holdsKey).map((provider) => ({ name: keyName(provider), fileValue: provider.apiKey, binding: provider.apiUrl }));
+  const { values, strip } = store.resolve(items, { sameBinding: sameEndpoint });
+  return { providers: providers.map((provider) => holdsKey(provider) ? { ...provider, apiKey: values.get(keyName(provider)) ?? "" } : provider), strip: strip.size > 0 };
+}
+
+// The providers as the file gets them, their keys put in the store: a key
+// the store took is left out while it keeps no copies for earlier releases.
+// The keys of providers that are gone, or no longer use one, are deleted. A
+// provider without a key in memory (one the store could not read just now,
+// or saved for another address) leaves its stored key alone. `kept`:
+// entries this version cannot read, whose ids keep their keys.
+function forFile(providers, kept) {
+  const store = keyStore();
+  if (!store.active) return providers;
+  const items = providers.filter((provider) => provider.apiKey || !holdsKey(provider))
+    .map((provider) => ({ name: keyName(provider), value: holdsKey(provider) ? provider.apiKey : "", binding: provider.apiUrl }));
+  const plain = store.keep(items, { sameBinding: sameEndpoint });
+  const ids = new Set([...providers, ...kept].map((entry) => String(entry?.id ?? "")));
+  store.prune("provider:", (name) => ids.has(name.slice("provider:".length)));
+  return providers.map((provider) => !provider.apiKey || plain.has(keyName(provider)) ? provider : { ...provider, apiKey: "" });
+}
+
+// { state, strip } (see withStoredKeys).
+function resolvedState(stored, config) {
+  const { providers, strip } = withStoredKeys(storedEntries(stored).shown);
   const balance = { enabled: stored?.balance?.enabled === true };
   if (!providers.length) {
     const fallback = providerFromConfig(config);
-    return { providers: fallback ? [fallback] : [], active: fallback?.id ?? "", balance };
+    return { state: { providers: fallback ? [fallback] : [], active: fallback?.id ?? "", balance }, strip };
   }
   const active = providers.some((provider) => provider.id === stored.active) ? stored.active : providers[0].id;
-  return { providers, active, balance };
+  return { state: { providers, active, balance }, strip };
 }
 
-// Throws when providers.json exists but cannot be read (see readStoredProviders).
+function providerState(stored, config) {
+  return resolvedState(stored, config).state;
+}
+
 export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig()) {
-  return providerState(readStoredProviders(path), config);
+  const { state, strip } = resolvedState(providersStore(path).read(), config);
+  // Keys this read moved to the protected store leave the file (when it keeps no copies).
+  if (strip) {
+    try { changeProviders(path, (saved) => saved); } catch { /* moved on a later read */ }
+  }
+  return state;
 }
 
-// stored: the file as it was read, for the parts this version does not use.
-function writeProviders(state, path, stored) {
-  const saved = { ...stored, version: 1, providers: [...state.providers, ...storedEntries(stored).kept], active: state.active,
+// The file to save for a state, its keys put in the protected store (see
+// forFile). stored: the file as it was read, for the parts this version does
+// not use.
+function storedProviders(state, stored) {
+  const { kept } = storedEntries(stored);
+  return { ...stored, version: 1, providers: [...forFile(state.providers, kept), ...kept], active: state.active,
     balance: { enabled: state.balance?.enabled === true } };
-  replaceStoreFile(path, `${JSON.stringify(saved, null, 2)}\n`);
-  return state;
 }
 
 // Every change reads the file and writes it back while holding the store's
 // lock, so two Wingman processes (the desktop, a terminal session, a scheduled
 // run) cannot undo each other's change. `change` gets the saved state and
-// returns the state to save, or null to leave the file as it is.
+// returns the state to save, or null to leave the file as it is. Returns the
+// state saved, or null.
 function changeProviders(path, change) {
-  return withStoreLock(path, () => {
-    const stored = readStoredProviders(path);
+  const saved = { state: null };
+  providersStore(path).update(fileChange(change, saved));
+  return saved.state;
+}
+
+// changeProviders for the desktop's main process: waiting for another
+// process's lock does not hold up the window (src/core/store.js updateAsync).
+async function changeProvidersAsync(path, change) {
+  const saved = { state: null };
+  await providersStore(path).updateAsync(fileChange(change, saved));
+  return saved.state;
+}
+
+// The store change for a state change; saved.state gets the state saved.
+function fileChange(change, saved) {
+  return (stored) => {
     const next = change(providerState(stored, readSavedConfig()));
-    return next ? writeProviders(next, path, stored) : null;
-  });
+    if (!next) return undefined;
+    saved.state = next;
+    return storedProviders(next, stored);
+  };
 }
 
 function replaceProvider(state, updated) {
@@ -230,8 +305,22 @@ export function providersView(state = readProviders(), currentModel = process.en
     // The active provider is off for the day; requests go to these instead.
     activeDisabled: isProviderDisabled(activeProvider),
     balance: { enabled: state.balance?.enabled === true, providers: routes.map(({ id, name, model }) => ({ id, name, model })) },
-    providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0 })),
+    providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0,
+      modelCount: offeredModelCount(provider, catalog), modelProfile: profileView(provider) })),
+    claudeCode: claudeCodeView(),
   };
+}
+
+// Whether the user's own Claude Code is installed (#811), for Settings,
+// Models: Wingman does not bundle it.
+function claudeCodeView(status = claudeCodeStatus()) {
+  return { installed: status.installed, path: status.path, problem: status.problem, setupUrl: CLAUDE_CODE_SETUP_URL };
+}
+
+// How many models a provider offers in all (the ones used and its listed
+// catalog), or null while its catalog has never been listed.
+function offeredModelCount(provider, catalog) {
+  return catalog?.length ? new Set([...provider.models, ...catalog]).size : null;
 }
 
 export function findProvider(id, state = readProviders()) {
@@ -262,9 +351,29 @@ function editedProvider(fields, state) {
     // A catalog belongs to one endpoint; a changed endpoint lists models again.
     catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
     windows: editedWindows(fields, existing, kind, apiUrl),
+    ...editedProfile(fields, existing, kind),
+    ...editedInstructionRole(fields, existing, kind, apiUrl),
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
+}
+
+// The model profile a saved edit keeps: the form's choice when it sent one
+// ("" for the detected profile), else the saved one while the kind stays.
+function editedProfile(fields, existing, kind) {
+  if (typeof fields.profile !== "string") return existing?.kind === kind ? chosenProfile(existing.profile, kind) : {};
+  const value = fields.profile.trim();
+  if (value && !profileChoices(kind).includes(value)) throw new Error("Choose a model profile this kind of provider can use.");
+  return chosenProfile(value, kind);
+}
+
+// How a saved edit says the provider takes instructions: the connection
+// check's finding when the form sent one ("" when it took a system
+// message), else the saved one while the address stays.
+function editedInstructionRole(fields, existing, kind, apiUrl) {
+  if (kind !== "api") return {};
+  if (typeof fields.instructionRole === "string") return instructionRoleField(fields.instructionRole);
+  return existing?.kind === kind && sameEndpoint(existing.apiUrl, apiUrl) ? instructionRoleField(existing.instructionRole) : {};
 }
 
 // The windows a saved edit keeps: the server's (same address), with the
@@ -285,37 +394,80 @@ function editedWindows(fields, existing, kind, apiUrl) {
 // while the address stays the same (sameEndpoint); a changed address needs
 // its key, so a saved key never goes to a host it was not entered for.
 export function saveProvider(fields, path = PROVIDERS_PATH) {
+  return runEdit(path, providerSave(fields));
+}
+
+// The *Async writers are for the desktop's main process: waiting for another
+// process's lock on the file never holds up the window (#915).
+export async function saveProviderAsync(fields, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerSave(fields));
+}
+
+// An edit: { apply, result }. apply is changeProviders's change; result(saved)
+// is what the writer returns once it ran (saved: the state saved, or null).
+function runEdit(path, edit) {
+  return edit.result(changeProviders(path, edit.apply));
+}
+
+async function runEditAsync(path, edit) {
+  return edit.result(await changeProvidersAsync(path, edit.apply));
+}
+
+function providerSave(fields) {
   if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
   let provider;
-  changeProviders(path, (state) => {
-    provider = editedProvider(fields, state);
-    const saved = state.providers.some((entry) => entry.id === provider.id);
-    const next = saved ? replaceProvider(state, provider) : { ...state, providers: [...state.providers, provider] };
-    return { ...next, active: state.active || provider.id };
-  });
-  return provider;
+  return {
+    apply: (state) => {
+      provider = editedProvider(fields, state);
+      const saved = state.providers.some((entry) => entry.id === provider.id);
+      const next = saved ? replaceProvider(state, provider) : { ...state, providers: [...state.providers, provider] };
+      return { ...next, active: state.active || provider.id };
+    },
+    result: () => provider,
+  };
 }
 
 export function deleteProvider(id, path = PROVIDERS_PATH) {
-  return changeProviders(path, (state) => {
-    if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
-    findProvider(id, state);
-    return { ...state, providers: state.providers.filter((entry) => entry.id !== id) };
-  });
+  return runEdit(path, providerDelete(id));
+}
+
+export async function deleteProviderAsync(id, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerDelete(id));
+}
+
+function providerDelete(id) {
+  return {
+    apply: (state) => {
+      if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
+      findProvider(id, state);
+      return { ...state, providers: state.providers.filter((entry) => entry.id !== id) };
+    },
+    result: (saved) => saved,
+  };
 }
 
 // Marks a provider active and moves the model to the front of its recent
 // list. Returns the provider (with its key) for the caller to apply.
 export function activateProvider(id, model, path = PROVIDERS_PATH) {
+  return runEdit(path, providerActivation(id, model));
+}
+
+export async function activateProviderAsync(id, model, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerActivation(id, model));
+}
+
+function providerActivation(id, model) {
   let updated, chosen;
-  changeProviders(path, (state) => {
-    const provider = findProvider(id, state);
-    chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
-    if (!chosen) throw new Error("Choose a model.");
-    updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
-    return { ...replaceProvider(state, updated), active: id };
-  });
-  return { ...updated, model: chosen };
+  return {
+    apply: (state) => {
+      const provider = findProvider(id, state);
+      chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+      if (!chosen) throw new Error("Choose a model.");
+      updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
+      return { ...replaceProvider(state, updated), active: id };
+    },
+    result: () => ({ ...updated, model: chosen }),
+  };
 }
 
 // Keeps the active provider in step when the tool mode or model is changed
@@ -348,19 +500,38 @@ export function providerToolMode(provider) {
 }
 
 // Remembers the models a provider listed, for matching when balancing.
+const withCatalog = (models) => (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider;
+
 export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
-  return updateProvider(id, (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider, path);
+  return updateProvider(id, withCatalog(models), path);
+}
+
+// setProviderCatalog for the desktop's main process, which saves catalogs
+// after listing models over the network: it never waits on another
+// process's lock with the window held up.
+export async function setProviderCatalogAsync(id, models, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, withCatalog(models));
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
 }
 
 // Saves one provider as `change` returns it; the same object leaves the file alone.
 function updateProvider(id, change, path) {
-  let updated;
-  changeProviders(path, (state) => {
-    const provider = findProvider(id, state);
-    updated = change(provider);
-    return updated === provider ? null : replaceProvider(state, updated);
-  });
-  return updated;
+  const edit = providerEdit(id, change);
+  changeProviders(path, edit.apply);
+  return edit.updated;
+}
+
+function providerEdit(id, change) {
+  const edit = {
+    updated: undefined,
+    apply: (state) => {
+      const provider = findProvider(id, state);
+      edit.updated = change(provider);
+      return edit.updated === provider ? null : replaceProvider(state, edit.updated);
+    },
+  };
+  return edit;
 }
 
 // The window saved for one of a provider's models, or null.
@@ -383,7 +554,8 @@ export function endpointProvider(state, endpoint) {
 function endpointProviders(state, endpoint) {
   const providers = state?.providers ?? [];
   if (endpoint?.id) return providers.filter((provider) => provider.id === endpoint.id);
-  const at = (provider) => (provider?.kind ?? "api") === "api" && sameEndpoint(provider.apiUrl, endpoint?.apiUrl);
+  // No active provider when none is saved (the endpoint came from the environment).
+  const at = (provider) => Boolean(provider) && (provider.kind ?? "api") === "api" && sameEndpoint(provider.apiUrl, endpoint?.apiUrl);
   const active = providers.find((provider) => provider.id === state?.active);
   return [...(at(active) ? [active] : []), ...providers.filter((provider) => provider !== active && at(provider))];
 }
@@ -404,13 +576,26 @@ export function configuredWindow(state, endpoints) {
 
 // Saves the window of one of a provider's models; null clears it.
 export function setProviderWindow(id, model, tokens, path = PROVIDERS_PATH) {
+  return updateProvider(id, windowChange(model, tokens), path);
+}
+
+// setProviderWindow for the desktop's main process (Settings, AI model).
+export async function setProviderWindowAsync(id, model, tokens, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, windowChange(model, tokens));
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
+}
+
+// The change that saves (or with null, clears) one model's window; checked
+// before anything is read.
+function windowChange(model, tokens) {
   const value = tokens === null ? null : validWindowTokens(tokens);
   if (tokens !== null && !value) throw new Error(`A context window is between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")} tokens.`);
   const modelId = normalizeConfigValue("MODEL", String(model ?? "").trim());
-  return updateProvider(id, (provider) => {
+  return (provider) => {
     if ((provider.kind ?? "api") !== "api") throw new Error("A local sign-in runtime keeps its own context window.");
     return { ...provider, windows: withWindow(provider.windows, modelId, value) };
-  }, path);
+  };
 }
 
 // Switches a provider off until `until` (a Date) after a usage limit.
@@ -418,13 +603,27 @@ export function disableProvider(id, until, reason = "Usage limit reached", path 
   return updateProvider(id, (provider) => ({ ...provider, ...disabledFields({ disabledUntil: until.toISOString(), disabledReason: reason }) }), path);
 }
 
+const withoutDisabled = ({ disabledUntil, disabledReason, ...provider }) => provider;
+
 export function enableProvider(id, path = PROVIDERS_PATH) {
-  return updateProvider(id, ({ disabledUntil, disabledReason, ...provider }) => provider, path);
+  return updateProvider(id, withoutDisabled, path);
+}
+
+export async function enableProviderAsync(id, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, withoutDisabled);
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
 }
 
 export function setBalancing(enabled, path = PROVIDERS_PATH) {
-  return changeProviders(path, (state) => {
-    if (!state.providers.length) throw new Error("Add a provider first.");
-    return { ...state, balance: { enabled: enabled === true } };
-  });
+  return changeProviders(path, balancingChange(enabled));
 }
+
+export async function setBalancingAsync(enabled, path = PROVIDERS_PATH) {
+  return changeProvidersAsync(path, balancingChange(enabled));
+}
+
+const balancingChange = (enabled) => (state) => {
+  if (!state.providers.length) throw new Error("Add a provider first.");
+  return { ...state, balance: { enabled: enabled === true } };
+};

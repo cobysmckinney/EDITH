@@ -7,19 +7,36 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "./diagnostics.js";
-import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
+import { readRecentEvents, eventLogSummary, eventLogWriting, eventLogHealth } from "./event-log.js";
+import { stallSummary } from "./watchdog-state.js";
 import { CONFIG_DIR, DEBUG_DIR, POWERSHELL_HOST } from "./constants.js";
 import { powerShell7, windowsPowerShell } from "./windows-system.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { isEntryPoint } from "./entry-point.js";
+import { insideElectronMain } from "./launcher-executable.js";
 import { SETTINGS } from "./settings-registry.js";
+import { storedKeyNames } from "./key-store.js";
+import { listCrashDumps } from "./crash-dumps.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const MAX_PACK_BYTES = 8_000_000;
 const MAX_SAVED_PACKS = 40;
-export const PACK_BEGIN = "-----BEGIN EDITH DEBUG PACK-----";
-export const PACK_END = "-----END EDITH DEBUG PACK-----";
+export const PACK_BEGIN = "-----BEGIN WINGMAN DEBUG PACK-----";
+export const PACK_END = "-----END WINGMAN DEBUG PACK-----";
+// What this release writes: wingman-debug-<stamp>-<run>-<trigger>.txt, schema
+// wingman-debug-v3, the data folder's counts as data_dir. Releases before
+// 27.1 wrote edith-debug-* files, EDITH markers, schema edith-debug-v2 and
+// edith_dir (src/legacy-names.js). Packs are read, listed and pruned under
+// either name, so a pack saved by another copy of Wingman, older or newer,
+// still opens and still counts against the bound. 6.4 lists only its own
+// names, so it leaves these alone.
+const PACK_SCHEMA_WRITTEN = "wingman-debug-v3";
+const PACK_FILE_PREFIX = "wingman-debug-";
+const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
+const PACK_FILE = /^(?:edith|wingman)-debug-.*\.txt$/;
+const PACK_FILE_PARTS = /^(?:edith|wingman)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
+const PACK_SCHEMA = /^(?:edith|wingman)-debug-v\d+$/;
 
 // The settings a debug pack may show (safeForDiagnostics in
 // src/settings-registry.js), only when their value has the expected shape:
@@ -29,7 +46,9 @@ const NUMERIC_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "integer" ||
 const DECIMAL_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "number").map((entry) => entry.key);
 const ENUM_KEYS = Object.fromEntries(SAFE_SETTINGS.filter((entry) => entry.type === "enum").map((entry) => [entry.key, entry.values]));
 
-export function safeConfig(text, env = {}) {
+// stored: the names of the keys held in the protected store (src/key-store.js
+// storedKeyNames), which say a key is saved without reading it.
+export function safeConfig(text, env = {}, stored = []) {
   const config = Object.fromEntries(String(text).split(/\r?\n/).flatMap((line) => {
     const match = /^\s*([A-Z_]+)\s*=(.*)$/.exec(line);
     return match ? [[match[1], match[2].trim()]] : [];
@@ -40,8 +59,8 @@ export function safeConfig(text, env = {}) {
     endpoint = { protocol: url.protocol, loopback: ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
       openai: url.hostname === "api.openai.com" };
   } catch { endpoint = { valid: false }; }
-  const result = { endpoint, api_key_present: Boolean(env.API_KEY || config.API_KEY), model_configured: Boolean(env.MODEL || config.MODEL),
-    search_api_key_present: Boolean(config.SEARCH_API_KEY) };
+  const result = { endpoint, api_key_present: Boolean(env.API_KEY || config.API_KEY || stored.includes("config:API_KEY")), model_configured: Boolean(env.MODEL || config.MODEL),
+    search_api_key_present: Boolean(config.SEARCH_API_KEY || stored.includes("config:SEARCH_API_KEY")) };
   for (const key of NUMERIC_KEYS) {
     if (/^\d{1,8}$/.test(config[key] ?? "")) result[key] = Number(config[key]);
   }
@@ -59,7 +78,7 @@ function countEntries(directory, pattern = /./) {
 }
 
 // Counts only: how much Wingman has stored, never what.
-function edithDirectorySummary(configDir) {
+function dataDirectorySummary(configDir) {
   let scheduleJobs = 0;
   try { scheduleJobs = readJson(join(configDir, "schedule.json")).jobs?.length ?? 0; } catch {}
   let approvalRules = 0;
@@ -144,6 +163,31 @@ function describeError(error) {
   };
 }
 
+// What an unclean-exit incident (previous_run_unclean, #774) says of the run
+// before: times, how long it was up, its version and diagnostics run id, and
+// the names of its last events. Nothing else is kept.
+const PREVIOUS_RUN_EVENTS = 10;
+const isoTime = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null);
+function previousRunFacts(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const started = isoTime(value.started), lastSeen = isoTime(value.seenAt);
+  const uptime = started && lastSeen ? Math.max(0, Math.round((Date.parse(lastSeen) - Date.parse(started)) / 1000)) : null;
+  return {
+    started, last_seen: lastSeen, uptime_s: uptime,
+    version: typeof value.version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(value.version) ? value.version : null,
+    healthy: value.healthy === true,
+    run: typeof value.run === "string" && /^[0-9a-f]{8}$/.test(value.run) ? value.run : null,
+    last_events: (Array.isArray(value.lastEvents) ? value.lastEvents : [])
+      .filter((name) => typeof name === "string" && /^[a-z0-9_]{1,40}$/.test(name)).slice(-PREVIOUS_RUN_EVENTS),
+  };
+}
+
+// Crash dumps in the data folder: names, sizes and times only, never what
+// they hold (src/crash-dumps.js).
+function crashDumpFacts() {
+  try { return listCrashDumps(); } catch { return []; }
+}
+
 // The agent registers a function returning metadata about its current state
 // (request number, round, tool timeline). It must return metadata only.
 let stateProvider = () => null;
@@ -153,6 +197,10 @@ export function setDebugStateProvider(provider) {
 
 function agentState() {
   try { return stateProvider() ?? null; } catch { return { unavailable: true }; }
+}
+
+function storedKeys(configDir) {
+  try { return storedKeyNames(join(configDir, "keys")); } catch { return []; }
 }
 
 // Synchronous so it also works while the process is crashing.
@@ -165,20 +213,26 @@ export function buildDebugPack({ incident = null } = {}) {
   catch (error) { recordDiagnostic("manifest_probe_failure", { error }); }
   const memory = process.memoryUsage();
   return {
-    schema: "edith-debug-v2", created_at: new Date().toISOString(), version: manifest.version ?? "unknown", run: RUN_ID,
+    schema: PACK_SCHEMA_WRITTEN, created_at: new Date().toISOString(), version: manifest.version ?? "unknown", run: RUN_ID,
     trigger: incident ? "incident" : "manual",
     incident: incident ? { kind: /^[a-z0-9_]{1,40}$/.test(incident.kind) ? incident.kind : 'other',
       phase: ['scheduler', 'terminal', 'run-job', 'checkpoint', 'turn', 'desktop', 'process'].includes(incident.phase)
         ? incident.phase : undefined,
       error: describeError(incident.error) } : null,
+    ...(incident?.previousRun ? { previous_run: previousRunFacts(incident.previousRun) } : {}),
+    crash_dumps: crashDumpFacts(),
     system: { node: process.version, electron: process.versions.electron, platform: process.platform, arch: process.arch, os_release: release(),
       cpus: cpus().length, total_memory_mb: Math.round(totalmem() / 1e6), free_memory_mb: Math.round(freemem() / 1e6),
       terminal: { input_tty: Boolean(process.stdin.isTTY), output_tty: Boolean(process.stdout.isTTY), columns: process.stdout.columns, rows: process.stdout.rows } },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(memory.rss / 1e6), heap_used_mb: Math.round(memory.heapUsed / 1e6) },
-    config_readable: configReadable, settings: safeConfig(configText, process.env),
-    interface: process.versions.electron ? "desktop" : "terminal",
-    cua: { version: manifest.dependencies?.["@trycua/cua-driver"] || "unknown" },
-    edith_dir: edithDirectorySummary(configDir),
+    // Counts of this process: event-log writes that failed, and stalls the
+    // watchdog measured (src/watchdog.js).
+    event_log: eventLogHealth(),
+    stalls: stallSummary(),
+    config_readable: configReadable, settings: safeConfig(configText, process.env, storedKeys(configDir)),
+    // Electron run as Node (the edith command on Windows) is the terminal.
+    interface: insideElectronMain() ? "desktop" : "terminal",
+    data_dir: dataDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
     // This run's events are already in recent_log while the file log is
@@ -212,12 +266,6 @@ export async function powerShellFacts({ host = POWERSHELL_HOST, env = process.en
 export async function collectDebugPack(options = {}) {
   const pack = buildDebugPack(options);
   pack.powershell = process.platform === "win32" ? await powerShellFacts() : { supported_platform: false };
-  // Reports the driver as it is; collecting a pack never starts Cua or waits
-  // behind queued computer actions.
-  if (options.probeCua !== false) {
-    const { getCuaState } = await import("./computer/cua.js");
-    pack.cua.state = getCuaState();
-  }
   return pack;
 }
 
@@ -238,20 +286,29 @@ export function formatDebugPack(pack) {
   return lines.join("\n");
 }
 
+// Where the encoded pack is in a pack file: [start, end] of its text, or null.
+function packBlock(text) {
+  for (const [begin, finish] of PACK_MARKERS) {
+    const start = text.indexOf(begin), end = text.indexOf(finish);
+    if (start >= 0 && end > start) return [start + begin.length, end];
+  }
+  return null;
+}
+
 export function parseDebugPackFile(text) {
-  const start = text.indexOf(PACK_BEGIN), end = text.indexOf(PACK_END);
-  if (start < 0 || end < start) throw new Error("No Wingman debug pack block found.");
-  return decodeDebugPack(text.slice(start + PACK_BEGIN.length, end));
+  const block = packBlock(text);
+  if (!block) throw new Error("No Wingman debug pack block found.");
+  return decodeDebugPack(text.slice(...block));
 }
 
 export function listDebugPacks() {
   let names;
-  try { names = readdirSync(DEBUG_DIR).filter((name) => /^edith-debug-.*\.txt$/.test(name)); } catch { return []; }
+  try { names = readdirSync(DEBUG_DIR).filter((name) => PACK_FILE.test(name)); } catch { return []; }
   return names.map((name) => {
     const path = join(DEBUG_DIR, name);
     let stats;
     try { stats = statSync(path); } catch { return null; }
-    const match = /^edith-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/.exec(name);
+    const match = PACK_FILE_PARTS.exec(name);
     return { name, path, size: stats.size, modified: stats.mtime.toISOString(), trigger: match?.[2]?.startsWith("incident") ? "incident" : "manual", kind: match?.[3] ?? null };
   }).filter(Boolean).sort((a, b) => b.modified.localeCompare(a.modified) || b.name.localeCompare(a.name));
 }
@@ -267,7 +324,7 @@ export function saveDebugPack(pack) {
   if (process.platform !== "win32") chmodSync(DEBUG_DIR, 0o700);
   const stamp = pack.created_at.replace(/[:.]/g, "-");
   const suffix = pack.incident ? `incident-${pack.incident.kind}` : "manual";
-  const path = join(DEBUG_DIR, `edith-debug-${stamp}-${pack.run}-${suffix}.txt`);
+  const path = join(DEBUG_DIR, `${PACK_FILE_PREFIX}${stamp}-${pack.run}-${suffix}.txt`);
   writeFileSync(path, formatDebugPack(pack), { mode: 0o600, flag: "wx" });
   pruneDebugPacks();
   recordDiagnostic("debug_pack_saved", { kind: pack.incident?.kind ?? "manual", bytes: statSync(path).size });
@@ -314,6 +371,23 @@ function incidentLines(pack) {
   const frames = list(error.frames).slice(0, MAX_READ_FRAMES);
   if (frames.length) lines.push("Frames:", ...frames.map((frame) => `  ${plain(frame, 200)}`));
   return lines;
+}
+
+// "started 13:40:02, last seen 14:02:11 (up 1329 s), Wingman 27.1.0, healthy; last events: a, b".
+function previousRunLine(run) {
+  const facts = [`started ${clock(run.started) || "unknown"}`, `last seen ${clock(run.last_seen) || "unknown"}` +
+    `${Number.isFinite(run.uptime_s) ? ` (up ${run.uptime_s} s)` : ""}`];
+  if (known(run.version)) facts.push(`Wingman ${plain(run.version, 40)}`);
+  facts.push(run.healthy ? "had started fully" : "had not finished starting");
+  if (known(run.run)) facts.push(`run ${plain(run.run, 8)}`);
+  const events = list(run.last_events).slice(-PREVIOUS_RUN_EVENTS).map((name) => plain(name, 40));
+  return `${facts.join(", ")}; last events: ${events.length ? events.join(", ") : "none recorded"}`;
+}
+
+// "2 (3a1b...dmp 812 kB, ...)": names and sizes, as the pack has them.
+function crashDumpsLine(dumps) {
+  const shown = dumps.slice(0, 10).map(record).map((dump) => `${plain(dump.name, 90)} ${Math.round((Number(dump.bytes) || 0) / 1000)} kB`);
+  return `${dumps.length} in the data folder${shown.length ? ` (${shown.join(", ")})` : ""}; kept on this computer, never in a pack`;
 }
 
 function settingsLine(settings) {
@@ -370,6 +444,21 @@ function powerShellLine(powershell) {
   return `${state}${edition ? ` (${edition})` : ""}${installed}`;
 }
 
+// "2 write failures since start; failing now, retried later". Packs from
+// before 27.1 have neither this line nor the stalls line.
+function eventLogLine(health) {
+  const failures = Number(health.write_failures) || 0, dropped = Number(health.dropped_lines) || 0;
+  return `${failures} write failure${failures === 1 ? "" : "s"} since start` +
+    `${dropped ? `, ${dropped} lines dropped while failing` : ""}${health.failing ? "; failing now, retried later" : ""}`;
+}
+
+function stallsLine(stalls) {
+  if (stalls.watched === false) return "not measured in this process";
+  const count = Number(stalls.last_24h) || 0;
+  const longest = Number(stalls.longest_ms) || 0;
+  return `${count} in the last 24 h${count ? ` (longest ${(longest / 1000).toFixed(1)} s)` : ""}, ${Number(stalls.since_start) || 0} since start (this process)`;
+}
+
 function eventLine(event) {
   const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`).join(" ").slice(0, 1000);
   return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields ? `  ${fields}` : ""}`;
@@ -377,21 +466,28 @@ function eventLine(event) {
 
 // events: how many of the newest events to list (0 to 400).
 export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
-  if (!pack || typeof pack !== "object" || !/^edith-debug-v\d+$/.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
+  if (!pack || typeof pack !== "object" || !PACK_SCHEMA.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
   const system = record(pack.system), running = record(pack.process), cua = record(pack.cua), powershell = record(pack.powershell);
   const lines = [
     `Wingman debug pack (${plain(pack.schema, 30)})`,
     `Created:   ${plain(pack.created_at, 40)}`,
     `Version:   Wingman ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
     ...incidentLines(pack),
+    ...(known(pack.previous_run) ? [`Last run:  ${previousRunLine(record(pack.previous_run))}`] : []),
     `System:    ${plain(system.platform, 20)} ${plain(system.arch, 10)}, OS ${plain(system.os_release, 40)}, Node.js ${plain(system.node, 20)}` +
       `${known(system.electron) ? `, Electron ${plain(system.electron, 20)}` : ""}, ${Number(system.cpus) || 0} CPUs, ` +
       `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
-    `Stored:    ${storedLine(pack.edith_dir)}`,
-    `Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`,
+    `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
+    ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
+    ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
+    ...(Array.isArray(pack.crash_dumps) ? [`Crashes:   ${crashDumpsLine(pack.crash_dumps)}`] : []),
   ];
+  // Packs from 6.4 and earlier describe the Cua driver too.
+  if (pack.cua && typeof pack.cua === "object") {
+    lines.push(`Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`);
+  }
   if (powershell.supported_platform) lines.push(`PowerShell: ${powerShellLine(powershell)}`);
   lines.push(...agentLines(pack.agent));
   const all = [...list(pack.recent_log), ...list(pack.events)].filter((event) => event && typeof event === "object");
@@ -415,7 +511,7 @@ export function readDebugPackFile(path) {
 // A saved pack's text, chosen by its name in listDebugPacks (never a path):
 // "contents" is the plain-text summary above, "file" the pack file itself
 // (what the user pastes into a report). Both are plain text.
-const SAVED_PACK_NAME = /^edith-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
+const SAVED_PACK_NAME = /^(?:edith|wingman)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
 export function savedDebugPackText(name, view = "contents") {
   if (typeof name !== "string" || !SAVED_PACK_NAME.test(name)) throw userError("Unknown debug pack.");
   if (view !== "contents" && view !== "file") throw userError("Choose the pack's contents or its file.");
@@ -424,7 +520,7 @@ export function savedDebugPackText(name, view = "contents") {
   if (view === "contents") return describeDebugPack(readDebugPackFile(pack.path));
   if (pack.size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   const text = readFileSync(pack.path, "utf8");
-  if (!text.includes(PACK_BEGIN)) throw userError("That file does not hold a readable Wingman debug pack.");
+  if (!packBlock(text)) throw userError("That file does not hold a readable Wingman debug pack.");
   return text;
 }
 

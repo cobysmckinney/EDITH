@@ -3,8 +3,10 @@
 // screen (Wingman's browser opens no window for a page), so the result is the
 // only place Wingman learns that the page asked.
 const NOTES = {
-  tab_limit: ({ maxTabs }) => `The page tried to open a new tab, but the browser already has ${maxTabs} tabs open, the most allowed, so none was opened. `
+  tab_limit: ({ maxTabs }) => `The page tried to open a new tab, but Wingman already has ${maxTabs} tabs open in this chat, the most allowed, so none was opened. `
     + "Close a tab Wingman opened (close_tab) or ask the user to close some, then repeat the action.",
+  loaded_limit: ({ maxLoaded }) => `The page tried to open a new tab, but Wingman's browser already has ${maxLoaded} pages loaded, the most at once, `
+    + "and none can be set aside while the chats using them work, so none was opened. Close a tab Wingman opened (close_tab), then repeat the action.",
   not_web: () => "The page tried to open a new tab for an address that is not a web page, so none was opened: Wingman's browser opens only http and https addresses.",
   file_chooser: () => "The page asked for a file to be chosen. No file window was opened, and no file was attached: "
     + "use operation upload with the file field's ref and the files' paths (take a snapshot if you have no ref for it).",

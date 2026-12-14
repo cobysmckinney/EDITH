@@ -1,4 +1,4 @@
-// The website demo's stand-in for the desktop main process: a window.edith
+// The website demo's stand-in for the desktop main process: a window.wingman
 // that the real renderer (src/desktop/renderer) talks to, speaking the same
 // protocol (src/desktop/PROTOCOL.md). Chat turns replay events recorded from
 // the real app by site/demo/record.js; pages show the data recorded with
@@ -24,11 +24,11 @@ export const DEMO_HELP = [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
     '### /btw <question>', 'Ask a side question while Wingman works.', '',
-    '### /schedule', 'Manage scheduled tasks. Ask Wingman in plain words to schedule one.'].join('\n') },
+    '### /schedule', 'Opens Upcoming on the Bots page. Ask Wingman in plain words to schedule a task.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
     'This page replays tasks recorded from the real app. In Wingman, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
-    '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
+    '### Scheduled tasks', 'The Bots page lists scheduled tasks with the bots, and Upcoming shows what runs next.'].join('\n') },
 ];
 const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
 export function demoHelpTopics(query = '') {
@@ -83,7 +83,7 @@ export function genericTurn(text) {
     { at: 2, event: { type: 'message', entry: { id: 1, role: 'YOU', text } } },
     { at: 4, event: { type: 'state', phase: 'Waiting for response', busy: true } },
     { at: 420, event: { type: 'state', phase: 'Streaming', busy: true } },
-    { at: 422, event: { type: 'message', entry: { id: 2, role: 'EDITH', text: '' } } },
+    { at: 422, event: { type: 'message', entry: { id: 2, role: 'WINGMAN', text: '' } } },
   ];
   let at = 422;
   for (const piece of reply.match(/[\s\S]{1,14}/g)) events.push({ at: at += 18, event: { type: 'append', id: 2, text: piece } });
@@ -100,15 +100,15 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   const chats = new Map();
   let activeChatId = null;
   let serial = 0;
-  let foreground = false;
   let model = data.providers?.model ?? recording.model;
+  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true, theme: 'system' };
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
   const summary = chat => ({
     id: chat.id, title: chat.title, customTitle: chat.customTitle, status: chat.status, phase: chat.phase, promptKind: chat.promptKind,
     outcome: chat.outcome, unseen: chat.unseen, active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
     sessionId: chat.events.some(event => event.type === 'message') ? `demo-${chat.id}` : null, ready: true, admin: false,
-    settled: chat.settled, settledAt: chat.settledAt, selection: chat.selection, botId: chat.botId,
+    settled: chat.settled, settledAt: chat.settledAt, settledAuto: false, kept: false, selection: chat.selection, botId: chat.botId,
   });
   const view = () => {
     const list = [...chats.values()].sort((a, b) => b.createdAt - a.createdAt).map(summary);
@@ -160,7 +160,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
     const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
     // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
-    return { ...data.overview, featurePacks: {}, memories: data.memories.length, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, featurePacks: {}, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.
@@ -333,21 +333,23 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       create: guarded((options = {}) => summary(createChat(options))),
       close: guarded(close),
       rename: guarded((chatId, title) => { const chat = find(chatId); chat.customTitle = String(title).slice(0, 80); chat.title = chat.customTitle; emitStatus(); return summary(chat); }),
+      // Whether the chat view is showing (Done by Wingman): nothing to do here.
+      inView: guarded(() => true),
+      // Done: the chat leaves Chats and a new chat is shown, as in the app.
       settle: guarded((chatId, settled = true) => {
         const chat = find(chatId);
         if (chat.play) throw new Error('Wait for the task to finish first.');
         chat.settled = settled; chat.settledAt = settled ? now() : null;
-        if (settled && activeChatId === chatId) {
-          const next = [...chats.values()].filter(item => !item.settled).sort((a, b) => b.lastActivity - a.lastActivity)[0];
-          if (next) activeChatId = next.id;
-        }
+        if (settled && activeChatId === chatId) createChat();
         emitStatus();
         return { settled, activeChatId };
       }),
-      clearSettled: guarded(() => {
-        const settled = [...chats.values()].filter(chat => chat.settled && !chat.play);
-        for (const chat of settled) close(chat.id);
-        return settled.length;
+      delete: guarded(chatId => {
+        const chat = find(chatId);
+        if (chat.play) throw new Error('Wait for the task to finish first.');
+        if (activeChatId === chatId) createChat();
+        close(chatId);
+        return { deleted: true, activeChatId };
       }),
       activate: guarded(activate),
       snapshot: guarded(snapshot),
@@ -355,14 +357,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       submit: guarded(submit),
       cancel: guarded(stop),
       closeAdmin: value(() => false),
-      setForeground: guarded(allowed => {
-        foreground = Boolean(allowed);
-        for (const chat of chats.values()) {
-          const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};
-          emit(chat, { type: 'meta', meta: { ...meta, foreground }, model });
-        }
-        return foreground;
-      }),
       setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
       setMode: guarded((chatId, mode) => {
         const chat = find(chatId);
@@ -390,7 +384,13 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     sessions: value(() => []),
     // History is empty in the demo: nothing to search, nothing stored.
     searchSessions: value(() => ({ results: [], pending: 0 })),
-    historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
+    // The same shape as the app's (src/sessions.js historyStorage): no
+    // conversation of the demo is damaged, so History has no unreadable row.
+    historyStorage: value(() => ({ unreadable: { count: 0, folder: 'sessions/unreadable' }, conversations: 0, kept: 0, bytes: 0,
+      limits: { conversations: 1000, bytes: 1_000_000_000 } })),
+    // The demo shows usage figures, as an install that had them keeps them.
+    preferences: value(() => ({ ...preferences })),
+    setPreferences: guarded(changes => Object.assign(preferences, changes) && { ...preferences }),
     overview: value(overview),
     providers: value(() => data.providers),
     providerModels: value(() => data.providerModels),
@@ -403,41 +403,76 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),
-    tour: { status: value(() => ({ version, seenVersion: version })), markSeen: value(() => ({ version, seenVersion: version })) },
+    tour: { status: value(() => ({ version, seenVersion: version, notes: '' })), markSeen: value(() => ({ version, seenVersion: version, notes: '' })) },
     updates: {
       status: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
       check: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
     },
-    // Settings, Connections: the demo is not signed in anywhere, and signing in is refused like any other change.
+    // Settings, Accounts: the demo is not signed in anywhere, and signing in is refused like any other change.
     connections: { status: value(() => ({ microsoft: { signedIn: false, account: null, problem: '', saved: true, phase: 'idle', method: null, code: null,
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     // The demo saves no debug packs or event log, so there is none to read or copy.
     diagnostics: value(() => ({ packs: [], logs: { bytes: 0, files: 0 } })),
+    // An error in the demo's window is not saved anywhere.
+    reportRendererError: value(() => false),
     debugPack: refuse,
+    // The demo never closed unexpectedly.
+    uncleanExit: { notice: value(() => null), dismiss: value(() => true) },
     // No custom tools in the demo's recorded runs.
-    customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
+    customTools: value(() => ({ tools: [], folder: '~/.wingman/tools' })),
     // The demo has no data folder to export or import into.
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
     // Wingman's browser is part of the desktop app: the demo's panel stays empty.
-    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), bookmarks: value(() => []), setBounds: value(() => true) },
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), bookmarks: value(() => []), setBounds: value(() => true),
+      history: value(() => []), timeline: value(() => []), clearHistory: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
     artifacts: { setBounds: value(() => true), clear: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.
-    zoom: value(() => ({ level: 0, percent: 100 })),
+    zoom: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    textSize: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    setTextSize: refuse,
     // Dictation runs a speech model on the user's computer: not in a web page.
     dictation: { status: value(() => ({ supported: false })) },
     forceQuit: value(() => true),
   };
+  for (const path of DEMO_REFUSES) {
+    const keys = path.split('.');
+    const name = keys.pop();
+    const group = keys.reduce((object, key) => (object[key] ??= {}), api);
+    group[name] ??= refuse;
+  }
   return { api: readOnlyFallback(api), isWorking: () => [...chats.values()].some(chat => chat.play) };
 }
 
-// Methods the demo does not implement reject with READ_ONLY instead of
-// being undefined, so a newer renderer still runs against this backend.
+// Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
+// and what needs the desktop app (its browser, artifacts, folders, dictation,
+// the Windows script library). Every method of window.wingman is either
+// answered above or listed here: test/desktop-ipc-parity.test.js fails on
+// one that is neither (#772).
+export const DEMO_REFUSES = Object.freeze([
+  'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
+  ...['open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close', 'activate', 'reloadFresh', 'zoom', 'historyMenu', 'tabMenu',
+    'reopen', 'find', 'stopFind', 'answerDialog', 'chooseCertificate', 'handoff', 'takeOver', 'handBack', 'clearData', 'showDownload',
+    'cancelDownload', 'addBookmark', 'updateBookmark', 'importBookmarks', 'removeBookmark', 'openBookmark'].map(name => `browser.${name}`),
+  ...['show', 'reload', 'saveAs', 'open', 'reveal'].map(name => `artifacts.${name}`),
+  'saveSettings', 'saveProvider', 'deleteProvider', 'enableProvider', 'setModelWindow', 'setBalancing', 'refreshProviderCatalogs',
+  'addPermission', 'removePermission', 'movePermission', 'subagents.save', 'subagents.create', 'subagents.remove',
+  'saveMemory', 'deleteMemory', 'undoMemory',
+  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
+  'scripts', 'script', 'deleteScript', 'exportScript', 'chooseScriptImport', 'importScript', 'restoreScript',
+  'changes', 'change', 'openChangeFolder', 'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
+  ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
+  ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),
+  ...['download', 'cancel', 'remove', 'prepare', 'transcribe'].map(name => `dictation.${name}`),
+]);
+
+// A method the demo neither answers nor lists in DEMO_REFUSES (a renderer
+// newer than this backend) rejects with READ_ONLY instead of being undefined.
 // Every read gives the same value, as the real bridge's functions do: the
 // renderer may key effects on a method (useLoader once did), and a new
 // function on each read re-rendered the page endlessly.

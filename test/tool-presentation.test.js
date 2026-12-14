@@ -38,7 +38,6 @@ test("labels kept their targets after moving into the features", () => {
   assert.equal(describeTool({ name: "browser", args: { operation: "open", url: "https://example.com/" } }), "Opening page · https://example.com/");
   assert.equal(describeTool({ name: "memory_search", args: { query: "invoices" } }), "Checking memory · invoices");
   assert.equal(describeTool({ name: "use_skill", args: { name: "weekly-report" } }), "Loading workflow · weekly-report");
-  assert.equal(describeTool({ name: "computer", args: { operation: "click" } }), "Clicking");
   assert.equal(describeTool({ name: "delegate_task", args: { agent: "researcher" } }), "Subagent researcher");
   if (featureToolNames().includes("run_remote")) {
     assert.equal(describeTool({ name: "run_remote", args: { hosts: ["a", "b"], command: "secret" } }), "Running on hosts · a, b");
@@ -89,7 +88,7 @@ test("no built-in result shape falls back to a bare done", () => {
     ["memory_save", { action: "memory_created", name: "x" }], ["update_plan", { action: "plan_updated", steps: 2 }],
     ["load_tools", { action: "tools_loaded", loaded: [{ id: "health" }] }], ["notify", { ok: true }],
     ["save_skill", { status: "applied", kind: "skill", name: "x" }], ["read_clipboard", { text: "abc" }],
-    ["computer", { ok: true, operation: "click" }], ["run_shell", { exit_code: 0, stdout: "" }],
+    ["run_shell", { exit_code: 0, stdout: "" }],
   ];
   for (const [name, result] of samples) assert.notEqual(toolStepSummary({ name, args: {} }, result), "done", name);
 });

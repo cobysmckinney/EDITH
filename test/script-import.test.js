@@ -311,7 +311,7 @@ function mockUi(answer) {
 }
 
 async function agentToolCall(name, args, answer) {
-  const agentEnv = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native", EDITH_TEST_CUA: "1", CONFIRM_TOOLS: "1" };
+  const agentEnv = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native", CONFIRM_TOOLS: "1" };
   const saved = Object.fromEntries(Object.keys(agentEnv).map((key) => [key, process.env[key]]));
   Object.assign(process.env, agentEnv);
   mkdirSync(CONFIG_DIR, { recursive: true });

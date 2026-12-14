@@ -2,7 +2,7 @@
 // level (factor 1.2^level), stepped, bounded and remembered across launches.
 // Pure apart from the small store; the main process applies it.
 import { readFileSync } from "node:fs";
-import { replaceStoreFile } from "../store-file.js";
+import { writeWholeFile } from "../core/store.js";
 
 export const ZOOM_STEP = 0.5;
 export const MIN_ZOOM_LEVEL = -2;
@@ -25,6 +25,29 @@ export function nextZoomLevel(level, direction) {
 
 export const zoomPercent = (level) => Math.round(100 * 1.2 ** normalZoomLevel(level));
 
+// Text size in Settings, General, Appearance (#747): four steps on the same
+// zoom levels Ctrl+= and Ctrl+- move through (91 %, 100 %, 120 %, 144 %).
+export const TEXT_SIZES = Object.freeze([
+  Object.freeze({ id: "small", label: "Small", level: -0.5 }),
+  Object.freeze({ id: "default", label: "Default", level: 0 }),
+  Object.freeze({ id: "large", label: "Large", level: 1 }),
+  Object.freeze({ id: "larger", label: "Larger", level: 2 }),
+]);
+
+// What the window shows of a level: { level, percent, size } where size is
+// the step's id, or null for a level between steps (set with Ctrl+=).
+export function textSizeView(level) {
+  const value = normalZoomLevel(level);
+  return { level: value, percent: zoomPercent(value), size: TEXT_SIZES.find((step) => step.level === value)?.id ?? null };
+}
+
+// The zoom level of a step's id; anything else is refused.
+export function textSizeLevel(id) {
+  const step = TEXT_SIZES.find((entry) => entry.id === id);
+  if (!step) throw new Error("Choose a text size.");
+  return step.level;
+}
+
 // The browser panel reports its area in the page's CSS pixels; the native
 // page is placed in window pixels, which are CSS pixels times the zoom factor.
 export function scaleBounds(bounds, factor) {
@@ -41,7 +64,7 @@ export function createZoomStore(path) {
     level: () => level,
     save(value) {
       level = normalZoomLevel(value);
-      try { replaceStoreFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until Wingman restarts */ }
+      try { writeWholeFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until Wingman restarts */ }
       return level;
     },
   };

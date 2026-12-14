@@ -16,10 +16,11 @@ import { commandSuggestions, compactLine, describeTool } from "../repl-style.js"
 import { toolStepSummary } from "../tool-presentation.js";
 import { isToolFailure } from "../tool-results.js";
 import { outcomeTone } from "../outcomes.js";
+import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
 } from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
@@ -116,6 +117,13 @@ export function createTuiController({ now = Date.now } = {}) {
     entry.streamer = stream;
     entry.renderer = renderer;
     entry.tone = tone;
+  }
+
+  // Prints a reasoning entry and leaves it streaming what is appended to it.
+  function streamReasoning(entry) {
+    commit({ kind: "role", role: "THINKING" });
+    startStream(entry, createPlainStreamer(color.dim), "dim");
+    if (entry.text) entry.streamer.renderer.write(entry.text);
   }
 
   // Ends the current stream's live line: what was previewed is committed.
@@ -619,8 +627,8 @@ export function createTuiController({ now = Date.now } = {}) {
       viewMode = "splash";
     },
 
-    message(role, text) {
-      const entry = { role: String(role), text: String(text) };
+    message(role, text, options) {
+      const entry = { role: String(role), text: problemText(String(text), options) };
       if (/ERROR/i.test(entry.role)) recordDiagnostic("ui_error", { error: entry.text });
       entries.push(entry);
       if (entries.length > MAX_ENTRIES) entries.shift();
@@ -635,14 +643,12 @@ export function createTuiController({ now = Date.now } = {}) {
       if (name === "THINKING") {
         sealStream();
         if (collapsed) { thinking = entry; changed(); return entry; }
-        commit({ kind: "role", role: "THINKING" });
-        startStream(entry, createPlainStreamer(color.dim), "dim");
-        if (entry.text) entry.streamer.renderer.write(entry.text);
+        streamReasoning(entry);
         changed();
         return entry;
       }
       if (thinking) thinking = null;
-      if (name === "EDITH") { // "EDITH" is the protocol's role id for Wingman's replies.
+      if (isReplyRole(name)) { // The protocol's role id for Wingman's replies (src/ui-roles.js).
         sealStream();
         commit({ kind: "role", role: "WINGMAN" });
         startStream(entry, createMarkdownRenderer(color, emitLine, (text) => { partial = text; }));
@@ -691,9 +697,13 @@ export function createTuiController({ now = Date.now } = {}) {
       collapsed = !collapsed;
       out(color.dim(`  Reasoning ${collapsed ? "hidden" : "shown"}.`));
       if (!collapsed) {
+        // Reasoning still streaming is shown as a stream, so the rest follows.
+        const live = thinking;
+        thinking = null;
         for (const entry of entries) {
-          if (roleName(entry.role) === "THINKING" && entry.text) out(color.dim(`  ∴ ${plain(entry.text)}`));
+          if (entry !== live && roleName(entry.role) === "THINKING" && entry.text) out(color.dim(`  ∴ ${plain(entry.text)}`));
         }
+        if (live) { streamReasoning(live); changed(); }
       }
     },
 
@@ -743,7 +753,7 @@ export function createTuiController({ now = Date.now } = {}) {
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
     async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       if (signal?.aborted) return false;
-      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText, effect } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const note = always ? `Always ${alwaysText}` : unavailableText;
       const label = describeTool(tool);
       // The live area must fit the screen: long details (a diff, a script)
@@ -753,6 +763,8 @@ export function createTuiController({ now = Date.now } = {}) {
         commit({ kind: "notice", title: `Details · ${label}`, text: body });
         body = color.dim(`Full details above (${body.split("\n").length} lines).`);
       }
+      // What, Where, Undo and Why stay on the card above the request.
+      if (effect) body = `${plain(effect)}\n\n${body}`;
       const card = {
         kind: "approval", heading, tone: risky || elevated ? "warn" : "normal",
         body,

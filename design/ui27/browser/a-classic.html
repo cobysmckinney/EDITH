@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A · Classic, made solid · Browser QoL mockups</title>
+<link rel="stylesheet" href="../../../src/desktop/style.css">
+<link rel="stylesheet" href="../ui27.css">
+<link rel="stylesheet" href="browser.css">
+<script src="../icons.js"></script>
+<script src="../kit.js"></script>
+<script src="bkit.js"></script>
+</head>
+<body>
+<script>
+const { icon, pointer, site, address, BOOKMARKS, CRM_TABS, MANY_TABS, PAGE, tile, panel, board, callout, esc } = B;
+const { windowFrame, chat, user, reply } = K;
+
+// ---------- Direction A's pieces ----------
+// Tabs: a site letter, a title that stays readable (92 px at least), the
+// rest behind "+n", which opens the list of all tabs (a native menu).
+function tabs(list, { shown = list.length, moreOpen = false, c = 0 } = {}) {
+  const visible = list.slice(0, shown);
+  const more = list.length - visible.length;
+  return `<header class="b-tabs has-callout">${visible.map(t => `<div class="browser-tab${t.selected ? ' selected' : ''}${t.unloaded ? ' u-unloaded' : ''}">
+      <button type="button" class="browser-tab-open">${t.alert ? '<span class="browser-tab-alert">!</span>' : t.loading ? '<span class="spinner"></span>' : site(t.host)}<span class="browser-tab-title">${esc(t.title)}</span>${t.agent ? '<span class="browser-agent-dot"></span>' : ''}</button>
+      <button type="button" class="icon-button browser-tab-close" aria-label="Close tab">×</button></div>`).join('')}
+    ${more ? `<button type="button" class="b-more-tabs" aria-expanded="${moreOpen}" title="All tabs (Ctrl+Shift+A)">+${more} ${icon('chevronDown', 12)}</button>` : ''}
+    <button type="button" class="icon-button" aria-label="New tab" title="New tab (Ctrl+T)">${icon('plus', 15)}</button>${callout(c, 'top:2px;right:6px')}</header>`;
+}
+// The toolbar: Back (hold for history), Forward, Reload; the address with
+// site controls, zoom and the star; Downloads when there are any; More.
+function toolbar(o = {}) {
+  const { url = 'https://contoso.example/pricing', focus = false, typed = null, starred = false, zoom = '', dl = '', more = false, insecure = false, tune = false, loading = false, c = {} } = o;
+  const a = address(url);
+  const text = focus
+    ? (typed !== null ? `<span class="b-text">${esc(typed)}<span class="b-caret"></span></span>` : `<span class="b-text"><span class="b-sel">${esc(url)}</span></span>`)
+    : `<span class="b-text"><span class="b-host">${esc(a.host)}</span><span class="b-path">${esc(a.path)}</span></span>`;
+  return `<div class="b-toolbar has-callout">
+    <button type="button" class="icon-button b-back-hold" aria-label="Back" title="Back (Alt+Left). Hold for this tab's history">${icon('back', 16)}</button>
+    <button type="button" class="icon-button" aria-label="Forward" disabled style="transform:none">${icon('arrow', 16)}</button>
+    <button type="button" class="icon-button" aria-label="${loading ? 'Stop' : 'Reload'}">${icon(loading ? 'stop' : 'reload', 16)}</button>
+    <div class="b-addr${focus ? ' b-focus' : ''} has-callout">
+      ${focus ? icon('search', 14) : `<button type="button" class="b-site-button${tune ? ' b-pressed' : ''}" aria-label="Site controls" title="Connection and site controls">${insecure ? `<span class="b-notsecure">${icon('warn', 13)}Not secure</span>` : icon('tune', 15)}</button>`}
+      ${text}
+      ${!focus && zoom ? `<span class="b-chip" title="Zoom ${zoom}. Ctrl+0 resets">${icon('zoom', 13)}${zoom}</span>` : ''}
+      ${!focus ? `<button type="button" class="icon-button${starred ? ' b-star-on' : ''}" aria-label="${starred ? 'Edit bookmark' : 'Bookmark this page'}" title="${starred ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)'}">${icon('star', 15)}</button>` : ''}
+      ${callout(c.addr, 'top:-10px;left:40%')}</div>
+    ${dl ? `<button type="button" class="icon-button b-dl-button${dl === 'open' ? ' b-pressed' : ''}" aria-label="Downloads" title="Downloads">${icon('download', 16)}${dl === 'running' || dl === 'open' ? '<span class="b-dl-ring"></span>' : '<span class="b-dot"></span>'}</button>` : ''}
+    <button type="button" class="icon-button${more ? ' b-pressed' : ''}" aria-label="More" title="Find, zoom, bookmarks, browsing data">${icon('more', 16)}</button>
+    ${callout(c.tools, 'top:-6px;right:4px')}</div>`;
+}
+// The bookmarks bar: favourites first, then folders, then All bookmarks.
+function bookmarksBar({ open = '', c = 0 } = {}) {
+  const top = BOOKMARKS.slice(0, 3);
+  return `<div class="b-bmbar has-callout">${top.map(b => `<button type="button" class="b-bm" title="${esc(b.title)} · ${esc(address(b.url).host)}">${site(address(b.url).host)}<span>${esc(b.title)}</span></button>`).join('')}
+    <button type="button" class="b-bm">${icon('folder', 14)}<span>Work</span></button><button type="button" class="b-bm">${icon('folder', 14)}<span>Travel</span></button>
+    <span class="b-spacer"></span><button type="button" class="b-bm${open === 'all' ? ' b-on' : ''}" title="All bookmarks (Ctrl+Shift+O)" aria-label="All bookmarks">${icon('bookmarks', 14)}</button>${callout(c, 'top:2px;right:40px')}</div>`;
+}
+// The status line under the page: where a link goes, what is loading, zoom,
+// a finished download. Always there, so the page never jumps.
+function status({ text = '', right = '', working = false, c = 0 } = {}) {
+  return `<div class="b-status${working ? ' b-working' : ''} has-callout"><span class="b-status-text">${text}</span>${right}${callout(c, 'top:-10px;left:40%')}</div>`;
+}
+const hostPath = (host, path) => `<span class="b-host">${esc(host)}</span><span class="b-path">${esc(path)}</span>`;
+const crmRows = (o = {}) => tabs(CRM_TABS, o.tabs) + toolbar(o.bar) + (o.bm === false ? '' : bookmarksBar(o.bm)) + (o.progress ? `<div class="b-progress"><span style="width:${o.progress}"></span></div>` : '');
+
+// ---------- The chats, from M12 ----------
+const crmRow = { id: 'crm', title: 'Compare the three CRM vendors', sub: 'Reading contoso.example', status: 'working' };
+const others = [
+  { id: 'trip', title: 'Trip report for March', sub: 'Pinned · Tuesday', status: 'idle', pinned: true },
+  { id: 'room', title: 'Book the training room', sub: 'Working in its browser', status: 'working' },
+  { id: 'invoices', title: 'Rename the invoices', sub: 'Finished · 2 h ago', status: 'done' },
+];
+const crmChat = () => chat({
+  header: { browser: true, stop: true, done: false, pill: { label: 'Working', tone: 'working' } },
+  messages: user('Compare the three CRM vendors on our shortlist: price per seat, where they host data, and contract length.')
+    + reply({ live: { steps: [{ action: 'Opened', target: 'fabrikam.example/pricing' }, { action: 'Read', target: 'Fabrikam CRM pricing' }, { action: 'Opened', target: 'contoso.example/pricing', state: 'running' }], status: 'Reading Contoso Relate pricing', time: '0:41' } }),
+  composer: { placeholder: 'Add to the task…' },
+});
+
+board({
+  id: 'A',
+  title: 'Classic, made solid',
+  lead: 'The browser everyone already knows, done properly in a narrow panel: readable tabs with a list for the rest, an address bar that shows the site plainly and suggests from this chat, history and bookmarks, a bookmarks bar with folders and a star that edits, and a status line under the page for links, loading, zoom and downloads. Popovers open over a still picture of the page.',
+  facts: { title: 'How A handles the native page', items: [
+    '<strong>Status line</strong> under the page (26 px, always there): link addresses, loading, zoom, the latest download. Cheap; costs one row.',
+    '<strong>Freeze frame</strong> for suggestions, the star editor, all bookmarks and downloads: while one is open the page behind is a still picture (<code>capturePage</code>), live again when it closes. Moderate; needs an image scheme in the renderer\'s policy.',
+    '<strong>Native menus</strong> for the tab list and Back\'s history. Cheap.',
+    'No new Electron. No second view over the page.',
+  ] },
+  scenes: [
+    {
+      title: 'At rest',
+      lead: 'The CRM chat works in its browser. Tabs show a site letter and a readable title; the address shows the site; the bookmarks bar holds favourites and folders; the status line is quiet.',
+      height: 780, narrowHeight: 760,
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], crmRow, others[1], others[2]], selected: 'crm' },
+        main: crmChat(),
+        panel: panel({ body: PAGE.pricing(), rows: crmRows({ tabs: { c: 1 }, bar: { c: { addr: 2, tools: 3 } }, bm: { c: 4 } }),
+          foot: status({ text: '', right: `<button type="button" class="text-button" title="Zoom (Ctrl+= and Ctrl+-)">100 %</button>`, c: 5 }) }),
+      }),
+      notes: [
+        'Tabs keep at least 104 px, enough for a site letter and a short title; Close shows on the selected tab and on hover, as in Chrome. More than fit go behind "+n" (scene 6). A site letter replaces the favicon: monochrome and costs no request (RESEARCH.md, Tabs).',
+        'The site\'s host in ink, the rest muted; the full address on focus. No green padlock: the "tune" button opens the connection and site controls, and an HTTP page says "Not secure" in words (scene 4).',
+        'Back has a small corner mark: hold it, or right-click, for the tab\'s history. Downloads appears only when there are some. More holds Find, Zoom, All bookmarks, Import, Clear browsing data.',
+        'The bookmarks bar: the three newest favourites, one level of folders, then All bookmarks. Shown when there are bookmarks; one switch in More hides it.',
+        'The status line: empty at rest apart from the zoom, which resets on click.',
+      ],
+    },
+    {
+      title: 'Bookmarks: the star edits, All bookmarks searches',
+      lead: 'The star saves at once and opens a small editor; All bookmarks is one searchable list with folders. The same list the browser tool reads and writes.',
+      tiles: [
+        tile('Star pressed: saved, and the editor opens', () => panel({ body: PAGE.pricing() + `<div class="b-pop" style="top:6px;right:44px;width:300px">
+            <div class="b-pop-head">${icon('star', 15)} Bookmark saved<small>Ctrl+D</small></div>
+            <div class="b-field"><label>Name</label><div class="b-input b-focus">Contoso Relate pricing<span class="b-caret"></span></div></div>
+            <div class="b-field"><label>Folder</label><div class="b-input" style="justify-content:space-between">CRM shortlist ${icon('chevronDown', 14)}</div></div>
+            <div class="b-field"><label>Note</label><div class="b-input b-faint">Why you saved it. Wingman reads notes.</div></div>
+            <div class="b-actions"><button class="text-button small-button b-left">Remove</button><button class="primary-button small-button">Done</button></div>${callout(1, 'top:-8px;left:-8px')}</div>`,
+          rows: crmRows({ bar: { starred: true } }), foot: status({ right: '<span>100 %</span>' }) })),
+        tile('All bookmarks: search, folders, who saved it', () => panel({ body: PAGE.pricing() + `<div class="b-pop" style="top:0;right:8px;left:8px;bottom:8px">
+            <div class="b-field" style="padding-top:6px"><div class="b-input b-focus">${icon('search', 14)}&nbsp;&nbsp;wor<span class="b-caret"></span></div></div>
+            <div class="b-group">Work · 3</div>
+            ${BOOKMARKS.filter(b => b.folder === 'Work').slice(0, 3).map((b, i) => `<div class="b-row${i === 0 ? ' b-on' : ''}">${site(address(b.url).host)}<span class="b-row-text"><span>${esc(b.title)}</span><small>${esc(address(b.url).host)}${b.note ? ` · ${esc(b.note)}` : ''}</small></span>${b.by === 'agent' ? '<span class="b-tag b-agent">Wingman</span>' : ''}<span class="b-row-end">${icon('pencil', 14)}</span></div>`).join('')}
+            <div class="b-group">Notes that match</div>
+            <div class="b-row">${site('suppliers.example')}<span class="b-row-text"><span>Supplier portal</span><small>suppliers.example · The Supplier portal bot reads this</small></span><span class="b-tag b-agent">Wingman</span></div>
+            <div class="b-pop-foot"><span>Import from Chrome, Edge or a file…</span><span style="margin-left:auto">Newest first ${icon('chevronDown', 12)}</span></div>${callout(2, 'top:-8px;left:-8px')}</div>`,
+          rows: crmRows({ bm: { open: 'all' } }), foot: status({ right: '<span>100 %</span>' }) })),
+      ],
+      notes: [
+        'Chrome and Firefox\'s pattern: the star saves, the editor opens beside it and closes when you click away. Name, one level of folder, and the note Wingman reads ("Use for any room booking"). Ctrl+D does the same. The page behind is a still picture while the editor is open.',
+        'All bookmarks (Ctrl+Shift+O) searches titles, hosts and notes. Rows show the host beside the title, the note, and a Wingman tag on bookmarks Wingman saved; the pencil edits in place. Import reads an exported bookmarks file, or another browser\'s bookmarks on your click: addresses, titles and folders only (RESEARCH.md, Bookmarks).',
+      ],
+    },
+    {
+      title: 'Hovering a link, and Back\'s history',
+      lead: 'The status line says where a link goes before you click it. Tooltips stay the operating system\'s, which float above the page, and name the shortcut.',
+      tiles: [
+        tile('Pointer on a link: its address in the status line', () => panel({ body: PAGE.links('residency') + pointer('196px', '214px'),
+          rows: crmRows({}), foot: status({ text: `${hostPath('contoso.example', '/legal/data-residency')}`, right: '<span>100 %</span>', c: 1 }) })),
+        tile('Back held: this tab\'s history (a native menu)', () => panel({ body: PAGE.pricing() + `<div class="b-native" style="top:4px;left:6px">
+            <div>${site('contoso.example')} Contoso Relate pricing <i>now</i></div>
+            <div class="b-on">${site('contoso.example')} Contoso Relate · Security <i>2 min</i></div>
+            <div>${site('contoso.example')} Contoso Relate <i>3 min</i></div>
+            <div>${site('search.example')} crm data residency · Search <i>4 min</i></div><hr><div>Show this chat's pages… <i>Ctrl+H</i></div></div>
+            <div class="b-ostip" style="top:2px;left:250px">Back (Alt+Left). Hold for this tab's history</div>${callout(2, 'top:0;left:0')}`,
+          rows: crmRows({}), foot: status({ right: '<span>100 %</span>' }) })),
+      ],
+      notes: [
+        'The host in bold, then the path; a long path is cut in the middle, never the host. A link to another site says so ("Opens fabrikam.example"). The same line shows where Wingman\'s pointer goes while it works (scene 9). Electron\'s <code>update-target-url</code> gives the address; cheap.',
+        'A native menu (like right-click today), so it can open over the live page. Electron 44 has the tab\'s entries (<code>navigationHistory.getAllEntries</code>). The tooltip is the operating system\'s own (a <code>title</code>), which is why it is not hidden by the page; each names its shortcut.',
+      ],
+    },
+    {
+      title: 'The address bar suggests, and says how safe a site is',
+      lead: 'Typing suggests this chat\'s open tabs, bookmarks and pages visited before, then a web search. The site controls replace the padlock.',
+      tiles: [
+        tile('Typing "fab"', () => panel({ body: PAGE.pricing() + `<div class="b-pop" style="top:0;left:72px;right:44px">
+            <div class="b-group">This chat's tabs</div>
+            <div class="b-row b-on">${site('fabrikam.example')}<span class="b-row-text"><span><mark>Fab</mark>rikam CRM pricing</span><small><mark>fab</mark>rikam.example/pricing</small></span><span class="b-row-end">Switch to tab ${icon('arrowRight', 13)}</span></div>
+            <div class="b-group">Bookmarks</div>
+            <div class="b-row">${site('fabrikam.example')}<span class="b-row-text"><span><mark>Fab</mark>rikam CRM security</span><small><mark>fab</mark>rikam.example · SOC 2 report is behind a form</small></span><span class="b-tag b-agent">Wingman</span></div>
+            <div class="b-group">Visited</div>
+            <div class="b-row">${icon('history', 15)}<span class="b-row-text"><span><mark>Fab</mark>rikam price calculator</span><small><mark>fab</mark>rikam.example/calculator · yesterday</small></span></div>
+            <div class="b-row">${icon('search', 15)}<span class="b-row-text"><span>Search the web for "fab"</span></span></div>
+            <div class="b-pop-foot"><span>↑ ↓ choose · Enter opens · Shift+Delete forgets a visited page</span></div>${callout(1, 'top:-8px;left:-8px')}</div>`,
+          rows: crmRows({ bar: { focus: true, typed: 'fab' } }), foot: status({ right: '<span>100 %</span>' }) }), 530),
+        tile('An HTTP site, and its site controls', () => panel({ body: `<div class="u-web"><div class="u-web-bar"><b>Lakeside Catering</b><span>Menus</span><span>Order</span></div><div class="u-web-body"><h3>Lunch for 24</h3><p>Order by 10:00 for same-day delivery.</p></div></div>` + `<div class="b-pop" style="top:0;left:72px;width:300px">
+            <div class="b-pop-head" style="color:var(--danger)">${icon('warn', 15)} Not secure</div>
+            <p class="b-help">lakeside.example does not encrypt this page. Do not type passwords or card numbers here. Wingman will not fill them in on this site.</p>
+            <div class="b-group">This site may</div>
+            <div class="b-row"><span class="b-row-text"><span>Copy to the clipboard, go full screen</span><small>Everything else (camera, location, notifications) is always refused</small></span></div>
+            <div class="b-row"><span class="b-row-text"><span>Zoom</span></span><span class="b-row-end">100 %</span></div>
+            <div class="b-actions"><button class="text-button small-button b-left">Sign out of this site</button></div>${callout(2, 'top:-8px;left:-8px')}</div>`,
+          rows: tabs([{ title: 'Lakeside Catering', host: 'lakeside.example', selected: true }, ...CRM_TABS.slice(0, 2).map(t => ({ ...t, selected: false, agent: false }))]) + toolbar({ url: 'http://lakeside.example/order', insecure: true, tune: true }) + bookmarksBar(),
+          foot: status({ right: '<span>100 %</span>' }) }), 530),
+      ],
+      notes: [
+        'Groups in a fixed order: this chat\'s tabs (Switch to tab), bookmarks, pages visited, then search. Each row is a title with its host, like bookmarks. "Visited" is Wingman\'s own list of pages opened in its browser (RESEARCH.md, section 4): it reads no cookies or site data. Shown over a still picture of the page.',
+        '"Not secure" in words, in the address, for HTTP; nothing for HTTPS (Chrome dropped the padlock because it read as "safe"). The controls list what the site may do (Wingman\'s fixed rules) and "Sign out of this site", which clears that site\'s cookies without reading them.',
+      ],
+    },
+    {
+      title: 'Find in page, and zoom',
+      lead: 'Find keeps today\'s bar under the toolbar, with match case. Zoom is per site, with its level in the address and the status line.',
+      tiles: [
+        tile('Ctrl+F: "hosted"', () => panel({ body: `<div class="u-web"><div class="u-web-bar"><b>Contoso Relate</b><span>Product</span><span>Pricing</span><span>Security</span></div>
+            <div class="u-web-body"><h3>Simple pricing for growing teams</h3><p>Billed monthly. All data <span class="b-hit b-current">hosted</span> in Frankfurt, Germany.</p><p>Enterprise plans can be <span class="b-hit">hosted</span> in the EU or the US. Backups are <span class="b-hit">hosted</span> in a second EU region.</p></div></div>`,
+          rows: crmRows({ bm: false }) + `<div class="browser-find has-callout"><input type="text" value="hosted" aria-label="Find in page"><span class="b-chip">Aa</span><span class="browser-find-status">1 of 3</span><button class="icon-button browser-find-previous">${icon('chevron', 16)}</button><button class="icon-button">${icon('chevron', 16)}</button><button class="icon-button">×</button>${callout(1, 'top:-4px;left:270px')}</div>`,
+          foot: status({ right: '<span>100 %</span>' }) })),
+        tile('Ctrl+= on a small-print site: 125 %', () => panel({ body: `<div style="zoom:1.25;height:100%">${PAGE.pricing()}</div>` + `<div class="b-pop" style="top:0;right:44px;width:230px;flex-direction:row;align-items:center;gap:6px;padding:6px 8px">
+            <button class="icon-button" style="width:28px;height:28px">−</button><b style="flex:1;text-align:center">125 %</b><button class="icon-button" style="width:28px;height:28px">+</button><button class="outline-button small-button" style="height:28px">Reset</button>${callout(2, 'top:-8px;left:-8px')}</div>`,
+          rows: crmRows({ bar: { zoom: '125 %' } }), foot: status({ text: 'Zoom 125 % for contoso.example', right: '<button class="text-button">Reset</button>' }) })),
+      ],
+      notes: [
+        'Unchanged: Enter and Shift+Enter, Escape, "1 of 3". New: match case (Aa), and the text kept per tab. The bar pushes the page down, as today; it opens only on request, so the page moves only then.',
+        'Ctrl+=, Ctrl+- and Ctrl+0 zoom the page while the page or the panel has the keyboard (today they change Wingman\'s text size instead). Per site, like every browser; the level shows in the address until it is 100 % again. <code>setZoomLevel</code>; cheap.',
+      ],
+    },
+    {
+      title: 'More tabs than fit, and unloaded tabs',
+      lead: 'Nine tabs in a 530 px panel. Four fit; "+5" lists them all, says which are Wingman\'s and which are unloaded, and offers the closed ones back.',
+      tiles: [
+        tile('"+5" opened: every tab (a native menu)', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong> · Wingman 7 of 8', body: PAGE.pricing() + `<div class="b-native" style="top:0;right:40px">
+            ${MANY_TABS.map(t => `<div class="${t.selected ? 'b-current' : t.unloaded ? 'b-dim' : ''}">${site(t.host)} ${esc(t.title)}<i>${t.unloaded ? 'unloaded' : t.by === 'agent' ? 'Wingman' : ''}</i></div>`).join('')}
+            <hr><div>Reopen: Fabrikam CRM login <i>Ctrl+Shift+T</i></div><div>Search tabs… <i>Ctrl+Shift+A</i></div></div>${callout(1, 'top:0;right:36px')}`,
+          rows: tabs(MANY_TABS.slice(1, 5).concat(MANY_TABS.slice(0, 1), MANY_TABS.slice(5)), { shown: 4, moreOpen: true }) + toolbar({}) + bookmarksBar(), foot: status({ right: '<span>100 %</span>' }) }), 560),
+        tile('An unloaded tab is opened: it reloads', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong> · Wingman 7 of 8', body: "",
+          rows: tabs([{ title: 'Analyst note 2026', host: 'analyst.example', selected: true, loading: true }, { title: 'Contoso Relate pricing', host: 'contoso.example', agent: true }, { title: 'Fabrikam security', host: 'fabrikam.example', unloaded: true }, { title: 'Northwind Sales plans', host: 'northwind.example', unloaded: true }, { title: 'G2 reviews: CRM', host: 'g2.example' }, ...MANY_TABS.slice(0, 4)], { shown: 4 })
+            + toolbar({ url: 'https://analyst.example/notes/crm-2026', loading: true }) + bookmarksBar() + `<div class="b-progress has-callout"><span style="width:35%"></span>${callout(2, 'top:-2px;left:36%')}</div>`,
+          foot: status({ text: `Reloading ${hostPath('analyst.example', '')} · it was unloaded to save memory`, right: '<span>100 %</span>' }) }), 560),
+      ],
+      notes: [
+        'The list shows every tab with its site letter: the current one in bold, Wingman\'s marked, unloaded ones in italics (M12\'s rule). Then the tab closed last and Search tabs. The scope line counts Wingman\'s budget ("Wingman 7 of 8"); tabs you open do not count against it (M12 question 3).',
+        'An unloaded tab keeps its place and title (italic on the strip), and reloads when opened. The hairline under the toolbar moves in stages (started, answered, page ready, done): Electron gives stages, not a percentage.',
+      ],
+    },
+    {
+      title: 'Downloads',
+      lead: 'A Downloads button appears with the first download: a ring while one runs, a dot when one finished. Its list keeps the last 20.',
+      tiles: [
+        tile('The list while one downloads', () => panel({ body: PAGE.resources() + `<div class="b-pop" style="top:0;right:40px;width:330px">
+            <div class="b-pop-head">Downloads<small>In your Downloads folder</small></div>
+            <div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span>Security whitepaper.pdf</span><small>1.1 of 2.4 MB · contoso.example</small><span class="u-meter"><span style="width:46%"></span></span></span><button class="icon-button" aria-label="Pause">${icon('pause', 14)}</button><button class="icon-button" aria-label="Cancel">×</button></div>
+            <div class="b-dl">${icon('table', 18)}<span class="b-row-text"><span>Subprocessor list.xlsx</span><small>48 KB · contoso.example · saved by Wingman</small></span><button class="text-button">Show in folder</button></div>
+            <div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span style="color:var(--faint)">Fabrikam pricing.pdf</span><small>Cancelled · fabrikam.example</small></span><button class="text-button">Retry</button></div>
+            <div class="b-pop-foot"><span>Open the Downloads folder</span><span style="margin-left:auto">Clear list</span></div>${callout(1, 'top:-8px;left:-8px')}</div>`,
+          rows: crmRows({ bar: { url: 'https://contoso.example/security', dl: 'open' } }), foot: status({ right: '<span>100 %</span>' }) })),
+        tile('Finished: one line in the status line', () => panel({ body: PAGE.resources(),
+          rows: crmRows({ bar: { url: 'https://contoso.example/security', dl: 'done' } }),
+          foot: status({ text: `${icon('check', 13)} <b style="color:var(--ink)">Security whitepaper.pdf</b> saved to Downloads`, right: '<button class="text-button">Show in folder</button><span class="b-sep"></span><span>100 %</span>', c: 2 }) })),
+      ],
+      notes: [
+        'Pause, cancel and retry (Electron\'s <code>DownloadItem</code>; cheap). Each row says where it came from and whether Wingman saved it. "Show in folder" only: opening a file runs another program, so it stays a deliberate step outside the panel.',
+        'Today\'s download bar becomes a message in the status line for 8 seconds, then the dot on the button remains until the list is opened.',
+      ],
+    },
+    {
+      title: 'Error pages',
+      lead: 'The panel\'s own pages (today\'s, by Chromium\'s error code), with the host in plain sight, Go back, and a guess from bookmarks and visited pages.',
+      tiles: [
+        tile('A typo in the address', () => panel({ body: `<div class="browser-failed b-failed" role="alert">${icon('globe', 28)}<h2>This site can't be found</h2><p class="b-failed-host">contsoo.example</p><p>Check the address for a typo. If it is right, the site may be down, or your network may not reach it.</p>
+            <p>Did you mean <a class="settings-link" style="text-decoration:underline">contoso.example</a>? You visited it today.</p><div class="b-failed-actions"><button class="outline-button small-button">Go back</button><button class="primary-button small-button">Try again</button></div></div>`,
+          rows: crmRows({ bar: { url: 'https://contsoo.example/pricing' } }), foot: status({ right: '<span>100 %</span>' }) })),
+        tile('A bad certificate in Wingman\'s tab', () => panel({ body: `<div class="browser-failed b-failed b-danger" role="alert">${icon('warn', 28)}<h2>This site's connection isn't secure</h2><p class="b-failed-host">portal.northwind.example</p><p>Its security certificate isn't valid, so Wingman's browser did not open the page.</p>
+            <p class="b-wing">Wingman stopped on this site and said so in the chat. It will not continue here.</p><div class="b-failed-actions"><button class="outline-button small-button">Go back</button><button class="outline-button small-button">Try again</button></div></div>`,
+          rows: tabs([{ title: 'portal.northwind.example', host: 'northwind.example', selected: true, agent: true }, ...CRM_TABS.slice(0, 3).map(t => ({ ...t, selected: false, agent: false }))]) + toolbar({ url: 'https://portal.northwind.example/login', insecure: false }) + bookmarksBar(),
+          foot: status({ text: '<span style="color:var(--danger);font-weight:600">Not secure</span> · certificate not valid for this name', right: '<span>100 %</span>' }) })),
+      ],
+      notes: [
+        '"Did you mean" uses only bookmarks and visited pages, nothing sent anywhere. Go back joins Try again.',
+        'Never a "Continue anyway" for a certificate error (unchanged). In Wingman\'s tabs the page says what Wingman did about it.',
+      ],
+    },
+    {
+      title: 'Wingman drives the page, then hands it over',
+      lead: 'The bar above the page now says what Wingman is doing, and the status line where its pointer is going. The hand-off is today\'s.',
+      tiles: [
+        tile('Wingman is clicking', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.rooms(),
+          rows: tabs([{ title: 'Room booking · B-214', host: 'facilities.example', selected: true, agent: true }]) + toolbar({ url: 'https://facilities.example/rooms/b-214' }) + bookmarksBar()
+            + `<div class="browser-agent-bar has-callout"><span class="browser-agent-dot"></span>Wingman is clicking "Book 08:00 – 12:00". You can still click and type.${callout(1, 'top:-2px;right:10px')}</div>`,
+          foot: status({ working: true, text: `Wingman → ${hostPath('facilities.example', '/bookings/new?room=b-214')}`, right: '<span>100 %</span>', c: 2 }) })),
+        tile('Wingman needs you: today\'s hand-off', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.signin(),
+          rows: tabs([{ title: 'Sign in · Facilities', host: 'facilities.example', selected: true, alert: true }]) + toolbar({ url: 'https://facilities.example/login' }) + bookmarksBar()
+            + `<div class="browser-handoff"><p class="browser-handoff-text"><strong>Wingman needs you:</strong> Sign in with your work account. I will continue with the booking after that.</p><div class="browser-handoff-actions"><button class="outline-button small-button">I can't do this</button><button class="primary-button small-button">Done, continue</button></div></div>`,
+          foot: status({ text: 'Waiting for you · 1:05', right: '<span>100 %</span>' }) })),
+      ],
+      notes: [
+        'The bar names the action from the browser tool\'s operation and its target ("Typing in Email", "Reading the page", "Waiting for the page"). No glow, no tint over the page.',
+        'Wingman\'s pointer moves fire the same hover event as yours, so the status line shows where its click is going, marked "Wingman →" in the working colour. Direction A has no Take over button: Stop in the chat header stays the way to interrupt (see B and C).',
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Show the bookmarks bar by default?', rec: 'yes when there are bookmarks, with a switch in More. It costs 30 px; the three newest favourites and folders are the fastest way back to a site.' },
+    { q: 'Keep a permanent status line (26 px) under the page?', rec: 'yes for this direction: it is the only cheap way to show link addresses without a view over the page, and it never makes the page jump.' },
+    { q: 'Record visited pages for suggestions (Wingman\'s own list, cleared with browsing data)?', rec: 'yes, kept 90 days, never in diagnostics, not given to the model until you decide (RESEARCH.md, section 4).' },
+  ],
+});
+</script>
+</body>
+</html>

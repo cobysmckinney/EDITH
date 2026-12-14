@@ -57,7 +57,7 @@ const standInSession = {
 };
 const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__edithStandInElectron = {
+globalThis.__wingmanStandInElectron = {
   app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
   WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
   session: { fromPath: () => standInSession },
@@ -69,7 +69,7 @@ if (canStandIn) {
   module.registerHooks({
     resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
     load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__edithStandInElectron;" }
+      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
       : next(url, context)),
   });
 }

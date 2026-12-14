@@ -1,0 +1,6 @@
+2026-11-09 02:00:01 start nightly backup of /srv/photos
+2026-11-09 02:00:03 step prepare ok (4128 files)
+2026-11-09 02:09:12 step compress ok (6.2 GB -> 5.8 GB)
+2026-11-09 02:09:14 step upload retrying in 30s
+2026-11-09 02:09:44 step upload FAILED: connect ECONNREFUSED backup-store.lan:9000
+2026-11-09 02:09:44 finished with errors (1 step failed)

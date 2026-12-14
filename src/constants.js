@@ -1,9 +1,11 @@
 import { join, dirname, resolve as _resolve } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { powerShellHost } from "./windows-system.js";
+import { DATA_DIR } from "./data-dir.js";
 
-export const CONFIG_DIR = join(homedir(), ".edith");
+// Wingman's data folder, as src/data-dir.js resolves it. Every message that
+// names the folder or a file in it writes it as DATA_DIR_LABEL from there.
+export const CONFIG_DIR = DATA_DIR;
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
@@ -18,6 +20,8 @@ export const CHANGES_DIR = join(CONFIG_DIR, "changes");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
+// The desktop's local crash dumps (src/crash-dumps.js). Never uploaded.
+export const CRASH_DIR = join(CONFIG_DIR, "crashes");
 export const MEMORY_DIR = join(CONFIG_DIR, "memory");
 export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
 export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
@@ -25,6 +29,9 @@ export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
 export const BROWSER_PROFILE_DIR = join(CONFIG_DIR, "browser");
 // Documents Wingman creates as artifacts when no other place is given.
 export const ARTIFACTS_DIR = join(CONFIG_DIR, "artifacts");
+// Large tool results saved whole, one folder per conversation
+// (src/result-store.js); 6.4 does not look here (#826).
+export const TOOL_RESULTS_DIR = join(CONFIG_DIR, "tool-results");
 export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");
 export const SCHEDULE_RUNS_DIR = join(CONFIG_DIR, "schedule-runs");
 export const BOTS_DIR = join(CONFIG_DIR, "bots");
@@ -46,7 +53,18 @@ export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
+// Full workflow text sent in one request's turn context (#785): one workflow
+// at a time, so keyword-selected workflows cannot add 10k+ to every round.
+export const MAX_WORKFLOW_CHARS = 6_000;
+// How long a model reply may take to start (REQUEST_TIMEOUT_MS's default):
+// a reasoning model may think for minutes before its first output.
 export const CHAT_TIMEOUT_MS = 300_000;
+// Once a reply has started, a pause longer than this ends it: the provider
+// has stalled (an overloaded gateway, a half-open VPN) (#777).
+export const STREAM_GAP_TIMEOUT_MS = 90_000;
+// After this long with nothing from the provider, the chat's live status
+// line says so, and again every time this much more passes.
+export const SILENCE_NOTICE_MS = 30_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
 // Wingman's own long runs (a change's apply or rollback script, a WinRM
@@ -91,6 +109,9 @@ export const DEFAULT_KEEP_RECENT_MESSAGES = 8;
 // Earlier turns' tool results are sent shortened to this many characters.
 export const DEFAULT_OLD_RESULT_CHARS = 3_000;
 export const MAX_TOOL_RESULT_CHARS = 60_000;
+// The most of one tool result a request carries (#793): a larger result is
+// saved whole and sent as a preview with its file's path (src/result-store.js).
+export const SENT_RESULT_CHARS = 12_000;
 
 // Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
@@ -120,7 +141,9 @@ export const MAX_GLOB_RESULTS = 500;
 export const MAX_PARALLEL_TOOLS = 8;
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
 export const MAX_AGENTS_FILES = 8;
-export const MAX_AGENTS_TOTAL_CHARS = 96_000;
+// The most AGENTS.md text one request carries, all files together (#799);
+// beyond it, files are shortened (src/guidance-budget.js).
+export const MAX_AGENTS_TOTAL_CHARS = 20_000;
 // A saved session's id (also its file name without .json). Memories name
 // the conversation they were learned in with it.
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -131,7 +154,7 @@ export const SESSION_TITLE_CHARS = 60;
 export const CUSTOM_TITLE_CHARS = 80;
 // History keeps every conversation until it is deleted, within one budget:
 // past either limit the oldest conversations that are not kept (Keep) are
-// removed. Shown in Settings, Storage.
+// removed. Shown in Settings, Tools and folders.
 export const HISTORY_MAX_CONVERSATIONS = 1_000;
 export const HISTORY_MAX_BYTES = 1_000_000_000;
 

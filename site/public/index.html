@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Wingman · A personal agent that shows its work</title>
-  <meta name="description" content="Wingman researches, handles admin work, works in your apps and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
+  <meta name="description" content="Wingman researches, handles admin work, uses websites in its own browser and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://agent.ascii.computer/">
   <meta property="og:title" content="Wingman · A personal agent that shows its work">
-  <meta property="og:description" content="Research, admin work and your apps, on the model you choose. Every step visible, risky actions approved first.">
+  <meta property="og:description" content="Research, admin work and the web, on the model you choose. Every step visible, risky actions approved first.">
   <meta property="og:image" content="https://agent.ascii.computer/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -38,7 +38,7 @@
       <h1 id="hero-title">A personal agent that shows its work.</h1>
       <div class="hero-row">
         <div>
-          <p class="claim">A personal agent for your desktop. It researches, sorts out files and admin, works in your apps and keeps a schedule, on the model you choose.</p>
+          <p class="claim">A personal agent for your desktop. It researches, sorts out files and admin, uses websites in its own browser and keeps a schedule, on the model you choose.</p>
           <p class="lead">You see each step as it happens, risky actions wait for your OK, and it remembers how you like things done. <a href="#demo">Try it in this page</a>, no install needed.</p>
         </div>
         <div class="install glow" data-install>
@@ -104,7 +104,7 @@
         </li>
         <li>
           <h3>Asks before it acts</h3>
-          <p>Deletes, installs and other risky commands stop for your approval, with the reason spelled out. Choose Ask, Auto or Plan per chat, and save rules you trust.</p>
+          <p>Deletes, installs and other risky commands stop for your approval, with the reason spelled out. Choose Asks first, Works on its own or Plans first per chat, and save rules you trust.</p>
         </li>
         <li>
           <h3>Remembers you</h3>
@@ -115,8 +115,8 @@
           <p>Schedule briefings and checks in plain words, or build task bots that learn a portal once and run it on demand. Reports wait for you when you come back.</p>
         </li>
         <li>
-          <h3>Uses your apps</h3>
-          <p>When there is no faster route, Wingman works in desktop apps and signed-in browser pages: one exact window at a time, checking the result after each action.</p>
+          <h3>Its own browser</h3>
+          <p>Web work happens in Wingman&rsquo;s own browser, beside the chat: watch each step, take over for a sign-in, and keep your sign-ins on your computer. It never clicks or types in your other apps.</p>
         </li>
         <li>
           <h3>Any model you like</h3>
@@ -140,7 +140,7 @@
       </header>
       <div class="trust-row">
         <figure class="home">
-          <figcaption><code>~/.edith</code></figcaption>
+          <figcaption><code>~/.wingman</code></figcaption>
           <dl>
             <dt>sessions/</dt><dd>your conversations</dd>
             <dt>memory/</dt><dd>what it remembers about you</dd>
@@ -152,7 +152,7 @@
         <ul class="cells two">
           <li>
             <h3>Your data stays home</h3>
-            <p>Conversations, memories, schedules and settings live in <code>~/.edith</code> on your machine. API keys stay in the app&rsquo;s main process; the interface never sees them.</p>
+            <p>Conversations, memories, schedules and settings live in <code>~/.wingman</code> on your machine. API keys stay in the app&rsquo;s main process; the interface never sees them.</p>
           </li>
           <li>
             <h3>Signed, verified updates</h3>
@@ -195,22 +195,22 @@
         <div>
           <h3>What the installer does</h3>
           <ol>
-            <li data-os-only="macos linux" hidden>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
+            <li data-os-only="macos linux" hidden>Finds Node.js 24 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
             <li data-os-only="windows">Needs no Node.js: Wingman runs on the Node.js inside its own signed desktop runtime.</li>
             <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
             <li data-os-only="windows">Downloads and verifies the desktop runtime and puts it and Wingman under Program Files (Windows asks for an administrator once, for that step only), then test-starts it and adds Wingman to your Start Menu and Desktop.</li>
-            <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
+            <li data-os-only="macos linux" hidden>Adds a <code>wingman</code> command to <code>~/.local/bin</code>, with <code>edith</code>, its name before, beside it.</li>
           </ol>
-          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:EDITH_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
+          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>WINGMAN_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:WINGMAN_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
         </div>
         <div>
           <h3>Platforms</h3>
           <dl class="platforms">
             <dt>Windows 10 and 11, x64</dt><dd>The full desktop app, with Start Menu and Desktop shortcuts.</dd>
-            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>EDITH_ELECTRON_PATH</code>).</dd>
+            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>WINGMAN_ELECTRON_PATH</code>).</dd>
             <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
           </dl>
-          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>edith uninstall</code> (on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
+          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>wingman uninstall</code> (<code>edith uninstall</code> on a copy installed before Wingman 27.1; on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.wingman</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
         </div>
       </div>
     </section>

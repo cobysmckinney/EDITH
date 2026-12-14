@@ -12,11 +12,11 @@
 // the conversation so the bot's chat can reopen it. What is said there is
 // queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook,
-  recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
+  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook, writeRunNotebook,
+  recentRuns, getActiveBotRun, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
-import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool } from "../schedule.js";
+import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
@@ -38,18 +38,16 @@ const definitions = [
       name: { type: "string", description: "Short name, e.g. \"Inbox triage\"." },
       mission: { type: "string", description: "The complete, self-contained task: what to do, where, what to skip, and what to report. Nobody watches a run." },
       schedule: { type: "string", description: SCHEDULE_HELP },
-      allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during runs (signed-in apps and sites). Default false." },
     }, ["name", "mission"]),
   definition("bot_list", "List the user's bots: id, name, schedule, status, runs and notebook size."),
   definition("bot_get", "Read one bot in full: its mission, notebook and recent runs with their reports.", ID, ["id"]),
   definition("bot_update",
-    "Change a bot's name, mission, schedule, computer access, or pause/resume it. Use bot_notebook for what it has learned.",
+    "Change a bot's name, mission or schedule, or pause/resume it. Use bot_notebook for what it has learned.",
     {
       ...ID,
       name: { type: "string" },
       mission: { type: "string", description: "Replaces the whole mission." },
       schedule: { type: "string", description: SCHEDULE_HELP },
-      allow_computer: { type: "boolean" },
       enabled: { type: "boolean", description: "false pauses the bot; true resumes it." },
     }, ["id"]),
   definition("bot_run", "Run a bot now, unattended, in the background. Its report arrives as a notification and in the chat with that bot.", ID, ["id"]),
@@ -59,10 +57,16 @@ const definitions = [
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
     // The notebook is Wingman's own validated record of the bot's lessons, not a
-    // task effect: writing it must not leave a bot run Partial.
-    ["id", "notebook"], { approval: "never", evidence: false }),
+    // task effect: writing it must not leave a bot run Partial. A bot run
+    // saves its own notebook without asking; anywhere else the notebook is
+    // the steps a bot will follow unattended, so a write follows the chat's
+    // approval mode (#993). Unattended runs other than the bot's own are
+    // refused (assessUnattended).
+    ["id", "notebook"], { approval: (args) => (isBotId(args?.id) && getActiveBotRun() === args.id ? "never" : undefined), evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
+// The approval of a new bot shows the mode its runs will work in.
+definitions[0].approvalDetail = (args = {}, context) => newJobApproval({ name: args.name, schedule: args.schedule, instruction: args.mission }, context);
 // Subagents never create, change, run or delete bots (src/features/index.js).
 for (const entry of definitions) if (entry.function.name !== "bot_list" && entry.function.name !== "bot_get") entry.subagents = false;
 
@@ -86,7 +90,7 @@ const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "schedule_task", "update_schedule
 function botSummary(bot) {
   const notebook = readNotebook(bot.id);
   return {
-    id: bot.id, name: bot.name, schedule: bot.schedule ?? "manual", enabled: bot.enabled, allow_computer: Boolean(bot.allow_computer),
+    id: bot.id, name: bot.name, schedule: bot.schedule ?? "manual", enabled: bot.enabled,
     next_run_at: bot.next_run_at, last_run_at: bot.last_run_at, last_status: bot.last_status, runs: bot.runs ?? 0,
     notebook_chars: notebook.length,
   };
@@ -105,9 +109,19 @@ function requireBot(id) {
   return bot;
 }
 
+// A run's save refused because the notebook changed while it worked.
+const notebookConflict = (id, current) => ({
+  action: "notebook_not_saved", id, not_executed: true,
+  error: "Not saved: the notebook changed while this run was working (saved from the bot's chat or the Bots page). " +
+    "Merge what you learned into current_notebook, keeping what was changed there, and call bot_notebook again with the result.",
+  current_notebook: current || "(empty)",
+});
+
 const handlers = {
-  bot_create: guarded((args) => {
-    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, allowComputer: args.allow_computer === true });
+  // The bot works in the mode of the chat that created it (jobModeFromChat):
+  // the model has no say in it, and only the Bots page changes it.
+  bot_create: guarded((args, context) => {
+    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "bot_created", ...botSummary(bot),
       note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),
@@ -122,8 +136,7 @@ const handlers = {
   }),
   bot_update: guarded((args) => {
     requireBot(args.id);
-    const bot = updateBot(args.id, { name: args.name, mission: args.mission, schedule: args.schedule,
-      allowComputer: args.allow_computer, enabled: args.enabled });
+    const bot = updateBot(args.id, { name: args.name, mission: args.mission, schedule: args.schedule, enabled: args.enabled });
     return { action: "bot_updated", ...botSummary(bot) };
   }),
   bot_run: guarded((args) => {
@@ -135,8 +148,9 @@ const handlers = {
   bot_notebook: guarded((args) => {
     requireBot(args.id);
     // A bot run writes its own notebook as that run; anything else is a chat turn.
-    const run = getActiveBotRun() === args.id ? activeBotRunStarted() : null;
-    const result = writeNotebook(args.id, args.notebook, run ? { by: "run", run } : { by: "chat" });
+    const result = getActiveBotRun() === args.id ? writeRunNotebook(args.id, args.notebook)
+      : writeNotebook(args.id, args.notebook, { by: "chat" });
+    if (result.conflict !== undefined) return notebookConflict(args.id, result.conflict);
     return { action: result.changed ? "notebook_saved" : "notebook_unchanged", id: args.id, chars: result.chars };
   }),
   bot_delete: guarded((args) => {

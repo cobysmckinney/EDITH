@@ -2,7 +2,7 @@ import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
-import { CopyButton } from './ui.jsx';
+import { CopyButton, usePreferences } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
@@ -90,16 +90,16 @@ const StepRow = memo(function StepRow({ entry, nested = [] }) {
         {running ? <Spinner /> : STEP_ICONS[entry.status] ?? '•'}
       </span>
       <span className="step-action">{action}</span>
-      {target && <span className="step-target">{target}</span>}
+      {target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
       {entry.summary && !running && <span className="step-summary">{entry.summary}</span>}
       {liveLine && <span className="step-summary step-live-line">{liveLine}</span>}
-      <span className="step-duration">{running ? '' : Number.isFinite(entry.duration_ms) ? formatStepDuration(entry.duration_ms) : ''}</span>
+      <span className="step-duration">{running ? '' : formatStepDuration(entry.duration_ms)}</span>
     </button>
     {open && running && expandable && <LiveOutput text={entry.live ?? ''} id={detailId} />}
     {open && !running && <div className="step-detail" id={detailId}>
       <dl className="step-facts">
         <dt>Action</dt><dd>{action}</dd>
-        {target && <><dt>Target</dt><dd>{target}</dd></>}
+        {target && <><dt>Target</dt><dd>{entry.target || target}</dd></>}
         <dt>Result</dt><dd>{STEP_STATES[entry.status]}{entry.summary ? ` · ${entry.summary}` : ''}</dd>
       </dl>
       {entry.detail ? <StepOutput text={entry.detail} /> : null}
@@ -110,13 +110,12 @@ const StepRow = memo(function StepRow({ entry, nested = [] }) {
   </li>;
 });
 
-// Reasoning is an indicator; its text shows only with "Show reasoning" on.
+// Reasoning gets a row only with "Show reasoning" on (#742); otherwise the
+// one thinking indicator is the live status line ("Thinking").
 function ThinkingRow({ entry, duration, active, showReasoning }) {
   const [open, setOpen] = useState(false);
+  if (!showReasoning || !entry.text.trim()) return null;
   const label = active ? `Thinking · ${formatElapsed(duration)}` : `Thought for ${formatElapsed(duration)}`;
-  if (!showReasoning || !entry.text.trim()) {
-    return <li className="work-line thinking">{active ? <Spinner /> : <span className="step-icon" aria-hidden="true">·</span>}<span>{label}</span></li>;
-  }
   return <li className="work-line thinking">
     <button type="button" className="step-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       {active ? <Spinner /> : <Disclosure open={open} />}<span>{label}</span>
@@ -157,7 +156,7 @@ function Answer({ entries }) {
 function Artifacts({ entries, onOpen }) {
   const cards = artifactCards(entries);
   if (!cards.length) return null;
-  return <div className="artifact-cards" aria-label="Artifacts">
+  return <div className="artifact-cards" aria-label="Files">
     {cards.map(artifact => <ArtifactCard key={artifact.id} artifact={artifact} onOpen={onOpen} />)}
   </div>;
 }
@@ -191,22 +190,26 @@ function OutcomeBadge({ outcome }) {
 // turn re-renders only when its own entries or details change.
 // author: who replies (a bot's name in the chat with that bot).
 // onRevealFile(id): "Show in folder" for a file the reply wrote.
-// onOpenArtifact(id): show one of the reply's documents in the Artifacts panel.
+// onOpenArtifact(id): show one of the reply's documents in the Files panel.
 export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, showReasoning, author = BRAND, onRevealFile, onOpenArtifact }) {
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
+  // Tokens and cost on the fold line only when the user wants them.
+  const { showUsage } = usePreferences();
   const endAt = turn.finishedAt ?? now;
   // Artifact cards are shown under the answer, not in the flow of the work.
   const entries = replyFlow(all);
   const { work, answer } = splitTurn(entries);
+  // Reasoning alone has nothing to list unless it is shown.
+  const listed = work.some(entry => entry.role !== 'THINKING' || (showReasoning && entry.text.trim()));
 
   if (active) {
     const status = liveLabel(entries, phase);
     return <article className="turn turn-active" aria-label={`${author} reply, in progress`} aria-busy="true">
       <Author label={author} />
       <div className="work work-live">
-        {work.length > 0 && <WorkList entries={entries} count={work.length} endAt={endAt} active showReasoning={showReasoning} />}
+        {listed && <WorkList entries={entries} count={work.length} endAt={endAt} active showReasoning={showReasoning} />}
         {status && status !== 'Ready' && <LiveStatus label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
       </div>
       <Answer entries={answer} />
@@ -218,14 +221,14 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
     if (!outcomeView(turn.outcome)) return null;
     return <article className="turn"><Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
   }
-  const summary = foldSummary(entries, turn);
+  const summary = foldSummary(entries, turn, { showUsage });
   return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${author} reply`}>
     <Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author>
     {work.length > 0 && <div className={`work work-folded${summary.attention ? ' work-attention' : ''}`}>
-      <button type="button" className="work-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      {listed ? <button type="button" className="work-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <Disclosure open={open} /><span>{summary.text}</span>
-      </button>
-      {open && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
+      </button> : <p className="work-summary">{summary.text}</p>}
+      {open && listed && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
     </div>}
     <Answer entries={answer} />
     <Artifacts entries={all} onOpen={onOpenArtifact} />

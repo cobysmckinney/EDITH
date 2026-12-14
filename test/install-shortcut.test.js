@@ -9,9 +9,9 @@ import { terminalCommandText } from '../src/desktop/app-identity.js';
 import { powerShellHost } from '../src/windows-system.js';
 import { everyPowerShell, spawnPowerShellSync } from './powershells.js';
 
-const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
+const script = fileURLToPath(new URL('../scripts/install-wingman.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
-const icon = (extension) => fileURLToPath(new URL(`../src/desktop/icons/edith.${extension}`, import.meta.url));
+const icon = (extension) => fileURLToPath(new URL(`../src/desktop/icons/wingman.${extension}`, import.meta.url));
 const bash = spawnSync('bash', ['--version']).status === 0;
 const supported = bash && ['win32', 'linux'].includes(process.platform);
 
@@ -69,6 +69,21 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   for (const dir of dirs) assert.ok(!existsSync(join(dir, name)));
 });
 
+// #816: Node.js 24 is the minimum. It is never installed for you: the
+// installer names the version needed and where to get it, and stops.
+test('install-wingman.sh stops on Node.js 22 and says which version is needed', { skip: !supported }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const old = join(root, 'node');
+  writeFileSync(old, '#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n', { mode: 0o755 });
+  const dirs = [join(root, 'menu')];
+  const result = run(['--no-deps'], dirs, { EDITH_NODE: old.replaceAll('\\', '/') });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /Wingman needs Node\.js 24 or newer; found 22\.13\.0\./);
+  assert.match(result.stderr, /https:\/\/nodejs\.org/);
+  assert.equal(existsSync(dirs[0]), false, 'no shortcut is created');
+});
+
 // A menu entry starts without the installing shell's environment.
 test('the Linux menu entry carries the Electron the installer was given', { skip: !(bash && process.platform === 'linux') }, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
@@ -79,8 +94,11 @@ test('the Linux menu entry carries the Electron the installer was given', { skip
     assert.equal(created.status, 0, created.stderr);
     return readFileSync(join(dirs[0], 'edith.desktop'), 'utf8');
   };
-  assert.match(entry({ EDITH_ELECTRON_PATH: '/opt/my electron/electron 100%' }),
-    /^Exec=env "EDITH_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" ".*node.*" ".*src\/main\.js" desktop$/m);
+  // The entry sets both names, so an older release's launcher finds it too (#762).
+  const both = /^Exec=env "WINGMAN_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" "EDITH_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" ".*node.*" ".*src\/main\.js" desktop$/m;
+  assert.match(entry({ EDITH_ELECTRON_PATH: '/opt/my electron/electron 100%' }), both);
+  assert.match(entry({ WINGMAN_ELECTRON_PATH: '/opt/my electron/electron 100%' }), both);
+  assert.match(entry({ WINGMAN_ELECTRON_PATH: '/opt/my electron/electron 100%', EDITH_ELECTRON_PATH: '/old' }), both);
   assert.match(entry({ EDITH_ELECTRON_PATH: '' }), /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
 });
 
@@ -121,7 +139,11 @@ test('no electron-builder or packaged-application tooling remains', () => {
   }
 });
 
-const ps1 = fileURLToPath(new URL('../scripts/install-edith.ps1', import.meta.url));
+const ps1 = fileURLToPath(new URL('../scripts/install-wingman.ps1', import.meta.url));
+// The forwarders under the scripts' names before 27.1 (#767).
+const scriptsFolder = fileURLToPath(new URL('../scripts/', import.meta.url));
+const FORWARDERS = ['install-edith.ps1', 'install-edith.sh', 'install-edith.cmd'];
+const INSTALLERS = ['install-wingman.ps1', 'install-wingman.sh', 'install-wingman.cmd'];
 // The "desktop runtime" these runs are given is this Node.js: setup runs
 // scripts with it as it would with electron.exe (ELECTRON_RUN_AS_NODE, which
 // node ignores), and nothing is downloaded.
@@ -134,12 +156,13 @@ const windowsOnly = { skip: process.platform !== 'win32' };
 
 for (const host of everyPowerShell()) {
 
-test(`the Windows installer creates and removes the shortcuts and the edith command, which start the desktop runtime (${host.image})`, windowsOnly, (t) => {
+test(`the Windows installer creates and removes the shortcuts and the wingman and edith commands, which start the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 shortcut '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
   const bin = join(root, 'bin');
-  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
+  // WINGMAN_BIN_DIR here, EDITH_BIN_DIR to remove them: both names are read (#762).
+  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin });
   assert.equal(created.status, 0, created.stdout + created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
@@ -150,26 +173,53 @@ test(`the Windows installer creates and removes the shortcuts and the edith comm
   assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not Electron's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
-  // The edith command runs the launcher with the runtime as Node; the desktop writes the same text.
-  const command = readFileSync(join(bin, 'edith.cmd'), 'utf8');
-  assert.equal(command, terminalCommandText({ executable: process.execPath, launcherRoot: join(mainJs, '..', '..') }));
-  const ran = spawnSync('cmd.exe', ['/d', '/c', join(bin, 'edith.cmd'), '--version'], { encoding: 'utf8' });
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(ran.stdout, /Wingman/);
+  // The commands run the launcher with the runtime as Node; the desktop writes the same text.
+  for (const name of ['wingman', 'edith']) {
+    const command = readFileSync(join(bin, `${name}.cmd`), 'utf8');
+    assert.equal(command, terminalCommandText({ executable: process.execPath, launcherRoot: join(mainJs, '..', '..') }));
+    const ran = spawnSync('cmd.exe', ['/d', '/c', join(bin, `${name}.cmd`), '--version'], { encoding: 'utf8' });
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /Wingman/);
+  }
 
   // Redirected output: a heading, then one plain line per finished step.
   assert.match(created.stdout, /^ {2}W I N G M A N\r?\n {2}-{13}\r?\n/m);
   assert.match(created.stdout, /^ {2}\+ Desktop runtime {2}from -Runtime\r?$/m);
   assert.doesNotMatch(created.stdout, /Node\.js \d/, 'Node.js is not looked for');
   assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
+  assert.match(created.stdout, /^ {2}\+ wingman command {2}.*wingman\.cmd\r?$/m);
   assert.match(created.stdout, /^ {2}\+ edith command {2}.*edith\.cmd\r?$/m);
+  assert.match(created.stdout, /The terminal interface \(a maintenance tool\): wingman/);
   assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
 
   const removed = runPowerShell(host, ['-Remove', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, 'Wingman.lnk')));
   assert.ok(!existsSync(join(bin, 'edith.cmd')));
+  assert.ok(!existsSync(join(bin, 'wingman.cmd')));
   assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
+});
+
+test(`the Windows installer leaves another program's wingman command alone and still makes edith (${host.image})`, windowsOnly, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wingman ps1 command '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = [join(root, 'desktop')];
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const foreign = '@echo off\r\necho another program\r\n';
+  writeFileSync(join(bin, 'wingman.cmd'), foreign);
+  // Both names set: WINGMAN_BIN_DIR wins.
+  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin, EDITH_BIN_DIR: join(root, 'elsewhere') });
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  assert.equal(readFileSync(join(bin, 'wingman.cmd'), 'utf8'), foreign);
+  assert.match(created.stdout, /wingman command {2}not created: .*wingman\.cmd is another program's/);
+  assert.ok(existsSync(join(bin, 'edith.cmd')));
+  assert.ok(!existsSync(join(root, 'elsewhere')));
+  assert.match(created.stdout, /The terminal interface \(a maintenance tool\): edith/);
+  const removed = runPowerShell(host, ['-Remove', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin });
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  assert.equal(readFileSync(join(bin, 'wingman.cmd'), 'utf8'), foreign, 'only a command that runs this copy is removed');
+  assert.ok(!existsSync(join(bin, 'edith.cmd')));
 });
 
 test(`the Windows installer says why the desktop runtime did not start, and still creates the shortcuts (${host.image})`, windowsOnly, (t) => {
@@ -233,7 +283,7 @@ test(`an all-users install refuses a folder that other users can change (${host.
   const granted = spawnSync('icacls', [root, '/grant', '*S-1-5-32-545:(OI)(CI)M'], { encoding: 'utf8' });
   assert.equal(granted.status, 0, granted.stdout + granted.stderr);
   const shortcuts = join(root, 'shortcuts');
-  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-wingman.ps1'),
     '-Runtime', process.execPath, '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /every user needs a folder only administrators can change, but .* can be changed by .*Users/);
@@ -247,14 +297,13 @@ test(`an all-users install refuses a folder that other users can change (${host.
 
 }
 
-// A stand-in installed copy (release.json, no .git) holding the real scripts
-// and a src/main.js that records how it was started.
+// A stand-in installed copy (release.json, no .git) holding the real scripts,
+// their forwarders, and a src/main.js that records how it was started.
 function fakeInstalledCopy(t) {
   const root = mkdtempSync(join(tmpdir(), 'edith installed '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'src'));
-  copyFileSync(ps1, join(root, 'scripts', 'install-edith.ps1'));
-  copyFileSync(script, join(root, 'scripts', 'install-edith.sh'));
+  for (const name of [...INSTALLERS, ...FORWARDERS]) copyFileSync(join(scriptsFolder, name), join(root, 'scripts', name));
   writeFileSync(join(root, 'release.json'), '{}\n');
   writeFileSync(join(root, 'package.json'), '{}\n');
   writeFileSync(join(root, 'src', 'main.js'), "import { writeFileSync } from 'node:fs';\n" +
@@ -263,26 +312,94 @@ function fakeInstalledCopy(t) {
 }
 
 for (const host of everyPowerShell()) {
-test(`in an installed copy, install-edith.ps1 -Remove runs src/main.js uninstall with the desktop runtime (${host.image})`, windowsOnly, (t) => {
+for (const name of ['install-wingman.ps1', 'install-edith.ps1']) {
+test(`in an installed copy, ${name} -Remove runs src/main.js uninstall with the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = fakeInstalledCopy(t);
-  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', name),
     '-Runtime', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const started = JSON.parse(readFileSync(join(root, 'started.json'), 'utf8'));
   assert.deepEqual(started.args, ['uninstall', '--data']);
   assert.ok(!started.cwd.toLowerCase().startsWith(root.toLowerCase()), 'it runs from outside the folder it removes');
 });
+}
+
+// #767: install-edith.ps1 is a forwarder. With any arguments it does what
+// install-wingman.ps1 does: the same output and exit code, whether setup
+// succeeds (0), is refused (1) or the runtime cannot start (2).
+test(`install-edith.ps1 behaves exactly like install-wingman.ps1 (${host.image})`, windowsOnly, (t) => {
+  const root = fakeInstalledCopy(t);
+  const notAProgram = join(root, 'electron.exe');
+  writeFileSync(notAProgram, 'not a program');
+  const runAs = (name, args, env = {}) => {
+    const shortcuts = join(root, `shortcuts-${name}`);
+    const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', name), ...args(shortcuts)],
+      { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
+    // The shortcut folders differ by name only.
+    return { status: result.status, stdout: result.stdout.split(shortcuts).join('<shortcuts>'), made: existsSync(join(shortcuts, 'Wingman.lnk')) };
+  };
+  const cases = [
+    ['setup for you alone', (shortcuts) => ['-Runtime', process.execPath, '-PerUser', '-ShortcutDirectories', shortcuts], {}],
+    ['both scopes at once', (shortcuts) => ['-Runtime', process.execPath, '-PerUser', '-AllUsers', '-ShortcutDirectories', shortcuts], {}],
+    ['a runtime Windows will not start', (shortcuts) => ['-Runtime', notAProgram, '-PerUser', '-ShortcutDirectories', shortcuts], {}],
+    ['an unknown argument', (shortcuts) => ['-NoSuchOption', '-ShortcutDirectories', shortcuts], {}],
+  ];
+  const statuses = [];
+  for (const [what, args, env] of cases) {
+    const real = runAs('install-wingman.ps1', args, env), forwarded = runAs('install-edith.ps1', args, env);
+    assert.equal(forwarded.status, real.status, `${what}: ${forwarded.stdout}`);
+    assert.equal(forwarded.made, real.made, what);
+    if (what !== 'an unknown argument') assert.equal(forwarded.stdout, real.stdout, what);
+    statuses.push(real.status);
+  }
+  assert.deepEqual(statuses.slice(0, 3), [0, 1, 2], 'the cases cover each exit code');
+  assert.notEqual(statuses[3], 0, 'an unknown argument is refused');
+});
 
 }
 
-test('in an installed copy, install-edith.sh --remove runs node src/main.js uninstall', { skip: !supported }, (t) => {
+for (const name of ['install-wingman.sh', 'install-edith.sh']) {
+test(`in an installed copy, ${name} --remove runs node src/main.js uninstall`, { skip: !supported }, (t) => {
   const root = fakeInstalledCopy(t);
   const toBash = (path) => path.replaceAll('\\', '/');
   const env = { ...process.env, EDITH_NODE: toBash(process.execPath) };
   delete env.EDITH_SHORTCUT_DIRS;
-  const result = spawnSync('bash', [toBash(join(root, 'scripts', 'install-edith.sh')), '--remove'], { encoding: 'utf8', env, cwd: root });
+  const result = spawnSync('bash', [toBash(join(root, 'scripts', name)), '--remove', '--data'], { encoding: 'utf8', env, cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall', '--data']);
+});
+}
+
+// The forwarder passes on install-wingman.sh's exit status.
+test('install-edith.sh exits as install-wingman.sh does', { skip: !supported }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const toBash = (path) => path.replaceAll('\\', '/');
+  const statuses = ['install-wingman.sh', 'install-edith.sh'].map((name) => spawnSync('bash', [toBash(join(root, 'scripts', name)), '--no-such-option'], { encoding: 'utf8', cwd: root }));
+  assert.notEqual(statuses[0].status, 0);
+  assert.equal(statuses[1].status, statuses[0].status);
+  assert.equal(statuses[1].stdout + statuses[1].stderr, statuses[0].stdout + statuses[0].stderr);
+});
+
+// install-edith.cmd, which older bundles say to run, runs install-wingman.cmd.
+test('install-edith.cmd runs install-wingman.cmd with the same arguments', windowsOnly, (t) => {
+  const root = fakeInstalledCopy(t);
+  // /s: cmd.exe takes what is inside the outer quotes as it is, so the
+  // folder's spaces survive.
+  const line = `"${join(root, 'scripts', 'install-edith.cmd')}" -Runtime "${process.execPath}" -Remove -Data`;
+  const result = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], { encoding: 'utf8', cwd: root, input: '\r\n', windowsVerbatimArguments: true });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall', '--data']);
+});
+
+// The names installed copies, the website's installers and older bundles run
+// stay (#806, #767): the real scripts and the forwarders, which keep the
+// real script's parameters.
+test('the setup scripts exist under both names, and the forwarder takes exactly the real parameters', () => {
+  for (const name of [...INSTALLERS, ...FORWARDERS]) assert.ok(existsSync(join(scriptsFolder, name)), name);
+  const params = (name) => /\[CmdletBinding\(\)\]\r?\nparam\([\s\S]*?\r?\n\)/.exec(readFileSync(join(scriptsFolder, name), 'utf8'))?.[0].replace(/\r\n/g, '\n');
+  assert.ok(params('install-wingman.ps1'));
+  assert.equal(params('install-edith.ps1'), params('install-wingman.ps1'));
+  assert.match(readFileSync(join(scriptsFolder, 'install-edith.ps1'), 'utf8'), /& \(Join-Path \$PSScriptRoot 'install-wingman\.ps1'\) @PSBoundParameters\r?\nexit \$LASTEXITCODE/);
 });
 
 for (const host of everyPowerShell()) {
@@ -297,7 +414,7 @@ test(`setup checks the runtime through src/main.js check and clears the copied-f
   for (const path of [own, release, dependency]) mark(path);
   if (!marked(own)) return t.skip('this file system has no alternate data streams');
   const shortcuts = join(root, 'shortcuts');
-  const setup = (env = {}) => spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const setup = (env = {}) => spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-wingman.ps1'),
     '-Runtime', process.execPath, '-PerUser', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
   const result = setup();
   assert.equal(result.status, 0, result.stdout + result.stderr);

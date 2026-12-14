@@ -1,7 +1,7 @@
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { searchFilesTool, findFilesTool } from "./file-tools.js";
 import { DEFAULT_SEARCH_TIMEOUT_MS } from "./constants.js";
-import { workspaceDirectory, hasChosenDirectory, runInWorkspace } from "./workspace.js";
+import { workspaceDirectory, hasChosenDirectory, runInWorkspace, workspaceConversation } from "./workspace.js";
 
 const WORKER_TOOLS = { search: searchFilesTool, find: findFilesTool };
 
@@ -10,7 +10,8 @@ if (!isMainThread) {
   // thread does not have. Without it a missing or relative path would mean
   // the directory Wingman was started from, unlike in every other file tool.
   const search = () => WORKER_TOOLS[workerData.tool](workerData.args);
-  parentPort.postMessage(runInWorkspace({ directory: workerData.directory }, search));
+  // So is the conversation, whose saved tool results alone it may read.
+  parentPort.postMessage(runInWorkspace({ directory: workerData.directory, conversationId: workerData.conversationId }, search));
 }
 
 // A regular expression can consume unbounded CPU inside RegExp.test, and a
@@ -22,7 +23,7 @@ function runInWorker(tool, args, context, label) {
   if (context.signal?.aborted) return Promise.resolve({ error: `${label} cancelled.`, complete: false });
   return new Promise(resolve => {
     const directory = hasChosenDirectory() ? workspaceDirectory() : null;
-    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args, directory } });
+    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args, directory, conversationId: workspaceConversation() } });
     let finished = false;
     const finish = result => {
       if (finished) return;

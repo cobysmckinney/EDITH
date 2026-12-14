@@ -200,7 +200,8 @@ test("Save, Resume and Delete keep their rules in the chat manager", async () =>
 // --- Providers ------------------------------------------------------------------------
 
 // A fake provider store (src/providers.js) and chat manager.
-function providerFixture({ working = false, configured = true } = {}) {
+// inUse: what working chats use ({ ids, usesDefault }, see providersInUse).
+function providerFixture({ working = false, configured = true, inUse = { ids: [], usesDefault: false } } = {}) {
   const providers = new Map([
     ["local", { id: "local", name: "Local", kind: "api", apiUrl: "http://127.0.0.1:1/v1", apiKey: "k" }],
     ["keyless", { id: "keyless", name: "Keyless", kind: "api", apiUrl: "http://127.0.0.1:2/v1", apiKey: "" }],
@@ -210,26 +211,28 @@ function providerFixture({ working = false, configured = true } = {}) {
   const store = {
     providersView: () => ({ active, providers: [...providers.keys()] }),
     findProvider: (id) => { const found = providers.get(id); if (!found) throw new Error("Unknown provider."); return found; },
-    saveProvider: (fields) => { calls.push(["save", fields.id]); const saved = { ...providers.get(fields.id), ...fields }; providers.set(saved.id, saved); return saved; },
-    deleteProvider: (id) => { calls.push(["delete", id]); providers.delete(id); },
-    enableProvider: (id) => calls.push(["enable", id]),
-    activateProvider: (id, model) => { active = id; calls.push(["activate", id, model]); return { ...providers.get(id), model }; },
+    saveProviderAsync: async (fields) => { calls.push(["save", fields.id]); const saved = { ...providers.get(fields.id), ...fields }; providers.set(saved.id, saved); return saved; },
+    deleteProviderAsync: async (id) => { calls.push(["delete", id]); providers.delete(id); },
+    enableProviderAsync: async (id) => calls.push(["enable", id]),
+    activateProviderAsync: async (id, model) => { active = id; calls.push(["activate", id, model]); return { ...providers.get(id), model }; },
     providerConfigValues: (provider) => ({ API_URL: provider.apiUrl, MODEL: provider.model }),
     readProviders: () => ({ providers: [...providers.values()] }),
-    setProviderCatalog: (id, models) => calls.push(["catalog", id, models]),
-    setBalancing: (enabled) => calls.push(["balance", enabled]),
+    setProviderCatalogAsync: async (id, models) => calls.push(["catalog", id, models]),
+    setBalancingAsync: async (enabled) => calls.push(["balance", enabled]),
+    setProviderWindowAsync: async (id, model, tokens) => calls.push(["window", id, model, tokens]),
   };
   const used = [];
   const settingsChat = { id: "chat-aaaaaaaaaaaa", agent: { useProvider: (provider) => used.push(provider) } };
   const chats = {
     configured,
     assertNoneWorking: () => { if (working) throw new Error("Finish or stop the tasks in every chat first."); },
+    providersInUse: ({ except = null } = {}) => ({ ids: new Set(inUse.ids), usesDefault: inUse.usesDefault && except !== inUse.defaultChat }),
     settingsChat: () => settingsChat,
     setModel: (chatId, selection) => calls.push(["setModel", chatId, selection]),
     afterSettingsChange: () => calls.push(["after"]),
   };
   const saved = [], env = { MODEL: "m1" };
-  const controller = createProvidersController({ chats, store, env, saveConfig: (values) => saved.push(values),
+  const controller = createProvidersController({ chats, store, env, saveConfig: async (values) => { saved.push(values); },
     listModels: async (_client, apiUrl) => (apiUrl.endsWith(":1/v1") ? ["m1", "m2", 7] : Promise.reject(new Error("down"))),
     checkFields: (fields, { signal }) => new Promise((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason));
@@ -238,44 +241,77 @@ function providerFixture({ working = false, configured = true } = {}) {
   return { controller, calls, used, saved, env };
 }
 
-test("provider rules: validation, idle checks and keys", () => {
+test("provider rules: validation, idle checks and keys", async () => {
   const { controller, calls } = providerFixture();
-  assert.throws(() => controller.save({ id: "Bad Id" }), /Invalid provider\./);
-  assert.throws(() => controller.save({ id: "local", secret: "x" }), /Invalid provider\./);
-  assert.throws(() => controller.save({ id: "local", kind: "claude" }), /Choose a model when changing the active provider’s connection type\./);
-  assert.throws(() => controller.useModel("local", " "), /Choose a model\./);
-  assert.throws(() => controller.useModel("keyless", "m1"), /Keyless has no saved API key/);
-  assert.throws(() => controller.remove("../x"), /Invalid provider\./);
-  assert.deepEqual(controller.enable("local"), { active: "local", providers: ["local", "keyless"] });
+  await assert.rejects(() => controller.save({ id: "Bad Id" }), /Invalid provider\./);
+  await assert.rejects(() => controller.save({ id: "local", secret: "x" }), /Invalid provider\./);
+  await assert.rejects(() => controller.save({ id: "local", kind: "claude" }), /Choose a model when changing the active provider’s connection type\./);
+  await assert.rejects(() => controller.useModel("local", " "), /Choose a model\./);
+  await assert.rejects(() => controller.useModel("keyless", "m1"), /Keyless has no saved API key/);
+  await assert.rejects(() => controller.remove("../x"), /Invalid provider\./);
+  assert.deepEqual(await controller.enable("local"), { active: "local", providers: ["local", "keyless"] });
   assert.deepEqual(calls, [["enable", "local"], ["after"]]);
   // The provider in use changes only while no chat works; another one any time.
   const busy = providerFixture({ working: true });
-  assert.throws(() => busy.controller.save({ id: "local", apiUrl: "http://127.0.0.1:3/v1" }), /Finish or stop the tasks in every chat first\./);
-  busy.controller.save({ id: "keyless", apiKey: "new" });
+  await assert.rejects(() => busy.controller.save({ id: "local", apiUrl: "http://127.0.0.1:3/v1" }), /Finish or stop the tasks in every chat first\./);
+  await busy.controller.save({ id: "keyless", apiKey: "new" });
   assert.deepEqual(busy.calls, [["save", "keyless"], ["after"]]);
-  assert.throws(() => busy.controller.useModel("local", "m2"), /Finish or stop the tasks/, "the default changes only while idle");
+  await assert.rejects(() => busy.controller.useModel("local", "m2"), /Finish or stop the tasks/, "the default changes only while idle");
 });
 
-test("saving the provider in use applies it at once", () => {
+test("saving the provider in use applies it at once", async () => {
   const { controller, used } = providerFixture();
-  controller.save({ id: "local", apiUrl: "http://127.0.0.1:9/v1" });
+  await controller.save({ id: "local", apiUrl: "http://127.0.0.1:9/v1" });
   assert.deepEqual(used, [{ id: "local", name: "Local", kind: "api", apiUrl: "http://127.0.0.1:9/v1", apiKey: "k", model: "m1" }]);
 });
 
-test("use-model: a chat's model saves the default too; without a chat the default changes", () => {
+test("use-model: a chat's model saves the default too; without a chat the default changes", async () => {
   const perChat = providerFixture({ working: true });
-  perChat.controller.useModel("local", " m2 ", "chat-bbbbbbbbbbbb");
+  await perChat.controller.useModel("local", " m2 ", "chat-bbbbbbbbbbbb");
   assert.deepEqual(perChat.calls, [["setModel", "chat-bbbbbbbbbbbb", { providerId: "local", model: "m2" }], ["activate", "local", "m2"], ["after"]]);
   assert.deepEqual(perChat.saved, [{ API_URL: "http://127.0.0.1:1/v1", MODEL: "m2" }]);
   assert.equal(perChat.env.MODEL, "m2");
   const global = providerFixture();
-  global.controller.useModel("local", "m2");
+  await global.controller.useModel("local", "m2");
   assert.deepEqual(global.used.map((provider) => provider.model), ["m2"]);
   assert.deepEqual(global.saved, [], "the default is saved by activateProvider");
   // Before setup finishes there is no chat model: the default changes.
   const setup = providerFixture({ configured: false });
-  setup.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  await setup.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
   assert.ok(!setup.calls.some(([name]) => name === "setModel"));
+});
+
+test("a provider a working chat chose is neither edited nor deleted until that chat is idle (#901)", async () => {
+  const busy = providerFixture({ inUse: { ids: ["keyless"], usesDefault: false } });
+  await assert.rejects(busy.controller.remove("keyless"), /A chat is working with Keyless. Finish or stop its task/);
+  await assert.rejects(busy.controller.save({ id: "keyless", apiUrl: "http://127.0.0.1:7/v1" }), /A chat is working with Keyless/);
+  assert.deepEqual(busy.calls, [], "nothing was saved or deleted");
+  // Another provider, and a new one, are still saved while that chat works.
+  await busy.controller.save({ name: "New", apiUrl: "http://127.0.0.1:8/v1" });
+  await busy.controller.remove("local");
+  assert.deepEqual(busy.calls.filter(([name]) => name !== "after"), [["save", undefined], ["delete", "local"]]);
+});
+
+test("a chat's own model leaves the default alone while another chat works on the default (#901)", async () => {
+  const { controller, calls, saved, env } = providerFixture({ inUse: { ids: [], usesDefault: true, defaultChat: "chat-cccccccccccc" } });
+  await controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  assert.deepEqual(calls, [["setModel", "chat-bbbbbbbbbbbb", { providerId: "local", model: "m2" }], ["after"]]);
+  assert.deepEqual(saved, []);
+  assert.equal(env.MODEL, "m1", "the working chat's next round keeps its endpoint and model");
+  // The chat that works on the default itself may switch it.
+  const own = providerFixture({ inUse: { ids: [], usesDefault: true, defaultChat: "chat-bbbbbbbbbbbb" } });
+  await own.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  assert.equal(own.env.MODEL, "m2");
+});
+
+test("Settings, AI model sets one model's context window, checked first (#742)", async () => {
+  const { controller, calls } = providerFixture();
+  assert.deepEqual(await controller.setWindow("local", "m1", 131_072), { active: "local", providers: ["local", "keyless"] });
+  assert.deepEqual(await controller.setWindow("local", "m1", null), { active: "local", providers: ["local", "keyless"] });
+  assert.deepEqual(calls, [["window", "local", "m1", 131_072], ["after"], ["window", "local", "m1", null], ["after"]]);
+  await assert.rejects(controller.setWindow("local", "m1", "131072"), /Enter the window in tokens\./);
+  await assert.rejects(controller.setWindow("local", "m1", 1.5), /Enter the window in tokens\./);
+  assert.equal(calls.length, 4, "nothing saved for a refused value");
 });
 
 test("model lists, load balancing and connection checks", async () => {

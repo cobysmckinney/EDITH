@@ -7,7 +7,8 @@ import { fetchAvailableModels } from "../api.js";
 import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
-import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl } from "../provider-presets.js";
+import { keySavedNote } from "../key-store.js";
+import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
 const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
@@ -15,7 +16,7 @@ const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
 // A setup that belongs in Settings (the desktop: the provider form with its
 // presets and connection check) ends here; the window then asks for it.
 function setupElsewhere() {
-  return Object.assign(new Error("Add a model provider in Settings, Models, to start."), { setupInSettings: true });
+  return Object.assign(new Error("Add a model provider in Settings, AI model, to start."), { setupInSettings: true });
 }
 
 // The base URL, or a service name (openai, openrouter, ...) for its URL.
@@ -23,8 +24,19 @@ async function askApiUrl(ui, defaultUrl) {
   for (;;) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
       { title: "Wingman Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
-    try { return normalizeConfigValue("API_URL", findPreset(answer.toLowerCase())?.apiUrl ?? answer); }
+    const preset = findPreset(answer.toLowerCase());
+    try { return normalizeConfigValue("API_URL", hasResource(preset) ? await askResourceAddress(ui, preset) : preset?.apiUrl ?? answer); }
     catch (error) { ui.message("SETUP", error.message); }
+  }
+}
+
+// An Azure service's address holds the resource's name.
+async function askResourceAddress(ui, preset) {
+  for (;;) {
+    const name = (await ui.ask(`${preset.name} resource name (the name in ${preset.apiUrl})`, false, { title: "Wingman Setup (1/3)" })).trim();
+    const address = presetAddress(preset, name);
+    if (address) return address;
+    ui.message("SETUP", "A resource name is 2 to 64 letters, digits and hyphens, starting and ending with a letter or digit.");
   }
 }
 
@@ -102,7 +114,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   const environmentKey = keyKept ? process.env.API_KEY?.trim() || "" : "";
   const keyless = findPreset(presetForUrl(config.API_URL))?.keyless === true;
   config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY",
-    keyless ? "API key (this local server needs none: press Enter)" : "API key (masked here; saved in plaintext on disk)", {
+    keyless ? "API key (this local server needs none: press Enter)" : `API key (masked here; ${keySavedNote()})`, {
       secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
   process.env.API_KEY = config.API_KEY;

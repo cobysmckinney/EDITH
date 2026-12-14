@@ -6,17 +6,21 @@
 //   applyPendingUpdate(...)   a follow-up sent while the task runs
 // The root policy decides what happens at the loop's decision points: task
 // updates, the bridge access clarification, the one verification follow-up,
-// the last-round wrap-up and the final reply's warnings.
+// the last-round wrap-up, a final reply that marks the work done and the
+// final reply's warnings.
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constants.js";
 import { CLIENT_NOTE_PREFIX } from "../context.js";
 import { looksLikeDetachedToolRefusal, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
+import { isHostRequestStart } from "../host-requests.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
+import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
+import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
 
 // The final reply's note on what is still open, naming each action by tool
 // and target (never its arguments).
@@ -93,9 +97,14 @@ export function installRootFrame(ctx) {
     if (!linkedTaskId) {
       ctx.activeTaskEvidence = createTaskEvidence(randomUUID(), null, text);
       restoreFeatureSessionFields(ctx.featureStates, {}, ctx.activeTaskEvidence.taskId);
-      ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [], methods: [] };
+      // An unmistakable continuation ("continue", "next batch") keeps the
+      // workflows loaded for the task it continues (#792).
+      const carried = isContinuation(text) ? [...activeSkills] : [];
+      ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [],
+        methods: carried.map((name) => ({ name, input: { name }, receipt: "skill_loaded" })) };
       ctx.plan = [];
       activeSkills.clear();
+      for (const name of carried) activeSkills.add(name);
       ui.setPlan?.(ctx.plan);
     }
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
@@ -137,8 +146,11 @@ export function installRootFrame(ctx) {
       applyPendingUpdate(current, turn);
     }
     // Tool groups a feature needs for this chat (a bot's chat: the bots tools)
-    // or for this message (a website task: the browser's tools).
-    turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates, { userText: text }));
+    // or for this message (a website task: the browser's tools). The message
+    // records them: where the catalog is cached, their tools are sent after
+    // it (src/protocol.js, deliveries).
+    const required = turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates, { userText: text }));
+    if (required.length) turn.userMessage.tool_groups = required;
     try {
       await refreshTurnContext(turn);
       await ctx.runRounds(turn);
@@ -172,6 +184,19 @@ export function installRootFrame(ctx) {
     afterTools(turn, round) {
       if (applyPendingUpdate(turn.current, turn) && round === ctx.maxToolRounds) throw updateBudgetError();
     },
+    // A final reply that also marks the work done (mark_done and nothing
+    // else, with text): the call is taken off the stored reply and the round
+    // ends the turn like any final reply, so the signal costs no extra round.
+    // The last allowed reply may carry it too: a wrap-up that marks the
+    // work done is that reply, not a tool call past the limit (#911).
+    acceptsLastCalls: (tools, turn, reply) => endsTurnWithDone(tools, reply, turn.mode),
+    onCalls(turn, tools, round, reply) {
+      if (!endsTurnWithDone(tools, reply, turn.mode)) return null;
+      turn.history[turn.history.length - 1] = withoutDoneCalls(turn.history.at(-1), turn.mode);
+      ctx.signalDone();
+      const next = rootPolicy.onFinal(turn, reply, round);
+      return next?.continue ? { continue: true } : { done: true, value: next?.value };
+    },
     onFinal(turn, reply, round) {
       if (clarifyLocalAccess(turn, reply, round)) return { continue: true };
       if (needsVerificationFollowUp(turn, round)) {
@@ -197,7 +222,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
 
   // One read-only follow-up round when every unresolved action was submitted
   // and at least one of them can actually be verified by a host check (a file
-  // write with a revision, or a Cua action with expect). Shell commands,
+  // write with a revision). Shell commands,
   // memory_save, notify and custom tools have no verification path.
   function needsVerificationFollowUp(turn, round) {
     if (turn.verificationFollowUp || turn.observedSinceMutation || turn.finalRound || round >= ctx.maxToolRounds - 1) return false;
@@ -254,7 +279,9 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     if (looksLikeDetachedToolRefusal(reply.text)) {
       ui.message("SYSTEM", "This gateway appears to be hiding Wingman's API-level tool declarations from the model. Switch to /tools bridge.");
     }
-    if (/^(?:edith|tool):/i.test(reply.text.trimStart())) {
+    // "wingman:" counts only as a whole request (isHostRequestStart): a reply
+    // may open with "Wingman:" as prose.
+    if (/^(?:edith|tool):/i.test(reply.text.trimStart()) || isHostRequestStart(reply.text.trimStart().split(/\r?\n/, 1)[0])) {
       ui.message("SYSTEM", "The endpoint printed a Wingman host request instead of returning a native tool call. Nothing executed in native mode. Use /tools bridge.");
     }
   }
@@ -272,7 +299,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
       content:
         `${CLIENT_NOTE_PREFIX}\n` +
         "You do not need access to the user's computer. Wingman is running on it now and " +
-        "performs host operations for you: reply with edith: NAME({JSON}) lines and Wingman " +
+        "performs host operations for you: reply with wingman: NAME({JSON}) lines and Wingman " +
         "returns each result as a WINGMAN HOST RESULT. Continue the user's request that way. " +
         "If the request needs nothing from the user's computer, answer it directly.",
     });

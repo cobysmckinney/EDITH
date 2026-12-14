@@ -8,8 +8,10 @@
 // (parseLegacyRunRecord), so no migration is needed. This module is the one
 // writer and the one reader of run records, and removes them with their job.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { SCHEDULE_RUNS_DIR } from "./constants.js";
+import { JOB_APPROVAL_MODES, refusedStepsLine } from "./approval-wording.js";
 
 export const RUNS_KEPT_PER_JOB = 50;
 const RECORD_FORMAT = 1;
@@ -57,24 +59,33 @@ function errorList(value) {
   return value.filter((error) => typeof error === "string" && error.trim()).slice(0, MAX_ERRORS).map((error) => error.trim().slice(0, ERROR_CHARS));
 }
 
+// The approval mode a run worked in and how many steps it refused (counts
+// only, never what they were), or null: a direct job, or a record written
+// before runs had a mode.
+function approvalOf(value) {
+  if (!value || typeof value !== "object" || !JOB_APPROVAL_MODES.includes(value.mode)) return null;
+  return { mode: value.mode, refused: count(value.refused) };
+}
+
 function coverageOf(value) {
   if (!value || typeof value !== "object") return null;
   return { partial: Boolean(value.partial), gaps: count(value.gaps), artifacts: count(value.artifacts), changes: count(value.changes) };
 }
 
 // A run as Wingman uses it: { started, finished, outcome, session, workspace,
-// evidence, coverage, report, errors }. report is the run's reply ('' when
-// it gave none); errors is the list the host recorded; session the saved
-// conversation's id or null.
+// evidence, coverage, approval?, report, errors }. report is the run's reply
+// ('' when it gave none); errors is the list the host recorded; session the
+// saved conversation's id or null.
 function runView(fields) {
   const session = text(fields.session, 200);
+  const approval = approvalOf(fields.approval);
   const report = typeof fields.report === "string" ? fields.report.trim() : "";
   return {
     started: text(fields.started, 40), finished: text(fields.finished, 40),
     outcome: text(fields.outcome, 40)?.trim() || "Unknown",
     session: session && session !== "not saved" ? session : null,
     workspace: text(fields.workspace), evidence: text(fields.evidence),
-    coverage: coverageOf(fields.coverage),
+    coverage: coverageOf(fields.coverage), ...(approval ? { approval } : {}),
     report: report === NO_REPLY ? "" : report,
     errors: errorList(fields.errors),
   };
@@ -197,6 +208,7 @@ function runMarkdown(job, record, reply) {
     `- Started: ${record.started}`, `- Finished: ${record.finished}`, `- Outcome: ${record.outcome}`,
     `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${record.workspace}`,
     `- Evidence: ${record.evidence}`,
+    ...(refusedStepsLine(record.approval) ? [`- Approval: ${refusedStepsLine(record.approval)}`] : []),
     ...(coverage ? [`- Subagent coverage: ${coverage.partial ? "partial" : "complete"}; gaps ${coverage.gaps}; sources ${coverage.artifacts}; changes ${coverage.changes} (private session refs; tool results only)`] : []),
     // Lets a reader of the Markdown alone (an older Wingman) find where the reply ends.
     reportLengthLine(reply), "",
@@ -217,12 +229,12 @@ function pruneOldRuns(id) {
 // lists the runs of a job that is gone. An id that cannot be a job's names
 // no folder, so nothing is deleted for it.
 export function removeRunRecords(id) {
-  if (validJobId(id)) rmSync(runsDirectory(id), { recursive: true, force: true });
+  if (validJobId(id)) removeTreeSync(runsDirectory(id));
 }
 
 // Writes the record of a run and returns the path of its Markdown. record:
 // { started, finished (ISO times), outcome, reply, errors[], sessionId,
-// workspace?, evidence?, coverage? }.
+// workspace?, evidence?, coverage?, approval? ({ mode, refused }) }.
 export function writeRunRecord(job, record) {
   if (!validJobId(job?.id)) throw new Error("Invalid job id.");
   const directory = runsDirectory(job.id);
@@ -231,6 +243,7 @@ export function writeRunRecord(job, record) {
   const full = {
     started: record.started, finished: record.finished, outcome: record.outcome, sessionId: record.sessionId ?? null,
     workspace: record.workspace ?? process.cwd(), evidence: record.evidence ?? "unavailable", coverage: record.coverage ?? null,
+    ...(approvalOf(record.approval) ? { approval: approvalOf(record.approval) } : {}),
     errors: (record.errors ?? []).map(String),
   };
   const reply = String(record.reply ?? "");

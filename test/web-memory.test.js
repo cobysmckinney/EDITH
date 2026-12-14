@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody } = await import("../src/web.js");
+const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody, pagePassages } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
@@ -103,6 +103,51 @@ test("web_fetch follows checked redirects, pages long text and marks it untruste
   await withFetch(async () => new Response(null, { status: 302, headers: { location: "file:///etc/passwd" } }), async () => {
     assert.match((await webFetchTool({ url: "https://example.test/" }, { lookup: publicLookup })).error, /http and https/);
   });
+});
+
+test("web_fetch with a query returns the page's matching passages and where each is (#793)", async () => {
+  const filler = (topic) => Array.from({ length: 30 }, (_, index) => `<p>${topic} paragraph ${index}: ${"general council information ".repeat(12)}</p>`).join("");
+  const body = `<html><body><main><h1>Handbook</h1><h2>Parking</h2>${filler("Parking")}` +
+    `<h2>Garden waste</h2><p>A garden waste permit costs 46 EUR a year. Bins are emptied every second Thursday.</p>${filler("Libraries")}</main></body></html>`;
+  clearWebFetchCache();
+  await withFetch(async () => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } }), async () => {
+    const found = await webFetchTool({ url: "https://example.test/handbook", query: "garden waste permit cost" }, { lookup: publicLookup });
+    assert.equal(found.query, "garden waste permit cost");
+    assert.ok(found.passages_shown >= 1);
+    assert.ok(found.page_chars > 20_000);
+    assert.ok(found.content.length < 4_000, `${found.content.length} characters`);
+    const [, from, to, heading] = /^\[characters (\d+)-(\d+), under "([^"]+)"\]/.exec(found.content) ?? [];
+    assert.equal(heading, "Garden waste");
+    assert.match(found.content, /46 EUR/);
+    // The range is the page's: reading from it gives the same passage.
+    const page = await webFetchTool({ url: "https://example.test/handbook", start: Number(from), max_chars: Number(to) - Number(from) }, { lookup: publicLookup });
+    assert.equal(page.from_cache, true);
+    assert.match(page.content, /46 EUR/);
+    const none = await webFetchTool({ url: "https://example.test/handbook", query: "zebra crossing" }, { lookup: publicLookup });
+    assert.match(none.query_note, /No passage matches/);
+    assert.ok(none.content.startsWith("# Handbook"));
+    assert.equal((await webFetchTool({ url: "https://example.test/handbook", query: 7 }, { lookup: publicLookup })).not_executed, true);
+  });
+});
+
+test("a long paragraph is split in time linear in its length, at line ends when there are any (#994)", () => {
+  // 5 MB on one line (minified JSON, text): each cut used to scan back to
+  // the paragraph's start, about 3 s here, with the window frozen.
+  const line = "word ".repeat(1_000_000);
+  const started = performance.now();
+  const passages = pagePassages(line);
+  const took = performance.now() - started;
+  assert.ok(took < 750, `${Math.round(took)} ms`);
+  assert.equal(passages[0].start, 0);
+  assert.equal(passages.at(-1).end, line.length);
+  for (let index = 1; index < passages.length; index += 1) assert.equal(passages[index].start, passages[index - 1].end);
+  assert.ok(passages.every((passage) => passage.end - passage.start <= 2_400));
+  // With line ends, every cut but the last lands on one.
+  const lines = Array.from({ length: 40 }, (_, index) => `line ${index} ${"x".repeat(500)}`).join("\n");
+  const cut = pagePassages(lines);
+  assert.ok(cut.length > 1);
+  for (const passage of cut.slice(0, -1)) assert.equal(lines[passage.end], "\n");
+  assert.equal(cut.at(-1).end, lines.length);
 });
 
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {
@@ -244,6 +289,42 @@ test("DuckDuckGo results unwrap redirect links and web_search reports the provid
   assert.match(missingKey.error, /SEARCH_API_KEY/);
 });
 
+// #805: a rate-limited search is reported as blocked, not as "No results".
+test("a DuckDuckGo bot check or refusal is reported as blocked; an empty result page is still No results", async () => {
+  const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+  const answer = (body, status = 200) => async () => new Response(body, { status, headers: { "content-type": "text/html; charset=UTF-8" } });
+
+  // The bot check, with a 2xx status as DuckDuckGo often sends it.
+  for (const status of [200, 202]) {
+    await withFetch(answer(fixture("duckduckgo-challenge.html"), status), async () => {
+      const result = await webSearchTool({ query: "example" }, { config: {} });
+      assert.equal(result.blocked, true, `HTTP ${status}`);
+      assert.equal(result.provider, "duckduckgo");
+      assert.match(result.error, /bot check/);
+      assert.match(result.error, status === 200 ? /^(?!.*HTTP)/ : /\(HTTP 202\)/);
+      assert.match(result.error, /Settings, Web search/);
+      assert.doesNotMatch(JSON.stringify(result), /No results/);
+    });
+  }
+
+  // Any other status: blocked, with the status in the note.
+  await withFetch(answer("Too many requests", 429), async () => {
+    const result = await webSearchTool({ query: "example" }, { config: {} });
+    assert.equal(result.blocked, true);
+    assert.match(result.error, /HTTP 429/);
+    assert.match(result.error, /Settings, Web search/);
+  });
+
+  // A real empty result page.
+  await withFetch(answer(fixture("duckduckgo-empty.html")), async () => {
+    const result = await webSearchTool({ query: "zqxjkvwpq" }, { config: {} });
+    assert.equal(result.blocked, undefined);
+    assert.equal(result.error, undefined);
+    assert.equal(result.count, 0);
+    assert.equal(result.note, "No results. Try different wording.");
+  });
+});
+
 test("web_search sends the saved key only to the provider it was entered for (#640)", async () => {
   const requests = [];
   const answer = async (url, init) => { requests.push([new URL(url).host, init.headers]); return new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } }); };
@@ -291,7 +372,8 @@ test("memories save, update, search and delete as private Markdown files", () =>
   assert.match(memoryIndexText(), /- dentist \(reference\): Dentist contact/);
   assert.equal(memoryDeleteTool({ name: "dentist" }).action, "memory_deleted");
   assert.match(memoryDeleteTool({ name: "dentist" }).error, /No memory/);
-  assert.deepEqual(readdirSync(join(home, ".edith", "memory")), ["prefers-short-replies.md"]);
+  // Each memory keeps its last good copy (#778); a deleted one takes its copy with it.
+  assert.deepEqual(readdirSync(join(home, ".edith", "memory")).sort(), ["prefers-short-replies.md", "prefers-short-replies.md.bak"]);
 });
 
 test("memory refuses credentials and malformed names", () => {
@@ -438,18 +520,18 @@ test("the Memory page edits a memory the user stated and saves what they type as
   const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
   const provenance = (name) => memorySearchTool({ name }).memories[0].provenance;
   memorySaveTool({ name: "lives-in-paris", description: "Lives in Paris", type: "user", content: "Lives in Paris.", provenance: "user-explicit" });
-  const edited = saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
+  const edited = await saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
   assert.equal(edited.find((memory) => memory.name === "lives-in-paris").content, "Moved to Lyon.");
   assert.equal(provenance("lives-in-paris"), "user-explicit");
 
   // Typed into the form: the user's own statement, which a later guess cannot overwrite.
-  saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
+  await saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
   assert.equal(provenance("typed-on-the-page"), "user-explicit");
   assert.match(memorySaveTool({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "A guess." }).error, /explicit/);
 
   // A guess the user corrects on the page becomes their statement.
   memorySaveTool({ name: "guessed-editor", description: "Uses Vim", type: "preference", content: "Seems to use Vim.", provenance: "inferred" });
-  saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
+  await saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
   assert.equal(provenance("guessed-editor"), "user-explicit");
   for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
 });
@@ -459,14 +541,14 @@ test("the Memory page's Add refuses a name that is taken instead of replacing th
   const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
   memorySaveTool({ name: "home-address", description: "Home address", type: "user", content: "12 Rue de Lyon, Paris.", provenance: "user-explicit", project: "moving" });
   const added = { name: "home-address", description: "Home address!", type: "fact", content: "Parents live at 4 Elm St." };
-  assert.throws(() => saveMemoryFromDesktop({ ...added, create: true }),
+  await assert.rejects(() => saveMemoryFromDesktop({ ...added, create: true }),
     /^Error: A memory named home-address already exists\. Edit it, or choose another short name\.$/);
   const kept = memorySearchTool({ name: "home-address" }).memories[0];
   assert.deepEqual([kept.content, kept.type, kept.description], ["12 Rue de Lyon, Paris.", "user", "Home address"]);
-  assert.throws(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
+  await assert.rejects(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
   // A free name is created, and an edit (no create) still replaces the text.
-  assert.ok(saveMemoryFromDesktop({ ...added, name: "parents-address", create: true }).some((memory) => memory.name === "parents-address"));
-  assert.equal(saveMemoryFromDesktop({ ...added, create: false }).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
+  assert.ok((await saveMemoryFromDesktop({ ...added, name: "parents-address", create: true })).some((memory) => memory.name === "parents-address"));
+  assert.equal((await saveMemoryFromDesktop({ ...added, create: false })).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
   for (const name of ["home-address", "parents-address"]) memoryDeleteTool({ name });
 });
 

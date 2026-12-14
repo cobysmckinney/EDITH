@@ -13,18 +13,17 @@
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
 //   modes.js            approval modes (ask, auto, plan) and propose_plan
 //   ask-user.js         ask_user: a question to the user within the task
+//   mark-done.js        mark_done: the model's sign that the chat's work is finished
 //   continuation.js     a plain message continues an unfinished task
 //   command-handlers.js the longer slash-command handlers
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
 //   lifecycle.js        start, cancel, new conversation, quit
 //   directory.js        the chat's working folder (src/workspace.js)
-//   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 //   learning-hook.js    finished-request events for the learning loop (src/learning/)
 //   side-question.js    /btw: a side question answered beside the running task
 //   history-view.js     what a resumed conversation shows
 // Command names, help and picker text live in command-catalog.js.
-import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
 import { createAgentContext } from "./agent/agent-state.js";
@@ -43,6 +42,7 @@ import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
 import { installModes } from "./agent/modes.js";
 import { installAskUser } from "./agent/ask-user.js";
+import { installMarkDone } from "./agent/mark-done.js";
 import { installContinuation } from "./agent/continuation.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
@@ -74,6 +74,7 @@ export const AGENT_MODULES = Object.freeze([
   ["quota-pause", installQuotaPause],
   ["modes", installModes],
   ["ask-user", installAskUser],
+  ["mark-done", installMarkDone],
   ["continuation", installContinuation],
   ["command-handlers", installCommandHandlers],
   ["request", installRequests],
@@ -110,10 +111,12 @@ function connectDiagnostics(ctx) {
 //                           its recovery checkpoints are marked with it, so
 //                           History treats them like the run's saved session
 //   processHooks: false     do not claim process-wide debug/incident hooks
-//   computerSession         { reset(), shutdown() } for the shared Cua session
+//   chatId                  the desktop chat this agent serves (its browser tabs)
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
+//   chatDone.offered()      true while the desktop chat may be marked Done by the
+//                           model: mark_done is offered (src/agent/mark-done.js)
 //   requestExit()           /exit calls this instead of quitting the agent: the
 //                           host decides whether Wingman closes (the desktop may
 //                           ask first) and quits its agents once it does
@@ -121,9 +124,6 @@ export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   // A module that shares nothing, or a name shared twice, fails here.
   installAgentModules(ctx, AGENT_MODULES);
-  // Cua authorization reaches this agent's serial approval prompt while it
-  // holds the computer lease (src/agent/computer-lease.js).
-  ctx.unregisterComputerUser = registerComputerUser(ctx);
   if (dependencies.processHooks !== false) connectDiagnostics(ctx);
 
   ui.onSubmit = ctx.submit;

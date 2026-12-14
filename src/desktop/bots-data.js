@@ -3,12 +3,13 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
-  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
+  listBots, findBot, createBotAsync, updateBotAsync, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
+  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
+import { isWaitingForNetwork } from '../schedule.js';
 import { listSessions } from '../sessions.js';
-import { schedulerView, shortText } from './data.js';
+import { schedulerView, shortText, jobModeView, editorApprovalMode } from './data.js';
 
 export const validBotId = isBotId;
 
@@ -31,7 +32,13 @@ export const botChatDirectory = Object.freeze({
   session: botChatSession,
   reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
   post: runReportPost,
-  reported(id, started) { if (validBotId(id) && findBot(id)) markRunsReported(id, started); },
+  // Resolves once the marker is saved, or could not be: the chat remembers
+  // what it was given either way (chat.reportedRuns), so a failed save only
+  // costs a repeated report after a restart.
+  async reported(id, started) {
+    if (!validBotId(id) || !findBot(id)) return false;
+    try { await markRunsReportedAsync(id, started); return true; } catch { return false; }
+  },
 });
 
 // History without what belongs to a bot: the conversation of its chat and the
@@ -53,9 +60,9 @@ function botView(bot) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    enabled: bot.enabled, allowComputer: Boolean(bot.allow_computer), nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at,
+    enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at, waitingForNetwork: isWaitingForNetwork(bot),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
-    lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
+    lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
     recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(),
     // Run reports the bot's chat has not been given yet (it gets them when it opens).
@@ -65,21 +72,26 @@ function botView(bot) {
 
 // A corrupt or locked schedule file yields an empty list plus an `error`.
 export function botsView() {
-  const scheduler = schedulerView();
-  try { return { scheduler, bots: listBots().map(botView), limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
-  catch (error) { return { scheduler, bots: [], error: error.message, limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
+  const limits = { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS };
+  // The bots first: reading them sets a damaged schedule file aside, which the scheduler view then reports.
+  let bots;
+  try { bots = { bots: listBots().map(botView) }; }
+  catch (error) { bots = { bots: [], error: error.message }; }
+  return { scheduler: schedulerView(), ...bots, limits };
 }
 
 function checkFields(fields) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.mission, MAX_MISSION_CHARS) ||
-      !(fields.schedule === null || shortText(fields.schedule, 200)) || typeof fields.allowComputer !== 'boolean') {
+      !(fields.schedule === null || shortText(fields.schedule, 200))) {
     throw new Error('Invalid bot.');
   }
 }
 
-export function createBotFromDesktop(fields, workspace) {
+// The schedule file is changed with the *Async writers: waiting for its
+// lock (a run, the scheduler) never holds up the window (#915).
+export async function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, allowComputer: fields.allowComputer, workspace });
+  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return { ...botsView(), created: bot.id };
 }
 
@@ -87,24 +99,24 @@ export function createBotFromDesktop(fields, workspace) {
 // notebook (payload: text) | restore-notebook (payload: null, or the version
 // of the notebook a chat notice was about, when its Undo asks) |
 // restore-notebook-version (payload: a version number from the history)
-export function botActionFromDesktop(id, action, payload) {
+export async function botActionFromDesktop(id, action, payload) {
   if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
-  if (action === 'run') queueBotRun(id);
-  else if (action === 'pause') updateBot(id, { enabled: false });
-  else if (action === 'resume') updateBot(id, { enabled: true });
-  else if (action === 'remove') deleteBot(id);
+  if (action === 'run') await queueBotRunAsync(id);
+  else if (action === 'pause') await updateBotAsync(id, { enabled: false });
+  else if (action === 'resume') await updateBotAsync(id, { enabled: true });
+  else if (action === 'remove') await deleteBotAsync(id);
   else if (action === 'edit') {
     checkFields(payload);
-    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, allowComputer: payload.allowComputer });
+    await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
-    writeNotebook(id, payload, { by: 'user' });
+    await writeNotebookAsync(id, payload, { by: 'user' });
   } else if (action === 'restore-notebook') {
     if (payload !== null && payload !== undefined && !Number.isSafeInteger(payload)) throw new Error('Invalid notebook version.');
-    restorePreviousNotebook(id, { expect: payload ?? null });
+    await restorePreviousNotebookAsync(id, { expect: payload ?? null });
   } else if (action === 'restore-notebook-version') {
     if (!Number.isSafeInteger(payload) || payload < 1) throw new Error('Invalid notebook version.');
-    restoreNotebookVersion(id, payload);
+    await restoreNotebookVersionAsync(id, payload);
   } else throw new Error('Unknown bot action.');
   return botsView();
 }

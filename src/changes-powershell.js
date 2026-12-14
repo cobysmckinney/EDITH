@@ -609,7 +609,7 @@ return @{ settings = $policy.Count; audit = $audit.Count }
 
 const RESTORE_POLICY = String.raw`
 if (-not $Elevated) { throw 'Restoring local security policy needs Wingman to run as administrator.' }
-$db = Join-Path $env:TEMP ('edith-' + [guid]::NewGuid().ToString('n') + '.sdb')
+$db = Join-Path $env:TEMP ('wingman-' + [guid]::NewGuid().ToString('n') + '.sdb')
 try {
   Assert-Native (Invoke-Native 'secedit.exe' @('/configure', '/db', $db, '/cfg', ($A.before_artifact + '.inf'), '/areas', 'SECURITYPOLICY', 'USER_RIGHTS', '/quiet')) 'secedit /configure'
 } finally { Remove-Item -LiteralPath $db, ($db -replace 'sdb$', 'jfm') -Force -ErrorAction SilentlyContinue }

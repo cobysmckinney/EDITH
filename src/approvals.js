@@ -2,7 +2,7 @@
 //   { "rules": [
 //     { "tool": "run_shell", "command": "^git (status|diff|log)( [\\w./=:-]+)*$", "decision": "allow" },
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
-//     { "tool": "computer", "operation": "click", "decision": "ask" },
+//     { "tool": "browser", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
 // A deny rule that matches blocks the call wherever it stands in the list,
 // also with CONFIRM_TOOLS=0. Among allow and ask rules the first match wins;
@@ -42,17 +42,19 @@
 // covers that one path. Every rule "Always allow" saves carries a note with
 // its origin and date; the approval states the rule's scope before the click
 // (alwaysAllowOffer).
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { isAbsolute, parse, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
-import { replaceJsonStoreFile } from "./store-file.js";
+import { defineStore } from "./core/store.js";
+import { isRecord } from "./is-record.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp, expandHome, shellFolder } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, defaultShell, mergeFindings } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
 import { commandScripts, sameScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } from "./command-scripts.js";
+import { buildApprovalEffect, modelReason } from "./approval-effect.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
 // Tools whose `command` is a shell command run on this computer: parsed,
@@ -71,6 +73,16 @@ export function declareCommandTools(definitions = []) {
     else if (definition.shellCommand === "remote") REMOTE_COMMAND_TOOLS.add(name);
   }
 }
+
+// What a call that asks will do, in plain words (src/approval-effect.js):
+// { kind, title, what, where, undo, undoable, count? }, or null for a tool
+// Wingman cannot describe, which keeps its usual approval text. detail: the
+// tool's approval detail; risk, workspace, location: as for decideApproval.
+export function approvalEffect(tool, { detail, risk, shell, workspace, location } = {}) {
+  return buildApprovalEffect(tool, { detail, risk, shell, workspace, location, shellTool: (name) => SHELL_COMMAND_TOOLS.has(name) });
+}
+export { modelReason };
+
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
 const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "cwd", "scripts", "note"]);
 // Allow rules read from the file. Deny and ask rules are not limited: leaving
@@ -80,6 +92,33 @@ export const MAX_ALLOW_RULES = 500;
 const MAX_RULE_WARNINGS = 20;
 
 let cache = { stamp: "", rules: [], warnings: [] };
+
+// approvals.json: { "rules": [...] }, and whatever else the file holds, which
+// every write keeps. A file that is not an object, or whose rules are not a
+// list, is damaged (src/core/store.js): set aside and restored from its copy.
+function parseApprovals(text) {
+  const value = JSON.parse(text);
+  if (!isRecord(value) || (value.rules !== undefined && !Array.isArray(value.rules))) throw new Error("approvals.json is not a rule list.");
+  return value;
+}
+
+const approvalsStore = (path) => defineStore({ name: "approvals", path, parse: parseApprovals, empty: () => ({ rules: [] }) });
+const storedRules = (data) => (Array.isArray(data.rules) ? data.rules : []);
+
+// The file as read, with a warning when it could not be read: it was set
+// aside, and its last good copy (or no rules) used instead.
+function readStoredApprovals(path) {
+  const { value, incident, problem } = approvalsStore(path).check();
+  if (!incident) return { data: value, warnings: [] };
+  const using = incident.outcome === "set_aside" ? "no rules are read from it" : "its last good copy is used";
+  const kept = incident.kept ? ` The file is kept as ${incident.kept}.` : "";
+  return { data: value, warnings: [`approvals.json could not be read (${problem ?? "damaged"}); ${using}.${kept}`] };
+}
+
+const fileStamp = (path) => {
+  const stats = statSync(path, { throwIfNoEntry: false });
+  return stats ? `${stats.mtimeMs}:${stats.size}:${stats.ino}` : null;
+};
 
 const toSlashes = (path) => path.replace(/\\/g, "/");
 
@@ -169,7 +208,7 @@ export function parseRules(value) {
   if (problems.length > MAX_RULE_WARNINGS) warnings.push(`approvals.json: ${problems.length - MAX_RULE_WARNINGS} more rules ignored for problems like these.`);
   if (allowRules > MAX_ALLOW_RULES) {
     warnings.push(`approvals.json has ${allowRules} allow rules; only the first ${MAX_ALLOW_RULES} are read, so the last ${allowRules - MAX_ALLOW_RULES} are ignored `
-      + "and what they allowed asks again. Block and ask rules are all read. Remove allow rules you no longer need in Settings, Permissions.");
+      + "and what they allowed asks again. Block and ask rules are all read. Remove allow rules you no longer need in Settings, Rules.");
   }
   return { rules, warnings };
 }
@@ -178,14 +217,17 @@ export function parseRules(value) {
 // into place) even when two writes share a modification time.
 export function loadApprovalRules(path = APPROVALS_PATH) {
   let stamp;
-  try {
-    const stats = statSync(path);
-    stamp = `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
-  } catch { return { rules: [], warnings: [] }; }
+  try { stamp = fileStamp(path); } catch { stamp = null; }
+  if (!stamp) return { rules: [], warnings: [] };
   if (cache.path === path && cache.stamp === stamp) return cache;
   let parsed;
-  try { parsed = parseRules(JSON.parse(readFileSync(path, "utf8"))); }
-  catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
+  try {
+    const stored = readStoredApprovals(path);
+    const rules = parseRules(stored.data);
+    parsed = { rules: rules.rules, warnings: [...stored.warnings, ...rules.warnings] };
+  } catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
+  // A file restored just now has a new stamp; the warning stays with it.
+  try { stamp = fileStamp(path) ?? stamp; } catch { /* the stamp read first */ }
   cache = { path, stamp, ...parsed };
   return cache;
 }
@@ -431,11 +473,11 @@ function pathAlwaysAllowRule(tool, workspace) {
     return { tool: tool.name, path: `${literalGlob(folder)}/**`, decision: "allow" };
   }
   if (paths.length === 1) return { tool: tool.name, path: literalGlob(paths[0]), decision: "allow" };
-  throw new Error("it reaches outside this chat's folder, and one rule cannot name both of its paths. A rule for more can be added in Settings, Permissions.");
+  throw new Error("it reaches outside this chat's folder, and one rule cannot name both of its paths. A rule for more can be added in Settings, Rules.");
 }
 
 // The narrowest useful rule for "always allow": one exact shell command in
-// one folder, one operation of a tool that has them (computer, browser), the
+// one folder, one operation of a tool that has them (browser), the
 // chat's folder (or one path) for file changes, else the whole tool.
 // folder: where a shell command runs, as decideApproval reported it; when
 // left out it is worked out from the cwd argument and the workspace.
@@ -502,22 +544,38 @@ function replacedBy(existing, rule) {
     && ["tool", "decision", "command", "cwd", "path", "operation"].every((field) => existing[field] === rule[field]);
 }
 
-// Replaces the file in one step: a reader sees the old rules or the new ones.
-function writeRules(path, current, rules) {
-  replaceJsonStoreFile(path, { ...current, rules });
+// Changes the rules under the store's lock, so the desktop, a terminal
+// session and a scheduled run cannot undo each other's change; the file is
+// replaced in one step. change(rules) returns the new list. Returns it.
+function changeRules(path, change) {
+  return approvalsStore(path).update((current) => ({ ...current, rules: change(storedRules(current)) })).rules;
+}
+
+// The same for the desktop's main process and a chat's agent there: waiting
+// for another process's lock never holds up the window (updateAsync).
+async function changeRulesAsync(path, change) {
+  return (await approvalsStore(path).updateAsync((current) => ({ ...current, rules: change(storedRules(current)) }))).rules;
+}
+
+function addingRule(rule) {
+  return (rules) => {
+    const kept = rules.filter((existing) => !replacedBy(existing, rule));
+    // The new rule goes first; one allow rule more than are read would push the
+    // last one out of effect.
+    if (rule.decision === "allow" && kept.filter((existing) => existing?.decision === "allow").length >= MAX_ALLOW_RULES) {
+      throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Rules.`);
+    }
+    return [rule, ...kept];
+  };
 }
 
 export function addApprovalRule(rule, path = APPROVALS_PATH) {
-  let current = { rules: [] };
-  try { current = JSON.parse(readFileSync(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw new Error(`approvals.json is not valid JSON; not changed: ${error.message}`); }
-  if (!Array.isArray(current.rules)) throw new Error("approvals.json has no rules array; not changed.");
-  const kept = current.rules.filter((existing) => !replacedBy(existing, rule));
-  // The new rule goes first; one allow rule more than are read would push the
-  // last one out of effect.
-  if (rule.decision === "allow" && kept.filter((existing) => existing?.decision === "allow").length >= MAX_ALLOW_RULES) {
-    throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Permissions.`);
-  }
-  writeRules(path, current, [rule, ...kept]);
+  changeRules(path, addingRule(rule));
+  return rule;
+}
+
+export async function addApprovalRuleAsync(rule, path = APPROVALS_PATH) {
+  await changeRulesAsync(path, addingRule(rule));
   return rule;
 }
 
@@ -550,9 +608,9 @@ export function ruleId(rule) {
 // rule's id and, for an exact command rule, the command itself.
 export function readApprovalRules(path = APPROVALS_PATH) {
   try {
-    const data = JSON.parse(readFileSync(path, "utf8"));
-    const rules = Array.isArray(data.rules) ? data.rules : [];
-    return { rules, warnings: parseRules(data).warnings,
+    const { data, warnings } = readStoredApprovals(path);
+    const rules = storedRules(data);
+    return { rules, warnings: [...warnings, ...parseRules(data).warnings],
       details: rules.map((rule) => ({ id: ruleId(rule), exactCommand: exactCommandText(rule?.command) })) };
   } catch (error) {
     return { rules: [], details: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
@@ -561,15 +619,21 @@ export function readApprovalRules(path = APPROVALS_PATH) {
 
 // id: the rule's ruleId as listed. A list that is out of date ("Always allow"
 // added a rule at the top since) is refused rather than removing another rule.
+function removingRule(index, id) {
+  return (rules) => {
+    if (!Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
+      throw new Error("That approval rule changed or no longer exists. Look at the list again.");
+    }
+    return rules.filter((_, position) => position !== index);
+  };
+}
+
 export function removeApprovalRule(index, id, path = APPROVALS_PATH) {
-  const current = JSON.parse(readFileSync(path, "utf8"));
-  if (!Array.isArray(current.rules) || !Number.isInteger(index) || index < 0 || index >= current.rules.length
-    || ruleId(current.rules[index]) !== id) {
-    throw new Error("That approval rule changed or no longer exists. Look at the list again.");
-  }
-  const rules = current.rules.filter((_, position) => position !== index);
-  writeRules(path, current, rules);
-  return rules;
+  return changeRules(path, removingRule(index, id));
+}
+
+export function removeApprovalRuleAsync(index, id, path = APPROVALS_PATH) {
+  return changeRulesAsync(path, removingRule(index, id));
 }
 
 // Allow and ask rules are checked in order; a block rule applies wherever it is.
@@ -579,18 +643,26 @@ const ORDERED_DECISIONS = new Set(["allow", "ask"]);
 // rules, past any block rules between them (those stay where they are: their
 // place changes nothing). id: the rule's ruleId as listed.
 export function moveApprovalRule(index, direction, id, path = APPROVALS_PATH) {
-  const current = JSON.parse(readFileSync(path, "utf8"));
-  const rules = Array.isArray(current.rules) ? [...current.rules] : null;
-  if (!rules || !Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
-    throw new Error("That approval rule changed or no longer exists. Look at the list again.");
-  }
-  const step = { up: -1, down: 1 }[direction];
-  if (!step) throw new Error("A rule moves up or down.");
-  if (!ORDERED_DECISIONS.has(rules[index]?.decision)) throw new Error("A block rule applies wherever it is in the list; its place changes nothing.");
-  let other = index + step;
-  while (other >= 0 && other < rules.length && !ORDERED_DECISIONS.has(rules[other]?.decision)) other += step;
-  if (other < 0 || other >= rules.length) throw new Error(`That rule is already the ${step < 0 ? "first" : "last"} allow or ask rule.`);
-  [rules[index], rules[other]] = [rules[other], rules[index]];
-  writeRules(path, current, rules);
-  return rules;
+  return changeRules(path, movingRule(index, direction, id));
+}
+
+export function moveApprovalRuleAsync(index, direction, id, path = APPROVALS_PATH) {
+  return changeRulesAsync(path, movingRule(index, direction, id));
+}
+
+function movingRule(index, direction, id) {
+  return (stored) => {
+    const rules = [...stored];
+    if (!Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
+      throw new Error("That approval rule changed or no longer exists. Look at the list again.");
+    }
+    const step = { up: -1, down: 1 }[direction];
+    if (!step) throw new Error("A rule moves up or down.");
+    if (!ORDERED_DECISIONS.has(rules[index]?.decision)) throw new Error("A block rule applies wherever it is in the list; its place changes nothing.");
+    let other = index + step;
+    while (other >= 0 && other < rules.length && !ORDERED_DECISIONS.has(rules[other]?.decision)) other += step;
+    if (other < 0 || other >= rules.length) throw new Error(`That rule is already the ${step < 0 ? "first" : "last"} allow or ask rule.`);
+    [rules[index], rules[other]] = [rules[other], rules[index]];
+    return rules;
+  };
 }

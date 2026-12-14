@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M12 · Browser panel per chat · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, user, reply, browserPanel, WEB, icon, callout, DATA } = K;
+
+// The chats of this board. "crm" and "room" both browse; "travel" meets a
+// smart-card request.
+const roomRow = { id: 'room', title: 'Book the training room', subHtml: `Working in its browser`, status: 'working' };
+const crmRow = { id: 'crm', title: 'Compare the three CRM vendors', sub: 'Reading contoso.example', status: 'working' };
+const others = [
+  { id: 'trip', title: 'Trip report for March', sub: 'Pinned · Tuesday', status: 'idle', pinned: true },
+  { id: 'invoices', title: 'Rename the invoices', sub: 'Finished · 2 h ago', status: 'done' },
+];
+const roomWaiting = { id: 'room', title: 'Book the training room', subHtml: `<span style="display:inline-flex;gap:4px;align-items:center">${icon('globe', 12)} Sign in, in its browser</span>`, status: 'attention' };
+const travelWaiting = { id: 'travel', title: 'Submit the travel voucher', subHtml: `<span style="display:inline-flex;gap:4px;align-items:center">${icon('globe', 12)} Choose a certificate</span>`, status: 'attention' };
+
+const crmTabs = [{ title: 'Fabrikam CRM pricing' }, { title: 'Contoso Relate pricing', selected: true, agent: true }];
+const crmPanel = (extra = {}) => browserPanel({
+  scope: 'This chat\'s browser · <strong>2 tabs</strong>',
+  tabs: crmTabs, url: 'https://contoso.example/pricing',
+  bars: '<div class="browser-agent-bar"><span class="browser-agent-dot"></span>Wingman is working in this tab. You can still click and type.</div>',
+  page: WEB.pricing(true), ...extra,
+});
+const crmChat = (headerExtra = {}) => chat({
+  header: { browser: true, stop: true, done: false, pill: { label: 'Working', tone: 'working' }, ...headerExtra },
+  messages: user('Compare the three CRM vendors on our shortlist: price per seat, where they host data, and contract length.')
+    + reply({ live: { steps: [{ action: 'Opened', target: 'fabrikam.example/pricing' }, { action: 'Read', target: 'Fabrikam CRM pricing' }, { action: 'Opened', target: 'contoso.example/pricing', state: 'running' }], status: 'Reading Contoso Relate pricing', time: '0:41' } }),
+  composer: { placeholder: 'Add to the task…' },
+});
+const roomAsk = 'Book training room B-214 for Thursday 8 to 12, for the new-starter session.';
+const roomChat = (live, headerExtra = {}, extraMessages = '') => chat({
+  header: { title: 'Book the training room', browser: true, done: false, stop: true, pill: live.pill, ...headerExtra },
+  messages: user(roomAsk) + reply({ live: { steps: live.steps, status: live.status, time: live.time } }) + extraMessages,
+  composer: { placeholder: 'Add to the task…' },
+});
+
+board({
+  id: 'M12',
+  title: 'The Browser panel shows the chat in view',
+  issues: [809, 808, 810],
+  lead: 'Each chat has its own tabs (#808). The panel on the right shows the tabs of the chat in view, switches when you switch chats, and never jumps to another chat. A background chat that needs you in its browser is marked "Needs you" in the sidebar and waits there. Sign-ins and bookmarks stay shared.',
+  scenes: [
+    {
+      title: 'Two chats browse at once; the panel shows the one in view',
+      lead: 'Compare the three CRM vendors is in view. Book the training room works in its own tabs in the background.',
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], crmRow, { ...roomRow, callout: callout(1, 'top:8px;right:8px') }, others[1]], selected: 'crm' },
+        main: crmChat(),
+        panel: crmPanel({ waiting: 0, callouts: { scope: 2, tabs: 3 } }),
+      }),
+      notes: [
+        'The other chat works in its own browser. Its row says so; nothing on screen moves.',
+        'The panel names whose browser it is: always the chat in view.',
+        'Only this chat\'s tabs. Another chat\'s tabs are not listed and cannot be reached by the model either (#808).',
+      ],
+    },
+    {
+      title: 'Switching chats switches the panel',
+      lead: 'The user clicks Book the training room in the sidebar. The panel now shows that chat\'s one tab; the CRM chat keeps working in its own.',
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], { ...crmRow, callout: callout(2, 'top:8px;right:8px') }, roomRow, others[1]], selected: 'room' },
+        main: roomChat({ pill: { label: 'Working', tone: 'working' }, steps: [{ action: 'Opened', target: 'facilities.example/rooms' }, { action: 'Read', target: 'Training room B-214', state: 'running' }], status: 'Checking Thursday morning', time: '0:18' }),
+        panel: browserPanel({
+          scope: 'This chat\'s browser · <strong>1 tab</strong>', waiting: 0,
+          tabs: [{ title: 'Room booking · B-214', selected: true, agent: true }], url: 'https://facilities.example/rooms/b-214',
+          bars: '<div class="browser-agent-bar"><span class="browser-agent-dot"></span>Wingman is working in this tab. You can still click and type.</div>',
+          page: WEB.rooms(), callouts: { tabs: 1 },
+        }),
+      }),
+      notes: [
+        'The panel shows this chat\'s tab. The panel\'s layout (beside, whole window, closed) stays as the user left it.',
+        'When the CRM chat opens a new page now, the panel does not change. Today it would jump (browser-view.js:881-884).',
+      ],
+    },
+    {
+      title: 'A chat in the background needs you in its browser',
+      lead: 'Back on the CRM chat. The room booking site asks for a sign-in, and Wingman hands the tab to the user. The panel stays on the CRM chat.',
+      html: () => windowFrame({
+        sidebar: { needs: [{ ...roomWaiting, callout: callout(1, 'top:8px;right:8px') }], chats: [others[0], crmRow, others[1]], selected: 'crm' },
+        main: crmChat(),
+        panel: crmPanel({ waiting: 1, callouts: { stage: 2, badge: 3 }, stageCallout: 'left' }),
+      }),
+      notes: [
+        'The chat moves to <strong>Needs you</strong> with what it waits for: "Sign in, in its browser". The same happens for a page\'s dialog (alert, confirm) and for a certificate request.',
+        'The panel does not jump and shows no banner for the other chat: the user is reading this page. A notification is sent only if the window is not in front, as today.',
+        'At 480 px, or with the panel using the whole window, the sidebar button keeps the count, so the waiting chat is never out of sight.',
+      ],
+    },
+    {
+      title: 'Open that chat: the hand-off waits in its panel',
+      lead: 'The user clicks the Needs you row. The panel shows that chat\'s tab with the sign-in page and Wingman\'s request above it.',
+      html: () => windowFrame({
+        sidebar: { needs: [roomWaiting], chats: [others[0], crmRow, others[1]], selected: 'room' },
+        main: roomChat({ pill: { label: 'Needs you', tone: 'attention' }, steps: [{ action: 'Opened', target: 'facilities.example/rooms' }, { action: 'Asked you to sign in', target: 'facilities.example', state: 'running' }], status: 'Waiting for you in the browser', time: '1:05' }, {}, ''),
+        panel: browserPanel({
+          scope: 'This chat\'s browser · <strong>1 tab</strong>', waiting: 1,
+          tabs: [{ title: 'Sign in · Facilities', selected: true, alert: true }], url: 'https://facilities.example/login',
+          bars: `<div class="browser-handoff has-callout"><p class="browser-handoff-text"><strong>Wingman needs you:</strong> Sign in with your work account. I will continue with the booking after that.</p><div class="browser-handoff-actions"><button class="outline-button small-button">I can't do this</button><button class="primary-button small-button">Done, continue</button></div>${callout(1, 'top:-8px;right:8px')}</div>`,
+          page: WEB.signin(), callouts: { stage: 2 },
+        }),
+      }),
+      notes: [
+        'The existing hand-off bar, unchanged: the user signs in, then presses Done, continue. Wingman never sees the password field\'s value.',
+        'The sign-in lands in the shared profile, so every chat is signed in to that site from now on (owner question 8a).',
+      ],
+    },
+    {
+      title: 'A certificate request waits for the user to choose',
+      lead: 'Submit the travel voucher met a site that asks for a smart-card certificate while another chat was in view. After the user opens it, the choice is in its panel.',
+      html: () => windowFrame({
+        sidebar: { needs: [travelWaiting], chats: [others[0], crmRow, roomRow, others[1]], selected: 'travel' },
+        main: chat({
+          header: { title: 'Submit the travel voucher', browser: true, done: false, stop: true, pill: { label: 'Needs you', tone: 'attention' } },
+          messages: user('Submit my travel voucher for the March trip; the receipts are in Documents\\Travel.') + reply({ live: { steps: [{ action: 'Opened', target: 'travel.example.gov' }, { action: 'Waiting for a certificate', target: 'travel.example.gov', state: 'running' }], status: 'Waiting for you to choose a certificate', time: '0:52' } }),
+          composer: { placeholder: 'Add to the task…' },
+        }),
+        panel: browserPanel({
+          scope: 'This chat\'s browser · <strong>1 tab</strong>', waiting: 0,
+          tabs: [{ title: 'Travel portal', selected: true, alert: true }], url: 'https://travel.example.gov/signin',
+          bars: `<form class="browser-dialog browser-certificate has-callout" onsubmit="return false"><p class="browser-dialog-origin">travel.example.gov asks for a certificate to identify you</p>
+            <div class="browser-certificate-list" role="radiogroup">
+              <label class="browser-certificate-choice"><input type="radio" name="cert" checked><span class="browser-certificate-text"><span class="browser-certificate-name">SMITH.ALEX.Q.1234567890</span><span class="browser-certificate-detail">Smart card · Authentication · until 2028</span></span></label>
+              <label class="browser-certificate-choice"><input type="radio" name="cert"><span class="browser-certificate-text"><span class="browser-certificate-name">SMITH.ALEX.Q.1234567890</span><span class="browser-certificate-detail">Smart card · Signature · until 2028</span></span></label></div>
+            <p class="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
+            <div class="browser-dialog-actions"><button class="outline-button small-button">Continue without one</button><button class="primary-button small-button">Use this certificate</button></div>${callout(1, 'top:8px;right:8px')}</form>`,
+          page: WEB.portal(),
+        }),
+      }),
+      notes: [
+        'Unchanged rules (AGENTS.md): only the user chooses, only in the panel, only after opening that chat. Wingman never chooses, the tool cannot answer, and no certificate detail reaches the model.',
+      ],
+    },
+    {
+      title: 'A chat with no pages yet',
+      lead: 'Browser pressed in a new chat. Bookmarks are one shared list; the panel says what is shared.',
+      height: 640, narrowHeight: 700,
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [{ id: 'new', title: 'New chat', sub: 'now', status: 'idle' }, others[0], crmRow, others[1]], selected: 'new' },
+        main: chat({ header: { title: 'New chat', browser: true, done: false }, messages: '' }),
+        panel: browserPanel({
+          scope: 'This chat\'s browser', waiting: 0, tabs: [],
+          empty: `<h2>This chat has no pages open</h2><p>Type an address, or ask Wingman to open a site. Sign-ins and bookmarks are shared by all your chats.</p>
+            <form class="browser-address" style="width:min(100%,440px)" onsubmit="return false"><input type="url" placeholder="Search or type an address" aria-label="Address"></form>
+            <div class="browser-empty-bookmarks has-callout"><ul class="browser-bookmark-list">
+              <li class="browser-bookmark"><button class="browser-bookmark-open"><span class="browser-bookmark-title">Room booking</span><span class="browser-bookmark-detail">facilities.example</span></button></li>
+              <li class="browser-bookmark"><button class="browser-bookmark-open"><span class="browser-bookmark-title">Travel portal</span><span class="browser-bookmark-detail">travel.example.gov</span></button><span class="tag">Wingman</span></li>
+              <li class="browser-bookmark"><button class="browser-bookmark-open"><span class="browser-bookmark-title">Contoso Relate pricing</span><span class="browser-bookmark-detail">contoso.example</span></button></li></ul>${callout(1, 'top:-8px;left:-8px')}</div>`,
+        }),
+      }),
+      notes: [
+        'A page the user opens by hand belongs to the chat in view (owner question 8b), here the new chat.',
+      ],
+    },
+    {
+      title: 'The whole window, and a chat at its limit',
+      lead: 'The panel can take the whole window, here with the sidebar hidden (always at 480 px). A chat holds at most 8 tabs; tabs of idle chats are unloaded and reload when viewed (#810).',
+      html: () => windowFrame({
+        sidebar: false,
+        solo: true,
+        main: crmChat(),
+        panel: browserPanel({
+          scope: 'This chat\'s browser · <strong>8 of 8 tabs</strong>', solo: true, waiting: 1,
+          tabs: [{ title: 'Fabrikam CRM pricing' }, { title: 'Fabrikam security', unloaded: true }, { title: 'Northwind Sales plans', unloaded: true }, { title: 'Northwind hosting' }, { title: 'Contoso Relate pricing', selected: true, agent: true }, { title: 'Contoso security' }, { title: 'G2 reviews' }, { title: 'Analyst note' }],
+          url: 'https://contoso.example/pricing', page: WEB.pricing(), callouts: { tabs: 1, badge: 2, scope: 3 },
+        }),
+      }),
+      notes: [
+        'Unloaded tabs keep their title (shown in italics) and reload when clicked. A working chat\'s tabs, and a tab with a hand-off, dialog, certificate request or download, are never unloaded.',
+        'The sidebar is hidden here: its button keeps the Needs you count. "Chat" returns to the conversation.',
+        'At the limit the scope line says "8 of 8 tabs". Wingman is told the same and must close one of its own tabs before it opens another. For tabs the user opens, see question 3 below.',
+      ],
+    },
+    {
+      title: 'Done closes the chat\'s tabs',
+      lead: 'Marking a chat Done (board M2) or deleting it closes its tabs. They are not restored after a restart.',
+      height: 560, narrowHeight: 620,
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], crmRow, others[1]], selected: '' },
+        main: `<section class="chat">${K.header({ title: 'New chat', done: false, browser: false })}<div class="u-conv"></div>${K.composer({})}<div class="u-toast">"Book the training room" is in History. Its browser tab was closed.<button>Open</button></div></section>`,
+      }),
+    },
+  ],
+  questions: [
+    { q: 'Owner question 8a: one shared browser profile (sign-ins, cookies, bookmarks) for all chats, accepting that a site\'s account state is shared?', rec: 'yes. One sign-in serves every chat; signing in per chat would be worse. Say it in the empty panel (scene F) and docs.' },
+    { q: 'Owner question 8b: does a tab the user opens by hand belong to the chat in view?', rec: 'yes (scene F). The panel always belongs to the chat in view, so anything else would surprise.' },
+    { q: 'Owner question 8c and 8d: a chat\'s tabs close when it is Done or deleted and are not restored after a restart; 8 tabs per chat, 24 loaded in all, idle chats\' tabs unloaded.', rec: 'yes to both. For the user, the 8-tab limit should apply to tabs Wingman opens only; a hand-opened ninth tab is allowed up to the loaded total, so the user is never blocked by Wingman\'s budget. This differs slightly from #810 and needs your word.' },
+    { q: 'Should a background chat that needs you in its browser also show a one-line notice in the panel ("Book the training room needs you · Show")?', rec: 'no. #809 says the panel never changes for another chat; the Needs you group and the sidebar badge are enough, and a banner would interrupt the page the user is reading.' },
+  ],
+});
+</script>
+</body>
+</html>

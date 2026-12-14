@@ -66,6 +66,12 @@ export function commandSuggestions(text, commands, busy) {
   return [...starts, ...contains];
 }
 
+// The highlighted suggestion: `selected` kept inside a list of `count`, which
+// can shrink while it is shown (a task starts, the commands change).
+export function activeSuggestion(selected, count) {
+  return Math.max(0, Math.min(selected, count - 1));
+}
+
 // Whether Enter sends the typed text rather than filling in the highlighted
 // suggestion: the command is typed in full and needs nothing after it (no
 // <required> argument), as "/stop" is.

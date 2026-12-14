@@ -1,13 +1,13 @@
 // Images saved for one model request: page screenshots from Wingman's browser
-// (src/browser/screenshots.js) and screenshots from Cua (src/computer/cua.js).
-// They may show a signed-in page or the user's screen, so each store keeps
+// (src/browser/screenshots.js). They may show a signed-in page, so each store keeps
 // them in a folder of this process's own: made new under a random name
 // (nobody can prepare the folder, or a link inside it, beforehand), readable
 // by this user only, and removed when the store is disposed or the process
 // ends. What a process that was killed left behind is removed by the next
 // one. One retention rule for every store: the newest MAX_IMAGES, and no
 // more than MAX_IMAGE_BYTES_KEPT together.
-import { lstatSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "./process-owner.js";
@@ -24,9 +24,10 @@ export const ownedByThisUser = (stats) => typeof process.getuid !== "function" |
 // number now (src/process-owner.js).
 export const leftOver = (owner, modifiedAt, { pid, alive }) => owner === pid || !alive(owner, modifiedAt);
 
-// edith-<kind>-<owner's pid>-<mkdtemp's six characters>
-const folderPrefix = (kind) => `edith-${kind}-`;
-const folderPattern = (kind) => new RegExp(`^edith-${kind}-(\\d{1,10})-[A-Za-z0-9]{6}$`);
+// wingman-<kind>-<owner's pid>-<mkdtemp's six characters>. Releases before
+// 27.1 named them edith-<kind>-...: what those left is removed too (#768).
+const folderPrefix = (kind) => `wingman-${kind}-`;
+const folderPattern = (kind) => new RegExp(`^(?:wingman|edith)-${kind}-(\\d{1,10})-[A-Za-z0-9]{6}$`);
 
 // Removes the folders of a kind whose process is gone. keep: this process's
 // own folder. Only real folders of this user's with exactly our names.
@@ -40,7 +41,26 @@ export function pruneStaleImageFolders(kind, directory = tmpdir(), { keep = null
     if (!owner || path === keep) continue;
     try {
       const stats = lstatSync(path);
-      if (stats.isDirectory() && ownedByThisUser(stats) && leftOver(owner, stats.mtimeMs, { pid, alive })) rmSync(path, { recursive: true, force: true });
+      if (stats.isDirectory() && ownedByThisUser(stats) && leftOver(owner, stats.mtimeMs, { pid, alive })) removeTreeSync(path);
+    } catch { /* another process may be removing it */ }
+  }
+}
+
+// Screenshot folders the computer tool of 6.4 and earlier (Cua) left behind:
+// edith-cua-screens-<pid>-<six> of a process that is gone, and the older
+// edith-cua-<six>, untouched for a day. Only real folders with exactly those
+// names are removed.
+const OLDER_CUA_FOLDER = /^edith-cua-[A-Za-z0-9]{6}$/;
+const OLDER_CUA_FOLDER_AGE_MS = 86_400_000;
+export function pruneRetiredCuaFolders(directory = tmpdir(), { now = Date.now(), pid = process.pid, alive = processAlive } = {}) {
+  pruneStaleImageFolders("cua-screens", directory, { pid, alive });
+  let names;
+  try { names = readdirSync(directory).filter((name) => OLDER_CUA_FOLDER.test(name)); } catch { return; }
+  for (const name of names) {
+    const path = join(directory, name);
+    try {
+      const stats = statSync(path);
+      if (stats.isDirectory() && now - stats.mtimeMs > OLDER_CUA_FOLDER_AGE_MS) removeTreeSync(path);
     } catch { /* another process may be removing it */ }
   }
 }
@@ -88,7 +108,7 @@ export function createImageStore({ kind, file = "image", directory = tmpdir(), k
     // Removes every image of this store.
     dispose() {
       if (!folder) return;
-      try { rmSync(folder, { recursive: true, force: true }); } catch { /* left for the next start */ }
+      try { removeTreeSync(folder); } catch { /* left for the next start */ }
       folder = null; kept = []; keptBytes = 0;
     },
   };

@@ -2,16 +2,25 @@
 #   irm https://agent.ascii.computer/install.ps1 | iex
 # Where the network refuses that (PowerShell's web client), curl.exe may work:
 #   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
-# Options, as environment variables set before running it:
-#   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
-#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman\app, or where
+# Options, as environment variables set before running it (each may still be
+# given by the EDITH_ name it had before, such as EDITH_CHANNEL; the WINGMAN_
+# one wins when both are set):
+#   $env:WINGMAN_CHANNEL = 'beta'                 stable (default) or beta
+#   $env:WINGMAN_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman\app, or where
 #                                               Wingman already is in your own folder
 #                                               (%LOCALAPPDATA%\Programs\Wingman, or
 #                                               Programs\EDITH from before the rename)
-#   $env:EDITH_PER_USER = '1'                   Wingman and its desktop runtime go in your
+#   $env:WINGMAN_PER_USER = '1'                   Wingman and its desktop runtime go in your
 #                                               own folder (%LOCALAPPDATA%\Programs\Wingman
 #                                               and %LOCALAPPDATA%\edith-electron), not under
 #                                               Program Files: no administrator is needed
+#   $env:WINGMAN_PER_USER = '0'                   for every user, under Program Files, even
+#                                               where this account is not an administrator
+#                                               (Windows asks for one's name and password)
+# Without WINGMAN_PER_USER it picks: for every user when this account is an
+# administrator or runs as one (SYSTEM too, for deployment tools), otherwise
+# for you alone. Deploying it in an organization (silent install, detection,
+# uninstall): docs/deploying.md in Wingman's repository.
 #
 # What it does (Node.js is not needed, and never installed):
 #   1. downloads Wingman's desktop runtime (Electron, about 160 MB, with
@@ -25,53 +34,135 @@
 #      checks the release's Ed25519 signature and every file's SHA-256 before
 #      anything is installed (read it at https://agent.ascii.computer/install.mjs)
 #      in Program Files\Wingman\app;
-#   3. runs the release's scripts\install-edith.ps1, as you, which test-starts
+#   3. runs the release's scripts\install-wingman.ps1 (install-edith.ps1 before
+#      27.1), as you, which test-starts
 #      the runtime and creates your Desktop and Start Menu shortcuts and the
-#      edith command (the terminal interface).
+#      wingman command (the terminal interface; edith, its name before, too).
 # So all of Wingman is in Program Files\Wingman and no program is kept in
 # your user folder. Windows asks for an administrator once, and only steps 1
-# and 2 run as one.
+# and 2 run as one. They also record the installed version for deployment
+# tools in HKLM\SOFTWARE\Wingman (value Version). Run as an administrator
+# (or SYSTEM), the shortcuts are every user's.
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
 # Your data stays yours, in ~\.edith. Updates under Program Files are
 # installed from Settings, Updates, which asks for an administrator too.
 # Remove Wingman (it asks first, and keeps your data in ~.edith) with:
-#   edith uninstall
+#   wingman uninstall
+# Hosts it downloads from, which a network that filters the web must allow:
+# agent.ascii.computer, github.com and release-assets.githubusercontent.com
+# (GitHub Releases, where the runtime and releases are kept).
 
-function Install-Edith {
+function Install-Wingman {
   $ErrorActionPreference = 'Stop'
   $site = 'https://agent.ascii.computer'
   # The desktop runtime: the same pin as src\desktop\electron-runtime.json
   # (test/site.test.js fails when they differ).
   $runtimePin = @{
     Version = '44.4.5'
-    Url = 'https://agent.ascii.computer/content/electron/signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip'
+    Url = 'https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v44.4.5-signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip'
     Size = 158141617
     Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
   }
-  $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
+  # A setting: WINGMAN_<Name>, else EDITH_<Name>, the name it had before. The
+  # Env: drive, not [Environment]: Constrained Language Mode may refuse that.
+  function Get-Setting([string]$Name) {
+    foreach ($prefix in @('WINGMAN_', 'EDITH_')) {
+      $item = Get-Item -LiteralPath "Env:$prefix$Name" -ErrorAction SilentlyContinue
+      if ($item -and $item.Value) { return $item.Value }
+    }
+    return $null
+  }
+  # The name a setting was given by, for messages.
+  function Get-SettingName([string]$Name) {
+    if (Get-Item -LiteralPath "Env:WINGMAN_$Name" -ErrorAction SilentlyContinue) { return "WINGMAN_$Name" }
+    if (Get-Item -LiteralPath "Env:EDITH_$Name" -ErrorAction SilentlyContinue) { return "EDITH_$Name" }
+    return "WINGMAN_$Name"
+  }
+  $chosenChannel = Get-Setting 'CHANNEL'
+  $chosenDirectory = Get-Setting 'INSTALL_DIR'
+  $updateUrl = Get-Setting 'UPDATE_URL'
+  $channel = if ($chosenChannel) { $chosenChannel } else { 'stable' }
+  # This account's groups and integrity level, by SID: whoami from System32
+  # works in every language and in Constrained Language Mode. Empty when it
+  # cannot tell.
+  function Get-TokenGroups {
+    $whoami = Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'
+    try { return "$(& $whoami /groups /fo csv /nh 2>$null)" } catch { return '' }
+  }
+
+  # Where Wingman goes: 'machine' (for every user, under Program Files) or
+  # 'user' (for this user alone). WINGMAN_PER_USER decides when it is set
+  # (1: user, 0: machine). Otherwise for every user when this PowerShell
+  # runs as an administrator (High or System integrity: an elevated window,
+  # SYSTEM from a deployment tool) or Windows can ask for one (the account
+  # is in Administrators, which UAC keeps for deny only until it elevates),
+  # or when its groups cannot be read; else for this user, who could not
+  # approve the prompt. Like Install-RuntimeArchive, it uses nothing else
+  # from this file.
+  function Select-InstallMode {
+    param([string]$PerUser, [string]$Groups)
+    if ($PerUser -match '^(1|true|yes)$') { return 'user' }
+    if ($PerUser -match '^(0|false|no)$') { return 'machine' }
+    if (-not $Groups) { return 'machine' }
+    if ($Groups -match '"S-1-16-(12288|16384)"' -or $Groups -match '"S-1-5-32-544"') { return 'machine' }
+    return 'user'
+  }
+
+  # The copy for every user, $MachineCopy (Program Files\Wingman\app), when
+  # this run brings it up to date although Select-InstallMode picked this
+  # user alone ($Mode): WINGMAN_PER_USER and WINGMAN_INSTALL_DIR are unset
+  # and this user has no copy of their own ($Earlier). A standard user who
+  # runs the installer again over a copy IT installed for every user (6.4
+  # went there by default) then updates it, Windows asking for an
+  # administrator, instead of getting a second copy of their own (#984).
+  # Otherwise $null. Like Install-RuntimeArchive, it uses nothing else from
+  # this file.
+  function Find-MachineCopy {
+    param([string]$PerUser, [string]$Mode, [string]$Chosen, [string]$Earlier, [string]$MachineCopy)
+    if ($PerUser -or $Mode -ne 'user' -or $Chosen -or $Earlier) { return $null }
+    if (Test-Path -LiteralPath (Join-Path $MachineCopy 'src\main.js') -PathType Leaf) { return $MachineCopy }
+    return $null
+  }
+
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
-  # electron) unless this is set.
-  $machineFolder = Join-Path $env:ProgramFiles 'Wingman'
-  $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
+  # electron), or for this user alone (Select-InstallMode). Program Files is
+  # the one Windows names, never %ProgramFiles% (#945).
+  $machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'
+  $tokenGroups = Get-TokenGroups
+  $installMode = Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups
+  $perUser = $installMode -eq 'user'
+  # Chosen here, not by WINGMAN_PER_USER: said under the heading.
+  $perUserChosen = $perUser -and -not (Get-Setting 'PER_USER')
+  # Running as an administrator now (elevated, or SYSTEM): the shortcuts are every user's.
+  $administrator = $tokenGroups -match '"S-1-16-(12288|16384)"'
+  # The Node.js settings that make it load code (src\update\admin-temp.js
+  # names the same). An administrator's environment is this user's own
+  # (HKCU\Environment, which programs running as the user can change), so
+  # the runtime run as one starts without them (#982).
+  $nodeCodeSettings = @('NODE_OPTIONS', 'NODE_PATH', 'NODE_REPL_EXTERNAL_MODULE', 'NODE_ICU_DATA', 'NODE_COMPILE_CACHE')
   # A copy already in this user's own folder (Programs\EDITH: Wingman was
   # called EDITH before 5.5) is brought up to date where it is, not
   # installed a second time.
   $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
   $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
+  # Without one, a copy already installed for every user is brought up to
+  # date (Find-MachineCopy), not installed a second time for this user.
+  $machineCopy = Find-MachineCopy -PerUser "$(Get-Setting 'PER_USER')" -Mode $installMode -Chosen "$chosenDirectory" -Earlier "$earlier" -MachineCopy (Join-Path $machineFolder 'app')
+  if ($machineCopy) { $perUser = $false; $perUserChosen = $false }
   $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }
-  $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { $default }
+  $directory = if ($chosenDirectory) { $chosenDirectory } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
   # around an argument with spaces, joining it with the arguments after it.
   # A drive root (C:\) keeps its backslash.
   if ($directory -notmatch '^[A-Za-z]:[\\/]+$') { $directory = $directory.TrimEnd('\', '/') }
   # A copy already there is brought up to date instead (install.mjs), and
-  # keeps the channel it follows unless EDITH_CHANNEL names one.
+  # keeps the channel it follows unless WINGMAN_CHANNEL names one.
   $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
 
   # What the installer prints: a heading, one line per finished step, closing
-  # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
+  # lines. install.mjs and scripts\install-wingman.ps1 print their steps in the
   # same shape. Marks are built from code points so this file stays ASCII:
   # irm and curl.exe do not agree on how to read anything else.
   function Get-Marks {
@@ -129,9 +220,22 @@ function Install-Edith {
     throw $stopped
   }
 
-  if ($channel -notin @('stable', 'beta')) { Stop-Install "EDITH_CHANNEL must be stable or beta, not '$channel'." }
+  if ($channel -notin @('stable', 'beta')) { Stop-Install "$(Get-SettingName 'CHANNEL') must be stable or beta, not '$channel'." }
   if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'Wingman needs 64-bit Windows.' }
+  # A 32-bit PowerShell (a deployment agent's, say) sees Program Files (x86)
+  # and the 32-bit registry.
+  if (-not [Environment]::Is64BitProcess) {
+    Stop-Install 'This is 32-bit PowerShell: run the installer in 64-bit PowerShell.' @(
+      "From a 32-bit program, start $(Join-Path ([Environment]::GetFolderPath('Windows')) 'Sysnative\WindowsPowerShell\v1.0\powershell.exe').")
+  }
   if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
+  if ($perUserChosen -and -not $existing) {
+    Write-Host '    For you alone: this account is not an administrator of this computer, so Wingman goes in your own folder.' -ForegroundColor DarkGray
+  }
+  if ($machineCopy) {
+    Write-Host '    For every user: Wingman is installed under Program Files, so Windows asks for an administrator to update it.' -ForegroundColor DarkGray
+    Write-Host "    For a copy of your own instead, set  `$env:WINGMAN_PER_USER = '1'  and run this again." -ForegroundColor DarkGray
+  }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -139,7 +243,7 @@ function Install-Edith {
   # Unpacked where Wingman looks for it (src\desktop\launch.js), in the same
   # layout: <folder>\win32-x64-v<version>-<first 12 of its SHA-256>, with the
   # SHA-256 electron.exe had when it was unpacked beside it. Under Program
-  # Files, which Wingman looks in first; EDITH_PER_USER: for this user.
+  # Files, which Wingman looks in first; WINGMAN_PER_USER: for this user.
   $archiveName = $runtimePin.Url.Substring($runtimePin.Url.LastIndexOf('/') + 1)
   $runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"
   $machineRuntimes = Join-Path $machineFolder 'electron'
@@ -147,7 +251,7 @@ function Install-Edith {
   $runtimes = if ($perUser) { $userRuntimes } else { $machineRuntimes }
 
   # electron.exe unpacked earlier (under Program Files, or with
-  # EDITH_PER_USER for this user too) that still has the SHA-256 recorded
+  # WINGMAN_PER_USER for this user too) that still has the SHA-256 recorded
   # then, or $null.
   function Find-PreparedRuntime {
     foreach ($directory in @($machineRuntimes, $runtimes | Select-Object -Unique)) {
@@ -170,7 +274,7 @@ function Install-Edith {
   # nothing, or why it could not.
   function Save-RuntimeArchive([string]$Url, [string]$Path) {
     $failures = @()
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
     if (Test-Path -LiteralPath $curl) {
       $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
       $arguments = @('--silent', '--show-error', '--fail', '--location', '--max-redirs', '5', '--proto', $protocols, '--proto-redir', $protocols,
@@ -211,9 +315,10 @@ function Install-Edith {
   }
 
   # Puts the runtime in the archive at $Directory\$Name. Returns nothing, or
-  # why it could not. It uses nothing else from this file: where $Directory
-  # needs an administrator, this function's text is what the elevated
-  # PowerShell runs (Install-RuntimeElevated). The archive is copied into
+  # why it could not. It uses nothing else from this file but
+  # Remove-TreeNoFollow: where $Directory needs an administrator, these
+  # functions' text is what the elevated PowerShell runs
+  # (Install-RuntimeElevated). The archive is copied into
   # $Directory first and checked there, so what is unpacked is what was
   # checked, where only those who may change $Directory can change it.
   function Install-RuntimeArchive {
@@ -231,11 +336,11 @@ function Install-Edith {
       }
       $contents = Join-Path $staging 'contents'
       New-Item -ItemType Directory -Path $contents | Out-Null
-      $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+      $tar = Join-Path ([Environment]::GetFolderPath('System')) 'tar.exe'
       $unpacked = $false
       if (Test-Path -LiteralPath $tar) { & $tar -xf $copy -C $contents | Out-Null; $unpacked = $LASTEXITCODE -eq 0 }
       if (-not $unpacked) {
-        Remove-Item -LiteralPath $contents -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-TreeNoFollow $contents
         Expand-Archive -LiteralPath $copy -DestinationPath $contents -Force
       }
       $exe = Join-Path $contents 'electron.exe'
@@ -250,8 +355,8 @@ function Install-Edith {
       Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value $hash -Encoding ASCII
       $folder = Join-Path $Directory $Name
       if (Test-Path -LiteralPath $folder) {
-        try { Remove-Item -LiteralPath $folder -Recurse -Force }
-        catch { return "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+        Remove-TreeNoFollow $folder
+        if (Test-Path -LiteralPath $folder) { return "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
       }
       Move-Item -LiteralPath $contents -Destination $folder
       # What Wingman records once it has hashed electron.exe (src\desktop\launch.js,
@@ -262,13 +367,14 @@ function Install-Edith {
       $modified = ($placed.LastWriteTimeUtc.ToFileTimeUtc() - 116444736000000000) * 100
       Set-Content -LiteralPath (Join-Path $folder 'electron.exe.verified') -Value "$hash $($placed.Length) $modified" -Encoding ASCII
     } catch { return "Could not put the desktop runtime in ${Directory}: $($_.Exception.Message)" }
-    finally { if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
+    finally { if ($staging) { Remove-TreeNoFollow $staging } }
   }
 
-  # versions\running in an install folder under Program Files, where every
-  # Wingman records the release it runs (src\update\update-cli.js does the
-  # same for updates): every user may add files to it and change the ones
-  # they added, and nothing more. Whoever may add files to an empty folder
+  # versions\running in an install folder outside Program Files, where every
+  # Wingman records the release it runs (src\update\running-folder.js does
+  # the same for updates): every user may add files to it and change the ones
+  # they added, and nothing more. Under Program Files Lock-RunningFolder
+  # applies instead (#953). Whoever may add files to an empty folder
   # may turn it into a junction to any other, where an update run as an
   # administrator would then read and remove files (#924). So the folder
   # always holds a file of the administrator's that users cannot remove, and
@@ -295,6 +401,92 @@ function Install-Edith {
     & (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q | Out-Null
   }
 
+  # Whether $Directory is in Program Files or Program Files (x86), as Windows
+  # names them: AppLocker's default rules let anything there run, so no user
+  # may write anywhere in it (#953). Like Install-RuntimeArchive, it uses
+  # nothing else from this file.
+  function Test-UnderProgramFiles {
+    param([string]$Directory)
+    $inner = "$Directory".TrimEnd('\').ToLower() + '\'
+    foreach ($name in @('ProgramFiles', 'ProgramFilesX86')) {
+      $folder = "$([Environment]::GetFolderPath($name))".TrimEnd('\')
+      if ($folder -and $inner.StartsWith($folder.ToLower() + '\')) { return $true }
+    }
+    return $false
+  }
+
+  # Removes $Path and what is in it, never following a link or junction: a
+  # link or junction is removed itself (what it points to is left alone), a
+  # folder emptied one entry at a time and then removed. Windows
+  # PowerShell's Remove-Item -Recurse would go through a junction. What
+  # cannot be removed is left, silently. src\update\remove-tree-powershell.js
+  # has the same lines (a test checks). Like Install-RuntimeArchive, it uses
+  # nothing else from this file.
+  function Remove-TreeNoFollow {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { try { if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) } } catch { }; return }
+    if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-TreeNoFollow $_.FullName }; try { [IO.Directory]::Delete($item.FullName, $false) } catch { }; return }
+    Remove-Item -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue
+  }
+
+  # versions\running in an install folder under Program Files (#953): no
+  # user may write there, so the records go to ProgramData\Wingman\running
+  # and versions\running is a file of the administrator's (the running
+  # pointer, src\update\running-folder.js), which 6.4 cannot make a folder
+  # of. The installed release's `update-task on` moves a copy in Program
+  # Files\Wingman over first, records and all; this makes sure no folder is
+  # left for any copy: a link or junction is removed (never what it points
+  # to), a folder of records removed, and a pointer that names no folder put
+  # in its place (a later update names the folder). A folder of records is
+  # renamed aside, not walked here: users could change it, so a walk could
+  # meet a junction swapped in mid-way (#974). The release's own update
+  # (src\update\running-folder.js) gives it to Administrators, limits it to
+  # them, and only then removes it. -LinksOnly: only the link, before the
+  # release's installer reads the records. Like Install-RuntimeArchive, it
+  # uses nothing else from this file but Remove-TreeNoFollow.
+  function Lock-RunningFolder {
+    param([string]$Folder, [switch]$LinksOnly)
+    $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    if ($item -and "$($item.Attributes)" -match 'ReparsePoint') {
+      Remove-TreeNoFollow $Folder
+      $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    }
+    if ($LinksOnly -or ($item -and -not $item.PSIsContainer)) { return }
+    if ($item) {
+      $aside = Join-Path (Split-Path -Parent $Folder) ('.running-old-' + [guid]::NewGuid())
+      Rename-Item -LiteralPath $Folder -NewName (Split-Path -Leaf $aside) -ErrorAction Stop
+    }
+    Set-Content -LiteralPath $Folder -Encoding ASCII -Value '{"format":1,"folder":null,"id":null}'
+  }
+
+  # The detection value deployment tools check (Intune, Configuration
+  # Manager; docs\deploying.md): HKLM\SOFTWARE\Wingman, value Version, the
+  # release the copy in $Root runs (versions\active.json, as Get-ActiveCopy
+  # reads it). Only for a copy under Program Files, installed for every
+  # user. src\update\detection.js has the same text for updates and
+  # uninstalls (a test checks). Like Install-RuntimeArchive, it uses nothing
+  # else from this file. Returns the version written, or nothing.
+  function Set-DetectionVersion {
+    param([string]$Root)
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles').TrimEnd('\') + '\'
+    if (-not "$Root".ToLower().StartsWith($programFiles.ToLower())) { return }
+    $release = $Root
+    try {
+      $active = Get-Content -LiteralPath (Join-Path $Root 'versions\active.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+      $commit = if ("$($active.channel)" -eq 'beta' -and $active.beta) { $active.beta } else { $active.stable }
+      if ("$commit" -match '^[0-9a-f]{7,40}$' -and (Test-Path -LiteralPath (Join-Path $Root "versions\$commit\.complete"))) { $release = Join-Path $Root "versions\$commit" }
+    } catch { }
+    $version = ''
+    try { $version = "$((Get-Content -LiteralPath (Join-Path $release 'release.json') -Raw -ErrorAction Stop | ConvertFrom-Json).version)" } catch { return }
+    if ($version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]{1,40})?$') { return }
+    $key = 'HKLM:\SOFTWARE\Wingman'
+    if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }
+    $null = New-ItemProperty -LiteralPath $key -Name 'Version' -Value $version -PropertyType String -Force
+    return $version
+  }
+
   # Where an elevated PowerShell writes what it reports (output, exit code,
   # outcome), and where the installer it runs keeps its temporary files: a
   # new folder in Program Files\Wingman, .elevated-<guid>, that
@@ -303,7 +495,8 @@ function Install-Edith {
   # this user could swap what is written or unpacked (#923); src\update\
   # elevate.js does the same for updates (#728). Program Files is found
   # through Windows, here and by the elevated PowerShell. Earlier runs'
-  # folders are removed, and New-Item fails if this one is there already.
+  # folders are removed (Remove-TreeNoFollow, which the elevated steps
+  # define), and New-Item fails if this one is there already.
   # @{ Path (where this PowerShell reads); Lines (the elevated steps that
   # make it, as $elevatedOutput) }.
   function New-ElevatedOutput {
@@ -313,7 +506,7 @@ function Install-Edith {
       Path = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') $name
       Lines = @(
         "`$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
-        "Get-ChildItem -LiteralPath `$wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { `$_.Name -like '.elevated-*' -and `$_.Name -ne '$name' } | ForEach-Object { Remove-Item -LiteralPath `$_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
+        "Get-ChildItem -LiteralPath `$wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { `$_.Name -like '.elevated-*' -and `$_.Name -ne '$name' } | ForEach-Object { Remove-TreeNoFollow `$_.FullName }",
         "`$elevatedOutput = Join-Path `$wingmanFolder '$name'",
         '$null = New-Item -ItemType Directory -Path $elevatedOutput',
         "& (Join-Path ([Environment]::GetFolderPath('System')) 'icacls.exe') `$elevatedOutput /inheritance:r /grant:r $grants /Q | Out-Null",
@@ -443,6 +636,7 @@ function Install-Edith {
     Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
     $lines = @(
       "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
+      "function Remove-TreeNoFollow {${function:Remove-TreeNoFollow}}",
       "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
       'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
       "`$reason = $call",
@@ -451,7 +645,7 @@ function Install-Edith {
     if (-not $approved) {
       Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
         "It goes in $Directory, so that no program is kept in your user folder.",
-        "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
+        "Without an administrator, set  `$env:WINGMAN_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
     }
     $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
     if ($said -eq 'installed') { return }
@@ -486,15 +680,17 @@ function Install-Edith {
       } else { $reason = Install-RuntimeElevated $archive $runtimes }
       if ($reason) { Stop-Install $reason }
       return $exe
-    } finally { if ($download) { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue } }
+    } finally { if ($download) { Remove-TreeNoFollow $download } }
   }
 
-  # The runtime that runs the installer: EDITH_ELECTRON_PATH as it is, else
+  # The runtime that runs the installer: WINGMAN_ELECTRON_PATH as it is, else
   # the pinned one with a valid signature. { Path, Detail }.
   function Get-DesktopRuntime {
-    if ($env:EDITH_ELECTRON_PATH) {
-      if (-not (Test-Path -LiteralPath $env:EDITH_ELECTRON_PATH -PathType Leaf)) { Stop-Install "EDITH_ELECTRON_PATH does not name a file: $env:EDITH_ELECTRON_PATH" }
-      return @{ Path = (Resolve-Path -LiteralPath $env:EDITH_ELECTRON_PATH).Path; Detail = 'from EDITH_ELECTRON_PATH' }
+    $given = Get-Setting 'ELECTRON_PATH'
+    if ($given) {
+      $givenBy = Get-SettingName 'ELECTRON_PATH'
+      if (-not (Test-Path -LiteralPath $given -PathType Leaf)) { Stop-Install "$givenBy does not name a file: $given" }
+      return @{ Path = (Resolve-Path -LiteralPath $given).Path; Detail = "from $givenBy" }
     }
     $exe = Find-PreparedRuntime
     if (-not $exe) { $exe = Install-DesktopRuntime }
@@ -502,16 +698,59 @@ function Install-Edith {
     return @{ Path = $exe; Detail = "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $exe)" }
   }
 
+  # What IT runs to install Wingman for every user (docs\deploying.md has the
+  # same command; a test checks).
+  $itCommand = 'irm https://agent.ascii.computer/install.ps1 | iex'
+
+  # Why Windows refused to start a program, when a policy did: 'folder'
+  # (AppLocker or Software Restriction Policies, which often allow programs
+  # only from Program Files and Windows: ERROR_ACCESS_DISABLED_BY_POLICY,
+  # 1260), 'control' (App Control for Business or Smart App Control, 4551 and
+  # 4556), else ''. By the error code, else the message Windows gives in
+  # English (src\desktop\launch.js reads them the same way).
+  function Get-PolicyBlock {
+    param([int]$Code, [string]$Message)
+    if ($Code -eq 1260 -or (-not $Code -and $Message -match 'group policy')) { return 'folder' }
+    if ($Code -eq 4551 -or $Code -eq 4556 -or (-not $Code -and $Message -match 'application control|smart app control')) { return 'control' }
+    return ''
+  }
+
+  # The runtime in this user's own folder did not start because of a policy:
+  # it is removed (it cannot run there), and the install stops with what to
+  # ask IT for.
+  function Stop-PolicyBlocked([string]$Block, [string]$Program) {
+    $folder = Split-Path -Parent $Program
+    if ("$folder".ToLower().StartsWith("$userRuntimes\".ToLower())) { Remove-TreeNoFollow $folder }
+    if ($Block -eq 'folder') {
+      Stop-Install 'Your organization only allows programs from Program Files.' @('Ask IT to run, in PowerShell as an administrator:', "  $itCommand",
+        'It installs Wingman under Program Files for every user of this computer.')
+    }
+    Stop-Install "Your organization's application control does not allow the desktop runtime in your own folder." @(
+      'Ask IT to allow it by its publisher (Properties, Digital Signatures), or to run, in PowerShell as an administrator:', "  $itCommand")
+  }
+
   # Runs a script with the runtime as Node.js in this console, and returns its
-  # exit code. Throws when Windows will not start it.
+  # exit code. Throws when Windows will not start it. As an administrator,
+  # without the Node.js settings that load code ($nodeCodeSettings).
   function Invoke-AsNode([string]$Program, [string[]]$Arguments) {
     # A trailing backslash would escape the closing quote.
     $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
     # Start-Process passes this process's environment on; it is put back at once.
-    $previous = $env:ELECTRON_RUN_AS_NODE
+    $names = @('ELECTRON_RUN_AS_NODE')
+    if ($administrator) { $names += $nodeCodeSettings }
+    $previous = @{}
+    foreach ($name in $names) {
+      $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      $previous[$name] = if ($item) { $item.Value } else { $null }
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
     $env:ELECTRON_RUN_AS_NODE = '1'
     try { $process = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -PassThru }
-    finally { if ($null -eq $previous) { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $previous } }
+    finally {
+      foreach ($name in $names) {
+        if ($null -eq $previous[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "Env:$name" -Value $previous[$name] }
+      }
+    }
     $null = $process.Handle
     while (-not $process.HasExited) { Start-Sleep -Milliseconds 100 }
     return $process.ExitCode
@@ -522,6 +761,7 @@ function Install-Edith {
   # Windows asks once. $pending holds that runtime's checked archive.
   $installNeedsAdmin = -not (Test-CanChange $directory)
   $pending = @{ Archive = $null; Download = $null }
+  $script:detected = $null
   $runtime = Get-DesktopRuntime
   if (-not $pending.Archive) { Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail }
 
@@ -547,7 +787,7 @@ function Install-Edith {
   # returns why it could not. curl.exe ships with Windows (System32 only, never
   # one from PATH) and uses Windows' TLS and certificate store.
   function Get-WithCurl([string]$Url, [string]$Path) {
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
     if (-not (Test-Path -LiteralPath $curl)) { return 'curl.exe is not in System32' }
     $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
     # Silent: nothing on stderr. The page is saved even when refused, to name it.
@@ -590,18 +830,38 @@ function Install-Edith {
   # it unpacks the release there, not in this user's own. Returns
   # install.mjs's exit code; a refused prompt ends the install.
   function Invoke-InstallerElevated([string]$Installer, [string[]]$Arguments) {
+    # Only the runtime under Program Files\Wingman\electron runs as an
+    # administrator: one WINGMAN_ELECTRON_PATH names, or one in this user's
+    # own folder, could be changed by any program running as the user
+    # (#982). The elevated steps check it again.
+    if (-not ($runtime.Path -like (Join-Path $machineRuntimes '*\electron.exe'))) {
+      Stop-Install "Wingman was not $(if ($existing) { 'updated' } else { 'installed' }): its desktop runtime is not under $machineRuntimes, so it cannot run as an administrator." @(
+        "Runtime: $($runtime.Path) ($($runtime.Detail))",
+        "Run this again without $(Get-SettingName 'ELECTRON_PATH') and $(Get-SettingName 'PER_USER'): the runtime then goes in $machineRuntimes.")
+    }
     $work = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID-$(Get-Random)"
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
       $output = New-ElevatedOutput
-      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt') }
+      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt'); Task = (Join-Path $output.Path 'task.txt')
+        Detection = (Join-Path $output.Path 'detection.txt') }
       $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
       # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
       $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
+      # Then the Wingman Update task (src\update\system-task.js), so later
+      # updates need no administrator: the installed copy's own launcher, on
+      # the runtime under Program Files, and only those (checked again in the
+      # elevated steps against the Program Files Windows names).
+      $taskLauncher = Join-Path $directory 'src\main.js'
+      $taskArguments = (@($taskLauncher, 'update-task', 'on', '--runtime-dir', $runtimes) | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
       $lines = @(
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
         "function Protect-RunningFolder {${function:Protect-RunningFolder}}",
+        "function Test-UnderProgramFiles {${function:Test-UnderProgramFiles}}",
+        "function Remove-TreeNoFollow {${function:Remove-TreeNoFollow}}",
+        "function Lock-RunningFolder {${function:Lock-RunningFolder}}",
+        "function Set-DetectionVersion {${function:Set-DetectionVersion}}",
         'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
         '$reason = $null')
       if ($pending.Archive) {
@@ -615,20 +875,36 @@ function Install-Edith {
         "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
         '  try {',
         "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The installer changed before it ran, so it was not run.'; return }",
-        # Every user records the release they run there, so no update removes
-        # it: made safe before the release's installer reads it, if the copy
-        # has one, and after (#924).
+        # Only the runtime under the Program Files Windows names (#982).
+        "    if (-not ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\*\electron.exe')) -or ($(ConvertTo-Literal $runtime.Path) -like '*\..\*')) { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The desktop runtime is not under Program Files\Wingman\electron, so it was not run as an administrator.'; return }",
+        # Every Wingman records the release it runs, so no update removes it:
+        # made safe before the release's installer reads the records, if the
+        # copy has them, and after (#924). Under Program Files no user may
+        # write in the install folder (#953): Lock-RunningFolder.
         "    `$running = Join-Path $(ConvertTo-Literal $directory) 'versions\running'",
-        '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',
+        "    `$lockRunning = Test-UnderProgramFiles $(ConvertTo-Literal $directory)",
+        '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { if ($lockRunning) { Lock-RunningFolder $running -LinksOnly } else { Protect-RunningFolder $running } } catch { } }',
         "    `$env:ELECTRON_RUN_AS_NODE = '1'",
+        # The administrator's environment is this user's: no Node.js setting that loads code (#982).
+        "    foreach (`$nodeSetting in @($(($nodeCodeSettings | ForEach-Object { "'$_'" }) -join ', '))) { Remove-Item -LiteralPath ('Env:' + `$nodeSetting) -ErrorAction SilentlyContinue }",
         '    $env:TEMP = $elevatedOutput',
         '    $env:TMP = $elevatedOutput')
-      if ($env:EDITH_UPDATE_URL) { $lines += "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $env:EDITH_UPDATE_URL)" }
+      if ($updateUrl) { $lines += @("    `$env:WINGMAN_UPDATE_URL = $(ConvertTo-Literal $updateUrl)", "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $updateUrl)") }
       $lines += @(
         "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'output.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'errors.txt')",
         '    $null = $process.Handle',
         '    $process.WaitForExit()',
-        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',
+        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) {',
+        '      if (-not $lockRunning) { try { Protect-RunningFolder $running } catch { } }',
+        "      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\src\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\*\electron.exe'))) {",
+        "        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'task.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'task-errors.txt')",
+        '        $null = $task.Handle',
+        '        $task.WaitForExit()',
+        '      }',
+        '      if ($lockRunning) { try { Lock-RunningFolder $running } catch { } }',
+        '    }',
+        # For deployment tools, once installed or found up to date.
+        "    if (`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3) { try { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'detection.txt') -Encoding ASCII -Value (Set-DetectionVersion $(ConvertTo-Literal $directory)) } catch { } }",
         "    Set-Content -LiteralPath (Join-Path `$elevatedOutput 'exit-code.txt') -Encoding ASCII -Value `$process.ExitCode",
         '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
         '}')
@@ -637,7 +913,7 @@ function Install-Edith {
       if (-not (Invoke-Elevated $lines $work 'Installing as an administrator' $files.Output)) {
         Stop-Install "Wingman was not $(if ($existing) { 'updated' } else { 'installed' }): no administrator approved it." @(
           "It goes in $directory, so that no program is kept in your user folder.",
-          "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userCopy.")
+          "Without an administrator, set  `$env:WINGMAN_PER_USER = '1'  and run this again: it then goes in $userCopy.")
       }
       if ($pending.Archive) {
         $said = "$(Get-Content -LiteralPath $files.Runtime -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
@@ -645,28 +921,46 @@ function Install-Edith {
         Write-StepLine $marks.Ok 'Green' 'Desktop runtime' "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $runtime.Path)"
       }
       $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+      if ($code -eq '0' -or $code -eq '3') {
+        $taskSaid = "$(Get-Content -LiteralPath $files.Task -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim()
+        if ($taskSaid.StartsWith('Automatic updates are on')) { Write-StepLine $marks.Ok 'Green' 'Automatic updates' 'Windows installs new releases with the Wingman Update task' }
+        else { Write-Host '    Automatic updates are not on: turn them on in Settings, Updates.' -ForegroundColor DarkGray }
+      }
+      $script:detected = "$(Get-Content -LiteralPath $files.Detection -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
       if ($code -match '^-?\d+$') { return [int]$code }
       $said = @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last 5)
       foreach ($line in $said) { Write-Host "    $line" }
       if (-not $said.Count) { Write-StepLine $marks.Fail 'Red' "The administrator's PowerShell ended before Wingman's installer said how it went." }
       return 1
     } finally {
-      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-      if ($pending.Download) { Remove-Item -LiteralPath $pending.Download -Recurse -Force -ErrorAction SilentlyContinue }
+      Remove-TreeNoFollow $work
+      if ($pending.Download) { Remove-TreeNoFollow $pending.Download }
     }
   }
 
-  $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
+  $installer = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID.mjs"
   try {
     Save-Installer "$site/install.mjs" $installer
     # The channel is passed only when it was asked for: an installed copy
     # otherwise keeps the one it follows.
     $arguments = @('--dir', $directory)
-    if ($env:EDITH_CHANNEL) { $arguments += @('--channel', $channel) }
+    if ($chosenChannel) { $arguments += @('--channel', $channel) }
+    # Run as an administrator, or for a copy under Program Files, an update
+    # puts a new desktop runtime, and prunes old ones, under Program Files
+    # too: never in this user's own folder, where any program running as the
+    # user could swap a folder for a junction (#983).
+    if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }
     if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }
     else {
       try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }
       catch {
+        $failure = $_.Exception; while ($failure.InnerException) { $failure = $failure.InnerException }
+        $nativeCode = 0
+        try { $nativeCode = [int]$failure.NativeErrorCode } catch { }
+        $block = Get-PolicyBlock -Code $nativeCode -Message "$($failure.Message)"
+        # The first start of a runtime in this user's own folder: a policy
+        # that blocks it there leaves only an install for every user.
+        if ($block -and $perUser) { Stop-PolicyBlocked $block $runtime.Path }
         Stop-Install 'Windows would not start the desktop runtime.' @("$($_.Exception.Message)", "Runtime: $($runtime.Path)",
           'If your organization limits which programs run, ask IT to allow it by its publisher (Properties, Digital Signatures) or its hash.')
       }
@@ -677,6 +971,13 @@ function Install-Edith {
   # The download or its verification failed, and install.mjs has said why.
   # 3: there was nothing to do (the installed copy is up to date).
   if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
+  # The version deployment tools detect (Set-DetectionVersion): written by
+  # the elevated steps when Windows asked for an administrator, else here
+  # when this PowerShell is one. Never for this user's own copy.
+  if (-not $perUser) {
+    if (-not $installNeedsAdmin) { try { $script:detected = Set-DetectionVersion $directory } catch { } }
+    if ($script:detected) { Write-StepLine $marks.Ok 'Green' 'Detection value' "HKLM\SOFTWARE\Wingman, Version $($script:detected)" }
+  }
   $outcome = if ($existing -and $code -eq 0) { 'Wingman is updated' } else { 'Wingman is installed' }
 
   # The release that now runs: versions\<commit> as versions\active.json
@@ -710,15 +1011,23 @@ function Install-Edith {
     return $null
   }
 
-  # The release's setup: shortcuts and the edith command, on the runtime
+  # The release's setup: shortcuts and the wingman command, on the runtime
   # checked above. It prints its steps under the ones above
-  # (EDITH_SETUP_NESTED: no heading of its own). It shortcuts to the install
+  # (SETUP_NESTED: no heading of its own). It shortcuts to the install
   # folder's launcher, which starts whichever release is active.
-  $setup = Join-Path (Get-ActiveCopy $directory) 'scripts\install-edith.ps1'
+  # install-wingman.ps1 from 27.1 on; a release before it has only
+  # install-edith.ps1 (27.x keeps that name as a forwarder).
+  $activeCopy = Get-ActiveCopy $directory
+  $setup = Join-Path $activeCopy 'scripts\install-wingman.ps1'
+  if (-not (Test-Path -LiteralPath $setup)) { $setup = Join-Path $activeCopy 'scripts\install-edith.ps1' }
   $setupCode = 1
   if (Test-Path -LiteralPath $setup) {
     $setupArguments = @('-Runtime', $runtime.Path)
-    if ("$(Get-Content -LiteralPath $setup -Raw)" -notmatch '\[string\]\$Runtime') {
+    $setupText = "$(Get-Content -LiteralPath $setup -Raw)"
+    # Run as an administrator (an elevated window, or SYSTEM from a
+    # deployment tool), a copy for every user gets every user's shortcuts.
+    if ($administrator -and -not $perUser -and $setupText -match '\[switch\]\$AllUsers') { $setupArguments += '-AllUsers' }
+    if ($setupText -notmatch '\[string\]\$Runtime') {
       $node = Find-Node
       $setupArguments = if ($node) { @('-Node', $node) } else { $null }
     }
@@ -727,7 +1036,17 @@ function Install-Edith {
       Write-StepLine $marks.Fail 'Red' 'There is no PowerShell to set Wingman up with.'
       foreach ($line in $noPowerShell) { Write-Host "    $line" }
     } elseif ($setupArguments) {
-      $env:EDITH_SETUP_NESTED = '1'
+      # Under both names: the release may be one before 27.1, whose setup
+      # reads only the EDITH_ ones. Put back as they were afterwards.
+      $handOver = @{ SETUP_NESTED = '1'; BIN_DIR = (Get-Setting 'BIN_DIR'); ELECTRON_PATH = (Get-Setting 'ELECTRON_PATH'); UPDATE_URL = $updateUrl }
+      $savedSettings = @{}
+      foreach ($name in @($handOver.Keys)) {
+        if (-not $handOver[$name]) { continue }
+        foreach ($full in @("WINGMAN_$name", "EDITH_$name")) {
+          $savedSettings[$full] = (Get-Item -LiteralPath "Env:$full" -ErrorAction SilentlyContinue).Value
+          Set-Item -LiteralPath "Env:$full" -Value $handOver[$name]
+        }
+      }
       # Windows PowerShell 5.1 started from PowerShell 7 would load 7's copies
       # of its modules; pwsh puts its own folders back itself.
       $modulePath = $env:PSModulePath
@@ -737,7 +1056,10 @@ function Install-Edith {
       # running a .ps1 directly.
       try { & $setupPowerShell.Path -NoProfile -ExecutionPolicy Bypass -File $setup @setupArguments; $setupCode = $LASTEXITCODE }
       finally {
-        Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue
+        foreach ($full in @($savedSettings.Keys)) {
+          if ($null -eq $savedSettings[$full]) { Remove-Item -LiteralPath "Env:$full" -ErrorAction SilentlyContinue }
+          else { Set-Item -LiteralPath "Env:$full" -Value $savedSettings[$full] }
+        }
         $env:PSModulePath = $modulePath
       }
     } else {
@@ -747,7 +1069,7 @@ function Install-Edith {
   } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
 
   # The copy of this runtime an earlier install unpacked for this user, once
-  # the shortcuts and the edith command run the one under Program Files.
+  # the shortcuts and the terminal commands run the one under Program Files.
   # Renamed first, which Windows refuses while a Wingman runs from it, so a
   # runtime in use is never left half removed; the launcher clears a leftover
   # .extract- folder (src\desktop\launch.js).
@@ -761,7 +1083,7 @@ function Install-Edith {
       Write-Host '    Close Wingman and run this again to remove it.'
       return
     }
-    Remove-Item -LiteralPath (Join-Path $userRuntimes $aside) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-TreeNoFollow (Join-Path $userRuntimes $aside)
     Write-StepLine $marks.Ok 'Green' 'Removed the earlier desktop runtime' $earlierCopy
   }
   $underProgramFiles = "$($runtime.Path)".ToLower().StartsWith("$machineRuntimes\".ToLower())
@@ -769,14 +1091,20 @@ function Install-Edith {
 
   # A copy this user installed in their own folder before Wingman went under
   # Program Files stays where it is: moving it would break what refers to it.
-  $leftInUserFolder = $earlier -and -not $perUser -and -not $env:EDITH_INSTALL_DIR -and $directory -eq $earlier
+  $leftInUserFolder = $earlier -and -not $perUser -and -not $chosenDirectory -and $directory -eq $earlier
   $closing = @('Open it from the Start Menu or the Desktop shortcut.')
-  if ($leftInUserFolder) { $closing += "It stays in $directory. To put it under Program Files instead: edith uninstall, then run this command again." }
+  # wingman, unless the release set up was one before 27.1, which made only edith.
+  $binDir = Get-Setting 'BIN_DIR'
+  if (-not $binDir -and $env:LOCALAPPDATA) { $binDir = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' }
+  $commandName = if ($binDir -and (Test-Path -LiteralPath (Join-Path $binDir 'wingman.cmd'))) { 'wingman' } else { 'edith' }
+  if ($leftInUserFolder) { $closing += "It stays in $directory. To put it under Program Files instead: $commandName uninstall, then run this command again." }
   if ($setupCode -eq 0) {
     Write-Closing 'Green' "$outcome." $closing
   } elseif ($setupCode -eq 2) {
     Write-Closing 'Yellow' "$outcome, but Windows would not start its desktop runtime (the reason is above)." @(
       'The shortcuts are in place and will work once that is resolved.')
+    # A deployment tool running this file sees exit code 1.
+    throw $stopped
   } else {
     Write-Closing 'Yellow' "$outcome, but its setup did not finish (the reason is above)." @(
       "Run it again with: pwsh -ExecutionPolicy Bypass -File '$setup'",
@@ -792,8 +1120,10 @@ function Install-Edith {
 # copies of its built-in modules, which fail to load: Get-FileHash and Get-Acl
 # disappear. pwsh drops these folders only when it starts powershell.exe
 # itself, so a window opened from pwsh another way, or a child of Wingman,
-# keeps them. The same folders as src\shell.js. The elevated step that puts
-# the desktop runtime under Program Files runs this function's text too.
+# keeps them. The Microsoft Store's PowerShell 7 keeps its folder under
+# WindowsApps. The same folders as src\windows-system.js. The elevated step
+# that puts the desktop runtime under Program Files runs this function's text
+# too.
 function Remove-PowerShell7ModulePaths {
   param([string]$ModulePath)
   if (-not $ModulePath) { return $ModulePath }
@@ -801,17 +1131,18 @@ function Remove-PowerShell7ModulePaths {
     $entry = $_.Trim()
     -not ($entry -match '\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$' -or
       $entry -match '^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$' -or
+      $entry -match '\\windowsapps\\microsoft\.powershell(preview)?_[^\\]+\\modules\\?$' -or
       $entry -match '\\documents\\powershell\\modules\\?$')
   })
   return $kept -join ';'
 }
 
 # Piped into iex this runs in the user's own window: their PSModulePath is put
-# back afterwards. scripts\install-edith.ps1 inherits the cleaned one.
+# back afterwards. scripts\install-wingman.ps1 inherits the cleaned one.
 $savedModulePath = $env:PSModulePath
 try {
   if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
-  Install-Edith
+  Install-Wingman
 }
 catch {
   if ("$($_.Exception.Message)" -ne 'Wingman install stopped') { Write-Host "  Wingman install: $($_.Exception.Message)" -ForegroundColor Red }

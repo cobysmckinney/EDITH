@@ -16,8 +16,9 @@ import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomToo
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
-import { leaseComputerTools } from "./computer-lease.js";
+import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
+import { MARK_DONE_NAME, markDoneOffered } from "./mark-done.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
@@ -36,8 +37,12 @@ export function installSettings(ctx) {
     reportOncePerChange("skillWarnings", skillLoadWarnings(personal.failures));
     reportOncePerChange("customToolWarnings", customToolLoadWarnings(tools));
     refreshSubagents();
-    // Scheduled runs without computer permission never see those tools.
+    // Scheduled runs leave some tools out; the clipboard tools exist only
+    // where Electron's clipboard does (the desktop app).
     const excluded = new Set(dependencies.excludeTools ?? []);
+    if (!clipboardAvailable()) for (const name of CLIPBOARD_TOOL_NAMES) excluded.add(name);
+    // mark_done only where the host has a Done list for it: a desktop chat.
+    if (!markDoneOffered(dependencies, ctx.isHeadless())) excluded.add(MARK_DONE_NAME);
     // delegate_task lists this agent's subagents, built in and personal; it
     // is left out when Settings switches delegation (or every subagent) off.
     const delegate = delegateTaskDefinition(ctx.subagentProfiles);
@@ -46,11 +51,13 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...customToolDefinitions(ctx.userTools),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
+    ctx.combinedToolRegistry = { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null, prompt: (show, options) => ctx.promptSerially(show, options),
-      holdDeadline: () => ctx.operation?.deadline?.hold() ?? (() => {}) }), ...agentToolHandlers,
+      // A call waiting on the user outside a prompt (a browser hand-off)
+      // drops a Done signal given before it, as a prompt does.
+      holdDeadline: () => { ctx.dropDoneSignal(); return ctx.operation?.deadline?.hold() ?? (() => {}); } }), ...agentToolHandlers,
       load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
-      ask_user: (args, context) => ctx.askUser(args, context) });
+      ask_user: (args, context) => ctx.askUser(args, context), mark_done: () => ctx.markDone() };
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;
@@ -87,7 +94,8 @@ export function installSettings(ctx) {
   function refreshGuidance() {
     const guidance = readAgentsContext();
     ctx.guidanceText = guidance.text;
-    for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`, "warning");
+    // Said once per change, not on every turn: a long file stays long.
+    reportOncePerChange("guidanceWarnings", guidance.warnings.map((warning) => `Guidance warning: ${warning}`));
     ctx.guidanceEnabled = guidanceSharingEnabled();
     ctx.publishMeta();
   }
@@ -154,7 +162,7 @@ export function installSettings(ctx) {
   function useChatModel({ providerId, model }, { within = null } = {}) {
     if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
     const provider = findProvider(providerId);
-    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Models.`);
+    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, AI model.`);
     const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
     if (!chosen) throw new Error("Choose a model.");
     ctx.selection = { providerId: provider.id, model: chosen };

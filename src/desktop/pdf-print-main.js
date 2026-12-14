@@ -6,6 +6,7 @@
 import { app } from "electron";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createArtifactSession } from "./artifact-session.js";
+import { hardenRendererProcesses } from "./page-hardening.js";
 import { printHtmlToPdf } from "./pdf-print.js";
 
 const [input, output, optionsText, profile] = process.argv.slice(2);
@@ -15,11 +16,12 @@ if (!input || !output || !profile) fail(new Error("pdf-print-main needs an input
 else {
   app.setPath("userData", profile);
   app.disableHardwareAcceleration();
+  hardenRendererProcesses(app);
   // Without a visible window Electron would otherwise quit before printing.
   app.on("window-all-closed", () => {});
   app.whenReady().then(async () => {
     const options = optionsText ? JSON.parse(optionsText) : {};
-    const bytes = await printHtmlToPdf(createArtifactSession("edith-pdf-print"), readFileSync(input, "utf8"), options);
+    const bytes = await printHtmlToPdf(createArtifactSession("wingman-pdf-print"), readFileSync(input, "utf8"), options);
     writeFileSync(output, bytes, { mode: 0o600 });
     app.exit(0);
   }).catch(fail);

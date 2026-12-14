@@ -319,60 +319,6 @@ test('the task keeps its latest subagent records; older finished ones are counte
   assert.notEqual(validTaskEvidence(ledger.snapshot()), null);
 });
 
-test('Cua receipts and target-bound inspections survive resume without value verification', () => {
-  const ledger = createTaskEvidence('task-cua');
-  const args = { operation: 'click', arguments: { window: 'w_abcdefgh', x: 1, y: 2 } };
-  const action = ledger.begin('computer', args);
-  assert.equal(action.target, 'window:w_abcdefgh');
-  ledger.record('computer', args, { ok: true }, 'mutating', action.id);
-  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_other123' } }, { ok: true }, 'read-only');
-  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'read-only');
-  const resumed = createTaskEvidence('task-cua', structuredClone(ledger.snapshot()));
-  assert.equal(resumed.actions[0].state, 'submitted');
-  assert.equal(resumed.actions[0].verification, undefined);
-  assert.deepEqual(resumed.observations.map(o => [o.target, o.actionId]),
-    [['window:w_other123', null], ['window:w_abcdefgh', action.id]]);
-  assert.equal(resumed.unresolved().length, 1);
-});
-
-test('Cua observations cannot be forged into verified postconditions on resume', () => {
-  const ledger = createTaskEvidence('task-cua-forge');
-  const action = ledger.record('computer', { operation: 'click', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'mutating');
-  action.state = 'verified';
-  action.expectedRevision = revisionA;
-  const observation = { target: action.target, revision: revisionA, observedAt: new Date().toISOString() };
-  ledger.observations.push(observation);
-  action.verification = { observation, predicate: 'revision_equal' };
-  assert.equal(validTaskEvidence(ledger.snapshot()), null);
-});
-
-test('Cua denial, cancellation and timeout retain distinct receipts and unknown retry gate', () => {
-  const ledger = createTaskEvidence('task-cua-errors');
-  const args = { operation: 'browser_type', arguments: { target_id: 't1', tab_id: 'tab1', ref: 'r1', text: 'private' } };
-  assert.equal(ledger.record('computer', args, { denied: true }, 'mutating').state, 'not_executed');
-  assert.equal(ledger.record('computer', args, { outcome_unknown: true }, 'mutating').state, 'outcome_unknown');
-  assert.equal(ledger.record('computer', args, { cancelled: true }, 'mutating').state, 'outcome_unknown');
-  assert.equal(ledger.record('computer', args, { timeout: true }, 'mutating').state, 'outcome_unknown');
-  assert.equal(ledger.unknownFor('computer', args).target, 'browser:t1:tab1');
-  assert(!JSON.stringify(ledger.snapshot()).includes('private'));
-});
-
-test('restored Cua action retains its predicate digest and needs a fresh exact-target verification', () => {
-  const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'session-secret' } }];
-  const args = { operation: 'set_value', arguments: { window: 'w_abcdefgh', element_token: 'field', value: 'session-secret' }, expect };
-  const before = createTaskEvidence('task-restored');
-  const pending = before.begin('computer', args);
-  before.record('computer', args, { ok: true }, 'mutating', pending.id);
-  const restored = createTaskEvidence('task-restored', structuredClone(before.snapshot()));
-  assert.equal(restored.actions[0].state, 'submitted');
-  assert.equal(restored.actions[0].operation, 'set_value');
-  restored.record('computer', { operation: 'verify_state', arguments: { window: 'w_other123', expect } }, { ok: true, verified: true }, 'read-only');
-  assert.equal(restored.actions[0].state, 'submitted');
-  restored.record('computer', { operation: 'verify_state', arguments: { window: 'w_abcdefgh', expect } }, { ok: true, verified: true }, 'read-only');
-  assert.equal(restored.actions[0].state, 'verified');
-  assert(!JSON.stringify(restored.snapshot()).includes('session-secret'));
-});
-
 test('scope exclusions round-trip without erasing historical unknown effects', () => {
   const ledger = createTaskEvidence('task-scoped', null, 'submit one item');
   const unknown = ledger.begin('custom', {});
@@ -384,27 +330,6 @@ test('scope exclusions round-trip without erasing historical unknown effects', (
   assert.equal(restored.unknownFor('custom', {}).id, unknown.id);
   assert.equal(restored.exclude(unknown.id), false);
   assert.equal(validTaskEvidence({ ...saved, excludedActionIds: ['task-scoped:999'] }), null);
-});
-
-test('bound Cua predicate verifies only a submitted action with identical exact-target verify_state', () => {
-  const ledger = createTaskEvidence('task-predicate');
-  const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'private-result' } }];
-  const args = { operation: 'set_value', arguments: { window: 'w_abcdefgh', element_token: 'field', value: 'private-result' }, expect };
-  const action = ledger.begin('computer', args);
-  ledger.record('computer', args, { ok: true }, 'mutating', action.id);
-  const observe = (window, predicate, result = { ok: true, verified: true }) => ledger.record('computer',
-    { operation: 'verify_state', arguments: { window, expect: predicate } }, result, 'read-only');
-  observe('w_other123', expect);
-  observe('w_abcdefgh', [{ element: { selector: { role: 'textbox' }, value_equals: 'wrong' } }]);
-  observe('w_abcdefgh', expect, { ok: true, verified: false });
-  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true, verified: true }, 'read-only');
-  assert.equal(action.state, 'submitted');
-  observe('w_abcdefgh', expect);
-  assert.equal(action.state, 'verified');
-  const saved = ledger.snapshot();
-  assert(!JSON.stringify(saved).includes('private-result'));
-  assert.equal(createTaskEvidence('task-predicate', structuredClone(saved)).actions[0].state, 'verified');
-  assert.equal(validTaskEvidence({ ...saved, actions: saved.actions.map(a => ({ ...a, expectedPredicateHash: '0'.repeat(64) })) }), null);
 });
 
 test('completed file output stores a private versioned reference through archive and restore', () => {
@@ -451,19 +376,6 @@ test('malformed, credential-bearing, mismatched and oversized artifact reference
     const bad = ledger.record('save_record', {}, { ok: true, artifact: { kind: 'saved_record', uri, revision: revisionB } }, 'mutating');
     assert.equal(bad.artifact, undefined);
   }
-});
-
-test('denied and unknown Cua actions cannot be verified by a later positive predicate', () => {
-  const ledger = createTaskEvidence('task-negative');
-  const expect = [{ window: { exists: true } }];
-  const args = { operation: 'click', arguments: { window: 'w_abcdefgh', x: 1, y: 1 }, expect };
-  for (const receipt of [{ denied: true }, { cancelled: true }, { outcome_unknown: true }]) {
-    const action = ledger.begin('computer', args);
-    ledger.record('computer', args, receipt, 'mutating', action.id);
-  }
-  ledger.record('computer', { operation: 'verify_state', arguments: { window: 'w_abcdefgh', expect } },
-    { ok: true, verified: true }, 'read-only');
-  assert.deepEqual(ledger.actions.map(a => a.state), ['not_executed', 'outcome_unknown', 'outcome_unknown']);
 });
 
 // 5. Unknown untargeted actions block only the identical operation.
@@ -642,4 +554,25 @@ test("a retry that was verified and archived still settles the attempt before it
   assert.deepEqual(openActions(evidence), []);
   assert.equal(taskOutcome(evidence), "Verified");
   assert.equal(taskOutcome(createTaskEvidence("task-archived-retry", evidence.snapshot())), "Verified");
+});
+
+// The computer tool is gone (27.1, #828); tasks saved by 6.4 still restore.
+test('a task saved by 6.4 with computer actions restores, and its unverified one no longer holds the task open', () => {
+  const hash = 'c'.repeat(64);
+  const at = (minute) => `2026-12-01T10:0${minute}:00.000Z`;
+  const verifiedObservation = { target: 'window:w_b', revision: null, observedAt: at(3), kind: 'computer_verified', actionId: 'task-old:2', predicateHash: hash };
+  const saved = { version: 1, taskId: 'task-old', nextSerial: 2, verifiedCount: 0,
+    actions: [
+      { id: 'task-old:1', name: 'computer', target: 'window:w_a', state: 'submitted', expectedRevision: null, observedAt: at(1),
+        expectedPredicateHash: hash, operation: 'set_value' },
+      { id: 'task-old:2', name: 'computer', target: 'window:w_b', state: 'verified', expectedRevision: null, observedAt: at(2),
+        expectedPredicateHash: hash, operation: 'set_value', verification: { predicate: 'cua_verify_state', observation: verifiedObservation } },
+    ],
+    observations: [{ target: 'window:w_a', revision: null, observedAt: at(2), kind: 'computer_state', actionId: 'task-old:1' }, verifiedObservation] };
+  assert.notEqual(validTaskEvidence(structuredClone(saved)), null);
+  const restored = createTaskEvidence('task-old', structuredClone(saved));
+  assert.deepEqual(restored.actions.map((action) => action.state), ['submitted', 'verified']);
+  assert.deepEqual(openActions(restored), []);
+  assert.deepEqual(uncheckedActions(restored).map((action) => action.id), ['task-old:1']);
+  assert.equal(taskOutcome(restored), 'Finished');
 });

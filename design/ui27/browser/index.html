@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser QoL mockups</title>
+<link rel="stylesheet" href="../../../src/desktop/style.css">
+<link rel="stylesheet" href="../ui27.css">
+<link rel="stylesheet" href="browser.css">
+<script src="../icons.js"></script>
+<script src="../kit.js"></script>
+<script src="bkit.js"></script>
+</head>
+<body class="board">
+<script>
+const theme = new URLSearchParams(location.search).get('theme');
+if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
+const NOTES = {
+  A: 'Readable tabs with a list for the rest, address suggestions, a bookmarks bar with folders, a status line under the page. Popovers over a still picture of the page. Cheapest.',
+  B: 'A 44 px tab rail, one command field for addresses, tabs, bookmarks, history and actions, a link bubble over the live page. Needs a second view over the page.',
+  C: 'Tabs grouped into Wingman\'s and yours, one Library for this chat\'s pages, bookmarks, history and downloads, an activity line with Take over. Nothing drawn over the page.',
+};
+document.body.innerHTML = `<header class="board-head"><div><p class="board-kicker">Browser QoL mockups · builds on M12</p><h1>Three directions for the Browser panel</h1>
+  <p class="board-lead">Static boards on the desktop's own stylesheet, in light and dark, at 1280 and 480 px. Each shows the panel at rest, bookmarks, a link hover, address suggestions, find, many tabs, downloads, error pages and Wingman driving with the hand-offs. Research: RESEARCH.md; comparison and recommendation: README.md.</p></div>
+  <div class="board-switch" role="group" aria-label="Theme">${['system', 'light', 'dark'].map(t => `<button type="button" aria-pressed="${(theme ?? 'system') === t}" onclick="location.search='theme=${t}'">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></header>
+  <ul class="board-list">${B.DIRECTIONS.map(([file, id, title]) => `<li><a href="${file}.html${location.search}"><b>${id}</b><div><div>${title}</div><span>${NOTES[id]}</span></div></a></li>`).join('')}
+  <li><a href="../m12-browser-per-chat.html${location.search}"><b>M12</b><div><div>The Browser panel per chat (baseline)</div><span>The approved board these directions build on.</span></div></a></li></ul>`;
+</script>
+</body>
+</html>

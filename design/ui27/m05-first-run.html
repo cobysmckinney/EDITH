@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M5 · First run · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, header, composer, logo, icon } = K;
+
+const steps = on => `<div class="u-setup-steps" aria-label="Step ${on} of 3">${[1, 2, 3].map(n => `<span class="${n <= on ? 'on' : ''}"></span>`).join('')}</div>`;
+const screen = inner => windowFrame({ sidebar: false, main: `<div class="u-setup"><div class="u-setup-card">${inner}</div></div>` });
+
+const welcomeStep = (notice = false) => screen(`${logo(48, false)}<h1>Welcome to Wingman</h1>
+  <p class="lead">Wingman does work on this computer for you: research, admin, documents, and tasks in websites and apps.</p>
+  <ul class="u-setup-list">
+    <li>${icon('folder', 18)}<span>Files and folders you point it to<small>It saves what it makes in Documents\\Wingman unless you choose a folder.</small></span></li>
+    <li>${icon('globe', 18)}<span>Its own browser, beside the chat<small>You watch it work and can take over at any time.</small></span></li>
+    <li>${icon('window', 18)}<span>Apps on your screen, only when you allow it<small>It asks before it changes anything.</small></span></li>
+  </ul>
+  ${notice ? '<div class="u-notice"><strong>Notice from your organization</strong>You are using a government information system. Use is monitored and may be recorded. By continuing you consent to these terms.</div>' : ''}
+  <div class="u-setup-actions"><button class="primary-button">${notice ? 'I understand, continue' : 'Get started'}</button></div>${steps(1)}`);
+
+board({
+  id: 'M5',
+  title: 'First run in three screens',
+  issues: [820, 751],
+  lead: 'Welcome, Connect, How much should Wingman ask. A managed machine needs no typing; an unmanaged one needs a preset and a key; someone with neither learns what to ask for. Then the message box, with a four-step tour offered, not started. Microsoft 365 and browser sign-ins are offered when they are first needed, not here.',
+  scenes: [
+    { title: 'Welcome', lead: 'What Wingman is and what it can touch.', html: () => welcomeStep(false) },
+    { title: 'Welcome with an organization notice', lead: 'B2 question 8: only when policy supplies the text; nothing otherwise.', html: () => welcomeStep(true) },
+    {
+      title: 'Connect: set up by the organization',
+      lead: 'The organization\'s configuration already names the model server. One button.',
+      html: () => screen(`<h1>You're connected</h1><p class="lead">Your organization set Wingman up for you.</p>
+        <div class="u-connected">${icon('check', 22)}<span><strong>Connected to ai.example.gov</strong><small>Model: qwen3-235b · Set by your organization</small></span></div>
+        <div class="u-setup-actions"><button class="primary-button">Continue</button></div>${steps(2)}`),
+    },
+    {
+      title: 'Connect: on your own',
+      lead: 'Pick a service, paste a key, test it. The full provider form stays in Settings, Advanced.',
+      html: () => screen(`<h1>Connect a model</h1><p class="lead">Wingman needs an AI service to think with. Choose yours.</p>
+        <div class="u-presets">${['OpenAI', 'Azure OpenAI', 'Azure OpenAI Government', 'Anthropic', 'Open WebUI', 'Other'].map((name, i) => `<button class="u-preset" aria-pressed="${i === 2}">${name}</button>`).join('')}</div>
+        <label class="field"><span>Endpoint</span><input type="url" value="https://contoso-ai.openai.azure.us"></label>
+        <label class="field" style="margin-top:12px"><span>Key</span><input type="password" value="••••••••••••••••••••"></label>
+        <div class="check-row" style="margin-top:14px"><button class="outline-button">Test</button><p class="check-result form-ok">Connected. 4 models available.</p></div>
+        <div class="u-setup-actions"><button class="primary-button">Continue</button><button class="text-button">I don't have a key</button></div>${steps(2)}`),
+    },
+    {
+      title: '"I don\'t have a key"',
+      lead: 'What to ask an administrator for, ready to copy into an email or ticket.',
+      html: () => screen(`<h1>Ask for access</h1><p class="lead">Wingman needs an AI service your organization approves. Send this to your IT help desk:</p>
+        <div class="u-copy-box">I'd like to use Wingman, a desktop assistant, on my computer.
+It needs access to an approved AI model service:
+• an endpoint address (for example an Azure OpenAI Government resource)
+• a key or sign-in for it
+• which model to use
+Wingman keeps the key on this computer and sends my requests only to that service.</div>
+        <div class="u-setup-actions"><button class="primary-button">${icon('copy', 15)} Copy</button><button class="outline-button">Back</button></div>${steps(2)}`),
+    },
+    {
+      title: 'How much should Wingman ask?',
+      lead: '"Asks first" is chosen for you. Policy can lock it.',
+      html: () => screen(`<h1>How much should Wingman ask?</h1><p class="lead">You can change this for any chat from the message box.</p>
+        <div class="u-radio-cards" style="margin-top:20px">
+          <div class="u-radio-card selected"><span class="u-radio"></span><span><strong>Asks first</strong><small>Wingman asks before it changes anything. Recommended.</small></span></div>
+          <div class="u-radio-card"><span class="u-radio"></span><span><strong>Works on its own</strong><small>Changes run without asking. Risky and Administrator actions still ask.</small></span></div>
+          <div class="u-radio-card"><span class="u-radio"></span><span><strong>Plans first</strong><small>Wingman only reads, then shows a plan for you to approve.</small></span></div></div>
+        <div class="u-setup-actions"><button class="primary-button">Start using Wingman</button></div>${steps(3)}`),
+    },
+    {
+      title: 'Ready: the tour is offered',
+      lead: 'Four steps: the message box, watching it work, answering a request, the sidebar.',
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [{ id: 'new', title: 'New chat', sub: 'now', status: 'idle' }], bots: [], selected: 'new' },
+        main: `<section class="chat">${header({ title: 'New chat', done: false, waiting: 0 })}<div class="u-conv" style="justify-content:flex-start"><div class="welcome">
+          <p class="welcome-date">Friday, December 11</p><h1>Good afternoon</h1><p class="welcome-lead">Ask for research, admin work or something on your screen. Wingman shows its steps as it works.</p>
+          <div class="u-whatsnew"><h2>New here? Take the one-minute tour</h2><p style="color:var(--muted);font-size:13.5px;margin-top:4px">Four steps: where to type, how to watch Wingman work, how to answer it, and where your chats are.</p>
+          <div class="u-whatsnew-foot"><button class="primary-button small-button">Show me</button><button class="text-button small-button">Not now</button></div><button class="icon-button" aria-label="Dismiss">×</button></div>
+          <div class="starters" style="margin-top:18px"><button class="starter">Research a question</button><button class="starter">Remember something</button><button class="starter">Work in an app on screen</button><button class="starter">Look at a file</button></div></div></div>${composer({})}</section>`,
+      }),
+    },
+  ],
+  questions: [
+    { q: 'B2 Q8: show an organization notice at first run when policy supplies one?', rec: 'yes, optional policy text; nothing when absent.' },
+    { q: 'Leave Microsoft 365 and browser sign-in out of setup, and offer them when first needed?', rec: 'yes: setup should end at a working message box as fast as possible.' },
+  ],
+});
+</script>
+</body>
+</html>

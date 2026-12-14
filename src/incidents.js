@@ -6,10 +6,19 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { eventLogEnabled } from "./event-log.js";
 
 const THROTTLE_MS = 60_000;
-const MAX_PER_PROCESS = 25;
+// At most this many packs a day (UTC, like the event log's files) from one
+// process: a desktop that runs for days keeps saving them.
+const MAX_PER_DAY = 25;
 const lastSaved = new Map();
 let saved = 0;
+let savedDay = null;
 let listener = () => {};
+
+function underDailyCap() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== savedDay) { savedDay = day; saved = 0; }
+  return saved < MAX_PER_DAY;
+}
 
 // The UI hears about saved packs through one optional, quiet callback.
 export function onIncidentSaved(callback) {
@@ -17,17 +26,19 @@ export function onIncidentSaved(callback) {
 }
 
 // Kinds are short identifiers ("request_failed", "tool_exception", ...).
+// previousRun: what the launch record kept of a run that ended without a
+// clean quit (previous_run_unclean; src/debug.js keeps only its facts).
 // Returns the saved path, or null when throttled, disabled or failed.
 // Never throws: reporting a failure must not cause another one.
-export function reportIncident(kind, { error, phase } = {}) {
+export function reportIncident(kind, { error, phase, previousRun } = {}) {
   const safeKind = /^[a-z0-9_]{1,40}$/.test(kind) ? kind : "other";
   recordDiagnostic("incident", { kind: safeKind, phase, error });
-  if (!eventLogEnabled() || saved >= MAX_PER_PROCESS) return null;
+  if (!eventLogEnabled() || !underDailyCap()) return null;
   const now = Date.now();
   if (now - (lastSaved.get(safeKind) ?? 0) < THROTTLE_MS) return null;
   lastSaved.set(safeKind, now);
   try {
-    const path = saveDebugPack(buildDebugPack({ incident: { kind: safeKind, phase, error } }));
+    const path = saveDebugPack(buildDebugPack({ incident: { kind: safeKind, phase, error, previousRun } }));
     saved++;
     try { listener(path, safeKind); } catch {}
     return path;

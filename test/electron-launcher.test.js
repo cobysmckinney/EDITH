@@ -99,6 +99,18 @@ test("in Electron's main process every mode ends with the app quitting or a wind
     importMain: async () => { throw new Error("broken release"); }, showFailure: (error) => shown.push(error.message) });
   assert.deepEqual(shown, ["broken release"]);
   assert.deepEqual(exits, [0, 1]);
+  // With a release to fall back to (the boot guard), the app starts again
+  // instead, in a fresh process that runs it; nothing is shown.
+  const relaunches = [], failures = [];
+  const restartable = { ...app, relaunch: () => relaunches.push(true) };
+  await runInElectronMain([electron, launcher, "desktop"], { app: restartable, runtime: electron, execPath: electron, env: {},
+    importMain: async () => { throw new Error("broken release"); }, showFailure: (error) => shown.push(error.message),
+    onStartFailure: async (error) => { failures.push(error.message); return true; } });
+  assert.deepEqual([failures, relaunches, shown, exits], [["broken release"], [true], ["broken release"], [0, 1, 0]]);
+  // Without one, the failure is shown as before.
+  await runInElectronMain([electron, launcher, "desktop"], { app: restartable, runtime: electron, execPath: electron, env: {},
+    importMain: async () => { throw new Error("still broken"); }, showFailure: (error) => shown.push(error.message), onStartFailure: async () => false });
+  assert.deepEqual([relaunches.length, shown.at(-1), exits.at(-1)], [1, "still broken", 1]);
 });
 
 test("the pinned runtime counts as ready only when unpacked and verified; EDITH_ELECTRON_PATH as it is", (t) => {
@@ -125,6 +137,18 @@ test('"Restart to update" with the runtime runs the launcher as Node, which star
   assert.deepEqual(args, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach"]);
   assert.equal(options.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(options.env.PATH, "x");
+  // From the tray, the new release starts hidden in it too (#776), on the same runtime.
+  const [hiddenFile, hiddenArgs] = relaunchCommand({ node: electron, root: join("C:", "Wingman"), hidden: true, cwd: () => tmpdir(), env: { PATH: "x" } });
+  assert.equal(hiddenFile, electron);
+  assert.deepEqual(hiddenArgs, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach", "--hidden"]);
+});
+
+test("the sign-in entry's --hidden goes along when the desktop is left to another runtime", async () => {
+  const spawned = [];
+  const result = await startDesktop([electron, launcher, "desktop", "--hidden"], { runtime: join("C:", "other", "electron.exe"), execPath: electron,
+    env: { PATH: "x" }, importMain: async () => assert.fail("not here"), spawnChild: recordingSpawn(spawned) });
+  assert.equal(result, "handed-over");
+  assert.deepEqual(spawned[0].args, [launcher, "desktop", "--detach", "--hidden"]);
 });
 
 test("the terminal reads the console's own input where the runtime's stdin is not a TTY", () => {

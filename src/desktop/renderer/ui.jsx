@@ -7,6 +7,7 @@ import { latestOnly } from './latest-only.js';
 import { offeredFilter } from './search-view.js';
 import { formatDate } from './date-format.js';
 import { diffLines } from './learning-view.js';
+import { menuStep } from './focus-policy.js';
 
 // Small pieces shared by the pages.
 
@@ -14,6 +15,12 @@ import { diffLines } from './learning-view.js';
 export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 
 // A provider switched off after a usage limit, until the next day.
+// Whether the providers view has a context window saved for this model (a
+// chat still reports it unknown until its next request).
+export function savedWindow(view, { providerId, model }) {
+  return Number.isInteger(view?.providers?.find(provider => provider.id === providerId)?.windows?.[model]);
+}
+
 export function providerOff(provider, now = Date.now()) {
   return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
 }
@@ -96,6 +103,16 @@ export function usePoll(active, poll, ms) {
 // back to when Escape closes it with focus inside (or nowhere), so the
 // keyboard is not left on the page body. A press outside leaves focus where
 // it lands.
+// A role="menu" list's keys (#759): the arrow keys, Home and End move
+// between its items, as a menu's do; Tab still leaves it.
+export function onMenuKeys(event) {
+  const items = [...event.currentTarget.querySelectorAll('[role^=menuitem]:not(:disabled)')];
+  const next = menuStep(event.key, items.indexOf(document.activeElement), items.length);
+  if (next === null) return;
+  event.preventDefault();
+  items[next].focus();
+}
+
 export function useDismiss(active, ref, onClose, { escape = false, returnTo = null } = {}) {
   const close = useRef(onClose);
   close.current = onClose;
@@ -106,6 +123,8 @@ export function useDismiss(active, ref, onClose, { escape = false, returnTo = nu
       if (event.key !== 'Escape') return;
       const focused = document.activeElement;
       const lost = !focused || focused === document.body || ref.current?.contains(focused);
+      // Taken: what listens further out (the page, the Activity drawer) leaves the key alone.
+      event.preventDefault();
       close.current();
       if (lost) returnTo?.current?.focus();
     };
@@ -143,8 +162,9 @@ export function PageHeader({ title, description, children }) {
   </header>;
 }
 
-export function Toggle({ label, description, checked, onChange, id, disabled = false }) {
-  return <label className="setting-toggle" htmlFor={id}>
+// setting: the config key it shows (src/settings-registry.js), as data-setting.
+export function Toggle({ label, description, checked, onChange, id, disabled = false, setting }) {
+  return <label className="setting-toggle" htmlFor={id} data-setting={setting}>
     <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
     <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
     <span className="toggle-track" aria-hidden="true" />
@@ -163,9 +183,10 @@ export function SettingsGroup({ id, title, description, action, children }) {
   </section>;
 }
 
-// One setting: what it is on the left, its control on the right.
-export function SettingRow({ label, description, children }) {
-  return <div className="setting-row">
+// One setting: what it is on the left, its control on the right. setting:
+// the config key it shows, when it shows one (data-setting).
+export function SettingRow({ label, description, children, setting, id }) {
+  return <div className="setting-row" id={id} data-setting={setting}>
     <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
     <div className="setting-control">{children}</div>
   </div>;
@@ -215,9 +236,14 @@ export function CopyButton({ text, label = 'Copy', title, className = 'text-butt
   return <button type="button" className={className} onClick={copy} title={title}>{shown ?? label}</button>;
 }
 
-// A link to a Settings tab, by its id: "Settings, Models". It opens there
+// A link to a Settings tab, by its id: "Settings, AI model". It opens there
 // through the app's navigate (NavigationContext, provided by App.jsx).
 export const NavigationContext = createContext(null);
+
+// The window's own preferences (src/desktop/preferences.js), provided by
+// App.jsx: { autoDoneDays, showUsage }. Until they arrive usage stays hidden.
+export const PreferencesContext = createContext({ autoDoneDays: 7, showUsage: false });
+export const usePreferences = () => useContext(PreferencesContext);
 export function SettingsLink({ tab }) {
   const navigate = useContext(NavigationContext);
   return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
@@ -280,16 +306,23 @@ export function RenameField({ title, onDone, className, label }) {
 // contents; sub: the lines under it; meta: the note on the right (left out
 // when undefined); children: the body, shown while open; footer: shown under
 // it, open or closed. onOpen: called as the row opens. focused: a nonce;
-// each new one opens the row and brings it into view. Other props (data-*)
-// go to the row.
-export function ExpandableRow({ title, sub, meta, children, footer, onOpen, focused, ...rest }) {
+// each new one opens the row and brings it into view. icon: shown before the
+// title, such as what kind of thing the row is. Other props (data-*) go to
+// the row.
+export function ExpandableRow({ title, sub, meta, icon, children, footer, onOpen, focused, ...rest }) {
   const [open, setOpen] = useState(false);
   const row = useRef(null);
-  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
+  useEffect(() => {
+    if (!focused) return;
+    if (!open) onOpen?.();
+    setOpen(true);
+    row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [focused]);
   const toggle = () => { if (!open) onOpen?.(); setOpen(!open); };
   const body = open && children;
   return <div className="row" ref={row} {...rest}>
     <button type="button" className="row-head" aria-expanded={open} onClick={toggle}>
+      {icon}
       <div className="row-main"><div className="row-title">{title}</div>{sub}</div>
       {meta !== undefined && <div className="row-meta">{meta}</div>}
     </button>
