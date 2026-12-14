@@ -238,7 +238,7 @@ export function checkShowRequest(args = {}) {
   if (typeof args?.path !== "string" || !args.path.trim()) refuse("show_artifact needs the path of a file.");
   const path = resolveAbsPath(args.path.trim());
   const kind = artifactKindOf(path);
-  if (!kind) refuse(`Wingman shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its artifact panel; ${basename(path)} is not one of them.`);
+  if (!kind) refuse(`Wingman shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its Files panel; ${basename(path)} is not one of them.`);
   if (isPrivateConfigFile(path)) refuse("Wingman private configuration is not shown.");
   const stats = statOrNull(path);
   if (!stats?.isFile()) refuse(`File not found: ${path}`);

@@ -2,11 +2,13 @@
 
 <!-- help: none -->
 
-Status: proposal, 2026-12-12. Written from `origin/next` at `aff23be` and the
-6.4.0 client as it shipped (`0a05503`). Nothing here is built yet. When the
-work is done, remove this file or move what is still true into
-docs/maintaining.md and site/README.md. It ships with releases while it is in
-docs/.
+Status: done, kept as the record of why releases work as they do. Written
+2026-12-12 from `origin/next` at `aff23be` and the 6.4.0 client as it shipped
+(`0a05503`); phases P1 to P6 (section 6.1) have landed, and the old host and
+the scripts section 5.1 deletes are gone. What is still open is P7. How
+releases work now is in docs/maintaining.md and site/README.md: where this
+plan and those disagree, they are right. It ships with releases while it is
+in docs/.
 
 ## Owner decisions this plan builds on (2026-12-12)
 
