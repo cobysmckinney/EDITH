@@ -3,7 +3,7 @@
 // diagnostics.js; nothing here ever sees conversation or page content.
 import { readEnv } from "./env-names.js";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { LOG_DIR } from "./constants.js";
 import { retryWhileBusy } from "./store-file.js";
 
@@ -140,8 +140,11 @@ function writeFailed() {
 function scheduleTimer(delay) {
   if (!exitHooked) {
     exitHooked = true;
-    // A folder removed meanwhile (a test's fixture home) is not created again.
-    process.once("exit", () => { if (existsSync(LOG_DIR)) flushEventLog({ retry: true }); });
+    // At exit the waiting lines are written even when logs/ does not exist
+    // yet (a short-lived host on a data folder that was just moved, #1017),
+    // but a data folder removed meanwhile (a test's fixture home) is not
+    // created again.
+    process.once("exit", () => { if (existsSync(dirname(LOG_DIR))) flushEventLog({ retry: true }); });
   }
   if (flushTimer) return;
   flushTimer = setTimeout(flushEventLog, delay);
