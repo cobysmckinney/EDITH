@@ -31,9 +31,11 @@ function folder(t, prefix = "wingman-boot-guard-") {
 
 const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
 
-// A complete release in versions/<commit>. main: its src/main.js.
-function release(install, commit, { version = "1.0.0", releasedAt = "2026-11-01T00:00:00Z", main = null } = {}) {
+// A complete release in versions/<commit>. main: its src/main.js; guard:
+// it has a boot guard of its own (27.1 and later).
+function release(install, commit, { version = "1.0.0", releasedAt = "2026-11-01T00:00:00Z", main = null, guard = false } = {}) {
   const directory = versionPath(install, commit);
+  if (guard) write(join(directory, "src", "update", "boot-guard.js"), "// its boot guard\n");
   write(join(directory, "package.json"), JSON.stringify({ type: "module", version }));
   write(join(directory, "release.json"), JSON.stringify({ version, commit, releasedAt }));
   // Records what it was started with, so a test can tell which release ran.
@@ -227,6 +229,7 @@ test("inside the desktop runtime's main process a failed start restarts the app 
 
 test("an update that fails runs the previous release's update once, with the options it knows, never from the records", async (t) => {
   const root = install(t), dataDir = folder(t);
+  release(root, PREV, { version: "27.1.0", releasedAt: "2026-12-01T00:00:00Z", guard: true });
   const argv = ["node", "main.js", "update", "--channel", "stable", "--future-flag", "1", "--keep", PREV];
   const failed = await launchBad(root, dataDir, argv, async () => { process.exitCode = 1; });
   assert.deepEqual(failed.ran, [{ commit: PREV, argv: ["node", "main.js", "update", "--channel", "stable", "--keep", PREV] }]);
@@ -241,6 +244,33 @@ test("an update that fails runs the previous release's update once, with the opt
   const uninstall = await launchBad(root, dataDir, ["node", "main.js", "uninstall", "--yes"], async () => "uninstalled");
   assert.deepEqual([uninstall.started, uninstall.result, uninstall.ran], [true, "uninstalled", []], "nor an uninstall");
   process.exitCode = undefined;
+});
+
+// A release before 27.1 reads the format-2 bridge, which names the release
+// already running: its update would say "up to date" for one this release
+// refused (#985). It gets only an update whose code does not load.
+test("an update that ran and failed is not handed to a release without a boot guard", async (t) => {
+  const argv = ["node", "main.js", "update", "--channel", "stable"];
+  for (const setUp of [
+    (root) => release(root, PREV, { version: "6.4.0" }),
+    // A copy that came from 6.4: no previous release, only the install folder's own copy.
+    (root) => {
+      rmSync(join(versionPath(root, PREV), ".complete"));
+      writeActive(root, { channel: "stable", stable: BAD, beta: null });
+      write(join(root, "package.json"), JSON.stringify({ type: "module", version: "6.4.0" }));
+      write(join(root, "src", "main.js"), "export async function run(argv) { (globalThis.ranReleases ??= []).push({ commit: null, argv }); }\n");
+    },
+  ]) {
+    const root = install(t), dataDir = folder(t);
+    setUp(root);
+    const target = fallbackTarget(root, BAD);
+    const held = await launchBad(root, dataDir, argv, async () => { process.exitCode = 1; });
+    assert.deepEqual([held.started, held.ran, held.logs, process.exitCode], [true, [], [], 1], target.source);
+    process.exitCode = undefined;
+    // An update whose code does not load still reaches it.
+    const unloadable = await launchBad(root, dataDir, argv, async () => { throw new Error("update-cli.js did not load"); });
+    assert.deepEqual(unloadable.ran.map((ran) => ran.commit), [target.commit], target.source);
+  }
 });
 
 // update-task (src/update/system-task.js) runs as an administrator, and a
