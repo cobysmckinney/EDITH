@@ -119,7 +119,7 @@ Shows a desktop notification: a Windows toast, notify-send on Linux, or osascrip
 - `web_search`, `web_fetch`, `memory_save`, `memory_search`, `memory_delete`, `update_plan`, `task_notes`, `use_skill`, `view_image`: see [Web, memory and plans](web-and-memory.md).
 - `delegate_task`, `save_skill`, `session_search`: see [Skills and subagents](skills-and-subagents.md).
 - `ask_user` asks you one question within the task; see [Desktop app](desktop.md#while-wingman-works).
-- `bot_create`, `bot_list`, `bot_get`, `bot_update`, `bot_run`, `bot_notebook`, `bot_delete`, `schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `cancel_scheduled_task` (tool group "bots"; unattended runs cannot change schedules): see [Bots and scheduled tasks](bots-and-schedules.md). `bot_notebook` needs no approval, like `memory_save`.
+- `bot_create`, `bot_list`, `bot_get`, `bot_update`, `bot_run`, `bot_notebook`, `bot_delete`, `schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `cancel_scheduled_task` (tool group "bots"; unattended runs cannot change schedules): see [Bots and scheduled tasks](bots-and-schedules.md). A bot's own run saves its notebook (`bot_notebook`) without asking; from a chat, a notebook write follows the chat's approval mode.
 - `graph_status`, `graph_sign_in`, `graph_sign_out`, `graph_request` (tool group "graph"): see [Microsoft 365](microsoft-365.md).
 
 ## Windows admin pack

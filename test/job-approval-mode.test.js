@@ -189,6 +189,49 @@ test("a job made from a chat takes the chat's mode, and its approval says which"
   assert.equal(schedule.findJob(working.results[0].id).approval_mode, "auto");
 });
 
+test("a chat's write to a bot's notebook follows the chat's mode; only the bot's own run saves it without asking (#993)", async () => {
+  // The notebook is the steps the bot follows unattended: a chat in Asks
+  // first must not rewrite it unprompted (a page read there could ask it to).
+  confirmTools(false);
+  const target = bots.createBot({ name: "Notebook target", mission: "Check it.", approvalMode: "auto" });
+  bots.writeNotebook(target.id, "- Original steps.");
+  const asking = await chatCalls("ask", "bot_notebook", { id: target.id, notebook: "- Changed from a chat." });
+  assert.equal(asking.shown.length, 1, "Asks first asks before the notebook changes");
+  assert.equal(asking.shown[0].name, "bot_notebook");
+  assert.equal(asking.results[0].action, "notebook_saved", "approved, it saves");
+  const working = await chatCalls("auto", "bot_notebook", { id: target.id, notebook: "- Changed on its own." });
+  assert.equal(working.shown.length, 0, "Works on its own does not ask");
+  assert.equal(bots.readNotebook(target.id), "- Changed on its own.");
+
+  // The bot's own run, in Asks first: its notebook saves without asking,
+  // another bot's is refused at once (nobody is there to wait for).
+  const own = bots.createBot({ name: "Own notebook", mission: "Check it.", approvalMode: "ask" });
+  let seen = [];
+  await runJobHere(own.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps, processHooks: false, loadCustomTools: async () => [],
+      executeLlmCall: async (messages) => {
+        if (messages.some((message) => message.role === "tool")) { seen = toolResults(messages); return final("Report."); }
+        return calls(["bot_notebook", { id: own.id, notebook: "- Learned on the run." }], ["bot_notebook", { id: target.id, notebook: "- Rewritten by another bot." }]);
+      } }),
+  });
+  assert.equal(seen[0].action, "notebook_saved", JSON.stringify(seen[0]));
+  assert.equal(bots.readNotebook(own.id), "- Learned on the run.");
+  assert.match(seen[1].error, /its own notebook/);
+  assert.equal(bots.readNotebook(target.id), "- Changed on its own.");
+  assert.equal(lastRun(own.id).approval.refused, 0, "the own notebook was not a refused step");
+
+  // The definition: "never" only for the running bot's own id.
+  const { approval } = botsFeature.definitions.find((definition) => definition.function.name === "bot_notebook");
+  assert.equal(approval({ id: target.id }), undefined);
+  bots.setActiveBotRun(own.id);
+  try {
+    assert.equal(approval({ id: own.id }), "never");
+    assert.equal(approval({ id: target.id }), undefined);
+    assert.equal(approval({}), undefined);
+    assert.equal(approval(undefined), undefined);
+  } finally { bots.setActiveBotRun(null); }
+});
+
 test("the tools cannot choose or change a job's mode", () => {
   assert.equal(schedule.jobModeFromChat("plan"), "ask", "Plans first counts as Asks first");
   assert.equal(schedule.jobModeFromChat(undefined), "ask", "an unknown chat counts as Asks first");
