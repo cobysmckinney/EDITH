@@ -268,3 +268,22 @@ test("release-manage.yml and pages.yml run the plan's commands", () => {
   assert.match(pages, /uses: actions\/upload-pages-artifact@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+path: _site\//);
   assert.match(pages, /uses: actions\/deploy-pages@[0-9a-f]{40}/);
 });
+
+// stable-approval lets only master deploy, and GitHub checks the branch a
+// run was started on, not the code it checks out (#986): every documented
+// command that waits for it starts the run on master.
+test("every documented command that needs stable-approval is started on master", () => {
+  const files = [".github/workflows/release.yml", ".github/workflows/release-manage.yml", "site/README.md", "docs/maintaining.md", "docs/github-releases-plan.md"];
+  const needsApproval = (command) => /release\.yml\b.*channel=stable/.test(command)
+    || /release-manage\.yml\b.*(action=bridge-target|channel=stable)/.test(command);
+  let found = 0;
+  for (const file of files) {
+    const text = readFileSync(new URL(file, root), "utf8");
+    for (const [command] of text.matchAll(/gh workflow run [^`\n]*/g)) {
+      if (!needsApproval(command)) continue;
+      found++;
+      assert.match(command, /--ref master\b/, `${file}: ${command}`);
+    }
+  }
+  assert.ok(found >= 7, `the stable commands are documented (${found} found)`);
+});

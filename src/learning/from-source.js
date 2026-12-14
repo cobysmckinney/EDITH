@@ -50,6 +50,7 @@ const PROBLEM_TEXT = {
   secret: "it contains what looks like a password, key or token. Remove it and say where the user keeps it instead",
   wingman_settings: "it refers to Wingman's own settings or permission files, which a skill may not change",
   metadata_block: "it contains a skill metadata block, which /learn skills do not use",
+  control_characters: "it holds control characters (such as terminal color codes). Remove them",
 };
 
 function problemText(reason, content) {

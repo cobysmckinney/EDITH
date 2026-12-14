@@ -1,6 +1,6 @@
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
-import { runtimeKind } from "./model-runtimes/common.js";
+import { runtimeKind, TURN_TAIL } from "./model-runtimes/common.js";
 import {
   MAX_RESPONSE_CHARS, MAX_TOOL_CALLS, CHAT_TIMEOUT_MS, STREAM_GAP_TIMEOUT_MS, SILENCE_NOTICE_MS,
   RETRY_BASE_DELAY_MS, RETRY_MAX_DELAY_MS, MAX_RETRY_AFTER_MS, DEFAULT_REQUEST_RETRIES,
@@ -431,9 +431,24 @@ function wantsStreamUsage(tuning, apiUrl) {
   return isOpenAiEndpoint(apiUrl || OPENAI_API_URL);
 }
 
+// The messages without the turn-tail mark (src/protocol.js), which only a
+// sign-in runtime reads and removes: a request built for a runtime that has
+// gone to an API provider in its place carries no key an API does not know
+// (#991). Messages without the mark are passed as they are.
+function withoutRuntimeMarks(messages) {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((message) => Array.isArray(message?.content) && message.content.some((part) => part?.[TURN_TAIL])
+    ? { ...message, content: message.content.map((part) => {
+      if (!part?.[TURN_TAIL]) return part;
+      const { [TURN_TAIL]: _mark, ...plain } = part;
+      return plain;
+    }) }
+    : message);
+}
+
 // options.apiUrl: the endpoint the request is sent to.
 export function buildCompletionRequest(messages, mode, options = {}) {
-  const request = { model: options.model ?? process.env.MODEL, messages, stream: true };
+  const request = { model: options.model ?? process.env.MODEL, messages: withoutRuntimeMarks(messages), stream: true };
   if (wantsStreamUsage(options.tuning, options.apiUrl)) request.stream_options = { include_usage: true };
   if (mode === "native") {
     request.tools = providerToolDefinitions(options.tools ?? TOOL_DEFINITIONS);

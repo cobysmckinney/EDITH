@@ -180,6 +180,31 @@ test("run as an administrator already (SYSTEM, from a deployment tool), uninstal
 });
 
 
+// #984: a standard user who runs the installer again over a copy installed
+// for every user updates that copy (Windows asks for an administrator), and
+// says so; only WINGMAN_PER_USER, WINGMAN_INSTALL_DIR or a copy of their own
+// puts it elsewhere.
+test("install.ps1 looks for a copy for every user before installing one for this user alone", () => {
+  const lines = [
+    "$installMode = Select-InstallMode -PerUser \"$(Get-Setting 'PER_USER')\" -Groups $tokenGroups",
+    "$perUser = $installMode -eq 'user'",
+    "$machineCopy = Find-MachineCopy -PerUser \"$(Get-Setting 'PER_USER')\" -Mode $installMode -Chosen \"$chosenDirectory\" -Earlier \"$earlier\" -MachineCopy (Join-Path $machineFolder 'app')",
+    "if ($machineCopy) { $perUser = $false; $perUserChosen = $false }",
+    "$default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }",
+    "$runtimes = if ($perUser) { $userRuntimes } else { $machineRuntimes }",
+    "$installNeedsAdmin = -not (Test-CanChange $directory)",
+    "$runtime = Get-DesktopRuntime",
+  ];
+  let at = -1;
+  for (const line of lines) {
+    const found = installPs1.indexOf(line);
+    assert.ok(found > at, `${line} (in this order: before anything is downloaded)`);
+    at = found;
+  }
+  assert.ok(installPs1.indexOf("$earlier = @(") < installPs1.indexOf("$machineCopy = Find-MachineCopy"));
+  assert.match(installPs1, /if \(\$machineCopy\) \{\r?\n\s+Write-Host '    For every user: Wingman is installed under Program Files, so Windows asks for an administrator to update it\.'/);
+});
+
 for (const host of everyPowerShell()) {
 // Select-InstallMode's text, run in this PowerShell with each account.
 test(`install.ps1 picks for every user when the account can be an administrator, else for this user (${host.image})`, windowsOnly, () => {
@@ -200,6 +225,32 @@ test(`install.ps1 picks for every user when the account can be an administrator,
   const result = runText(host, script);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.stdout.trim().split(/\r?\n/), cases.map(([, , mode]) => mode));
+});
+
+// #984: Find-MachineCopy's text, run in this PowerShell over a stand-in
+// Program Files\Wingman\app.
+test(`install.ps1 brings a copy for every user up to date, not a second one, where this account is not an administrator (${host.image})`, windowsOnly, () => {
+  const body = psFunctionBody("Find-MachineCopy");
+  assert.match(body, /^\s*param\(/);
+  const machine = join(scratch(), "Program Files", "Wingman", "app");
+  const missing = join(scratch(), "Program Files", "Wingman", "app");
+  mkdirSync(join(machine, "src"), { recursive: true });
+  writeFileSync(join(machine, "src", "main.js"), "// installed");
+  const own = "C:\\Users\\someone\\AppData\\Local\\Programs\\Wingman";
+  const cases = [
+    [["", "user", "", "", machine], machine],
+    [["", "machine", "", "", machine], ""],
+    [["1", "user", "", "", machine], ""],
+    [["", "user", "D:\\Apps\\Wingman", "", machine], ""],
+    [["", "user", "", own, machine], ""],
+    [["", "user", "", "", missing], ""],
+  ];
+  const script = [`function Find-MachineCopy {\r\n${body}\r\n}`,
+    ...cases.map(([[perUser, mode, chosen, earlier, copy]]) =>
+      `Write-Output ('[' + (Find-MachineCopy -PerUser ${psLiteral(perUser)} -Mode ${psLiteral(mode)} -Chosen ${psLiteral(chosen)} -Earlier ${psLiteral(earlier)} -MachineCopy ${psLiteral(copy)}) + ']')`)].join("\r\n");
+  const result = runText(host, script);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), cases.map(([, found]) => `[${found}]`));
 });
 
 test(`install.ps1 tells a policy block from other refusals (${host.image})`, windowsOnly, () => {

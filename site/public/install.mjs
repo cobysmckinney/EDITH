@@ -1,7 +1,7 @@
 // EDITH installer (install.ps1 checks for this first line), for Wingman, which was
 // called EDITH before 5.5. Shared by install.ps1 (Windows) and install.sh (macOS,
 // Linux), which run it with Node.js 22.13+:
-//   node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]
+//   node install.mjs --dir <folder> [--channel stable|beta] [--base <url>] [--runtime-dir <folder>]
 // It installs the newest release of the channel from the release server, or
 // brings the copy installed in <folder> up to date. This file is only the
 // bootstrap; the release installs itself:
@@ -30,6 +30,11 @@
 // is started). Without --channel an installed copy keeps the channel it
 // follows. Releases published before the shared installer (no source
 // archive, or no src/update/install-release.js) are refused.
+// --runtime-dir: where an installed copy's update puts a new desktop runtime
+// and prunes old ones (Windows). install.ps1 gives Program Files\Wingman\
+// electron whenever this runs as an administrator: without it the release's
+// installer works in this user's own %LOCALAPPDATA%\edith-electron, where
+// any program running as the user could swap a folder for a junction (#983).
 // Exit codes: 0 installed or updated, 3 nothing to do (already up to date,
 // or a git checkout), 1 failed.
 // Node.js built-ins only: this runs before Wingman and its dependencies exist.
@@ -634,15 +639,25 @@ function argument(argv, name) {
   return index >= 0 ? argv[index + 1] ?? "" : null;
 }
 
-async function main(argv = process.argv.slice(2)) {
+const USAGE = "Usage: node install.mjs --dir <folder> [--channel stable|beta] [--base <url>] [--runtime-dir <folder>]";
+
+// install()'s options from the command line (and the environment).
+export function installOptions(argv, env = process.env) {
   const directory = argument(argv, "--dir");
-  if (!directory) throw new Error("Usage: node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]");
+  if (!directory) throw new Error(USAGE);
   // WINGMAN_UPDATE_URL, or EDITH_UPDATE_URL, the name it had before.
-  const base = argument(argv, "--base") ?? (process.env.WINGMAN_UPDATE_URL || process.env.EDITH_UPDATE_URL || DEFAULT_BASE);
+  const base = argument(argv, "--base") ?? (env.WINGMAN_UPDATE_URL || env.EDITH_UPDATE_URL || DEFAULT_BASE);
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
+  const runtimeDirectory = argument(argv, "--runtime-dir");
+  if (runtimeDirectory === "") throw new Error(`--runtime-dir needs a folder.\n${USAGE}`);
+  return { directory, channel: argument(argv, "--channel"), base, ...(runtimeDirectory ? { runtimeDirectory: resolve(runtimeDirectory) } : {}) };
+}
+
+async function main(argv = process.argv.slice(2)) {
+  const options = installOptions(argv);
   trustSystemCertificates();
   const report = createReporter();
-  return reportResult(await install({ directory, channel: argument(argv, "--channel"), base, report }), report);
+  return reportResult(await install({ ...options, report }), report);
 }
 
 // Node.js gives this file its real path but leaves argv[1] as typed, so the

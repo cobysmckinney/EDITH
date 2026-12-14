@@ -1,8 +1,7 @@
-import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { readEnv } from '../env-names.js';
-import { isFullyQualifiedPath, searchablePathEntries } from './executable.js';
+import { isFullyQualifiedPath, isProgram, searchablePathEntries } from './executable.js';
 
 // Claude Code is the user's own install (#811): Wingman does not bundle it.
 // The Claude Agent SDK Wingman ships is the small JavaScript part only; it
@@ -12,15 +11,6 @@ export const CLAUDE_CODE_SETUP_URL = 'https://code.claude.com/docs/en/setup';
 export const CLAUDE_CODE_MISSING = 'Claude Code is not installed on this computer. Wingman uses your own Claude Code: ' +
   `install it (${CLAUDE_CODE_SETUP_URL}), run claude once to sign in, then try again. ` +
   'If it is installed somewhere Wingman does not look, set WINGMAN_CLAUDE_PATH to the full path of the claude program.';
-
-// A runnable file: a regular file (links followed), executable outside Windows.
-function isProgram(path, platform) {
-  try {
-    if (!statSync(path).isFile()) return false;
-    if (platform !== 'win32') accessSync(path, constants.X_OK);
-    return true;
-  } catch { return false; }
-}
 
 // Where Claude Code is usually installed, in the order looked at. Only fully
 // qualified folders: PATH entries that are empty or relative are skipped, so

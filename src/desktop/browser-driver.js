@@ -149,9 +149,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   let targetClosed = false;
   const tabClosed = () => targetClosed || webContents.isDestroyed();
   // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
-  // first; `dialog` is the one to answer next, in the tool's words.
+  // first; `dialog` is the one to answer next, in the tool's words. Each held
+  // dialog has an id of its own in this tab, so a page that asks the same
+  // thing twice asks anew (the panel's card starts over, #997).
   let heldDialogs = [];
   let dialog = null;
+  let dialogsHeld = 0;
   let dialogWaiters = [];
 
   function dialogsChanged() {
@@ -246,7 +249,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
         return;
       }
-      heldDialogs.push({ requestId: params.requestId, ...asked });
+      heldDialogs.push({ id: ++dialogsHeld, requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
       pageReplaced();
@@ -1024,7 +1027,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     navigate: (url, signal, view) => carryOut(async () => withOutline(await navigate(url, signal), view), signal),
     travel: (direction, signal, view) => carryOut(async () => withOutline(await travel(direction, signal), view), signal),
     location,
-    pendingDialog: () => (dialog ? { ...dialog } : null),
+    // The dialog to answer next, with its id (for the panel; not the model's).
+    pendingDialog: () => (dialog ? { ...dialog, id: heldDialogs[0].id } : null),
     dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },
   };
 }

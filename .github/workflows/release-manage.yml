@@ -7,12 +7,14 @@ name: Release management
 #   rollback       serve the release before the newest one (or --to), released now
 #   bridge-target  serve a published stable release to copies up to 6.4 at /content/
 #   gh workflow run release-manage.yml -f action=pause -f channel=beta
-#   gh workflow run release-manage.yml -f action=rollback -f channel=stable -f to=<commit>
-#   gh workflow run release-manage.yml -f action=bridge-target -f tag=v27.1.0
+#   gh workflow run release-manage.yml --ref master -f action=rollback -f channel=stable -f to=<commit>
+#   gh workflow run release-manage.yml --ref master -f action=bridge-target -f tag=v27.1.0
 # pause and rollback act on the envelopes copies from 27.1 read (tree
 # releases) or on the bridge (tree content). Stable actions and bridge-target
-# wait for the owner (environment stable-approval). The change is committed
-# to the release-state branch, then pages.yml deploys it.
+# wait for the owner (environment stable-approval), so they are started on
+# master (--ref master): that environment lets only master deploy, checked
+# against the branch the run was started on. The change is committed to the
+# release-state branch, then pages.yml deploys it.
 #
 # Live since the cut-over (P5): FORCE_DRY_RUN below is 'false'. Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
 # A dry run signs and shows the change, then throws it away.

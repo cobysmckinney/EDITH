@@ -1,6 +1,13 @@
 // Small plain-text helpers shared by the tools, memory, skills and bots, so
 // each rule has one definition.
 
+// Control characters a stored memory or skill never holds: C0 except tab,
+// line feed, form feed and carriage return (copied terminal output brings
+// ESC, \x1b). The stores read a file holding one as damaged and set it
+// aside, so the same test refuses such text before it is saved (#989).
+const STORED_TEXT_CONTROL = /[\x00-\x08\x0b\x0e-\x1f]/;
+export const holdsControlCharacters = (text) => STORED_TEXT_CONTROL.test(String(text ?? ""));
+
 // Text on one line: control characters (C0, DEL and C1) and runs of white
 // space become one space, then the ends are trimmed. Cut to limit characters
 // when one is given.

@@ -556,9 +556,6 @@ test("a brand-new home started through src/main.js ends as a moved one, and a st
   const first = run("run-job", "no-such-task");
   assert.match(first.stdout, /No scheduled task with id no-such-task/);
   assertMovedShape();
-  // The event log is not flushed into a logs folder that did not exist when
-  // the process started; from here on it does.
-  mkdirSync(join(place, ".wingman", "logs"), { recursive: true });
   // What a skill, a note or 6.4 writes under ~/.edith lands in ~/.wingman.
   writeFileSync(join(place, ".edith", "notes.md"), "kept\n");
   assert.equal(read(join(place, ".wingman", "notes.md")), "kept\n");
@@ -568,7 +565,9 @@ test("a brand-new home started through src/main.js ends as a moved one, and a st
   run("run-job", "no-such-task");
   assertMovedShape();
   assert.equal(read(join(place, ".edith", "notes.md")), "kept\n");
-  assert.deepEqual(events().map((event) => [event.outcome, event.kind]), [["repaired", "unlinked"]]);
+  // Both starts are recorded, the first one too though its logs folder did
+  // not exist yet (#1017).
+  assert.deepEqual(events().map((event) => [event.outcome, event.kind]), [["created", "fresh"], ["repaired", "unlinked"]]);
 });
 
 // --- Paths saved before the move ----------------------------------------------------------

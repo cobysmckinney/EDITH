@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { defineStore, writeWholeFile } from "../core/store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
+import { holdsControlCharacters } from "../plain-text.js";
 
 export const HISTORY_DIR = join(SKILLS_DIR, ".history");
 export const ARCHIVE_DIR = join(SKILLS_DIR, ".archive");
@@ -38,13 +39,14 @@ export function atomicWrite(path, text) {
 // .bak put back. The skill list reads only *.md and *.txt, here and in 6.4,
 // so neither copy shows up as a skill. History and undo are unchanged: they
 // keep every version under .history/. A skill's text without front matter,
-// or with front matter of its own, is the user's and never damage.
-const SKILL_GARBAGE = /[\x00-\x08\x0b\x0e-\x1f]/;
+// or with front matter of its own, is the user's and never damage. The same
+// check runs on the text being written (format), so a save never leaves a
+// file the next read sets aside (#989).
 function checkSkillText(text) {
-  if (SKILL_GARBAGE.test(text)) throw new Error("The skill file holds control characters.");
+  if (holdsControlCharacters(text)) throw new Error("The skill file holds control characters.");
   return text;
 }
-const skillFile = (path) => defineStore({ name: "skill", path, parse: checkSkillText, format: (text) => text, empty: () => null });
+const skillFile = (path) => defineStore({ name: "skill", path, parse: checkSkillText, format: checkSkillText, empty: () => null });
 
 // The text of a skill file, through the store layer, or null when there is
 // none (or it was damaged and set aside with no good copy to put back).
@@ -101,6 +103,8 @@ export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text 
 // what it was learned from; an update without one keeps the skill's source.
 export function saveSkillText({ name: requested, description, body, source = "", sessionId = "", mode = "create" }) {
   const name = checkName(requested);
+  // Refused before anything is written, history included.
+  if (holdsControlCharacters(body)) throw new Error("the skill holds control characters (such as terminal color codes); remove them and save again.");
   const existing = readSkillFile(name);
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);

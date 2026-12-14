@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody } = await import("../src/web.js");
+const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody, pagePassages } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
@@ -128,6 +128,26 @@ test("web_fetch with a query returns the page's matching passages and where each
     assert.ok(none.content.startsWith("# Handbook"));
     assert.equal((await webFetchTool({ url: "https://example.test/handbook", query: 7 }, { lookup: publicLookup })).not_executed, true);
   });
+});
+
+test("a long paragraph is split in time linear in its length, at line ends when there are any (#994)", () => {
+  // 5 MB on one line (minified JSON, text): each cut used to scan back to
+  // the paragraph's start, about 3 s here, with the window frozen.
+  const line = "word ".repeat(1_000_000);
+  const started = performance.now();
+  const passages = pagePassages(line);
+  const took = performance.now() - started;
+  assert.ok(took < 750, `${Math.round(took)} ms`);
+  assert.equal(passages[0].start, 0);
+  assert.equal(passages.at(-1).end, line.length);
+  for (let index = 1; index < passages.length; index += 1) assert.equal(passages[index].start, passages[index - 1].end);
+  assert.ok(passages.every((passage) => passage.end - passage.start <= 2_400));
+  // With line ends, every cut but the last lands on one.
+  const lines = Array.from({ length: 40 }, (_, index) => `line ${index} ${"x".repeat(500)}`).join("\n");
+  const cut = pagePassages(lines);
+  assert.ok(cut.length > 1);
+  for (const passage of cut.slice(0, -1)) assert.equal(lines[passage.end], "\n");
+  assert.equal(cut.at(-1).end, lines.length);
 });
 
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {

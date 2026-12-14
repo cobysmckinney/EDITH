@@ -459,6 +459,67 @@ test("an agent's call on an unloaded tab loads it first, and a held dialog keeps
   } finally { browser.dispose(); }
 });
 
+test("bookmarking an unloaded tab saves its address without loading it (#995)", { skip }, async () => {
+  const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
+  const bookmarks = createBookmarkStore({ path: join(fixture, "bookmarks-995.json") });
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-995-bookmark"), maxLoadedTabs: 1, bookmarks });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tab = (await browser.run("open", { url: "https://a-995.example/page" }, a)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://b-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const pages = created.length;
+    const saved = await later(2_000, () => browser.run("bookmark", { tab }, a));
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.bookmark.url, "https://a-995.example/page");
+    assert.equal(bookmarks.list()[0].url, "https://a-995.example/page");
+    assert.equal(created.length, pages, "no page was made for it");
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true, "the tab stays unloaded");
+    // Loading again, before its reload lands: the address it kept, not the blank page's.
+    bookmarks.remove(bookmarks.list()[0].id);
+    browser.showChat(a.chat);
+    const again = await browser.run("bookmark", { tab }, a);
+    assert.equal(again.ok, true, JSON.stringify(again));
+    assert.equal(again.bookmark.url, "https://a-995.example/page");
+  } finally { browser.dispose(); }
+});
+
+test("showing an unloaded tab waits for its page before saying where it is (#995)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-995-show"), maxLoadedTabs: 1 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    const tab = (await browser.run("open", { url: "https://a-995.example/show" }, a)).tab;
+    await later(1_000, () => browser.run("open", { url: "https://b-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const shown = await later(2_000, () => browser.run("show", { tab }, a));
+    assert.equal(shown.ok, true, JSON.stringify(shown));
+    assert.equal(shown.url, "https://a-995.example/show");
+
+    // With wait: the reload is not the user navigating.
+    await later(3_000, () => browser.run("open", { url: "https://c-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const handOff = later(4_000, () => browser.run("show", { tab, reason: "Sign in", wait: true }, a));
+    await settle(); await settle(); await settle();
+    browser.showChat(a.chat);
+    assert.equal(browser.user.handoff(tab, true), true);
+    const back = await handOff;
+    assert.equal(back.handed_back, true, JSON.stringify(back));
+    assert.equal(back.url, "https://a-995.example/show");
+    assert.equal(back.navigated, false);
+
+    // Stopped while the page loads again: the call is cancelled.
+    browser.showChat(b.chat);
+    await later(5_000, () => browser.run("open", { url: "https://d-995.example/" }, b));
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const controller = new AbortController();
+    const stopped = browser.run("show", { tab }, { ...a, signal: controller.signal });
+    created.at(-1).slow.add("https://a-995.example/show");
+    await settle(); await settle();
+    controller.abort(new Error("stopped"));
+    await assert.rejects(stopped, /stopped/);
+  } finally { browser.dispose(); }
+});
+
 test("settling or closing a chat closes its tabs, loaded or not, with no page left (#810)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-end"), maxLoadedTabs: 2 });
   try {

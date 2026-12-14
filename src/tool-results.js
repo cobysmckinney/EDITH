@@ -117,6 +117,17 @@ function shortenField(bounded, field, length) {
   }
 }
 
+// The result as plain JSON data, as boundToolResult reads it (a plain value
+// kept under `result`), or null when it is not JSON. A large result is saved
+// whole from this, never from its bounded copy (#990).
+export function toolResultData(result) {
+  if (result === null || ["string", "number", "boolean"].includes(typeof result)) result = { result };
+  try {
+    const text = JSON.stringify(result);
+    return text === undefined ? null : JSON.parse(text);
+  } catch { return null; }
+}
+
 const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "item_json", "memories", "lines", "entries"];
 // Always an object (or an array): a custom tool may return null or a plain
 // value, which is kept under `result` so callers can read fields safely.

@@ -110,21 +110,47 @@ function Install-Wingman {
     return 'user'
   }
 
+  # The copy for every user, $MachineCopy (Program Files\Wingman\app), when
+  # this run brings it up to date although Select-InstallMode picked this
+  # user alone ($Mode): WINGMAN_PER_USER and WINGMAN_INSTALL_DIR are unset
+  # and this user has no copy of their own ($Earlier). A standard user who
+  # runs the installer again over a copy IT installed for every user (6.4
+  # went there by default) then updates it, Windows asking for an
+  # administrator, instead of getting a second copy of their own (#984).
+  # Otherwise $null. Like Install-RuntimeArchive, it uses nothing else from
+  # this file.
+  function Find-MachineCopy {
+    param([string]$PerUser, [string]$Mode, [string]$Chosen, [string]$Earlier, [string]$MachineCopy)
+    if ($PerUser -or $Mode -ne 'user' -or $Chosen -or $Earlier) { return $null }
+    if (Test-Path -LiteralPath (Join-Path $MachineCopy 'src\main.js') -PathType Leaf) { return $MachineCopy }
+    return $null
+  }
+
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
   # electron), or for this user alone (Select-InstallMode). Program Files is
   # the one Windows names, never %ProgramFiles% (#945).
   $machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'
   $tokenGroups = Get-TokenGroups
-  $perUser = (Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups) -eq 'user'
+  $installMode = Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups
+  $perUser = $installMode -eq 'user'
   # Chosen here, not by WINGMAN_PER_USER: said under the heading.
   $perUserChosen = $perUser -and -not (Get-Setting 'PER_USER')
   # Running as an administrator now (elevated, or SYSTEM): the shortcuts are every user's.
   $administrator = $tokenGroups -match '"S-1-16-(12288|16384)"'
+  # The Node.js settings that make it load code (src\update\admin-temp.js
+  # names the same). An administrator's environment is this user's own
+  # (HKCU\Environment, which programs running as the user can change), so
+  # the runtime run as one starts without them (#982).
+  $nodeCodeSettings = @('NODE_OPTIONS', 'NODE_PATH', 'NODE_REPL_EXTERNAL_MODULE', 'NODE_ICU_DATA', 'NODE_COMPILE_CACHE')
   # A copy already in this user's own folder (Programs\EDITH: Wingman was
   # called EDITH before 5.5) is brought up to date where it is, not
   # installed a second time.
   $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
   $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
+  # Without one, a copy already installed for every user is brought up to
+  # date (Find-MachineCopy), not installed a second time for this user.
+  $machineCopy = Find-MachineCopy -PerUser "$(Get-Setting 'PER_USER')" -Mode $installMode -Chosen "$chosenDirectory" -Earlier "$earlier" -MachineCopy (Join-Path $machineFolder 'app')
+  if ($machineCopy) { $perUser = $false; $perUserChosen = $false }
   $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }
   $directory = if ($chosenDirectory) { $chosenDirectory } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
@@ -205,6 +231,10 @@ function Install-Wingman {
   if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
   if ($perUserChosen -and -not $existing) {
     Write-Host '    For you alone: this account is not an administrator of this computer, so Wingman goes in your own folder.' -ForegroundColor DarkGray
+  }
+  if ($machineCopy) {
+    Write-Host '    For every user: Wingman is installed under Program Files, so Windows asks for an administrator to update it.' -ForegroundColor DarkGray
+    Write-Host "    For a copy of your own instead, set  `$env:WINGMAN_PER_USER = '1'  and run this again." -ForegroundColor DarkGray
   }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
@@ -700,15 +730,27 @@ function Install-Wingman {
   }
 
   # Runs a script with the runtime as Node.js in this console, and returns its
-  # exit code. Throws when Windows will not start it.
+  # exit code. Throws when Windows will not start it. As an administrator,
+  # without the Node.js settings that load code ($nodeCodeSettings).
   function Invoke-AsNode([string]$Program, [string[]]$Arguments) {
     # A trailing backslash would escape the closing quote.
     $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
     # Start-Process passes this process's environment on; it is put back at once.
-    $previous = $env:ELECTRON_RUN_AS_NODE
+    $names = @('ELECTRON_RUN_AS_NODE')
+    if ($administrator) { $names += $nodeCodeSettings }
+    $previous = @{}
+    foreach ($name in $names) {
+      $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+      $previous[$name] = if ($item) { $item.Value } else { $null }
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
     $env:ELECTRON_RUN_AS_NODE = '1'
     try { $process = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -PassThru }
-    finally { if ($null -eq $previous) { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $previous } }
+    finally {
+      foreach ($name in $names) {
+        if ($null -eq $previous[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "Env:$name" -Value $previous[$name] }
+      }
+    }
     $null = $process.Handle
     while (-not $process.HasExited) { Start-Sleep -Milliseconds 100 }
     return $process.ExitCode
@@ -788,6 +830,15 @@ function Install-Wingman {
   # it unpacks the release there, not in this user's own. Returns
   # install.mjs's exit code; a refused prompt ends the install.
   function Invoke-InstallerElevated([string]$Installer, [string[]]$Arguments) {
+    # Only the runtime under Program Files\Wingman\electron runs as an
+    # administrator: one WINGMAN_ELECTRON_PATH names, or one in this user's
+    # own folder, could be changed by any program running as the user
+    # (#982). The elevated steps check it again.
+    if (-not ($runtime.Path -like (Join-Path $machineRuntimes '*\electron.exe'))) {
+      Stop-Install "Wingman was not $(if ($existing) { 'updated' } else { 'installed' }): its desktop runtime is not under $machineRuntimes, so it cannot run as an administrator." @(
+        "Runtime: $($runtime.Path) ($($runtime.Detail))",
+        "Run this again without $(Get-SettingName 'ELECTRON_PATH') and $(Get-SettingName 'PER_USER'): the runtime then goes in $machineRuntimes.")
+    }
     $work = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID-$(Get-Random)"
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
@@ -824,6 +875,8 @@ function Install-Wingman {
         "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
         '  try {',
         "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The installer changed before it ran, so it was not run.'; return }",
+        # Only the runtime under the Program Files Windows names (#982).
+        "    if (-not ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\*\electron.exe')) -or ($(ConvertTo-Literal $runtime.Path) -like '*\..\*')) { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The desktop runtime is not under Program Files\Wingman\electron, so it was not run as an administrator.'; return }",
         # Every Wingman records the release it runs, so no update removes it:
         # made safe before the release's installer reads the records, if the
         # copy has them, and after (#924). Under Program Files no user may
@@ -832,6 +885,8 @@ function Install-Wingman {
         "    `$lockRunning = Test-UnderProgramFiles $(ConvertTo-Literal $directory)",
         '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { if ($lockRunning) { Lock-RunningFolder $running -LinksOnly } else { Protect-RunningFolder $running } } catch { } }',
         "    `$env:ELECTRON_RUN_AS_NODE = '1'",
+        # The administrator's environment is this user's: no Node.js setting that loads code (#982).
+        "    foreach (`$nodeSetting in @($(($nodeCodeSettings | ForEach-Object { "'$_'" }) -join ', '))) { Remove-Item -LiteralPath ('Env:' + `$nodeSetting) -ErrorAction SilentlyContinue }",
         '    $env:TEMP = $elevatedOutput',
         '    $env:TMP = $elevatedOutput')
       if ($updateUrl) { $lines += @("    `$env:WINGMAN_UPDATE_URL = $(ConvertTo-Literal $updateUrl)", "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $updateUrl)") }
@@ -890,6 +945,11 @@ function Install-Wingman {
     # otherwise keeps the one it follows.
     $arguments = @('--dir', $directory)
     if ($chosenChannel) { $arguments += @('--channel', $channel) }
+    # Run as an administrator, or for a copy under Program Files, an update
+    # puts a new desktop runtime, and prunes old ones, under Program Files
+    # too: never in this user's own folder, where any program running as the
+    # user could swap a folder for a junction (#983).
+    if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }
     if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }
     else {
       try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }

@@ -816,6 +816,21 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.doesNotMatch(installPs1, /\(OI\)\(CI\)M/, "never Modify for every user");
 });
 
+// #983: run as an administrator (asked for, or already), or for a copy
+// under Program Files, install.mjs is told the runtime folder under Program
+// Files: the release's installer otherwise prepares and prunes runtimes in
+// the user's own %LOCALAPPDATA%\edith-electron, where any program running as
+// the user could swap a folder for a junction.
+test("install.ps1 gives install.mjs the runtime folder under Program Files whenever it runs as an administrator", () => {
+  const line = "if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }";
+  assert.ok(installPs1.includes(line), "the --runtime-dir argument");
+  const start = installPs1.indexOf("$arguments = @('--dir', $directory)");
+  assert.ok(start > 0 && installPs1.indexOf(line) > start && installPs1.indexOf(line) < installPs1.indexOf("if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }"),
+    "before install.mjs runs, elevated or not");
+  assert.ok(installPs1.indexOf("function Test-UnderProgramFiles") < start, "defined before it is used");
+  assert.match(readFileSync(new URL("../site/public/install.mjs", import.meta.url), "utf8"), /argument\(argv, "--runtime-dir"\)/, "install.mjs reads it");
+});
+
 // #923: an administrator's temporary folder is still the user's own, where
 // any program running as the user can change what is written or unpacked.
 // The elevated steps report through a new folder in Program Files\Wingman

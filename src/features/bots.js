@@ -57,8 +57,12 @@ const definitions = [
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
     // The notebook is Wingman's own validated record of the bot's lessons, not a
-    // task effect: writing it must not leave a bot run Partial.
-    ["id", "notebook"], { approval: "never", evidence: false }),
+    // task effect: writing it must not leave a bot run Partial. A bot run
+    // saves its own notebook without asking; anywhere else the notebook is
+    // the steps a bot will follow unattended, so a write follows the chat's
+    // approval mode (#993). Unattended runs other than the bot's own are
+    // refused (assessUnattended).
+    ["id", "notebook"], { approval: (args) => (isBotId(args?.id) && getActiveBotRun() === args.id ? "never" : undefined), evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
 // The approval of a new bot shows the mode its runs will work in.
