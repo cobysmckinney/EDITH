@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeModels, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
@@ -216,6 +216,32 @@ test('a codex file in the current folder is not run when PATH has an empty entry
     assert.equal(command.file, process.execPath);
     assert.deepEqual(command.args, [join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), 'app-server']);
     assert.throws(() => codexCommand('codex', 'win32', { PATH: ';.' }), /Cannot find Codex/);
+  } finally {
+    process.chdir(originalCwd);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('on macOS and Linux a codex file in the current folder is not run when PATH has an empty entry (#992)', { skip: process.platform === 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'wingman-codex-posix-'));
+  const originalCwd = process.cwd();
+  try {
+    const planted = join(root, 'cwd'); const bin = join(root, 'bin');
+    for (const folder of [planted, bin]) { mkdirSync(folder); writeFileSync(join(folder, 'codex'), '#!/bin/sh\n', { mode: 0o755 }); }
+    process.chdir(planted);
+    for (const platform of ['linux', 'darwin']) {
+      // Empty, "." and relative entries are skipped; the installed codex is started by its full path.
+      assert.deepEqual(codexCommand('codex', platform, { PATH: `/nonexistent::.:cwd:${bin}:` }), { file: join(bin, 'codex'), args: ['app-server'] });
+      assert.throws(() => codexCommand('codex', platform, { PATH: '/nonexistent::.' }), /Cannot find Codex/);
+      assert.throws(() => codexCommand('codex', platform, {}), /Cannot find Codex/);
+      // A setting with a full path is used as it is; a relative one is refused.
+      assert.deepEqual(codexCommand('/opt/codex/bin/codex', platform, { PATH: '' }), { file: '/opt/codex/bin/codex', args: ['app-server'] });
+      assert.throws(() => codexCommand('./codex', platform, { PATH: bin }), /full path/);
+      assert.throws(() => codexCommand('cwd/codex', platform, { PATH: bin }), /full path/);
+    }
+    // A file that is not executable, or a folder, is not a program.
+    chmodSync(join(bin, 'codex'), 0o644);
+    assert.throws(() => codexCommand('codex', 'linux', { PATH: bin }), /Cannot find Codex/);
   } finally {
     process.chdir(originalCwd);
     rmSync(root, { recursive: true, force: true });
