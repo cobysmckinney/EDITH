@@ -233,17 +233,41 @@ export function requestPlan(env = process.env, read = readProviders, selection =
 // its endpoint's, with the profile chosen for that provider in Settings,
 // Models. Balanced routes are API providers in the same tool mode; the
 // request is built once for the chat's own endpoint, so its profile decides.
+// When the endpoint's provider is switched off and the request goes to
+// other providers in its place (a Claude Code or Codex sign-in off for its
+// usage limit, served by an API provider), the first of them decides: a
+// runtime's layout is not an API's (#991).
 //   toolMode: the chat's tool mode (by default the endpoint's);
 //   promptCaching: PROMPT_CACHING;
 //   refusesInstructions: whether this endpoint refused a system or
 //   developer message in this process (#791); the provider's own flag from
 //   the connection check counts too.
 export function planProfile(plan, env = process.env, { toolMode, promptCaching = false, refusesInstructions = false } = {}) {
+  const standIn = standInRoute(plan);
+  if (standIn) return routeProfile(plan, standIn, env, { toolMode, promptCaching, refusesInstructions });
   const kind = plan?.endpoint?.kind ?? (env.MODEL_RUNTIME || "api");
   const own = (plan?.provider?.kind ?? "api") === kind;
   const endpoint = { kind, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
     profile: own ? plan?.provider?.profile ?? null : null,
     instructionRole: refusesInstructions || (own && plan?.provider?.instructionRole === "user") ? "user" : null };
+  return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
+}
+
+// The route a request goes to in place of its own provider, which is
+// switched off (not among the routes): the first route, or null.
+function standInRoute(plan) {
+  const routes = Array.isArray(plan?.routes) ? plan.routes : [];
+  if (!routes.length || !plan.provider || routes.some((route) => route.id === plan.provider.id)) return null;
+  return routes[0];
+}
+
+// planProfile for a route: an API provider, with its own chosen profile and
+// instruction role.
+function routeProfile(plan, route, env, { toolMode, promptCaching, refusesInstructions }) {
+  const provider = plan.state?.providers?.find((entry) => entry.id === route.id) ?? null;
+  const endpoint = { kind: "api", apiUrl: route.apiUrl ?? "", model: route.model ?? plan.model ?? env.MODEL ?? "",
+    profile: provider?.profile ?? null,
+    instructionRole: refusesInstructions || provider?.instructionRole === "user" ? "user" : null };
   return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
 }
 

@@ -2,7 +2,9 @@ import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { executeLlmCall } from "../src/api.js";
 import { balanceRoutes, matchModel } from "../src/providers.js";
-import { createBalancer, balancedLlmCall, exhaustedFor, parseDuration, routingView, MIN_HEDGE_MS, MAX_HEDGE_MS, MAX_COOLDOWN_MS } from "../src/load-balancer.js";
+import { createBalancer, balancedLlmCall, exhaustedFor, parseDuration, routingView, planProfile, requestPlan, MIN_HEDGE_MS, MAX_HEDGE_MS, MAX_COOLDOWN_MS } from "../src/load-balancer.js";
+import { buildRequestMessages } from "../src/protocol.js";
+import { TURN_TAIL } from "../src/model-runtimes/common.js";
 
 const provider = (id, fields = {}) => ({ id, kind: "api", name: id.toUpperCase(), apiUrl: `https://${id}.invalid/v1`, apiKey: `${id}-key`,
   toolMode: "native", models: [], catalog: [], ...fields });
@@ -303,4 +305,48 @@ test("a chat that chose its own provider is not sent to the default endpoint whe
   process.env.API_URL = env.API_URL; process.env.API_KEY = env.API_KEY; process.env.MODEL = env.MODEL; process.env.MODEL_RUNTIME = "api";
   assert.equal((await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { env, read })).text, "ok");
   assert.deepEqual(hosts, ["cloud.invalid"]);
+});
+
+// #991: Claude Code is off for its usage limit and an OpenRouter provider
+// serves the same model in its place. The request is laid out for the API
+// provider, and a request built while Claude Code was on (a frame reads its
+// profile once) reaches the API without the runtime's turn-tail mark.
+const runtimeOff = () => ({ active: "cc", balance: { enabled: false }, providers: [
+  { id: "cc", kind: "claude", name: "Claude Code", apiUrl: "", apiKey: "", toolMode: "bridge", models: ["sonnet"], catalog: [],
+    disabledUntil: new Date(Date.now() + 3_600_000).toISOString(), disabledReason: "Usage limit reached" },
+  provider("or", { name: "OpenRouter", apiUrl: "https://openrouter.ai/api/v1", toolMode: "bridge", catalog: ["anthropic/sonnet"] }),
+] });
+const runtimeEnv = { MODEL_RUNTIME: "claude", MODEL: "sonnet", TOOL_MODE: "bridge" };
+
+test("a runtime's fallback to an API provider is built with the API provider's profile (#991)", () => {
+  const state = runtimeOff();
+  const plan = requestPlan(runtimeEnv, () => state, null);
+  assert.deepEqual(plan.routes.map((route) => route.id), ["or"], "the request goes to OpenRouter");
+  const profile = planProfile(plan, runtimeEnv, { toolMode: "bridge" });
+  assert.equal(profile.id, "openai-api");
+  assert.equal(profile.turnTail, "text");
+  assert.equal(profile.acceptsOutputCap, true);
+  const messages = buildRequestMessages({ history: [{ role: "user", content: "Read notes.txt" }], profile, guidance: "", guidanceEnabled: false,
+    skills: [], categories: {}, turnState: { now: new Date(0) } });
+  assert.equal(JSON.stringify(messages).includes(TURN_TAIL), false);
+  assert.equal(messages[0].role, "user", "the bridge's self-contained API layout, not the runtime's system prompt");
+  // With Claude Code on, its own profile still decides.
+  delete state.providers[0].disabledUntil;
+  assert.equal(planProfile(requestPlan(runtimeEnv, () => state, null), runtimeEnv, { toolMode: "bridge" }).id, "runtime-claude");
+});
+
+test("a request built for a runtime reaches the API provider in its place without the turn-tail mark (#991)", async () => {
+  const state = runtimeOff();
+  const bodies = [];
+  globalThis.fetch = async (url, init) => { bodies.push({ host: new URL(url).host, body: JSON.parse(init.body) }); return sse("From OpenRouter"); };
+  const messages = [{ role: "system", content: "Wingman instructions" },
+    { role: "user", content: [{ type: "text", text: "Read notes.txt" }, { type: "text", text: "TURN CONTEXT", [TURN_TAIL]: true }] }];
+  const reply = await balancedLlmCall(messages, () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, balancer: createBalancer(), affinity: {} },
+    { env: runtimeEnv, read: () => state, record: () => null });
+  assert.equal(reply.text, "From OpenRouter");
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].host, "openrouter.ai");
+  assert.equal(JSON.stringify(bodies[0].body).includes(TURN_TAIL), false);
+  assert.deepEqual(bodies[0].body.messages[1].content, [{ type: "text", text: "Read notes.txt" }, { type: "text", text: "TURN CONTEXT" }]);
+  assert.equal(messages[1].content[1][TURN_TAIL], true, "the caller's messages are not changed");
 });
