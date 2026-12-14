@@ -117,6 +117,22 @@ test("only the newest damaged copies are kept, and remove() takes them all", () 
   assert.deepEqual(readdirSync(dirname(file)).filter((name) => name.startsWith("pruned.json")), []);
 });
 
+// Within one millisecond the copies are numbered: a later one never takes
+// the name of one pruned meanwhile, and "-10" is newer than "-2" (#1023).
+test("copies set aside within one millisecond keep the newest, however many there are", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-14T00:00:00.123Z") });
+  const file = join(fixture, "same-millisecond", "pruned.json");
+  mkdirSync(dirname(file), { recursive: true });
+  const store = defineStore({ name: "pruned", path: file });
+  const total = KEPT_UNREADABLE + 9;
+  for (let count = 0; count < total; count++) {
+    writeFileSync(file, `damaged ${count}`);
+    store.read();
+  }
+  const kept = store.keptCopies().map(({ name }) => readFileSync(join(dirname(file), name), "utf8"));
+  assert.deepEqual(kept, Array.from({ length: KEPT_UNREADABLE }, (_, index) => `damaged ${total - KEPT_UNREADABLE + index}`), "the newest, oldest first");
+});
+
 test("record and session stores set a damaged file aside without keeping copies", () => {
   const record = join(fixture, "policy", "record.json");
   const recordStore = defineStore({ name: "record", path: record, kind: "record", empty: () => null });

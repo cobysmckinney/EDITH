@@ -90,11 +90,43 @@ function unusedName(path) {
   return candidate;
 }
 
+// A set-aside copy's place in time: its timestamp, then its "-<n>" (the nth
+// copy set aside in that millisecond; none is the first). Plain string order
+// would put "-10" before "-2" (#1023).
+function setAsideOrder(name) {
+  const suffix = /-(\d+)$/.exec(name);
+  return { stamp: suffix ? name.slice(0, -suffix[0].length) : name, count: suffix ? Number(suffix[1]) : 1 };
+}
+function oldestFirst(a, b) {
+  const [x, y] = [setAsideOrder(a), setAsideOrder(b)];
+  return x.stamp < y.stamp ? -1 : x.stamp > y.stamp ? 1 : x.count - y.count;
+}
+
+// The set-aside copies of a file, oldest first.
+function setAsideNames(file) {
+  const prefix = `${basename(file)}.unreadable-`;
+  return readdirSync(dirname(file)).filter((name) => name.startsWith(prefix)).sort(oldestFirst);
+}
+
+// The name for a copy set aside now: after every copy already set aside in
+// the same millisecond, never in the place of one pruned meanwhile, which
+// would sort it before older ones and prune the newest (#1023).
+function nextSetAsideName(path) {
+  const stamp = basename(path);
+  let last = 0;
+  try {
+    for (const name of readdirSync(dirname(path))) {
+      if (name === stamp) last = Math.max(last, 1);
+      else if (name.startsWith(`${stamp}-`) && /^\d+$/.test(name.slice(stamp.length + 1))) last = Math.max(last, Number(name.slice(stamp.length + 1)));
+    }
+  } catch { /* no folder yet */ }
+  return last ? `${path}-${last + 1}` : path;
+}
+
 // Removes all but the newest KEPT_UNREADABLE set-aside copies of a file.
 function pruneSetAside(file) {
-  const prefix = `${basename(file)}.unreadable-`;
   let names;
-  try { names = readdirSync(dirname(file)).filter((name) => name.startsWith(prefix)).sort(); } catch { return; }
+  try { names = setAsideNames(file); } catch { return; }
   for (const name of names.slice(0, Math.max(0, names.length - KEPT_UNREADABLE))) {
     try { rmSync(join(dirname(file), name), { force: true }); } catch { /* removed next time */ }
   }
@@ -110,7 +142,7 @@ function setAside(file, kind, copy = false) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     target = unusedName(join(folder, basename(file)));
   } else {
-    target = unusedName(`${file}.unreadable-${timeStamp()}`);
+    target = nextSetAsideName(`${file}.unreadable-${timeStamp()}`);
   }
   retryWhileBusy(() => (copy ? copyFileSync(file, target) : renameSync(file, target)));
   if (kind !== "session") pruneSetAside(file);
@@ -120,9 +152,8 @@ function setAside(file, kind, copy = false) {
 // "<file>.unreadable-20261211T101500123Z" (or "...-2") set aside at that time.
 const KEPT_TIME = /\.unreadable-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z/;
 function keptCopiesOf(file) {
-  const prefix = `${basename(file)}.unreadable-`;
   let names;
-  try { names = readdirSync(dirname(file)).filter((name) => name.startsWith(prefix)).sort(); } catch { return []; }
+  try { names = setAsideNames(file); } catch { return []; }
   return names.map((name) => {
     const parts = KEPT_TIME.exec(name);
     const at = parts ? `${parts[1]}-${parts[2]}-${parts[3]}T${parts[4]}:${parts[5]}:${parts[6]}.${parts[7]}Z` : null;
