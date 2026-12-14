@@ -496,8 +496,10 @@ export function pagePassages(text) {
     let from = pending ?? start;
     pending = null;
     while (end - from > PASSAGE_CHARS * 2) {
-      const cut = text.lastIndexOf("\n", from + PASSAGE_CHARS);
-      const at = cut > from ? cut : from + PASSAGE_CHARS;
+      // Only the window after from is searched: a lastIndexOf on the whole
+      // text scans back to the paragraph's start on every step (#994).
+      const cut = text.slice(from + 1, from + PASSAGE_CHARS + 1).lastIndexOf("\n");
+      const at = cut >= 0 ? from + 1 + cut : from + PASSAGE_CHARS;
       push(from, at);
       from = at;
     }
