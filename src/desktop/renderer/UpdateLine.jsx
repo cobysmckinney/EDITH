@@ -16,7 +16,8 @@ const CLOCK_MS = 60 * 60 * 1000;
 // amber, after seven it keeps no ×. With a window open Wingman restarts
 // only on a click (decision D4).
 // view: the update view; onStatus(view) takes a view a request returned;
-// onBeforeRestart() saves what the next window brings back (restart-restore.js).
+// onBeforeRestart() saves what the next window brings back and returns it
+// for Restart to hand to main (restart-restore.js).
 // now and snooze: for tests; otherwise the clock and the stored snooze.
 export function UpdateLine({ view, onStatus, onError, onBeforeRestart, now: fixedNow, snooze: fixedSnooze }) {
   const [clock, setClock] = useState(() => Date.now());
@@ -37,8 +38,9 @@ export function UpdateLine({ view, onStatus, onError, onBeforeRestart, now: fixe
   };
   const restart = () => {
     setBusy(true);
-    try { onBeforeRestart?.(); } catch { /* restart anyway */ }
-    api.updates.restart().catch(error => { setBusy(false); onError(error); });
+    let restore = null;
+    try { restore = onBeforeRestart?.() ?? null; } catch { /* restart anyway */ }
+    api.updates.restart(restore).catch(error => { setBusy(false); onError(error); });
   };
   // Windows asks first; the line follows the install's progress.
   const install = () => { setBusy(true); api.updates.install().then(onStatus, onError).finally(() => setBusy(false)); };

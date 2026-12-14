@@ -157,10 +157,11 @@ export function UpdatesSettings({ status, onStatus, onError, onStartTour, onBefo
   const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
   const install = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'installing' } }); api.updates.install().then(onStatus, failed); };
   const turnOn = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'turning-on' } }); api.updates.turnOnAutomatic().then(onStatus, failed); };
-  // onBeforeRestart: what the next window brings back (restart-restore.js).
-  const beforeRestart = () => { try { onBeforeRestart?.(); } catch { /* restart anyway */ } };
-  const restart = () => { setRestarting(true); beforeRestart(); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
-  const retry = () => { setRestarting(true); beforeRestart(); api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
+  // onBeforeRestart: what the next window brings back (restart-restore.js),
+  // handed to main with the restart.
+  const beforeRestart = () => { try { return onBeforeRestart?.() ?? null; } catch { return null; } };
+  const restart = () => { setRestarting(true); api.updates.restart(beforeRestart()).catch(error => { setRestarting(false); onError(error); }); };
+  const retry = () => { setRestarting(true); api.updates.retry(beforeRestart()).catch(error => { setRestarting(false); onError(error); }); };
 
   return <>
     <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onRetry={retry} onInstall={install} restarting={restarting} />

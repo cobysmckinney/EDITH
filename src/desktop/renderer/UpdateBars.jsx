@@ -9,7 +9,12 @@ const api = window.wingman;
 export function FallbackBar({ view, onError, onBeforeRestart }) {
   const [restarting, setRestarting] = useState(false);
   if (!view?.fallback?.notice) return null;
-  const retry = () => { setRestarting(true); try { onBeforeRestart?.(); } catch { /* restart anyway */ } api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
+  const retry = () => {
+    setRestarting(true);
+    let restore = null;
+    try { restore = onBeforeRestart?.() ?? null; } catch { /* restart anyway */ }
+    api.updates.retry(restore).catch(error => { setRestarting(false); onError(error); });
+  };
   const dismiss = () => { api.updates.dismissFallback().catch(onError); };
   return <div className="update-ready-bar is-fallback" role="status">
     <span><strong>{fallbackHeadline(view)}.</strong> It starts again when a newer release is installed.</span>

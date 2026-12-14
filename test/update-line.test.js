@@ -124,10 +124,10 @@ test("a restart saves the open chat and its draft, and the next window takes the
 test("App saves the restore before Restart and brings the chat and draft back", () => {
   const app = readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
   assert.match(app, /saveRestartRestore\(/);
-  assert.match(app, /takeRestartRestore\(\)/);
+  assert.match(app, /restoreToApply\(handed\)/);
   assert.match(app, /restoreUnsent\(/);
   const line = readFileSync(new URL("../src/desktop/renderer/UpdateLine.jsx", import.meta.url), "utf8");
-  assert.ok(line.indexOf("onBeforeRestart?.()") < line.indexOf("api.updates.restart()"), "saved before the restart");
+  assert.ok(line.indexOf("onBeforeRestart?.()") < line.indexOf("api.updates.restart(restore)"), "saved before the restart, and handed to it");
 });
 
 const NOTES = `# Wingman 27.2

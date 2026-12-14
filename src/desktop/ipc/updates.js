@@ -3,6 +3,8 @@
 // into it.
 import { arg, method, v } from './declare.js';
 
+const restore = () => arg('restore', v.restartRestore(), { default: null, shape: ['restartRestore'] });
+
 export default [
   method('updates.status', 'update-status', { doc: { table: 'updates', notes: 'The current view.' } }),
   method('updates.check', 'update-check', {
@@ -33,16 +35,23 @@ export default [
       notes: 'Only where installing needs an administrator (`automatic` is not null); rejects otherwise, or with `blocker`. Runs the install folder\'s `src/main.js update-task on` as an administrator (Windows asks once; `phase: \'installing\'` with `progress: { phase: \'turning-on\' }`) and resolves when it ends: `automatic` is then `\'on\'`, and a release already `available` is installed through the task (`phase: \'updating\'`), or `error` (also when nobody approved).',
     },
   }),
+  // restore: what the next window brings back, { chatId, text } or null.
   method('updates.restart', 'update-restart', {
+    params: [restore()],
+    invalid: 'Invalid restart request.',
     doc: {
       table: 'updates',
-      notes: 'Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release.',
+      signature: 'restart(restore?)',
+      notes: 'Rejects unless `ready` is set, and while a chat is working or waiting for the user. Otherwise closes this window as a user would (see Closing the window) and starts the new release. `restore`, `{ chatId, text }` or null, is what the next window gets once from `ready()`.',
     },
   }),
   method('updates.retry', 'update-retry', {
+    params: [restore()],
+    invalid: 'Invalid restart request.',
     doc: {
       table: 'updates',
-      notes: 'Rejects unless `fallback` is set. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again.',
+      signature: 'retry(restore?)',
+      notes: 'Rejects unless `fallback` is set, and while a chat is working or waiting for the user. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again, with `restore` as `restart()` takes it.',
     },
   }),
   method('updates.dismissFallback', 'update-dismiss-fallback', {
