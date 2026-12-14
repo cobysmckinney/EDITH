@@ -137,7 +137,8 @@ test(`install.ps1's own Node.js run drops the settings only as an administrator,
     "$administrator = $true; $asAdmin = Invoke-AsNode 'x' @('y')",
     "$administrator = $false; $asUser = Invoke-AsNode 'x' @('y')",
     `ConvertTo-Json -Compress @{ asAdmin = $asAdmin; asUser = $asUser; after = (${LEFT}); electron = [string]$env:ELECTRON_RUN_AS_NODE }`].join("\n");
-  const seen = runScript(t, host, script, SET_SETTINGS);
+  // Not set beforehand (the suite itself may run with ELECTRON_RUN_AS_NODE=1), so "put back" means unset.
+  const seen = runScript(t, host, script, { ...SET_SETTINGS, ELECTRON_RUN_AS_NODE: "" });
   assert.equal(seen.asAdmin, `${JSON.stringify(NODE_CODE_SETTINGS.map(() => ""))}|1`);
   assert.equal(seen.asUser, `${JSON.stringify(NODE_CODE_SETTINGS.map((name) => SET_SETTINGS[name]))}|1`);
   assert.deepEqual(JSON.parse(seen.after), NODE_CODE_SETTINGS.map((name) => SET_SETTINGS[name]), "put back");
