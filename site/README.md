@@ -94,9 +94,11 @@ A stable release, start to finish:
 2. Merge `next` into `master`. Nothing is bumped: the workflow stamps the
    version ([Versions](../docs/maintaining.md#versions)). A stable is the
    first release of the line `package.json` names.
-3. `gh workflow run release.yml -f channel=stable -f dry_run=false` (add
-   `-f fix=true` for the live stable's next fix), then approve it in the
-   `stable-approval` environment.
+3. `gh workflow run release.yml --ref master -f channel=stable -f dry_run=false`
+   (add `-f fix=true` for the live stable's next fix), then approve it in the
+   `stable-approval` environment. A stable run, a dry run too, is started on
+   `master`: that environment lets only `master` deploy, and GitHub checks
+   the branch the run was started on.
 4. After a line's first release, move `next`'s `package.json` to the following
    line ([Branches](../docs/maintaining.md#branches)).
 
@@ -108,7 +110,7 @@ the release back.
 
 `release.yml` publishes to `/releases/` only. What `/content/` serves to
 copies up to 6.4 moves when the owner says so:
-`gh workflow run release-manage.yml -f action=bridge-target -f tag=v27.1.0 -f dry_run=false`.
+`gh workflow run release-manage.yml --ref master -f action=bridge-target -f tag=v27.1.0 -f dry_run=false`.
 
 The keys and identities are in the repository's environments (plan 3.6):
 `release` holds `EDITH_RELEASE_KEY_PEM` and `RELEASE_STATE_DEPLOY_KEY`,
@@ -122,13 +124,13 @@ a new release:
 
 ```
 gh workflow run release-manage.yml -f action=pause -f channel=beta -f dry_run=false
-gh workflow run release-manage.yml -f action=rollback -f channel=stable -f to=<commit> -f dry_run=false
+gh workflow run release-manage.yml --ref master -f action=rollback -f channel=stable -f to=<commit> -f dry_run=false
 ```
 
 It signs a kept manifest again (`history/` on `release-state`; a kept file is
 used only when the release key signed it) and builds nothing. It acts on what
 copies from 27.1 read, or with `-f tree=content` on the bridge. Stable actions
-wait for the owner.
+wait for the owner, so they are started on `master` (`--ref master`).
 
 - `pause` serves the release before the newest one again with its own release
   date and a new expiry. Nobody new takes the newest release, copies already
