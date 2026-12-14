@@ -9,7 +9,7 @@
 // through exactly the same approval, evidence and recovery rules as Wingman's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
-import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
+import { boundToolResult, toolResultData, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
 import { referenceLargeResult } from "../result-store.js";
 import { toolStepSummary } from "../tool-presentation.js";
@@ -413,11 +413,12 @@ export function installToolDispatch(ctx) {
       // extension ignores the signal and completes after /new or quit.
       if (!isCurrent(current)) break;
       for (const [i, { tool, index }] of batch.entries()) {
-        const result = boundToolResult(results[i]);
+        const { result, whole } = boundedOutcome(results[i], tool);
         recordToolOutcome(turn, tool, result);
         // What the request carries: a large result is saved in the
-        // conversation's folder and sent as a preview (src/result-store.js).
-        const sent = referenceLargeResult(withGroupNote(withRepeatNote(turn, tool, result), loadedGroups.get(tool)),
+        // conversation's folder and sent as a preview (src/result-store.js),
+        // from the whole result, not the bounded copy (#990).
+        const sent = referenceLargeResult(withGroupNote(withRepeatNote(turn, tool, whole), loadedGroups.get(tool)),
           { conversationId: ctx.conversationId, tool: tool.name });
         telemetry.toolFinished(tool, sent, Date.now() - (toolStarts.get(tool) ?? Date.now()));
         history[resultStart + index] = toolResultMessage(tool, sent, mode);
@@ -555,6 +556,22 @@ export function installToolDispatch(ctx) {
     }
     turn.recentCalls = [...(turn.recentCalls ?? []), entry].slice(-CYCLE_WINDOW);
     return turn.recentCalls.filter((recent) => recent === entry).length;
+  }
+
+  // { result, whole } for a call's raw result. result is what the step, the
+  // record and the outcome see: the bounded copy (MAX_TOOL_RESULT_CHARS),
+  // or, when bounding would leave only "result omitted, outcome unknown"
+  // (its bulk is outside the fields bounding shortens), the result saved
+  // whole and previewed, so a large reply is not taken for a failure. whole
+  // is what the request is made from: the call's result as JSON data, or
+  // that saved preview (saved once).
+  function boundedOutcome(raw, tool) {
+    const data = toolResultData(raw);
+    const bounded = boundToolResult(raw);
+    if (!data) return { result: bounded, whole: bounded };
+    if (!bounded.result_omitted) return { result: bounded, whole: data };
+    const saved = referenceLargeResult(data, { conversationId: ctx.conversationId, tool: tool.name });
+    return { result: saved, whole: saved };
   }
 
   // A read-only call that returns the same result a second time usually

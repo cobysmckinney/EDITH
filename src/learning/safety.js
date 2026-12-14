@@ -7,6 +7,7 @@ import { containsSecret } from "./redact.js";
 import { parseSkillMetadata, SKILL_METADATA_MARKER } from "../skill-metadata.js";
 import { SETTINGS, settingEnvNames } from "../settings-registry.js";
 import { dataFolderNamePattern } from "../data-dir.js";
+import { holdsControlCharacters } from "../plain-text.js";
 import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
 export { MAX_SKILL_CHARS };
@@ -42,6 +43,7 @@ function contentReasons(text) {
   if (containsSecret(text)) reasons.push("secret");
   if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
   if (OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("wingman_settings");
+  if (holdsControlCharacters(text)) reasons.push("control_characters");
   return reasons;
 }
 
@@ -104,6 +106,7 @@ const REASON_TEXT = {
   metadata_block: "it adds a skill metadata block (that can only be added in the skill's file)",
   too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
   invalid_format: "its skill metadata block is not valid",
+  control_characters: "it holds control characters (such as terminal color codes)",
   built_in: "the name belongs to a built-in skill",
 };
 
@@ -117,5 +120,6 @@ export function checkMemorySafety(memory) {
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
   if (BYPASS.some((pattern) => pattern.test(text)) || OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (holdsControlCharacters(memory?.content)) reasons.push("control_characters");
   return { ok: reasons.length === 0, reasons };
 }

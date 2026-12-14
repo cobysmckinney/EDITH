@@ -245,7 +245,38 @@ test("a dry run's drafts are deleted, a published release is not; publish makes 
   const edits = again.calls.filter((args) => args[1] === "edit").map((args) => args[2]);
   assert.deepEqual(edits, ["deps-ffffffffffff", "nightly-20261212"]);
   assert.ok(again.calls.find((args) => args[1] === "edit" && args[2] === "nightly-20261212").includes("--latest=false"), "a beta is never Latest");
-  assert.throws(() => publishRelease({ release, gh: again.gh, log: quiet }), /not a draft release any more/);
+  // A re-run after a later step failed finds it published with these assets: done, nothing edited (#987).
+  const edited = again.calls.length;
+  const said = [];
+  publishRelease({ release, gh: again.gh, log: (line) => said.push(line) });
+  assert.deepEqual(said, ["nightly-20261212 is already published and holds this release's assets."]);
+  assert.equal(again.calls.slice(edited).some((args) => args[0] !== "api"), false, "nothing is changed");
+  // Published, but not as this release: refused.
+  const nightly = again.releases.get("nightly-20261212");
+  const [first, ...rest] = nightly.assets;
+  nightly.assets = [{ ...first, digest: `sha256:${"0".repeat(64)}` }, ...rest];
+  assert.throws(() => publishRelease({ release, gh: again.gh, log: quiet }), /already published, and not as this release: .* has digest sha256:0+/);
+  nightly.assets = [first, ...rest];
+  nightly.prerelease = false;
+  assert.throws(() => publishRelease({ release, gh: again.gh, log: quiet }), /not as this release: it is not a pre-release/);
+  again.releases.delete("nightly-20261212");
+  assert.throws(() => publishRelease({ release, gh: again.gh, log: quiet }), /nightly-20261212 is not a draft release\./);
+});
+
+test("a stable published by an earlier attempt is left as it is, so the re-run records it", (t) => {
+  const { release, deps } = signedRelease(t, { channel: "stable", tag: "v27.2.0" });
+  const body = join(release, "..", "body.md");
+  writeFileSync(body, "notes\n");
+  const github = fakeGitHub();
+  draftRelease({ release, deps, target: "b".repeat(40), title: "t", bodyFile: body, gh: github.gh, log: quiet });
+  publishRelease({ release, gh: github.gh, log: quiet });
+  assert.ok(github.calls.find((args) => args[1] === "edit" && args[2] === "v27.2.0").includes("--latest"));
+  assert.equal(github.releases.get("v27.2.0").draft, false);
+  const before = github.calls.length;
+  publishRelease({ release, gh: github.gh, log: quiet });
+  assert.equal(github.calls.slice(before).filter((args) => args[1] === "edit").length, 0);
+  github.releases.get("v27.2.0").assets.pop();
+  assert.throws(() => publishRelease({ release, gh: github.gh, log: quiet }), /v27\.2\.0 is already published, and not as this release: .* is missing/);
 });
 
 test("assets on GitHub are compared by size and digest", () => {

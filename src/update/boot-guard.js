@@ -44,7 +44,13 @@
 //   - on the next desktop launch after UNHEALTHY_STARTS desktop starts of
 //     the same release that never became healthy;
 //   - at once in `update` mode when the release's update fails, for that run
-//     only: a broken updater must never strand a machine. That run, like
+//     only: a broken updater must never strand a machine. An update that
+//     ran and failed (exit code 1: held back for Node.js, another download,
+//     the network, a signature) goes only to a release with a boot guard of
+//     its own, which reads the same release tree and makes the same checks;
+//     a release before 27.1 reads the format-2 bridge, which names the
+//     release already running, so it would answer "up to date" (#985). An
+//     update whose code does not load goes to either. That run, like
 //     `uninstall` (whose code that does not load is handed over the same
 //     way), never reads the records above, which this user can change, so
 //     what runs elevated is only ever chosen from the install folder.
@@ -313,6 +319,9 @@ export function clearFallback({ dataDir = dataDirectory() } = {}) {
 // --- The target -----------------------------------------------------------------
 
 const entryOf = (directory) => join(directory, "src", "main.js");
+// A release with this guard (27.1 and later): it reads the same release
+// tree as this one and shows its own fallback notice.
+const hasBootGuard = (directory) => existsSync(join(directory, "src", "update", "boot-guard.js"));
 
 // The release to run in place of `commit` of `install`, or null:
 // { commit (null: the install folder's own copy), directory, entry,
@@ -386,7 +395,7 @@ async function reportFallback(decision, { error, attempts, source }, report) {
 // A release that shows no notice of its own (one from before the guard)
 // still gets one, once, through showNotice(heading, detail).
 async function noticeForOlderTarget(decision, target, { dataDir, showNotice }) {
-  if (!showNotice || existsSync(join(target.directory, "src", "update", "boot-guard.js"))) return;
+  if (!showNotice || hasBootGuard(target.directory)) return;
   const from = saidVersion(decision.from.version), to = saidVersion(target.version);
   const heading = `${from} did not start, so you are on ${to}.`;
   const detail = `${to} keeps starting until a newer release is installed. If it offers to restart into ${from}, that can be ignored.`;
@@ -483,7 +492,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   }
   if (role === "update" && process.exitCode === 1) {
     const target = fallbackTarget(install, commit);
-    if (target) {
+    if (target && hasBootGuard(target.directory)) {
       log(`Wingman: trying the update of ${saidVersion(target.version)}, since this release's did not finish.`);
       process.exitCode = undefined;
       return handOver(target, argv, { ...context, from: commit });

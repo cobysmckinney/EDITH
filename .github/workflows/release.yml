@@ -7,9 +7,12 @@ name: Release
 # #803): it is built only when the newest scheduled nightly of next finished
 # green within the last day, from the commit that nightly tested
 # (scripts/nightly-gate.js). A beta started by hand does not wait for it.
-#   gh workflow run release.yml                          beta from next (a dry run unless dry_run=false)
-#   gh workflow run release.yml -f channel=stable        stable from master: waits for the owner
-#   gh workflow run release.yml -f channel=stable -f fix=true    the live stable's next fix
+#   gh workflow run release.yml                                       beta from next (a dry run unless dry_run=false)
+#   gh workflow run release.yml --ref master -f channel=stable        stable from master: waits for the owner
+#   gh workflow run release.yml --ref master -f channel=stable -f fix=true    the live stable's next fix
+# A stable run, a dry run too, is started on master (--ref master): the
+# stable-approval environment lets only master deploy, and GitHub checks
+# that against the branch the run was started on, not the code it checks out.
 #
 # Jobs, in order:
 #   plan           the nightly a scheduled beta follows, what the release-state branch

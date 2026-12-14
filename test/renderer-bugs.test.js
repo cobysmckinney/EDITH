@@ -545,7 +545,7 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   // takes focus only by the typing rule.
   const address = componentBody(panel, "AddressBar");
   assert.match(address, /!tab\.loading && mayTakeFocus\(document\.activeElement, \{ ownField: field\.current \}\)\) field\.current\?\.focus\(\);/);
-  for (const [name, key] of [["PageDialog", "dialog.message"], ["CertificatePrompt", "certificate.id"]]) {
+  for (const [name, key] of [["PageDialog", "dialog.id"], ["CertificatePrompt", "certificate.id"]]) {
     const body = componentBody(panel, name);
     assert.doesNotMatch(body, /primary\.current\?\.focus\(\)|field\)\.current\?\.focus\(\)/, `${name} does not focus its button by itself`);
     assert.match(body, new RegExp(`const armed = usePromptFocus\\(\`\\$\\{tab\\.id\\}:\\$\\{${key.replace(".", "\\.")}\\}\`, card, `), name);
@@ -814,4 +814,23 @@ test("the Skills page lists the skill files that were skipped, as text, and noth
   assert.doesNotMatch(page, /dangerouslySetInnerHTML/);
   const yours = page.slice(page.indexOf('<h2 className="section-title">Yours</h2>'), page.indexOf('<h2 className="section-title">Built in</h2>'));
   assert.match(yours, /^<h2 className="section-title">Yours<\/h2>\n\s*<SkippedFiles files=\{skippedSkillFiles\(learning\)\} \/>/);
+});
+
+test("an import names the Wingman it came from as people read versions (#997)", async () => {
+  const transfer = await rendererSource("DataTransferSettings.jsx");
+  assert.match(transfer, /import \{ displayVersion \} from '\.\.\/\.\.\/update\/version-scheme\.js';/);
+  assert.match(transfer, /\{preview\.edith && ` from Wingman \$\{displayVersion\(preview\.edith\)\}`\}/);
+  const { displayVersion } = await import("../src/update/version-scheme.js");
+  assert.equal(displayVersion("27.1.0-beta.20261212"), "27.1 beta (Dec 12)");
+});
+
+test("first run remembers the provider it saved across Back, so Continue again edits it (#997)", async () => {
+  const firstRun = await rendererSource("FirstRun.jsx");
+  const connect = componentBody(firstRun, "ConnectScreen");
+  const screens = componentBody(firstRun, "FirstRun");
+  assert.doesNotMatch(connect, /const \[savedId, setSavedId\]/, "the connect screen keeps no id of its own: Back unmounts it");
+  assert.match(connect, /if \(savedId\) fields\.id = savedId;/);
+  assert.match(connect, /onSaved\(provider\.id\);/);
+  assert.match(screens, /const \[savedId, setSavedId\] = useState\(null\);/);
+  assert.match(screens, /<ConnectScreen [^>]*savedId=\{savedId\} onSaved=\{setSavedId\}/);
 });

@@ -10,7 +10,9 @@
 //     published release of the tag stops it: published releases never change.
 //   node scripts/release-github.js publish --release <folder> [--repo <owner/name>]
 //     publishes the deps release (when it is a draft), then the release:
-//     stable as Latest, beta as a pre-release
+//     stable as Latest, beta as a pre-release. A release a run already
+//     published, holding these assets, is left as it is, so a re-run
+//     goes on to record it (#987).
 //   node scripts/release-github.js check --release <folder> [--repo <owner/name>]
 //     every asset the envelope names answers at its public address, whole
 //   node scripts/release-github.js discard --release <folder> [--repo <owner/name>]
@@ -48,8 +50,8 @@ export function readChecksums(text) {
 
 // What a signed release folder uploads: [{ tag, name, path, size, sha256 }]
 // for the release's own assets (SHA256SUMS and what it lists) and the new
-// dependencies archives in deps.
-export function plannedAssets(release, deps = null) {
+// dependencies archives in deps (withDeps false: the release's own only).
+export function plannedAssets(release, deps = null, { withDeps = true } = {}) {
   const unsigned = JSON.parse(readFileSync(join(release, "unsigned.json"), "utf8"));
   if (!validTag(unsigned.tag)) throw new Error(`${unsigned.tag} is not a release tag.`);
   const assets = [];
@@ -60,7 +62,7 @@ export function plannedAssets(release, deps = null) {
     if (assets.at(-1).sha256 !== hash) throw new Error(`${name} does not match SHA256SUMS.`);
   }
   add(unsigned.tag, "SHA256SUMS", join(release, "SHA256SUMS"));
-  if (unsigned.depsTag) {
+  if (unsigned.depsTag && withDeps) {
     if (!validTag(unsigned.depsTag) || !deps) throw new Error("The release built a dependencies archive: pass --deps <folder>.");
     for (const value of Object.values(unsigned.assets)) {
       const reference = assetReference(value, unsigned.tag);
@@ -129,7 +131,16 @@ export function publishRelease({ release, repo = RELEASE_REPOSITORY, gh = runGh,
     log(`Published ${unsigned.depsTag}.`);
   }
   const existing = findRelease(unsigned.tag, { repo, gh });
-  if (!existing?.draft) throw new Error(`${unsigned.tag} is not a draft release${existing ? " any more" : ""}.`);
+  if (existing && !existing.draft) {
+    // Published by an earlier attempt of this run, whose later steps failed:
+    // done, when it is this release (#987).
+    const problems = compareAssets(plannedAssets(release, null, { withDeps: false }).assets, existing);
+    if (existing.prerelease !== (unsigned.channel !== "stable")) problems.push(`it is ${existing.prerelease ? "" : "not "}a pre-release`);
+    if (problems.length) throw new Error(`${unsigned.tag} is already published, and not as this release: ${problems.join("; ")}.`);
+    log(`${unsigned.tag} is already published and holds this release's assets.`);
+    return;
+  }
+  if (!existing) throw new Error(`${unsigned.tag} is not a draft release.`);
   const kind = unsigned.channel === "stable" ? ["--latest"] : ["--prerelease", "--latest=false"];
   gh(["release", "edit", unsigned.tag, "--repo", repo, "--draft=false", ...kind]);
   log(`Published ${unsigned.tag}.`);

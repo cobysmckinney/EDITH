@@ -816,6 +816,21 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.doesNotMatch(installPs1, /\(OI\)\(CI\)M/, "never Modify for every user");
 });
 
+// #983: run as an administrator (asked for, or already), or for a copy
+// under Program Files, install.mjs is told the runtime folder under Program
+// Files: the release's installer otherwise prepares and prunes runtimes in
+// the user's own %LOCALAPPDATA%\edith-electron, where any program running as
+// the user could swap a folder for a junction.
+test("install.ps1 gives install.mjs the runtime folder under Program Files whenever it runs as an administrator", () => {
+  const line = "if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }";
+  assert.ok(installPs1.includes(line), "the --runtime-dir argument");
+  const start = installPs1.indexOf("$arguments = @('--dir', $directory)");
+  assert.ok(start > 0 && installPs1.indexOf(line) > start && installPs1.indexOf(line) < installPs1.indexOf("if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }"),
+    "before install.mjs runs, elevated or not");
+  assert.ok(installPs1.indexOf("function Test-UnderProgramFiles") < start, "defined before it is used");
+  assert.match(readFileSync(new URL("../site/public/install.mjs", import.meta.url), "utf8"), /argument\(argv, "--runtime-dir"\)/, "install.mjs reads it");
+});
+
 // #923: an administrator's temporary folder is still the user's own, where
 // any program running as the user can change what is written or unpacked.
 // The elevated steps report through a new folder in Program Files\Wingman
@@ -1036,4 +1051,34 @@ test("every demo button on the home page names a scenario, and every scenario ha
   const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
   const buttons = [...page.matchAll(/data-scenario="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual([...buttons].sort(), SCENARIOS.map((scenario) => scenario.id).sort());
+});
+
+// The website goes live with 27.1 (#999): it describes what 27.1 does, not 6.4.
+test("the landing page describes 27.1: no desktop-app control, Node.js 24, the wingman command, today's mode names", () => {
+  const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../site/public/site.js", import.meta.url), "utf8");
+  for (const text of [page, script]) {
+    assert.doesNotMatch(text, /desktop apps|your apps|one exact window/i, "27.1 does not control desktop apps (#828)");
+    assert.doesNotMatch(text, /Node\.js 22/, "the installers need Node.js 24");
+    assert.doesNotMatch(text, /(?:the|an) (?:<code>)?edith(?:<\/code>)? command/i, "the command is wingman, with edith beside it");
+  }
+  assert.doesNotMatch(page, /Ask, Auto or Plan/);
+  assert.match(page, /Asks first, Works on its own or Plans first/);
+  assert.match(page, /Node\.js 24 or newer/);
+  assert.match(page, /<code>wingman<\/code> command/);
+});
+
+// 27.1 keeps its data in ~/.wingman (#765). The recording's only ~/.edith is
+// text a built-in skill itself says.
+test("the demo shows the data folder as ~/.wingman", async () => {
+  const text = JSON.stringify(recording);
+  assert.doesNotMatch(text, /\\\\\.edith\\\\/, "no C:\\Users\\alex\\.edith path");
+  const skills = readdirSync(new URL("../src/skills/", import.meta.url)).filter((name) => name.endsWith(".md"))
+    .map((name) => readFileSync(new URL(`../src/skills/${name}`, import.meta.url), "utf8")).join("\n");
+  for (const [mention] of JSON.stringify(recording).matchAll(/[^"\\]{0,40}~\/\.edith[^"\\]{0,20}/g)) {
+    assert.ok(skills.includes(mention), `a ~/.edith that no built-in skill says: ${mention}`);
+  }
+  assert.match(text, /\\\\alex\\\\\.wingman\\\\config/);
+  const { api } = createDemoBackend(recording);
+  assert.equal((await api.customTools()).folder, "~/.wingman/tools");
 });

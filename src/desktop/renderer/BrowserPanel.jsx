@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
-  loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarksIn,
+  loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarkChips, bookmarksIn,
   importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter, canTakeOver, MAX_HAND_BACK_NOTE_CHARS,
   LIBRARY_SECTIONS, visitsOf, timelineOf, timelineText, byDay, dayLabel, clockTime, suggestionRows, SUGGESTION_GROUPS, addressAtRest, addressParts } from './browser-panel-view.js';
 import { latestOnly } from './latest-only.js';
@@ -237,7 +237,8 @@ function PageDialog({ tab, onError }) {
   const card = useRef(null);
   const primary = useRef(null);
   const field = useRef(null);
-  const armed = usePromptFocus(`${tab.id}:${dialog.message}`, card, dialog.type === 'prompt' ? field : primary);
+  // Keyed on the dialog's id: the same question asked again is a new card, unarmed (#997).
+  const armed = usePromptFocus(`${tab.id}:${dialog.id}`, card, dialog.type === 'prompt' ? field : primary);
   const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
   return <form ref={card} tabIndex={-1} className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); if (armed) answer(true); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
@@ -372,8 +373,7 @@ function Bookmarks({ bookmarks, query, onOpened, onEdit, onError }) {
   const filter = query ?? ownFilter;
   const [chip, setChip] = useState('all');
   if (!bookmarks.length) return <p className="browser-bookmarks-note">No bookmarks yet. Press the star to save the page you are on, or ask Wingman to bookmark a site.</p>;
-  const folders = bookmarkFolders(bookmarks);
-  const chips = [['all', 'All'], ...folders.map(name => [name, name]), ...(bookmarks.some(bookmark => bookmark.byAgent) ? [['agent', 'Saved by Wingman']] : [])];
+  const chips = bookmarkChips(bookmarks);
   const current = chips.some(([key]) => key === chip) ? chip : 'all';
   const shown = filterBookmarks(bookmarksIn(bookmarks, current), filter);
   return <>
@@ -831,7 +831,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
     <ToastBar text={toast} onDismiss={onDismissToast} />
     <WaitingBar waiting={waiting} onShowChat={onShowChat} />
-    {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
+    {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.id}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
     {tab?.handoff && <Handoff key={tab.id} tab={tab} onError={onError} />}
     {suggesting ? <Suggestions rows={rows} choice={choice} onChoose={setChoice} onPick={pick} />

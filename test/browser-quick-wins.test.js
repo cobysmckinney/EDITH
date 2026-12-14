@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createBookmarkStore, bookmarkMatches, MAX_BOOKMARKS } from "../src/browser/bookmarks.js";
 import { parseBookmarksHtml, decodeEntities, looksLikeBookmarksFile } from "../src/browser/bookmark-import.js";
 import { nextPageZoom, linkAddress, PAGE_ZOOM_FACTORS } from "../src/browser/addresses.js";
-import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
+import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkChips, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
   browserViewOf, addressParts, failureKind } from "../src/desktop/renderer/browser-panel-view.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-browser-quick-"));
@@ -257,9 +257,23 @@ test("bookmark chips narrow the list to a folder or to Wingman's; an import says
     { id: "b1", url: "https://c.example/", title: "C" },
   ]);
   assert.deepEqual(bookmarkFolders(list), ["Travel", "Work"]);
-  assert.deepEqual(bookmarksIn(list, "Work").map((bookmark) => bookmark.id), ["b3"]);
+  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by Wingman"]]);
+  assert.deepEqual(bookmarksIn(list, "folder:Work").map((bookmark) => bookmark.id), ["b3"]);
   assert.deepEqual(bookmarksIn(list, "agent").map((bookmark) => bookmark.id), ["b3"]);
   assert.equal(bookmarksIn(list, "all").length, 3);
+  // Folders named like the built-in chips are folders like any other (#997).
+  const named = bookmarksOf([
+    { id: "b1", url: "https://a.example/", title: "A", folder: "all" },
+    { id: "b2", url: "https://b.example/", title: "B", folder: "agent" },
+    { id: "b3", url: "https://c.example/", title: "C", by: "agent" },
+  ]);
+  const chips = bookmarkChips(named);
+  assert.equal(new Set(chips.map(([key]) => key)).size, chips.length, "every chip has a key of its own");
+  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by Wingman"]]);
+  assert.deepEqual(bookmarksIn(named, "folder:all").map((bookmark) => bookmark.id), ["b1"]);
+  assert.deepEqual(bookmarksIn(named, "folder:agent").map((bookmark) => bookmark.id), ["b2"]);
+  assert.deepEqual(bookmarksIn(named, "agent").map((bookmark) => bookmark.id), ["b3"]);
+  assert.equal(bookmarksIn(named, "all").length, 3);
   assert.equal(importSummary({ added: 12, existing: 1, unusable: 2, over_limit: 0 }),
     "Imported 12 bookmarks. 1 page was already saved. 2 links are not web addresses and were left out.");
   assert.equal(importSummary({ added: 0, existing: 3, unusable: 0, over_limit: 0 }), "No bookmarks were added. 3 pages were already saved.");

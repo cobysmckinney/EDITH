@@ -32,6 +32,12 @@ import { machineFolder } from "./system-task.js";
 import { removeTreeNoFollowLines } from "./remove-tree-powershell.js";
 
 export const ADMIN_TEMP_PREFIX = ".temp-";
+// The Node.js settings that make it load code or compiled code from
+// somewhere: an administrator's environment is the user's own
+// (HKCU\Environment, which programs running as the user can change), so
+// the steps remove them before anything runs (#982). site/public/install.ps1
+// and scripts/install-wingman.ps1 name the same (test/elevated-temp.test.js).
+export const NODE_CODE_SETTINGS = Object.freeze(["NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "NODE_ICU_DATA", "NODE_COMPILE_CACHE"]);
 // Administrators and SYSTEM, by SID so it works in any language.
 export const ADMINISTRATORS = "*S-1-5-32-544";
 const SYSTEM = "*S-1-5-18";
@@ -154,7 +160,8 @@ export function useAdminTemp(options = {}, env = process.env) {
 
 // PowerShell lines that make the run's temporary folder in Program
 // Files\Wingman ($elevatedTemp) as makeAdminTemp does, check it, and point
-// TEMP and TMP at it. Program Files is found through Windows (#945). They
+// TEMP and TMP at it, and remove the Node.js settings that load code
+// (NODE_CODE_SETTINGS). Program Files is found through Windows (#945). They
 // stop the script when the folder is not what it must be. $tempOwner is the
 // owner it is given (one line, so a test that is not an administrator can
 // put its own account there). Remove-TreeNoFollow is defined for the
@@ -181,6 +188,7 @@ export function adminTempLines() {
       "$tempCheck.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $tempOwner -or $tempRules.Count -eq 0 -or " +
       "@($tempRules | Where-Object { $_.AccessControlType -ne 'Allow' -or @('S-1-5-32-544', 'S-1-5-18') -notcontains $_.IdentityReference.Value }).Count -ne 0) " +
       "{ throw ('Wingman could not limit ' + $elevatedTemp + ' to administrators, so nothing was run.') }",
+    `foreach ($nodeSetting in @(${NODE_CODE_SETTINGS.map((name) => `'${name}'`).join(", ")})) { Remove-Item -LiteralPath ('Env:' + $nodeSetting) -ErrorAction SilentlyContinue }`,
     "$env:TEMP = $elevatedTemp",
     "$env:TMP = $elevatedTemp",
   ];
