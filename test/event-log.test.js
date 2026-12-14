@@ -90,3 +90,40 @@ test('a failed write is retried after a backoff, and debug packs count the failu
   const kept = readRecentEvents(20).filter(entry => entry.event === 'kept');
   assert.deepEqual(kept.map(entry => entry.count), [1, 2], 'the lines that waited are written in order');
 });
+
+test('a line recorded just before a short-lived process exits is written, even with no logs folder yet (#1017)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const place = fs.mkdtempSync(join(fixture, 'exit-'));
+  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
+  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const script = `const { CONFIG_DIR, LOG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
+const fs = await import('node:fs');
+fs.mkdirSync(CONFIG_DIR, { recursive: true });
+const { appendEventLine } = await import(${JSON.stringify(new URL('../src/event-log.js', import.meta.url).href)});
+appendEventLine({ event: 'just_before_exit' });
+console.log(LOG_DIR);
+process.exit(0);`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const logDir = run.stdout.trim();
+  const text = fs.readdirSync(logDir).map((name) => fs.readFileSync(join(logDir, name), 'utf8')).join('');
+  assert.match(text, /"just_before_exit"/);
+});
+
+test('a data folder removed before exit is not created again by the last flush', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const place = fs.mkdtempSync(join(fixture, 'gone-'));
+  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
+  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const script = `const { CONFIG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
+const fs = await import('node:fs');
+fs.mkdirSync(CONFIG_DIR, { recursive: true });
+const { appendEventLine } = await import(${JSON.stringify(new URL('../src/event-log.js', import.meta.url).href)});
+appendEventLine({ event: 'orphan' });
+fs.rmSync(CONFIG_DIR, { recursive: true, force: true });
+console.log(CONFIG_DIR);
+process.exit(0);`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.existsSync(run.stdout.trim()), false);
+});
