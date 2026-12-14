@@ -663,7 +663,7 @@ test("an interface without a panel is told so, and a PDF comes from whichever Ch
   mkdirSync(folder);
   const page = await createArtifactTool({ type: "html", title: "Plain", path: folder, html: "<p>x</p>" }, { state, ui: {} });
   assert.equal(page.shown_to_user, false);
-  assert.match(page.note, /no artifact panel: tell the user where the file is/);
+  assert.match(page.note, /no Files panel: tell the user where the file is/);
 
   assert.throws(() => setArtifactHost({}), /needs a printPdf function/);
   const printed = [];
@@ -722,7 +722,7 @@ test("a file too large for the panel is not reported as shown", async () => {
     const huge = await createArtifactTool({ type: "pdf", title: "Huge", path: folder, html: "<p>x</p>" }, context);
     assert.equal(huge.ok, true);
     assert.equal(huge.shown_to_user, false);
-    assert.match(huge.note, /larger than 64 MB, too large for the Artifacts panel/);
+    assert.match(huge.note, /larger than 64 MB, too large for the Files panel/);
   } finally { setArtifactHost(null); rmSync(folder, { recursive: true, force: true }); }
 });
 
@@ -899,4 +899,14 @@ test("an HTML artifact is never opened in its own app; other kinds are, and the 
   // The renderer's button follows the same rule.
   for (const kind of ARTIFACT_TYPES) assert.equal(panelOffersOpen(kind), opensInOwnApp(kind), kind);
   assert.equal(openLabel("pdf"), "Open in your PDF reader");
+});
+
+// The panel is called Files (#754): what the model reads names it so (#1000).
+test("the artifact tools name the Files panel, never the Artifacts panel", () => {
+  const texts = feature.definitions.map((definition) => definition.function.description);
+  assert.ok(texts.every((text) => /Files panel/.test(text)));
+  assert.throws(() => checkShowRequest({ path: join(tmpdir(), "notes.txt") }), /in its Files panel; notes\.txt/);
+  const sources = ["../src/features/artifacts.js", "../src/artifacts/create.js"]
+    .map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
+  for (const source of sources) assert.doesNotMatch(source, /artifacts? panel/i);
 });

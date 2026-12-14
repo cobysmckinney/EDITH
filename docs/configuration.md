@@ -18,7 +18,7 @@ API keys typed at a prompt or in Settings (`API_KEY`, `SEARCH_API_KEY` and each 
 
 Where there is no such store (Linux without `secret-tool`, for example), or it fails, keys stay in `~/.wingman/config` and `providers.json` in plain text, as before. A key you type into one of those files by hand is moved into the store the next time Wingman reads it. `~/.wingman/keys/index.json` says which keys are stored, for which address, without the keys themselves. Keys are read only in Wingman's own processes: never sent to the window, a tool result or a debug pack, and a saved key is still only sent to the address it was saved for.
 
-For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Wingman (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Wingman started after that asks for the key again. `edith export --with-keys` writes keys in plain text, labelled as such.
+For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Wingman (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Wingman started after that asks for the key again. `wingman export --with-keys` writes keys in plain text, labelled as such.
 
 ## Environment variables
 
@@ -41,7 +41,7 @@ These are read from the environment only:
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
 
-Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `EDITH_` name it had before Wingman 27.1 (`EDITH_KEEP_AWAKE`, ...); when both are set, the `WINGMAN_` one is used. A copy of Wingman 6 reads only the `EDITH_` names (and `WINGMAN_HOME`).
+Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `EDITH_` name it had before Wingman 27.1 (`EDITH_KEEP_AWAKE`, ...); when both are set, the `WINGMAN_` one is used. A copy of Wingman 6 reads only the `EDITH_` names, and never `WINGMAN_HOME`: it always keeps its data in `~/.edith`, so data in a folder `WINGMAN_HOME` names is not there for 6.4 after an update falls back to it.
 
 <!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->
 

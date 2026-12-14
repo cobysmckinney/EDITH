@@ -1,6 +1,6 @@
 // Feature module: artifacts. Wingman creates a document (an HTML page, a PDF
 // or a PowerPoint presentation) as a real file and the desktop app shows it
-// beside the conversation, in the Artifacts panel. An Excel workbook that
+// beside the conversation, in the Files panel. An Excel workbook that
 // write_document saves (src/features/documents.js) is shown there too.
 //
 // The files are written here, in any Wingman process (src/artifacts/). Showing
@@ -28,7 +28,7 @@ const createDefinition = {
   function: {
     name: CREATE_ARTIFACT_TOOL,
     description:
-      "Create a document as a file and show it to the user in the app's Artifacts panel, beside the conversation. " +
+      "Create a document as a file and show it to the user in the app's Files panel, beside the conversation. " +
       "type html: an interactive page; pass html, one complete self-contained document (inline CSS and JavaScript, images as data: URIs, " +
       "charts drawn with inline SVG or canvas). The panel is offline: scripts, styles, fonts and images from the internet do not load. " +
       "type pdf: pass html written for print; Wingman prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
@@ -109,7 +109,7 @@ const showDefinition = {
   type: "function",
   function: {
     name: SHOW_ARTIFACT_TOOL,
-    description: `Show an existing file to the user in the app's Artifacts panel: ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")}. ` +
+    description: `Show an existing file to the user in the app's Files panel: ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")}. ` +
       "Use it for a file made another way (a script, a download, an edit), or to bring an earlier artifact back into view. It changes nothing on disk. " +
       "For a .pptx the result also carries an outline of the slides' text, tables, chart data and notes: the way to read back a presentation before revising it.",
     parameters: {
@@ -127,7 +127,7 @@ const showDefinition = {
 const refusal = (error) => ({ error: error.message, not_executed: true });
 // The desktop app shows artifacts; other interfaces only get the file.
 const canShow = (context) => typeof context.ui?.artifact === "function";
-const NOT_SHOWN = "This interface has no artifact panel: tell the user where the file is.";
+const NOT_SHOWN = "This interface has no Files panel: tell the user where the file is.";
 
 export async function createArtifactTool(args = {}, context = {}) {
   let request;
@@ -151,9 +151,9 @@ export async function createArtifactTool(args = {}, context = {}) {
     ok: true, action: written.replaced ? "artifact_updated" : "artifact_created", id: record.id, type: request.type, title: record.title,
     path: written.path, bytes: written.bytes, ...written.facts, shown_to_user: shown,
     ...(written.external.length ? { not_loaded: written.external.slice(0, 8),
-      warning: "The page refers to resources on the internet. The artifact panel is offline, so they do not load: inline them (CSS, scripts, data: images) and create it again with overwrite: true." } : {}),
-    note: shown ? "The user sees it in the Artifacts panel. Do not repeat its content in your reply; say briefly what you made." :
-      tooLarge ? `The file was saved but is larger than ${Math.round(MAX_VIEW_BYTES / 1024 / 1024)} MB, too large for the Artifacts panel: tell the user where the file is.` : NOT_SHOWN,
+      warning: "The page refers to resources on the internet. The Files panel is offline, so they do not load: inline them (CSS, scripts, data: images) and create it again with overwrite: true." } : {}),
+    note: shown ? "The user sees it in the Files panel. Do not repeat its content in your reply; say briefly what you made." :
+      tooLarge ? `The file was saved but is larger than ${Math.round(MAX_VIEW_BYTES / 1024 / 1024)} MB, too large for the Files panel: tell the user where the file is.` : NOT_SHOWN,
   };
 }
 

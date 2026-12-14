@@ -78,7 +78,7 @@ A scheduled or bot run started by the open desktop app uses the desktop's browse
 
 What the browser keeps private: Wingman never reads the browser's cookies or stored site data and never returns what a password field holds; the model sees a page's content when Wingman reads that page. Sign-in cookies are stored in `~/.wingman/browser` by Chromium without extra encryption: they are as private as the rest of your user profile. Camera, microphone, location and notification requests are refused. Dialogs raised inside another site's embedded frame are declined, as are dialogs on sites that forbid blocking requests. A page cannot open a window of the operating system.
 
-Printing from a page prints nothing, and a file field shows a file window only for your own click on it in the Browser panel; when Wingman's action made the page ask, no window opens, the result says so, and Wingman attaches files with `upload`. A client certificate is chosen only by you, in the panel. A tab belongs to whoever opened it, also when a page opened it: one that Wingman's click opened is Wingman's to close, one that your click opened is left to you. A new tab the page asked for and did not get (12 tabs is the most) is reported with the action's result. The newest 12 screenshots are kept, in a temporary folder of that Wingman process that is removed when Wingman closes.
+Printing from a page prints nothing, and a file field shows a file window only for your own click on it in the Browser panel; when Wingman's action made the page ask, no window opens, the result says so, and Wingman attaches files with `upload`. A client certificate is chosen only by you, in the panel. A tab belongs to whoever opened it, also when a page opened it: one that Wingman's click opened is Wingman's to close, one that your click opened is left to you. A new tab the page asked for and did not get (Wingman has its 8 tabs open in the chat, or 24 pages are loaded in all) is reported with the action's result. The newest 12 screenshots are kept, in a temporary folder of that Wingman process that is removed when Wingman closes.
 
 ## Documents and batches
 
@@ -102,7 +102,7 @@ Creates a document as a file and shows it in the desktop app's Files panel (tool
 
 A page is offline in the panel and when it is printed: its own scripts run, nothing loads from the internet, and the result names what the page refers to that did not load. The file goes to `path` (its folder must exist), or to `~/.wingman/artifacts` (the chat's working folder when one is chosen) under a name made from the title. An existing file is replaced only with `overwrite: true`, which is also how a document is revised; a protected file, or one with several hard links, never is. The request is checked completely before anything is written, and a refused request changed nothing. In Ask mode the approval names the document and its file, not its content. Limits: 100 slides, 3,000,000 characters of HTML.
 
-Word and Excel files are `write_document`'s; a workbook it saves is shown as an artifact too. `extract_document` reads a PDF made this way. It does not read a presentation made this way (its strict PPTX reader refuses the chart and table parts): `show_artifact` reads one back.
+Word and Excel files are `write_document`'s; a workbook it saves is shown as an artifact too. `extract_document` reads a PDF or a presentation made this way: a deck's slide text, tables and notes, with a warning that its charts were left out. `show_artifact` reads a deck back with its chart data.
 
 ### show_artifact(path, title)
 

@@ -2,7 +2,8 @@
 // the EDITH_ name it had before Wingman was renamed. Both are read, forever:
 // WINGMAN_X when it is set (to anything but ""), else EDITH_X.
 //
-// A copy of 6.x reads only the EDITH_ names (and WINGMAN_HOME, src/data-dir.js).
+// A copy of 6.x reads only the EDITH_ names, never WINGMAN_HOME (src/data-dir.js):
+// 6.4 always uses ~/.edith.
 // So a variable Wingman sets for a process that may run another release (the
 // desktop relaunching itself, a scheduled run, an installer handing over to
 // an older release's setup script) is set under both names, with one value:
