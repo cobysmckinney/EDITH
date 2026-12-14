@@ -395,6 +395,56 @@ test("a large tool result is saved in the conversation's folder and the request 
   agent.quit();
 });
 
+// #990: results over MAX_TOOL_RESULT_CHARS were bounded before the store saw
+// them, so a custom payload became "outcome unknown" and a long content
+// field was saved cut to a fraction while the model was told it was whole.
+test("a result over 60,000 characters outside the known fields is saved whole, and the reply's next call still runs (#990)", async () => {
+  const { SENT_RESULT_CHARS } = await import("../src/constants.js");
+  const text = Array.from({ length: 3_700 }, (_, line) => `line ${line} ${"y".repeat(40)}`).join("\n");
+  assert.ok(text.length > 180_000);
+  const prompts = [];
+  let count = 0;
+  let followed = false;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["export_text", {}], ["export_page", {}], ["after_export", {}]);
+    return final("done");
+  }, [custom("export_text", () => text), custom("export_page", () => ({ page: { title: "Report", body: text } })),
+    custom("after_export", () => { followed = true; return { ok: true }; })]);
+  await agent.submit("Export the report");
+  assert.equal(followed, true, "a large reply is not a failure that stops the rest of the reply");
+  const results = prompts[1].filter((message) => message.role === "tool");
+  for (const message of results.slice(0, 2)) {
+    assert.ok(message.content.length <= SENT_RESULT_CHARS, `${message.content.length} characters sent`);
+    const sent = JSON.parse(message.content);
+    assert.equal(sent.error, undefined, message.content.slice(0, 200));
+    assert.equal(readFileSync(sent.full_output_path, "utf8"), text, "the file holds the whole text");
+  }
+  assert.equal(JSON.parse(results[0].content).result.startsWith("line 0 "), true);
+  assert.equal(JSON.parse(results[1].content).page.title, "Report");
+  assert.deepEqual(JSON.parse(results[2].content), { ok: true });
+  agent.quit();
+});
+
+test("a content field over 60,000 characters is saved whole, not as the bounded copy (#990)", async () => {
+  const text = Array.from({ length: 3_700 }, (_, line) => `row ${line} ${"z".repeat(40)}`).join("\n");
+  const prompts = [];
+  let count = 0;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["long_content", {}]);
+    return final("done");
+  }, [custom("long_content", () => ({ content: text }), "read-only")]);
+  await agent.submit("Read it");
+  const sent = JSON.parse(prompts[1].find((message) => message.role === "tool").content);
+  assert.equal(sent.full_output_chars, text.length);
+  assert.equal(readFileSync(sent.full_output_path, "utf8"), text);
+  assert.equal(sent.truncated, undefined, "the bounded copy's marks are not what was sent");
+  agent.quit();
+});
+
 test("Wingman's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
   const { cappedTuning, acceptsMaxTokens } = await import("../src/agent/output-cap.js");
   const read = () => ({ active: "a", balance: { enabled: false }, providers: [
