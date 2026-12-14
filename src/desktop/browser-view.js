@@ -517,9 +517,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!removed) throw new PageRefusal(`There is no bookmark ${args.bookmark_id}. Use operation bookmarks to list them.`);
       return { ok: true, removed: agentBookmark(removed) };
     }
-    // The page's whole address: a result's is shortened for the model.
-    const contents = args.tab === undefined ? null : agentTab(args.tab, scope).view.webContents;
-    const page = contents ? { url: contents.getURL(), title: contents.getTitle() } : { url: args.url };
+    // The page's whole address: a result's is shortened for the model. An
+    // unloaded tab is not loaded for it, and one loading again has a blank
+    // page until its reload lands: both bookmark the address they kept (#995).
+    const tab = args.tab === undefined ? null : agentTab(args.tab, scope, { wake: false });
+    const kept = tab?.unloaded ?? tab?.reloading;
+    const page = kept ? { url: kept.url, title: kept.title }
+      : tab ? { url: tab.view.webContents.getURL(), title: tab.view.webContents.getTitle() } : { url: args.url };
     const saved = await unchanged(() => saveBookmark({ url: page.url, title: args.title ?? page.title, note: args.note }, "agent"));
     if (!saved) throw new PageRefusal(args.tab === undefined ? "That address cannot be bookmarked." : "This tab has no web page to bookmark.");
     return { ok: true, bookmark: agentBookmark(saved.bookmark), ...(saved.updated ? { already_saved: true } : {}),
@@ -552,8 +556,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // Page loads so far: what was asked of one page is not given to the next.
       loads: 0, certificateRequests: [],
       // When the user or Wingman last used it, for unloading (#810); and
-      // { url, title } while it is unloaded.
-      usedAt: Date.now(), unloaded: null,
+      // { url, title } while it is unloaded, and { url, title, landed } from
+      // when it loads again until that reload lands.
+      usedAt: Date.now(), unloaded: null, reloading: null,
       // For the panel: when it opened, what Wingman is doing there (activityOf)
       // and the last operation it ran there ({ operation, at }).
       openedAt: Date.now(), activity: null, lastAction: null,
@@ -745,7 +750,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function wake(tab) {
     tab.usedAt = Date.now();
     if (!tab.unloaded) return tab;
-    const { url } = tab.unloaded;
+    const { url, title } = tab.unloaded;
     makeRoom();
     tab.unloaded = null;
     connect(tab, newTabView());
@@ -753,7 +758,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.loadURL(BLANK).catch(() => {});
     if (url !== BLANK) {
       tab.opening = true;
-      tab.queue = tab.ready.then(() => (contents.isDestroyed() ? undefined : contents.loadURL(url).catch(() => {})));
+      const landed = tab.ready.then(() => (contents.isDestroyed() ? undefined : contents.loadURL(url).catch(() => {})));
+      // Until it lands the tab's page is the blank one (#995).
+      const reloading = { url, title, landed };
+      tab.reloading = reloading;
+      landed.then(() => { if (tab.reloading === reloading) tab.reloading = null; });
+      tab.queue = landed;
     }
     placeAll();
     publishSoon();
@@ -1244,12 +1254,27 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return load ? wake(tab) : tab;
   }
 
+  // Waits for promise (one that never rejects), or rejects when signal aborts.
+  function untilSettled(promise, signal) {
+    signal?.throwIfAborted();
+    if (!signal) return promise;
+    let onAbort;
+    return new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(resolve);
+    }).finally(() => signal.removeEventListener("abort", onAbort));
+  }
+
   // show: the tab goes to the Browser panel. With a reason the panel says
   // what Wingman needs; with wait the call holds until the user hands the tab
   // back (or the time limit), and Wingman does nothing in the tab meanwhile.
   // A chat out of view does not take the panel: its tab is the one the panel
   // shows when the user views that chat.
   async function showTab(tab, { reason, wait }, signal) {
+    // A tab just loaded again: its address is the blank page's until the
+    // reload lands, and a later load would read as the user navigating (#995).
+    if (tab.reloading) await untilSettled(tab.reloading.landed, signal);
     activate(tab.id);
     const shown = inView(tab);
     if (shown) send({ type: "browser-show", tab: tab.id, requested: true });

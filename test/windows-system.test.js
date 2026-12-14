@@ -207,3 +207,28 @@ test("no update, uninstall or installer code finds Program Files or ProgramData 
   }
   assert.deepEqual(found, []);
 });
+
+// The admin session (run_shell_elevated, admin_session and the change tools'
+// "Runs as Administrator") and the two administrator-prompt installers start
+// PowerShell elevated: they choose it with elevatedPowerShellHost, never
+// powerShellHost, whose PowerShell 7 is under %ProgramW6432% or %ProgramFiles%,
+// which the user can point at a folder of their own (#981).
+test("the admin session and the administrator-prompt installers choose PowerShell without the environment", () => {
+  for (const file of ["src/elevation.js", "scripts/install-windows.js"]) {
+    const code = readFileSync(join(ROOT, file), "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+    assert.match(code, /\belevatedPowerShellHost\(/, file);
+    assert.doesNotMatch(code, /\b(?:powerShellHost|powerShellPath)\(/, file);
+    assert.doesNotMatch(code, /\bpowerShell7\(\)/, file);
+  }
+  const cmd = readFileSync(join(ROOT, "scripts", "install-wingman.cmd"), "utf8").split(/\r?\n/);
+  const commands = cmd.filter((line) => line.trim() && !/^\s*rem\b/i.test(line));
+  assert.deepEqual(commands.filter((line) => /%(?:ProgramFiles|ProgramW6432|ProgramFiles\(x86\))%/i.test(line)), []);
+  // Program Files is ProgramFilesDir in HKLM's 64-bit view, as machineFolders reads it.
+  const query = commands.find((line) => /reg\.exe" query /i.test(line));
+  assert.ok(query, "install-wingman.cmd reads Program Files from the registry");
+  assert.match(query, /"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion" \/v ProgramFilesDir \/reg:64/);
+  assert.match(query, /set "WINGMAN_PROGRAM_FILES=%%B"/);
+  const unread = commands.findIndex((line) => /^if not defined WINGMAN_PROGRAM_FILES/i.test(line));
+  assert.ok(unread > commands.indexOf(query) && commands.slice(unread).some((line) => /exit \/b 1/i.test(line)), "an unreadable registry stops the install");
+  assert.ok(commands.findIndex((line) => line.includes("%WINGMAN_PROGRAM_FILES%\\PowerShell\\7\\pwsh.exe")) > unread);
+});

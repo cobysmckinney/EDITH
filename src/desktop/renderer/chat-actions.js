@@ -64,11 +64,13 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }, []);
   // Undo on the notice: the chat comes back to Chats, and is shown after
   // the user's own Done; after Done by Wingman the user stays where they are.
+  // Done made main show a new chat, so showing this one tells main too
+  // (activate), or main would go on treating the new chat as shown (#996).
   const undoDone = useCallback(() => {
     const notice = doneNoticeRef.current;
     setDoneNotice(null);
     if (!notice) return;
-    api.chats.settle(notice.chatId, false).then(() => { if (undoShowsChat(notice)) showChat(notice.chatId, false); }).catch(report);
+    api.chats.settle(notice.chatId, false).then(() => { if (undoShowsChat(notice)) showChat(notice.chatId); }).catch(report);
   }, []);
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;

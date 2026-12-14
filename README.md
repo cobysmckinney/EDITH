@@ -69,7 +69,7 @@ Wingman saves a debug pack to `~/.wingman/debug` whenever something fails. Packs
 - [Commands](docs/commands.md): every slash command (generated)
 - [Terminal](docs/terminal.md): the terminal interface, a maintenance tool
 - [Maintaining Wingman](docs/maintaining.md): development, tests, built files and releases
-- [Releases on GitHub (plan)](docs/github-releases-plan.md): moving releases to GitHub Releases and the website to GitHub Pages
+- [Releases on GitHub (plan, done)](docs/github-releases-plan.md): how releases moved to GitHub Releases and the website to GitHub Pages, kept for the record
 
 ## License
 

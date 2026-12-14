@@ -14,7 +14,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 const workspace = join(home, "workspace");
 mkdirSync(workspace);
 process.chdir(workspace);
-const { boundToolResult } = await import("../src/tool-results.js");
+const { boundToolResult, toolResultData } = await import("../src/tool-results.js");
 test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 
 test("boundToolResult keeps the end of command streams it must shorten", () => {
@@ -81,4 +81,15 @@ test("a result that cannot be returned says the call's outcome is unknown, not t
   // A result that fits, or is shortened, is returned as before.
   assert.equal(boundToolResult({ ok: true }).outcome_unknown, undefined);
   assert.equal(boundToolResult({ content: "x".repeat(100000) }, 1000).outcome_unknown, undefined);
+});
+
+test("toolResultData is the whole result as JSON data, a plain value under result, null when not JSON (#990)", () => {
+  const long = "x".repeat(100_000);
+  assert.deepEqual(toolResultData(long), { result: long });
+  assert.deepEqual(toolResultData(null), { result: null });
+  assert.deepEqual(toolResultData({ content: long, when: new Date(0), skipped: undefined }), { content: long, when: "1970-01-01T00:00:00.000Z" });
+  const circular = {}; circular.self = circular;
+  assert.equal(toolResultData(circular), null);
+  assert.equal(toolResultData(undefined), null);
+  assert.equal(toolResultData({ big: 1n }), null);
 });

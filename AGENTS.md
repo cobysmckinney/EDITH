@@ -88,7 +88,7 @@ protect the folder by name match every name it has had or will have.
   file without `overwrite`. Word and Excel files stay write_document's
   (src/features/documents.js): do not add a second writer for them; a
   workbook it saves is offered to the panel (offerArtifact,
-  src/artifacts/store.js). The desktop shows an artifact in the Artifacts
+  src/artifacts/store.js). The desktop shows an artifact in the Files
   panel (src/desktop/artifact-view.js): a native view in the offline session
   of src/desktop/artifact-session.js. Keep that session locked down: in
   memory, pages only from the `wingman-artifact:` scheme, every other request
@@ -104,8 +104,9 @@ protect the folder by name match every name it has had or will have.
   this computer through sherpa-onnx-node, in an Electron utility process
   (src/dictation/worker.js), never in the main process. The model is a
   download the user starts, pinned by SHA-256 in
-  src/dictation/parakeet-model.json and served from the release tree's
-  models/<id>/. The window gets the microphone only while the model is
+  src/dictation/parakeet-model.json and downloaded from its GitHub Release
+  (model-<id>), else from the release tree's models/<id>/
+  (src/dictation/model.js). The window gets the microphone only while the model is
   installed, only for audio; audio and transcripts never leave the machine
   or reach diagnostics.
 - `run_shell` uses PowerShell 7 (pwsh.exe) on Windows when it is installed,
@@ -196,7 +197,8 @@ protect the folder by name match every name it has had or will have.
   Program Files\Wingman\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
   runs in Electron's main process, src/desktop/electron-launcher.js) and the
-  `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
+  `wingman` command (with `edith` beside it), which runs it with
+  ELECTRON_RUN_AS_NODE=1; site/public/
   install.ps1 verifies that runtime in PowerShell (its pin must match
   src/desktop/electron-runtime.json; a test checks) before any JavaScript
   runs. It downloads the runtime to the temporary folder, unpacks it under
@@ -205,7 +207,7 @@ protect the folder by name match every name it has had or will have.
   program is kept in the user's own folders: only those
   steps run elevated (one prompt), and what they run must stand on its own
   and be checked by hash after it is copied into Program Files\Wingman
-  (EDITH_PER_USER=1 keeps both per user, with no administrator). Updates
+  (WINGMAN_PER_USER=1 keeps both per user, with no administrator). Updates
   there are applied by the Wingman Update scheduled task (SYSTEM), which
   runs only code under Program Files\Wingman and accepts downloaded bytes
   only after checking them, in an admin-only folder, against the signed
@@ -255,8 +257,8 @@ protect the folder by name match every name it has had or will have.
   moves to sessions/unreadable), config-class stores are restored from
   <file>.bak, and it is reported as `store_unreadable` with the store's name
   only. The user sees a quiet notice where it matters: History counts the
-  conversations that could not be read, and the Schedule and Bots pages say
-  when schedule.json was set aside.
+  conversations that could not be read, and the Bots page (where Upcoming
+  lists the schedule) says when schedule.json was set aside.
   Channel switches: a beta user who switches back to stable runs older code
   on newer data. Writers keep top-level fields they do not know, format
   changes are additive, and a breaking change uses a new file name.

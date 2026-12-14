@@ -61,7 +61,7 @@
     "src/desktop/renderer/brand.js": "0b7f27c27d829dc9341bd14f12c6f71ae4af5aad7dbe01a90cf846fb84c9691a",
     "src/desktop/renderer/browser-panel-view.js": "cf5b03246255b849d1b3722ceb9529c4edc802ad6b1241e62b62180ba7297649",
     "src/desktop/renderer/changes-view.js": "2adb2847067824a175012ea03de590417151014884044b0f819b1405b0a936e7",
-    "src/desktop/renderer/chat-actions.js": "157a7634eaa35a341c18fa5cf106747e7f9231c1706cfd1c802fb550c4172033",
+    "src/desktop/renderer/chat-actions.js": "673561f5ae5b6124ba212f76698199a4cc61de4221c4f4d9f087af2ab86b00f3",
     "src/desktop/renderer/chat-store.js": "f40b50abf6c2ea34382b170c6e2f739e1feca3847818b97940157d44b857db0b",
     "src/desktop/renderer/clipboard.js": "8d63be2f2c31c27602226a4ffe1375711a9632725e3de76b01ad432e2c79fdfc",
     "src/desktop/renderer/composer-input.js": "57acbc2d98da0b13f2790e2fa3b19f21e4b69a641bad0ae9e68e35615ed50bf6",
@@ -122,15 +122,12 @@
     "vite.config.js": "dc42d22c5088568a2f70be71b62ef5e331c8d0056b758d11ed1bc2fb369d64b8"
   },
   "packages": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "rolldown": "1.3.4",
-    "scheduler": "0.27.0",
     "vite": "8.4.0"
   },
   "outputs": {
     "assets/index.css": "8874e23e075bb0b4e4968295464157053af6479ca61e84f00c0a091135599e25",
-    "assets/index.js": "77a8f26c23703811d125fa3ea4960e5a4389f0868611485fd13c4e9d09edcddf",
+    "assets/index.js": "16947e2465ac196c20c9a6c9cefdab13279d9d5f2e8cb4b3338a92d8e70c9d69",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }
