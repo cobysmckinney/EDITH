@@ -16,7 +16,7 @@ import { Announcer } from './Announcer.jsx';
 import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
-import { saveRestartRestore, takeRestartRestore } from './restart-restore.js';
+import { saveRestartRestore, restoreToApply } from './restart-restore.js';
 import { startupNotice } from './whats-new-view.js';
 import { fullTour } from './tour-steps.js';
 import { WhatsNewContext } from './Welcome.jsx';
@@ -199,25 +199,26 @@ export function App() {
   useChatEvents(dispatch);
   useSnapshots(store, dispatch);
   const start = useCallback(async () => {
-    const { activeChatId } = await api.ready();
+    const { activeChatId, restore: handed } = await api.ready();
     const view = await api.chats.list();
     dispatch({ type: 'events', events: [{ type: 'chats:status', ...view }], now: Date.now() });
     dispatch({ type: 'select', chatId: activeChatId });
     // A restart into an update (#736): the chat that was open, with the
-    // text that was in its message box.
-    const restore = takeRestartRestore();
+    // text that was in its message box, as main handed it over (#998).
+    const restore = restoreToApply(handed);
     if (restore && view.chats?.some(item => item?.id === restore.chatId)) {
       if (restore.chatId !== activeChatId) layout.select(restore.chatId);
       if (restore.text) handlers.restoreUnsent(restore.chatId, restore.text);
     }
   }, []);
-  // Before Restart: what the next window brings back. The open chat's
-  // message box is on screen, or its draft was kept when it went away.
+  // Before Restart: what the next window brings back, returned for Restart
+  // to hand to main. The open chat's message box is on screen, or its draft
+  // was kept when it went away.
   const prepareRestart = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
     const input = document.getElementById('input');
     const text = input && typeof input.value === 'string' ? input.value : handlers.savedDraft(chatId)?.text ?? '';
-    saveRestartRestore({ chatId, text });
+    return saveRestartRestore({ chatId, text });
   }, []);
   const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
   useEffect(() => {

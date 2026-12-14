@@ -46,6 +46,9 @@ export const BOOKMARK_FIELDS = Object.freeze({ title: 200, note: 300, folder: 60
 export const RENDERER_ERROR_KINDS = ['component', 'script', 'rejection'];
 export const SIGN_IN_CLOUDS = ['Global', 'USGov', 'USGovDoD'];
 export const SIGN_IN_METHODS = ['browser', 'device_code'];
+// What Restart hands the next window: the open chat and its message box's
+// text, at most this long (src/desktop/restart-restore-store.js).
+export const MAX_RESTORE_TEXT = 100_000;
 
 const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 // An error report's frame names: at most 25, each at most 200 characters.
@@ -87,6 +90,9 @@ export const CHECKS = Object.freeze({
   scriptImport: value => Boolean(value) && typeof value === 'object' && typeof value.name === 'string' && SCRIPT_NAME.test(value.name)
     && typeof value.description === 'string' && value.description.length <= 2000,
   samples: value => value instanceof Float32Array && value.length > 0 && value.length <= MAX_DICTATION_SAMPLES,
+  // What Restart hands the next window: null, or { chatId, text }.
+  restartRestore: value => value === null || (isPlainObject(value) && typeof value.chatId === 'string' && CHAT_ID.test(value.chatId)
+    && typeof value.text === 'string' && value.text.length <= MAX_RESTORE_TEXT),
 });
 
 // shape name -> (value, options) => the value sent on: a copy with only the
@@ -98,6 +104,7 @@ export const SHAPES = Object.freeze({
   errorReport: value => ({ kind: value.kind, area: value.area, name: value.name, frames: [...value.frames], components: [...value.components] }),
   scriptImport: value => ({ name: value.name, description: value.description, overwrite: value.overwrite === true }),
   dictationOptions: value => ({ draft: value?.draft === true }),
+  restartRestore: value => (value === null ? null : { chatId: value.chatId, text: value.text }),
   // Text of at most max characters, or null for anything else.
   textOrNull: (value, { max }) => (typeof value === 'string' && value.length <= max ? value : null),
 });

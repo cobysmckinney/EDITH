@@ -20,6 +20,7 @@ export const v = Object.freeze({
   errorReport: () => ['errorReport'],
   scriptImport: () => ['scriptImport'],
   samples: () => ['samples'],
+  restartRestore: () => ['restartRestore'],
 });
 
 // One parameter. check: a check from `v`, or null when main alone decides.

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, session, Tray, nativeImage, nativeTheme } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -46,6 +46,7 @@ import { windowInFront } from './chats/model-done.js';
 import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
+import { saveRestartRestore, takeRestartRestore, restartWaitsMessage } from './restart-restore-store.js';
 import { createTourStore } from './tour.js';
 import { releaseNotesOf } from '../update/release.js';
 import { createConnectionsController } from './connections.js';
@@ -115,6 +116,10 @@ let window, chats, updates, browser, artifacts, dictation, closing = false, inBa
 const TRAY = hasTray();
 const STARTED_HIDDEN = TRAY && startsHidden();
 let inTray = false, relaunchHidden = false, restoreMaximized = false, trayIcon = null, hostCheck = null;
+// What the next window brings back after Restart (#998): set by the window's
+// Restart or Try again just before the restart (restoreForNextWindow), and
+// taken once from the file by this process's first ready() (restoreTaken).
+let restoreForNextWindow = null, restoreTaken = false;
 const resident = createResidentClaim(() => holdDaemon());
 // A quit asked for from outside the window: its close quits, never hides.
 const quitRequests = trackQuitRequests(app);
@@ -459,6 +464,16 @@ const checkSessionId = id => {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
 
+// What the window that restarted into this release handed over (the open
+// chat and its message box's text), once per process: { chatId, text } for a
+// chat still open, or null (#998).
+function restoreAfterRestart() {
+  if (restoreTaken) return null;
+  restoreTaken = true;
+  const restore = takeRestartRestore();
+  return restore && chats.list().chats.some(item => item.id === restore.chatId) ? restore : null;
+}
+
 // Chat lifecycle, input, approvals and per-chat views. Every handler takes
 // the chat id first; the manager validates it (format and existence).
 function installChatHandlers() {
@@ -484,7 +499,7 @@ function installChatHandlers() {
       autoDoneTimer = setInterval(runAutoDone, AUTO_DONE_CHECK_MS);
       autoDoneTimer.unref?.();
     }
-    return { activeChatId };
+    return { activeChatId, restore: restoreAfterRestart() };
   });
   handle('chats:list', () => chats.list());
   handle('chats:create', (options = {}) => {
@@ -689,11 +704,27 @@ function installSettingsHandlers() {
   handle('use-model', (id, model, chatId) => providers.useModel(id, model, chatId));
 }
 
-// Starts the active release in a new window, then closes this one: chats
-// still working finish here in the background (see the close handler).
+// Starts the active release in a new window, then closes this one (see the
+// close handler). What the window handed over is written first, for the next
+// window (#998).
 function restartIntoUpdate() {
   relaunchRequested = true;
-  if (window && !window.isDestroyed()) window.close();
+  const restore = restoreForNextWindow;
+  const close = () => { if (window && !window.isDestroyed()) window.close(); };
+  if (!restore) { close(); return; }
+  saveRestartRestore(restore).catch(() => { /* the window's own copy may still bring it back */ }).finally(close);
+}
+
+// Restart and Try again from the window. A chat still working (or waiting
+// for the user) would go on in this process beside the new release, which
+// then could not open the window's storage or the browser's sign-ins this
+// one holds (#998): the restart waits for the user to let it finish or stop it.
+// restore: what the next window brings back ({ chatId, text } or null).
+function restartFromWindow(restore, start) {
+  const working = chats.runningTasks().length;
+  if (working) throw new Error(restartWaitsMessage(working));
+  restoreForNextWindow = restore;
+  try { return start(); } finally { restoreForNextWindow = null; }
 }
 
 // Whether closing this window starts the new release (startNewWindow).
@@ -707,6 +738,9 @@ function startNewWindow() {
   if (!relaunchPending()) return;
   const node = readEnv(process.env, 'NODE');
   relaunchRequested = false;
+  // What the window stored (Local Storage: its layout, notices, the restore's
+  // own copy) is on disk before the new release opens the same profile.
+  try { session.defaultSession.flushStorageData(); } catch { /* best effort */ }
   app.releaseSingleInstanceLock();
   resident.release();
   spawn(...relaunchCommand({ node, root: installRoot(PACKAGE_ROOT), hidden: relaunchHidden })).unref();
@@ -726,9 +760,9 @@ function installUpdateHandlers() {
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
-  handle('update-restart', () => updates.restart());
+  handle('update-restart', restore => restartFromWindow(restore, () => updates.restart()));
   // The active release did not start (src/update/boot-guard.js): start it again, or close the notice.
-  handle('update-retry', () => updates.retryRelease());
+  handle('update-retry', restore => restartFromWindow(restore, () => updates.retryRelease()));
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
   // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
@@ -1468,17 +1502,20 @@ app.whenReady().then(async () => {
   // Opening Wingman again shows them as finishing in the background.
   // relaunching: Restart to update starts the new release, whose window runs
   // the scheduler; the background scheduler is not started besides it (#914).
+  // Restart waits while chats work (restartFromWindow), so this is only a
+  // chat that started working as the window closed: the new release starts
+  // once it has finished, never beside this process while it still holds the
+  // window's storage and the browser's profile (#998).
   const continueInBackground = ({ relaunching = false } = {}) => {
     inBackground = true;
     scheduler.stop();
     if (!relaunching) handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
-    const count = chats.drain({ onDone: () => app.quit() });
+    const count = chats.drain({ onDone: () => { if (relaunching) startNewWindow(); app.quit(); } });
     recordDiagnostic('desktop_background', { count });
     // Pages nobody can see any more: the user's close, Wingman's go quiet.
     browser.continueWithoutWindow();
-    startNewWindow();
     window.destroy();
   };
   let choosing = false;

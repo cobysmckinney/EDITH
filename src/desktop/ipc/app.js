@@ -3,7 +3,8 @@
 import { arg, method, v } from './declare.js';
 
 export default [
-  // Restores the open chats and starts the active one: { activeChatId }.
+  // Restores the open chats and starts the active one: { activeChatId,
+  // restore } (restore: what a restart into an update handed over, once, or null).
   method('ready', 'ready'),
   method('forceQuit', 'force-quit'),
   method('debug', 'debug'),
