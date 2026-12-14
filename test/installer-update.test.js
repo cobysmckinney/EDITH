@@ -17,7 +17,7 @@ import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
 import { checkChannel, lockFingerprint, pruneVersions } from "../src/update/updater.js";
 import { activeVersionEntry, activeVersionRoot, lockStaging, readActive, versionPath } from "../src/update/versions.js";
-import { install, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
+import { install, installOptions, reportResult, silentReporter, DEFAULT_BASE, NOTHING_TO_DO } from "../site/public/install.mjs";
 import { installerSources, releaseFiles } from "./installer-release.js";
 import { everyPowerShell, spawnPowerShell } from "./powershells.js";
 import { installerDownloads } from "../src/update/install-release.js";
@@ -291,6 +291,32 @@ test("where fetch is refused, the release's installer downloads with curl, and a
   assert.equal(readFileSync(path, "utf8"), "dependencies");
 });
 
+// #983: run as an administrator, install.ps1 gives --runtime-dir (Program
+// Files\Wingman\electron), and the release's installer prepares and prunes
+// desktop runtimes there, never in the user's own %LOCALAPPDATA%.
+test("--runtime-dir reaches the release's installer, which then works only in that folder", async (t) => {
+  const options = quietOptions(t);
+  const { site, target } = await installed(t, options);
+  const record = join(folder(t), "received.json");
+  // A release whose installer only records what it was given.
+  const standIn = `import { writeFileSync } from "node:fs";\nexport async function installRelease(options) {\n` +
+    `  writeFileSync(${JSON.stringify(record)}, JSON.stringify({ runtimeDirectory: options.runtimeDirectory ?? null }));\n` +
+    `  return { status: "up-to-date", directory: options.directory, channel: "stable", version: "5.1.0", commit: "${TWO}" };\n}\n`;
+  site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { files: { "src/update/install-release.js": standIn } }));
+  const { prepareRuntime: _p, pruneRuntimes: _q, ...passed } = options;
+  const machineRuntimes = join(folder(t), "Program Files", "Wingman", "electron");
+  await install({ directory: target, base: site.base, ...passed, runtimeDirectory: machineRuntimes });
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), { runtimeDirectory: machineRuntimes });
+  await install({ directory: target, base: site.base, ...passed });
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), { runtimeDirectory: null }, "without it, the release's own default");
+
+  // From the command line, as install.ps1 runs it.
+  assert.deepEqual(installOptions(["--dir", target, "--runtime-dir", machineRuntimes], {}),
+    { directory: target, channel: null, base: DEFAULT_BASE, runtimeDirectory: machineRuntimes });
+  assert.deepEqual(installOptions(["--dir", target, "--channel", "beta"], {}), { directory: target, channel: "beta", base: DEFAULT_BASE });
+  assert.throws(() => installOptions(["--dir", target, "--runtime-dir"], {}), /--runtime-dir needs a folder/);
+});
+
 test("the installer says what it did: installed, updated, or nothing to do", () => {
   const said = (result) => {
     const lines = [];
@@ -418,12 +444,13 @@ for (const host of everyPowerShell()) {
 test(`install.ps1 run again updates: it asks for a channel only when one was given, and says what happened (${host.image})`, windowsOnly, async (t) => {
   const failed = await runInstallPs1(t, host, 1);
   assert.match(failed, /Updating Wingman/);
-  assert.match(failed, /STAND-IN RAN --dir \S+EDITH END/, "no --channel: the copy keeps the one it follows");
+  // Run as an administrator (CI), the runtime folder under Program Files too (#983).
+  assert.match(failed, /STAND-IN RAN --dir \S+EDITH( --runtime-dir .+\\Wingman\\electron)? END/, "no --channel: the copy keeps the one it follows");
   assert.match(failed, /Nothing was changed\./);
   assert.doesNotMatch(failed, /Nothing was installed/);
   // Updated, then the installed copy's own setup is looked for (this stand-in has none).
   const updated = await runInstallPs1(t, host, 0, { EDITH_CHANNEL: "beta" });
-  assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta END/);
+  assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta( --runtime-dir .+\\Wingman\\electron)? END/);
   assert.match(updated, /Wingman is updated, but its setup did not finish/);
   const current = await runInstallPs1(t, host, 3);
   assert.match(current, /Wingman is installed, but its setup did not finish/);
