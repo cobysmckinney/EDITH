@@ -61,7 +61,7 @@
     "src/desktop/renderer/brand.js": "0b7f27c27d829dc9341bd14f12c6f71ae4af5aad7dbe01a90cf846fb84c9691a",
     "src/desktop/renderer/browser-panel-view.js": "2914a815de898226aa78cd3c39fad61c6c569b1d8774de1513e2c5f5989ca76e",
     "src/desktop/renderer/changes-view.js": "2adb2847067824a175012ea03de590417151014884044b0f819b1405b0a936e7",
-    "src/desktop/renderer/chat-actions.js": "157a7634eaa35a341c18fa5cf106747e7f9231c1706cfd1c802fb550c4172033",
+    "src/desktop/renderer/chat-actions.js": "673561f5ae5b6124ba212f76698199a4cc61de4221c4f4d9f087af2ab86b00f3",
     "src/desktop/renderer/chat-store.js": "f40b50abf6c2ea34382b170c6e2f739e1feca3847818b97940157d44b857db0b",
     "src/desktop/renderer/clipboard.js": "8d63be2f2c31c27602226a4ffe1375711a9632725e3de76b01ad432e2c79fdfc",
     "src/desktop/renderer/composer-input.js": "57acbc2d98da0b13f2790e2fa3b19f21e4b69a641bad0ae9e68e35615ed50bf6",
@@ -130,7 +130,7 @@
   },
   "outputs": {
     "assets/index.css": "8874e23e075bb0b4e4968295464157053af6479ca61e84f00c0a091135599e25",
-    "assets/index.js": "6c7e8c799a7bcf9ed6085ca45b1847f03e49dc1c9a0e2b661ca94034c0276bbc",
+    "assets/index.js": "4d064ae2caee9c7a587de17d7935bf47fb0ca7fea9595726f04370b5db491e6c",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }
