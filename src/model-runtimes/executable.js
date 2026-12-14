@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, join, extname, isAbsolute, win32 } from 'node:path';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { dirname, join, extname, isAbsolute, posix, win32 } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
 const WARM_UP_TIMEOUT_MS = 60_000;
@@ -47,10 +47,31 @@ export function searchablePathEntries(pathValue = '', platform = 'win32') {
   return pathValue.split(platform === 'win32' ? win32.delimiter : ':').filter(entry => isFullyQualifiedPath(entry, platform));
 }
 
+// A runnable file: a regular file (links followed), executable outside Windows.
+export function isProgram(path, platform = process.platform) {
+  try {
+    if (!statSync(path).isFile()) return false;
+    if (platform !== 'win32') accessSync(path, constants.X_OK);
+    return true;
+  } catch { return false; }
+}
+
+// macOS and Linux: the codex program by its full path. A bare name is looked
+// up in the fully qualified PATH folders only, as Claude Code is: spawn() by
+// bare name would also search an empty PATH entry, the current folder (#992).
+// A relative path would name a file in the current folder too, so it is refused.
+function posixCodexCommand(value, env) {
+  if (posix.isAbsolute(value)) return { file: value, args: ['app-server'] };
+  if (value.includes('/')) throw new Error('WINGMAN_CODEX_PATH must be the full path of the codex program.');
+  const path = searchablePathEntries(env.PATH || '', 'posix').map(folder => posix.join(folder, value)).find(candidate => isProgram(candidate, 'posix'));
+  if (!path) throw new Error('Cannot find Codex. Install it or set WINGMAN_CODEX_PATH to its executable.');
+  return { file: path, args: ['app-server'] };
+}
+
 // Windows npm .cmd shims cannot be spawned safely without a command shell.
 // Resolve the official JS entry point and invoke Node directly instead.
 export function codexCommand(value = 'codex', platform = process.platform, env = process.env) {
-  if (platform !== 'win32') return { file: value, args: ['app-server'] };
+  if (platform !== 'win32') return posixCodexCommand(value, env);
   const candidates = isAbsolute(value) ? [value] : searchablePathEntries(env.PATH || '')
     .flatMap(directory => [join(directory, value), join(directory, value + '.exe'), join(directory, value + '.cmd')]);
   const path = candidates.find(candidate => existsSync(candidate));
