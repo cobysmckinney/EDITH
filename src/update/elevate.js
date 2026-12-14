@@ -21,7 +21,9 @@
 // steps first make one in Program Files\Wingman that only administrators
 // can use and point TEMP and TMP at it (withAdminTemp,
 // src/update/admin-temp.js), so neither the program nor what it starts
-// writes or unpacks in this user's.
+// writes or unpacks in this user's. They also remove NODE_OPTIONS and the
+// other Node.js settings that load code, which the administrator's
+// environment takes from this user's (#982).
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +33,7 @@ import { join } from "node:path";
 import { elevatedPowerShellHost, knownMachineFolders, powerShell7, powerShellChildEnv } from "../windows-system.js";
 import { refuseElevationUnderTests } from "../test-elevation-guard.js";
 import { isProgressLine } from "./progress-lines.js";
-import { withAdminTemp } from "./admin-temp.js";
+import { NODE_CODE_SETTINGS, withAdminTemp } from "./admin-temp.js";
 import { removeTreeNoFollowLines } from "./remove-tree-powershell.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
@@ -104,6 +106,7 @@ export function elevatedSteps({ program, args = [], env = {}, outputId, after = 
   const lines = ["$ErrorActionPreference = 'Stop'", ...outputFolderLines(outputId)];
   for (const [name, value] of Object.entries(env)) {
     if (!ENV_NAME.test(name)) throw new Error(`Not an environment variable name: ${name}`);
+    if (NODE_CODE_SETTINGS.includes(name.toUpperCase())) throw new Error(`${name} is not given to a program run as an administrator.`);
     lines.push(`$env:${name} = ${powerShellLiteral(value)}`);
   }
   const file = (name) => `(Join-Path $elevatedOutput '${OUTPUT_FILES[name]}')`;
