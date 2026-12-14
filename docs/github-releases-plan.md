@@ -298,9 +298,16 @@ The release, management and Pages workflows share one `concurrency` group
 | Environment | Branches | Protection | Holds |
 | --- | --- | --- | --- |
 | `signing` | `next`, `master` | branch rule only | **variables** (not secrets): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ARTIFACT_SIGNING_ENDPOINT`, `ARTIFACT_SIGNING_ACCOUNT=wingmansigning`, `ARTIFACT_SIGNING_PROFILE=WingmanPublic` |
-| `release` | `next`, `master` | branch rule only | **secrets** `EDITH_RELEASE_KEY_PEM` (Ed25519 private key; the name `publish.yml` already uses) and `RELEASE_STATE_DEPLOY_KEY` |
+| `release` | `next`, `master`; tags `nightly-*`, `v*` | branch rule only | **secrets** `EDITH_RELEASE_KEY_PEM` (Ed25519 private key; the name `publish.yml` already uses) and `RELEASE_STATE_DEPLOY_KEY` |
 | `stable-approval` | `master` | **required reviewer: the owner** | nothing; a gate job that stable and stable management actions need |
-| `github-pages` | `master` | branch rule only | created by Pages |
+| `github-pages` | `next`, `master` | branch rule only | created by Pages |
+
+GitHub checks an environment's branches against the branch a run was
+started on (its `--ref`), not the code a job checks out. So every run that
+needs `stable-approval` (a stable release, a dry run too, and the stable and
+`bridge-target` actions of `release-manage.yml`) is started on `master`:
+`gh workflow run release.yml --ref master -f channel=stable`. Started on the
+default branch, `next`, its `approve` job fails and nothing after it runs.
 
 Keeping signing (Azure, Windows, after `npm ci`) apart from the Ed25519 key
 (Linux, no `npm ci`) means third-party npm code never runs in a job that can
@@ -310,8 +317,10 @@ built-ins and `src/update`.
 ### 3.2 `release.yml`: nightly beta and stable
 
 Triggers: a `schedule` (nightly, Pacific night; it runs on the default branch,
-`next`), `push` to `master` (stable, behind `stable-approval`), and
-`workflow_dispatch` (channel, ref, `dry_run`).
+`next`) and `workflow_dispatch` (`channel`, `fix`, `dry_run`): a beta by hand
+from `next`, a stable by hand from `master` (`--ref master`, behind
+`stable-approval`, 3.1). There is no `push` trigger: merging `next` into
+`master` publishes nothing until the owner starts the stable run.
 
 1. **plan** (ubuntu, contents: read). Uses `release-plan.js`, which reads
    `release-state` instead of `/content/`. It decides whether to publish
@@ -369,7 +378,7 @@ Triggers: a `schedule` (nightly, Pacific night; it runs on the default branch,
 8. **publish** (ubuntu, environment `release`, `contents: write`): publish
    the draft (stable with `--latest`; beta as a pre-release), HEAD-check every
    asset URL, commit the signed manifests to `release-state/live` and
-   `history`, then `gh workflow run pages.yml --ref master`. That dispatch
+   `history`, then `gh workflow run pages.yml --ref next`. That dispatch
    works with `GITHUB_TOKEN`
    ([GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token)).
    For beta it updates `/content/channels/beta.json` only before 27.1.0, or
@@ -392,7 +401,8 @@ Triggers: a `schedule` (nightly, Pacific night; it runs on the default branch,
 
 `workflow_dispatch` with `action` (`renew`, `pause`, `rollback`,
 `bridge-target`), `channel`, `to`, `force`, and for `bridge-target` a tag.
-Environment `release`; stable actions also need `stable-approval`. It calls
+Environment `release`; stable actions and `bridge-target` also need
+`stable-approval`, so they are started with `--ref master` (3.1). It calls
 `renewChannels` or `withdrawRelease` with the hooks from 2.3, then dispatches
 `pages.yml`. A daily `schedule` runs `renew` with `within: 45`.
 
@@ -603,7 +613,7 @@ Deleted by the owner on 2026-12-13 (P6, without the 30-day wait).
 | #737 deploying in an organization | Its page lists the allowed hosts (5.2). The install command stays on `agent.ascii.computer`; check that `irm` works on Pages (4.4). |
 | #738 faster first install | Step 4 (a CDN) is done by the move: release assets come from GitHub's CDN. Step 3 becomes a build matrix (ubuntu and macos runners, free on a public repository) that adds platforms to `deps-<fingerprint>`. Steps 1 and 2 are unchanged. Re-measure against GitHub. |
 | #739 download inbox | Mechanism unchanged; the host list changes (as #729). |
-| #740 merging the release PR publishes | Becomes `release.yml` on `push` to `master`, behind `stable-approval`, instead of a server polling every 15 minutes. It stops publishing `objects/` except for the Pages bridge. The documentation rewrite is 5.2. Follow-up PRs: see 3.2 step 10. |
+| #740 merging the release PR publishes | Becomes `release.yml` started by hand on `master` (`--ref master`), behind `stable-approval`, instead of a server polling every 15 minutes. It stops publishing `objects/` except for the Pages bridge. The documentation rewrite is 5.2. Follow-up PRs: see 3.2 step 10. |
 | #741 sign native binaries | The binaries are signed by the Artifact Signing action in step 4, not jsign. **Owner decision G** (6.3): under application whitelisting, signing changes the files' hashes, so check with IT whether rules are by hash or by publisher before turning this on. The runtime command is moot while Electron is frozen (#827). |
 | #803 CI | The "minutes" problem goes away on a public repository (standard runners are free). Electron's Node, test timeouts, the 5.1 lane only when relevant, and the nightly full run stay. The nightly run gates `release.yml`'s nightly. |
 
