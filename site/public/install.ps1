@@ -890,6 +890,11 @@ function Install-Wingman {
     # otherwise keeps the one it follows.
     $arguments = @('--dir', $directory)
     if ($chosenChannel) { $arguments += @('--channel', $channel) }
+    # Run as an administrator, or for a copy under Program Files, an update
+    # puts a new desktop runtime, and prunes old ones, under Program Files
+    # too: never in this user's own folder, where any program running as the
+    # user could swap a folder for a junction (#983).
+    if ($installNeedsAdmin -or $administrator -or (Test-UnderProgramFiles $directory)) { $arguments += @('--runtime-dir', $machineRuntimes) }
     if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }
     else {
       try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }
