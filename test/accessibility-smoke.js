@@ -128,24 +128,29 @@ async function reflow(screen) {
 
 // A key press the page takes as the user's own (trusted).
 async function press(key, code = 9) {
-  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: code });
-  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+  const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code };
+  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+  await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
 }
 
 // Tab through the screen: each stop is on screen and visibly marked (an
 // outline or a ring), and the order never stalls. What is found is noted;
 // a stop that cannot be seen at all fails.
-async function keyboard(screen, required = []) {
-  // Zoom can unmount the last focused control. Start a panel walk on its
-  // switch so Chromium doesn't send the first Tab outside the document.
-  await js("document.activeElement?.blur(); window.scrollTo(0, 0); document.getElementById('panel-browser')?.focus(); true");
-  const seen = new Set();
+async function keyboard(screen, required = [], from = 'panel-browser') {
+  // Zoom can unmount the focused control. Begin before the section being
+  // tested so reaching it never depends on Tab wrapping past the composer.
+  await js(`document.activeElement?.blur(); window.scrollTo(0, 0);
+    document.getElementById(${JSON.stringify(from)})?.focus();
+    window.a11yTabStops = new WeakSet(); true`);
+  const stops = [];
   const missing = new Set(required);
   for (let stop = 0; stop < MAX_TAB_STOPS; stop++) {
     await press('Tab');
     const at = await js(`(() => {
       const node = document.activeElement;
-      if (!node || node === document.body) return null;
+      // Scrolling can put different rows at the same coordinates.
+      if (!node || node === document.body || window.a11yTabStops.has(node)) return null;
+      window.a11yTabStops.add(node);
       const name = node.id ? '#' + node.id : node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.trim().split(/\\s+/).join('.') : '');
       const box = node.getBoundingClientRect();
       const style = getComputedStyle(node);
@@ -155,20 +160,21 @@ async function keyboard(screen, required = []) {
       for (let around = node.parentElement, up = 0; !marked && around && up < 3; around = around.parentElement, up++) marked = around.matches(':focus-within') && ring(around);
       const shown = box.width > 0 && box.height > 0 && style.visibility !== 'hidden';
       const matches = ${JSON.stringify(required)}.filter(selector => node.matches(selector));
-      return { name, marked, shown, matches, path: name + '@' + Math.round(box.left) + ',' + Math.round(box.top) };
+      return { name, marked, shown, matches };
     })()`);
     if (!at) break;
-    if (seen.has(at.path)) break;
-    seen.add(at.path);
+    stops.push(at.name);
     for (const selector of at.matches) missing.delete(selector);
     if (!at.shown) failures.push(`${screen}: keyboard focus on something not shown: ${at.name}`);
     else if (!at.marked) notes.push(`${screen}: focus not marked by an outline or ring: ${at.name}`);
   }
+  await js("delete window.a11yTabStops");
+  if (missing.size || process.env.A11Y_TRACE) console.log(screen, 'Tab stops', stops.join(' → '));
   for (const selector of missing) failures.push(`${screen}: Tab did not reach ${selector}`);
-  if (seen.size === 0) notes.push(`${screen}: Tab reaches nothing`);
+  if (stops.length === 0) notes.push(`${screen}: Tab reaches nothing`);
 }
 
-async function check(screen, { keys = true, required = [] } = {}) {
+async function check(screen, { keys = true, required = [], from } = {}) {
   screens++;
   await settle();
   for (const theme of ['dark', 'light']) {
@@ -179,7 +185,7 @@ async function check(screen, { keys = true, required = [] } = {}) {
   nativeTheme.themeSource = 'dark';
   await namesWithoutTitles(screen);
   await reflow(screen);
-  if (keys) await keyboard(screen, required);
+  if (keys) await keyboard(screen, required, from);
   console.log(`checked: ${screen}`);
 }
 
@@ -287,9 +293,11 @@ async function run() {
   await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
   await js("document.getElementById('desktop-overlay').remove()");
   await until(visible, 'closing the overlay reveals the desktop');
-  await js("document.getElementById('panel-close').click()");
+  await js("document.getElementById('panel-close').focus()");
+  await press(' ', 32);
   await until("!!document.querySelector('.rdp-hidden') && window.a11yDemo.surface?.bounds === null", 'the active session remains visible while hidden');
-  await check('Hidden Remote Desktop', { required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
+  // Settings is the last sidebar button before the workspace banners.
+  await check('Hidden Remote Desktop', { from: 'settings', required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
   await js("document.querySelector('.rdp-hidden button').click()");
   await until(visible, 'reopening the same remote desktop');
   await showDesktop('ended');
@@ -300,7 +308,7 @@ async function run() {
     window.a11yDemo.deliver({ type: 'schedule-changed' })`);
   await until("!!document.querySelector('.managed-notice summary') && !document.getElementById('rdp-toggle')", 'the administrator policy takes effect');
   await js("document.querySelector('.managed-notice summary').click()");
-  await check('Managed by your organization', { required: ['.managed-notice summary'] });
+  await check('Managed by your organization', { from: 'settings', required: ['.managed-notice summary'] });
   await js("window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
   await until("!document.querySelector('.managed-notice')", 'the managed policy sample closes');
   await until("!document.getElementById('rdp-toggle') && !document.getElementById('rdp-panel')", 'the demo closes Remote Desktop');
