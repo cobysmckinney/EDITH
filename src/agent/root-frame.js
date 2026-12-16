@@ -16,7 +16,7 @@ import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { isHostRequestStart } from "../host-requests.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
-import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
+import { applyFeatureMessage, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
@@ -107,6 +107,7 @@ export function installRootFrame(ctx) {
       for (const name of carried) activeSkills.add(name);
       ui.setPlan?.(ctx.plan);
     }
+    applyFeatureMessage(ctx.featureStates, ctx.activeTaskEvidence.taskId, text);
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
     if (!linkedTaskId) ctx.latestTaskUpdate = null;
     // Until the request ends (src/agent/continuation.js) the task counts as
@@ -211,6 +212,9 @@ export function installRootFrame(ctx) {
     // ask for a wrap-up instead of more tool calls, so the work so far
     // reaches the user instead of a bare limit error.
     onLastRound(turn, reason = "rounds") {
+      // The limit, not the model, ended the work: the request ends Partial
+      // at best, so a plain message continues the task (src/agent/request.js).
+      turn.current.cutShort = reason;
       const limit = reason === "deadline" ? "This request has used its time budget (REQUEST_DEADLINE_MS)."
         : "This is the last reply allowed for this request (MAX_TOOL_ROUNDS).";
       turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}
@@ -233,6 +237,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
   function applyPendingUpdate(current, turn) {
     if (!current.pendingUpdate || !isCurrent(current) || current.controller.signal.aborted) return false;
     const update = current.pendingUpdate;
+    applyFeatureMessage(ctx.featureStates, update.taskId, update.text);
     const prior = ctx.latestTaskUpdate;
     current.pendingUpdate = null;
     ctx.latestTaskUpdate = { taskId: update.taskId, text: update.text, status: 'applied' };

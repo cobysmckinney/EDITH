@@ -8,7 +8,7 @@ import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
-import { effectLines, effectView } from '../../approval-wording.js';
+import { effectLines, effectView, MAX_APPROVAL_LABEL } from '../../approval-wording.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
 import { formatDate } from './date-format.js';
 import { boundedText } from './text-format.js';
@@ -721,7 +721,8 @@ const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
 function targetsView(targets) {
   if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
   const hosts = targets.hosts.slice(0, 100).filter((host) => host && typeof host.name === 'string')
-    .map((host) => ({ name: text(host.name, 80), production: host.production === true, readOnly: host.read_only === true }));
+    .map((host) => ({ name: text(host.name, 80), production: host.production === true, readOnly: host.read_only === true,
+      ...(host.destination ? { destination: text(host.destination, 350) } : {}) }));
   const count = Number.isSafeInteger(targets.count) && targets.count >= hosts.length ? targets.count : hosts.length;
   const reasons = (Array.isArray(targets.reasons) ? targets.reasons : []).slice(0, 5).map((reason) => text(reason, 300)).filter(Boolean);
   return { count, hosts, reasons, production: hosts.filter((host) => host.production).length };
@@ -757,8 +758,10 @@ export function approvalView(prompt) {
   const targets = targetsView(prompt?.targets);
   // The card shows the requesting subagent as a badge.
   const agent = text(prompt?.agent, 40);
-  const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
-  const careful = risky || Boolean(targets?.reasons.length);
+  const details = approvalDetails(text(prompt?.label, MAX_APPROVAL_LABEL), { agent, risky, targets });
+  const required = prompt?.reviewRequired === true;
+  const careful = risky || required || Boolean(targets?.reasons.length);
+  const allowAlways = prompt?.allowAlways === true && !elevated && !required;
   // What, Where, Undo and Why (src/approval-wording.js): the same lines the
   // terminal shows; none when the call could not be described.
   const effect = effectView(prompt?.effect);
@@ -766,9 +769,9 @@ export function approvalView(prompt) {
     effect, lines: effect ? effectLines(effect, prompt?.reason) : [],
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
-    allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
+    allowAlways, defaultAction: careful || elevated ? 'deny' : 'approve',
     // What "Always allow" saves, or why it is not offered.
-    alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
+    alwaysScope: allowAlways ? text(prompt?.alwaysScope, 2_000) : '',
     alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
     title: effect ? effect.title
       : risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')

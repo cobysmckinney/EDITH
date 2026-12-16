@@ -287,9 +287,22 @@ async function run() {
   await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
   await js("document.getElementById('desktop-overlay').remove()");
   await until(visible, 'closing the overlay reveals the desktop');
+  await js("document.getElementById('panel-close').click()");
+  await until("!!document.querySelector('.rdp-hidden') && window.a11yDemo.surface?.bounds === null", 'the active session remains visible while hidden');
+  await check('Hidden Remote Desktop', { required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
+  await js("document.querySelector('.rdp-hidden button').click()");
+  await until(visible, 'reopening the same remote desktop');
   await showDesktop('ended');
   await until("window.a11yDemo.surface?.bounds === null", 'disconnect removes the desktop');
-  await js("document.getElementById('panel-close').click(); window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
+  await js(`document.getElementById('panel-close').click();
+    window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
+      disableRemoteDesktop: true, disableCustomTools: true, disableScheduledRuns: true };
+    window.a11yDemo.deliver({ type: 'schedule-changed' })`);
+  await until("!!document.querySelector('.managed-notice summary') && !document.getElementById('rdp-toggle')", 'the administrator policy takes effect');
+  await js("document.querySelector('.managed-notice summary').click()");
+  await check('Managed by your organization', { required: ['.managed-notice summary'] });
+  await js("window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
+  await until("!document.querySelector('.managed-notice')", 'the managed policy sample closes');
   await until("!document.getElementById('rdp-toggle') && !document.getElementById('rdp-panel')", 'the demo closes Remote Desktop');
 
   // Every place in the sidebar; Settings tab by tab.

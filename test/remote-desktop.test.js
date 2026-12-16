@@ -165,7 +165,7 @@ test('Stop releases an agent waiting on the confirmation even if the dialog repl
   assert.equal(children.length, 0);
 });
 
-test('the real agent loads the hosts group and requests RDP in its own desktop chat', { skip: process.platform !== 'win32' }, async () => {
+test('the real agent loads the hosts group and requests RDP in its own desktop chat', { skip: process.platform !== 'win32' }, async t => {
   const { CONFIG_DIR, CONFIG_PATH } = await import('../src/constants.js');
   assert.ok(CONFIG_DIR.startsWith(home.home));
   mkdirSync(CONFIG_DIR, { recursive: true });
@@ -174,6 +174,8 @@ test('the real agent loads the hosts group and requests RDP in its own desktop c
   const { createDesktopUI } = await import('../src/desktop/ui.js');
   const { finishReply } = await import('../src/api.js');
   const { addHost } = await import('../src/hosts.js');
+  const feature = (await import('../src/features/remote-hosts.js')).default;
+  const transport = t.mock.method(feature.handlers, 'run_remote', () => ({ error: 'Offline fixture' }));
   addHost({ name: 'lab', address: 'lab.example.invalid' });
   const ui = createDesktopUI(() => {});
   const attempts = [];
@@ -193,6 +195,26 @@ test('the real agent loads the hosts group and requests RDP in its own desktop c
   assert.deepEqual(attempts, [{ chat: chatId, address: 'lab.example.invalid', port: 3389 }]);
   const reply = agent.conversation.find(message => message.tool_call_id === 'open_remote_desktop');
   assert.match(reply.content, /did not confirm sign-in/);
+  // The real dispatcher, with model, approvals and remote execution stubbed.
+  addHost({ name: 'other', address: 'other.example.invalid' });
+  const prompts = [];
+  ui.confirmTool = async tool => { prompts.push(tool); return false; };
+  const target = agent.featureAction('remoteDesktopHosts').find(host => host.name === 'lab').target;
+  const command = hosts => call('run_remote', { hosts, command: 'Get-Date' });
+  replies.push(command(['other']));
+  await agent.submit(`Earlier draft\n\n${target}\nUse run_remote to check the time.`);
+  assert.equal(prompts.length, 0);
+  assert.match(agent.conversation.findLast(message => message.tool_call_id === 'run_remote').content, /limited to its Remote Desktop target/);
+  replies.push(command(['lab']));
+  await agent.submit(`${target}\nUse run_remote to check the time.`);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].targets.reasons.join(' '), /separate command connection/);
+  assert.match(prompts[0].targets.hosts[0].destination, /lab\.example\.invalid · WinRM 5985/);
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+test('a running test cannot start the live Remote Desktop control', () => {
+  assert.throws(() => startControl({ address: 'desktop.example.invalid', port: 3389 }, 0), /cannot start a live Remote Desktop/);
 });
 
 test('Windows can host and configure the Microsoft smart card control offline', { skip: process.platform !== 'win32', timeout: 45000 }, async t => {

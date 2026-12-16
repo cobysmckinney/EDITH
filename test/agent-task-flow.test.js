@@ -234,6 +234,22 @@ test("a failed step that a later call of the same tool carried out no longer blo
   assert.equal(taskOutcome(evidenceWith(["delete_path", { path: first }, { error: "busy" }], ["delete_path", { path: first }, { ok: true }])), "Finished");
 });
 
+test("a different request through the same tool cannot erase a denial, even after recovery", () => {
+  for (const [tool, denied, other] of [
+    ["graph_request", { method: "POST", path: "/me/sendMail" }, { method: "PATCH", path: "/me/messages/x" }],
+    ["run_remote", { hosts: ["first"], command: "Get-Date" }, { hosts: ["second"], command: "Get-Date" }],
+    ["change_apply", { id: "one" }, { id: "two" }],
+    ["memory_save", { name: "first" }, { name: "second" }],
+  ]) {
+    const task = evidenceWith([tool, denied, { denied: true }], [tool, other, { ok: true }]);
+    assert.equal(taskOutcome(task), "Blocked", tool);
+    const restored = createTaskEvidence(task.taskId, task.snapshot());
+    assert.equal(taskOutcome(restored), "Blocked", tool);
+    restored.record(tool, denied, { ok: true }, "mutating");
+    assert.equal(taskOutcome(restored), "Finished", tool);
+  }
+});
+
 test("/task lists open actions by number, and /scope-drop takes a number or all", async () => {
   let round = 0;
   const ui = mockUi();
@@ -442,8 +458,32 @@ test("a request past its deadline between rounds wraps up with a normal final re
   assert.equal(round, 2);
   assert.match(sent[1].text, /used its time budget \(REQUEST_DEADLINE_MS\)/);
   assert.equal(sent[1].options.toolChoice, "none");
-  assert.deepEqual(endRuns(ui), ["Finished"]);
+  // The budget, not the model, ended the work: Partial, and the next plain
+  // message continues the task, as the wrap-up note told the model.
+  assert.deepEqual(endRuns(ui), ["Partial"]);
+  assert.equal(ui.events.filter((event) => event[0] === "continuation").at(-1)[1]?.outcome, "Partial");
   assert(!ui.events.some((event) => event[0] === "message" && /ERROR/.test(event[1])));
+});
+
+test("a request the round limit wrapped up is Partial and continues with a plain message; one that finishes in time is not", async () => {
+  config("MAX_TOOL_ROUNDS=2\n");
+  const ui = mockUi();
+  let wrapUp = true;
+  const tools = [custom("probe", () => ({ ok: true }), "read-only")];
+  const { agent } = await agentWith(async (messages) => {
+    const lastRound = messages.some((message) => String(message.content ?? "").includes("last reply allowed"));
+    if (lastRound) return final("Read two files; the third is still to do.");
+    return wrapUp ? call("probe") : final("All three read.");
+  }, { tools, ui });
+  await agent.submit("Read the three files");
+  assert.deepEqual(endRuns(ui), ["Partial"]);
+  const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+  assert.deepEqual(agent.sessionSnapshot().openTask, { taskId, outcome: "Partial" });
+  wrapUp = false;
+  await agent.submit("go on");
+  assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId, "the plain message continued the task");
+  assert.deepEqual(endRuns(ui), ["Partial", "Finished"]);
+  agent.quit();
 });
 
 test("a step that never returns is still ended by the hard backstop", async () => {

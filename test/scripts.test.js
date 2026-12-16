@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-scripts-")));
@@ -48,7 +49,7 @@ const handlers = features.bindFeatureHandlers(states, "agent-scripts-test");
 after(async () => {
   await features.disposeFeatureStates(states);
   disposeScriptCheck();
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 const PARAM_SCRIPT = [
@@ -462,11 +463,16 @@ test("script_run host: parameters arrive as data on the host; read_only, product
   const hostsModule = await import("../src/hosts.js");
   for (const host of [{ name: "web-scripts", address: "web-scripts.corp.example" }, { name: "ro-scripts", address: "ro.corp.example", read_only: true },
     { name: "prod-scripts", address: "prod.corp.example", production: true }]) if (!hostsModule.getHost(host.name)) hostsModule.addHost(host);
-  const setup = await handlers.run_shell({ command: FAKE_REMOTING });
-  assert.equal(setup.exit_code, 0, setup.stderr);
+  // Install the stand-ins in the very same invocation as the wrapper.
+  // A restarted shell cannot lose them and try the real transport.
+  const { createWinRmTransport } = await import("../src/remote.js");
+  const { chatPowerShellSession } = await import("../src/ps-session.js");
+  const offline = { winrm: createWinRmTransport({ sessionFor: state => ({
+    run: (request, options) => chatPowerShellSession(state).run({ ...request, command: FAKE_REMOTING + "\n" + request.command }, options),
+  }) }) };
 
   const text = "'; Remove-Item -LiteralPath 'C:\\nope'; $(calc) \"x\"";
-  const result = await handlers.script_run({ name: "Echo-Params", parameters: { Text: text, Items: [text, "b"], Count: "5", Flag: true }, host: "web-scripts" });
+  const result = await handlers.script_run({ name: "Echo-Params", parameters: { Text: text, Items: [text, "b"], Count: "5", Flag: true }, host: "web-scripts" }, offline);
   assert.equal(result.ok, true, JSON.stringify(result).slice(0, 2000));
   assert.equal(result.exit_code, 0);
   assert.equal(result.results.length, 1);
@@ -481,7 +487,7 @@ test("script_run host: parameters arrive as data on the host; read_only, product
 
   const failing = "param([int]$Code = 3)\r\nWrite-Output 'before'\r\nexit $Code\r\n";
   await handlers.script_save({ name: "Exit-Code", text: failing, description: "Exits with a code." });
-  const exited = await handlers.script_run({ name: "Exit-Code", parameters: { Code: 4 }, host: "web-scripts" });
+  const exited = await handlers.script_run({ name: "Exit-Code", parameters: { Code: 4 }, host: "web-scripts" }, offline);
   assert.equal(exited.exit_code, 4, JSON.stringify(exited).slice(0, 1500));
   assert.equal(exited.ok, false);
   assert.match(exited.results[0].output_head, /before/);
@@ -681,7 +687,7 @@ test("scripts view helpers filter, badge and phrase run requests", () => {
 
 test("a script is the one its folder names, whatever meta.json says", (t) => {
   const folders = ["Identity-Original", "Identity-Copy", "Identity-Nameless"];
-  t.after(() => { for (const folder of folders) rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }); });
+  t.after(() => { for (const folder of folders) removeTree(join(scripts.SCRIPTS_DIR, folder)); });
   const write = (folder, meta) => {
     mkdirSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true });
     writeFileSync(join(scripts.SCRIPTS_DIR, folder, "script.ps1"), `Write-Output '${folder}'\n`);
@@ -739,7 +745,7 @@ test("script_run refuses, before anything runs, a script for the PowerShell this
     const sha256 = createHash("sha256").update(text, "utf8").digest("hex");
     writeFileSync(join(scripts.SCRIPTS_DIR, folder, "meta.json"), JSON.stringify({ name: folder, description: "demo", version: 1, sha256, parameters: [], requires }));
   };
-  t.after(() => { for (const folder of ["Host-Desktop", "Host-Edited"]) rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }); });
+  t.after(() => { for (const folder of ["Host-Desktop", "Host-Edited"]) removeTree(join(scripts.SCRIPTS_DIR, folder)); });
   write("Host-Desktop", "#Requires -PSEdition Desktop\nGet-WmiObject Win32_BIOS\n", { editions: ["Desktop"], ps_version: null });
   withHost(CORE, () => {
     assert.throws(() => scripts.prepareScriptRun({ name: "Host-Desktop" }), /Host-Desktop cannot run on this computer: it requires Windows PowerShell 5\.1/);
@@ -761,7 +767,7 @@ test("PowerShell 7 needs Pester 4 or later; Windows' own Pester 3.4 is reported,
   assert.equal(scripts.usablePester("3.4.0", desktop), "3.4.0");
   assert.equal(scripts.usablePester(null, core), null);
   const folder = "Pester-Host";
-  t.after(() => rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }));
+  t.after(() => removeTree(join(scripts.SCRIPTS_DIR, folder)));
   mkdirSync(join(scripts.SCRIPTS_DIR, folder, "tests"), { recursive: true });
   writeFileSync(join(scripts.SCRIPTS_DIR, folder, "script.ps1"), "Get-Date\n");
   writeFileSync(join(scripts.SCRIPTS_DIR, folder, "tests", `${folder}.Tests.ps1`), "Describe 'x' { It 'y' { 1 | Should -Be 1 } }\n");
@@ -776,7 +782,7 @@ test("PowerShell 7 needs Pester 4 or later; Windows' own Pester 3.4 is reported,
     assert.equal(result.frameworks.pester, "3.4.0");
     assert.match(result.pester_note, /Pester 3\.4\.0 .* does not run in PowerShell 7 \(pwsh\.exe\)/);
     assert.match(result.note, /Install-Module Pester/);
-    rmSync(join(scripts.SCRIPTS_DIR, folder, "tests"), { recursive: true });
+    removeTree(join(scripts.SCRIPTS_DIR, folder, "tests"));
     const written = await scripts.generateTests({ name: folder }, { frameworks: { pester: "3.4.0", analyzer: null } }).catch((error) => ({ error: error.message }));
     // Writing needs the parser (Windows); off Windows it is refused for that reason.
     if (written.error) assert.match(written.error, /could not be parse-checked/);

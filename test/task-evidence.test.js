@@ -379,6 +379,28 @@ test('malformed, credential-bearing, mismatched and oversized artifact reference
 });
 
 // 5. Unknown untargeted actions block only the identical operation.
+test("an inspection matches a resource digest across restart and across task records", () => {
+  const ledger = createTaskEvidence("inspect");
+  const key = "private-account/private-item";
+  const args = { path: "private-item" };
+  const item = ledger.begin("update", args, key);
+  ledger.record("update", args, { outcome_unknown: true }, "mutating", item.id);
+  const snapshot = ledger.snapshot();
+  assert.match(snapshot.actions[0].inspectionHash, /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private-account|private-item/);
+  const restored = createTaskEvidence("inspect", snapshot);
+  restored.record("list_files", {}, {}, "read-only");
+  restored.record("read", {}, {}, "read-only", null, null, "other-item");
+  restored.record("read", {}, { error: "failed" }, "read-only", null, null, key);
+  assert.equal(restored.unknownFor("update", args).id, item.id);
+  const child = restored.startChild("reader");
+  child.record("read", {}, {}, "read-only", null, null, key);
+  assert.equal(restored.unknownFor("update", args), null);
+  assert.equal(restored.actions[0].state, "outcome_unknown", "inspection is not verification");
+  snapshot.actions[0].inspectionHash = "untrusted";
+  assert.equal(validTaskEvidence(snapshot), null);
+});
+
 test("an unknown run_shell outcome blocks only the same command, across restore", () => {
   const evidence = createTaskEvidence("task-shell");
   const action = evidence.begin("run_shell", { command: "slow-command" });
@@ -575,4 +597,57 @@ test('a task saved by 6.4 with computer actions restores, and its unverified one
   assert.deepEqual(openActions(restored), []);
   assert.deepEqual(uncheckedActions(restored).map((action) => action.id), ['task-old:1']);
   assert.equal(taskOutcome(restored), 'Finished');
+});
+
+test('a call recorded before it returned counts as running until it does, in every record of the task, and never after a restart', async () => {
+  const ledger = createTaskEvidence('task-unreturned');
+  let finish;
+  const call = new Promise(resolve => { finish = resolve; });
+  const action = ledger.begin('post_update', { body: 'same' });
+  assert.equal(ledger.untilReturned(action.id, call), true);
+  // Stopped: the result is recorded as unknown while the tool keeps working.
+  ledger.record('post_update', { body: 'same' }, { error: 'Cancelled while awaiting operation.', cancelled: true }, 'mutating', action.id);
+  assert.equal(action.state, 'outcome_unknown');
+  assert.equal(ledger.stillReturning(action.id), true);
+  assert.equal(ledger.unknownFor('post_update', { body: 'same' }), null);
+  assert.equal(ledger.runningFor('post_update', { body: 'same' }).id, action.id);
+  assert.equal(ledger.runningFor('post_update', { body: 'other' }), null, 'only the same operation is held back');
+  // A subagent of the same task sees it running too.
+  const child = ledger.startChild();
+  assert.equal(child.runningFor('post_update', { body: 'same' }).id, action.id);
+  assert.equal(child.stillReturning(action.id), true);
+  // A look taken meanwhile says nothing about the call's result.
+  ledger.record('list_files', { path: '/tmp' }, { files: [] }, 'read-only');
+  assert.equal(action.inspectedAt, undefined);
+  // A saved record has no handler left running after a restart.
+  const restored = createTaskEvidence('task-unreturned', structuredClone(ledger.snapshot()));
+  assert.equal(restored.stillReturning(action.id), false);
+  assert.equal(restored.unknownFor('post_update', { body: 'same' }).id, action.id);
+  // It returns: unknown until something is looked at, then released.
+  finish({ ok: true });
+  await call;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ledger.stillReturning(action.id), false);
+  assert.equal(ledger.runningFor('post_update', { body: 'same' }), null);
+  assert.equal(ledger.unknownFor('post_update', { body: 'same' }).id, action.id);
+  ledger.record('list_files', { path: '/tmp' }, { files: [] }, 'read-only');
+  assert.equal(ledger.unknownFor('post_update', { body: 'same' }), null);
+  // A call that fails also releases it, and an unknown action id is ignored.
+  const second = ledger.begin('post_update', { body: 'again' });
+  const failing = Promise.reject(new Error('boom'));
+  ledger.untilReturned(second.id, failing);
+  await failing.catch(() => {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ledger.stillReturning(second.id), false);
+  assert.equal(ledger.untilReturned('task-unreturned:999', Promise.resolve()), false);
+});
+
+test('the rolling record never lets go of a call that has not returned', () => {
+  const ledger = createTaskEvidence('task-unreturned-roll');
+  const held = ledger.begin('post_update', { n: 0 });
+  ledger.untilReturned(held.id, new Promise(() => {}));
+  ledger.record('post_update', { n: 0 }, { cancelled: true }, 'mutating', held.id);
+  for (let i = 1; i <= 120; i++) ledger.record('custom', { i }, { ok: true }, 'mutating');
+  assert.ok(ledger.actions.some(action => action.id === held.id));
+  assert.equal(ledger.runningFor('post_update', { n: 0 }).id, held.id);
 });

@@ -29,6 +29,7 @@ import { ELEVATION_PROGRAM } from "./changes-powershell.js";
 import { hasReply, readReplies, readReply } from "./powershell-reply.js";
 import { runElevated } from "./elevation.js";
 import { runRemoteChild, winRmTarget, chatWinRm } from "./remote.js";
+import { hostFingerprint } from "./remote-approval.js";
 
 const DEFAULT_PROGRAM_TIMEOUT_MS = 180_000;
 const DEFAULT_SCRIPT_TIMEOUT_MS = 600_000;
@@ -171,11 +172,12 @@ function remoteRunner(host, context = {}) {
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
       const run = await runRemoteChild(host, { files: { "main.ps1": bom(script) }, timeoutMs: runTimeout(timeoutMs), signal, state, winrm: transport });
       const output = `${run.output ?? ""}${run.error ? `\r\n---- ${host.name}: ${run.error} ----\r\n` : ""}`;
-      const status = run.connect_failed ? { error: `${host.name}: ${run.error}`, not_executed: true }
+      const status = run.connect_failed || run.not_executed ? { error: `${host.name}: ${run.error}`, not_executed: true }
         : run.timed_out ? { error: `${host.name}: ${run.error}`, timed_out: true, exit_code: null }
           : run.cancelled ? { error: `${host.name}: ${run.error}`, cancelled: true, exit_code: null }
-            : run.error && typeof run.exit_code !== "number" ? { error: `${host.name}: ${run.error}`, exit_code: null }
+            : run.error ? { error: `${host.name}: ${run.error}`, exit_code: run.exit_code ?? null }
               : { exit_code: run.exit_code ?? null };
+      if (run.outcome_unknown && !status.not_executed) status.outcome_unknown = true;
       return loggedRun(logPath, output, status);
     },
   };
@@ -186,6 +188,32 @@ function remoteRunner(host, context = {}) {
 const elevationApproved = new WeakSet();
 export const approveElevation = (args) => { elevationApproved.add(args); };
 
+// A record can outlive an inventory edit. Keep its destination across
+// operations, but bind the account and policy only for one approval so that
+// legitimate credential rotation doesn't make a later rollback impossible.
+export const changeDestination = host => ({
+  address: host.address, port: host.port ?? (host.use_ssl ? 5986 : 5985), use_ssl: Boolean(host.use_ssl),
+  endpoint: host.endpoint ?? "auto",
+});
+const approvedPlaces = new WeakMap();
+export function rememberChangePlace(args, host) {
+  approvedPlaces.set(args, host ? hostFingerprint(host) : "local");
+}
+
+export function changedPlace(record, host, args) {
+  if (approvedPlaces.has(args) && approvedPlaces.get(args) !== (host ? hostFingerprint(host) : "local")) {
+    return "The change destination, account or permissions changed during approval. Review the inventory and request a new approval.";
+  }
+  if (record.destination && (!host || Object.entries(changeDestination(host)).some(([key, value]) => record.destination[key] !== value))) {
+    return `The destination for ${record.id} has changed since planning. Restore the original inventory settings or plan a new change.`;
+  }
+  const taken = record.snapshots?.before?.address;
+  if (taken && taken !== host?.address) {
+    return `${record.host} now points to ${host?.address ?? "localhost"}, but the before snapshot of ${record.id} was taken on ${taken}. Restore the original address or plan a new change.`;
+  }
+  return null;
+}
+
 // Unattended runs have no one to approve Administrator, and a subagent runs
 // nothing elevated (the dispatcher refuses such a call before it gets here).
 const mayElevate = (context) => context.headless?.() !== true && context.subagent !== true;
@@ -194,7 +222,10 @@ const mayElevate = (context) => context.headless?.() !== true && context.subagen
 // chat's elevated session when the change needs admin, Wingman is not
 // elevated and the user approved this call to run elevated, else local.
 export async function runnerFor(record, { signal, args, context } = {}) {
-  if (isRemoteRecord(record)) return { runner: remoteRunner(winRmTarget(record.host), context), elevated: null, via: "remote" };
+  const host = isRemoteRecord(record) ? winRmTarget(record.host) : null;
+  const moved = changedPlace(record, host, args);
+  if (moved) throw Object.assign(new Error(`Not executed: ${moved}`), { not_executed: true });
+  if (host) return { runner: remoteRunner(host, context), elevated: null, via: "remote" };
   const elevated = await isElevated(signal);
   if (!record.requires_admin || elevated) return { runner: localRunner, elevated, via: "local" };
   if (context && args && elevationApproved.has(args) && mayElevate(context)) {

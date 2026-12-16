@@ -28,8 +28,8 @@ export function BotBar({ bot, onRun, onManage, onClose }) {
       <span>{bot.runs === 1 ? '1 run' : `${bot.runs} runs`}</span>
     </div>
     <div className="bot-bar-actions">
-      <button type="button" className="text-button small-button" onClick={onRun} disabled={running}
-        title="Run the task now, unattended, in the background. The report arrives in this chat."><Icon name="play" size={13} /> Run now</button>
+      {!bot.runsDisabled && <button type="button" className="text-button small-button" onClick={onRun} disabled={running}
+        title="Run the task now, unattended, in the background. The report arrives in this chat."><Icon name="play" size={13} /> Run now</button>}
       <button type="button" className="text-button small-button" onClick={onManage} title="Mission, schedule, notebook and run history">
         <Icon name="settings" size={13} /> Notebook and settings</button>
       <button type="button" className="icon-button bot-bar-close" onClick={onClose} aria-label={`Close the chat with ${bot.name}`}

@@ -20,6 +20,19 @@ const cleanup = SCENARIOS.find((item) => item.id === "cleanup").request;
 const waiting = await play(cleanup);
 const prompt = waiting.store.chats[waiting.chatId].prompt;
 
+test("a required approval shows sharing recipients without expanding Details and defaults to Deny", () => {
+  const html = markup(PromptCard, { prompt: { id: 4, kind: "confirm", tool: "graph_request", reviewRequired: true,
+    label: "Microsoft 365\nRecipients: reviewer@example.invalid\nName: <quarterly>.xlsx", allowAlways: true,
+    effect: { kind: "share", what: "Share a file with other people", where: "OneDrive", undo: "Partly", undoable: "unknown" } },
+    onAnswer: NOOP });
+  const beforeDetails = html.split('<details class="approval-more">')[0];
+  assert.match(beforeDetails, /aria-details="prompt-label"/);
+  assert.match(beforeDetails, /Recipients: reviewer@example.invalid/);
+  assert.match(beforeDetails, /&lt;quarterly&gt;\.xlsx/);
+  assert.match(html, /id="cancel" type="button" class="primary-button"/);
+  assert.doesNotMatch(html, /id="always"/);
+});
+
 test("a risky command's approval shows why, the exact command, and puts Deny first", () => {
   assert.equal(prompt?.kind, "confirm", "the recorded run asks before deleting");
   const html = markup(PromptCard, { prompt, onAnswer: NOOP, onCredential: NOOP });

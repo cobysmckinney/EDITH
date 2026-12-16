@@ -12,6 +12,7 @@ export const runTone = outcome => outcomeTone(outcome);
 // The row tag for a bot ({ label, className, error? }), or null when idle and healthy.
 export function botStatus(bot) {
   if (!bot || typeof bot !== 'object') return null;
+  if (bot.runsDisabled) return { label: 'Paused by administrator', className: PAUSED_TAG };
   if (bot.lastStatus === 'running') return { label: 'Running', className: RUNNING_TAG };
   if (!bot.enabled) return { label: 'Paused', className: PAUSED_TAG };
   if (bot.waitingForNetwork) return { label: NETWORK_WAIT_LABEL, className: RUNNING_TAG };

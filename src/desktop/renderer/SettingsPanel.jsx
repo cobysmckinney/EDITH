@@ -175,8 +175,9 @@ function GeneralSettings({ values, commit, onEditGuidance, preferences, onPrefer
     <ChatsSettings values={values} commit={commit} preferences={preferences} onPreferences={onPreferences} onError={onError} onEditGuidance={onEditGuidance} />
     {values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Bots and scheduled tasks">
-      <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks and bots" description="Turn off to pause them all, also while Wingman is closed."
-        checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
+      <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks and bots" disabled={values.runsDisabled}
+        description={values.runsDisabled ? 'Paused by your administrator. Your schedule is saved.' : 'Turn off to pause them all, also while Wingman is closed.'}
+        checked={!values.runsDisabled && values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
     </SettingsGroup>
   </>;
 }

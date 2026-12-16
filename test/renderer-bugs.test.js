@@ -769,7 +769,13 @@ test("the background offer appears as soon as there is a task or bot to run (#67
   // Only the dismissal is state: whether there is something to offer is read on each render.
   assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
   assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
-  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
+  assert.match(line, /\{!scheduler\?\.runsDisabled && !dismissed && offerBackground\(background, count\) && </);
+  const { markup } = await import("./fixtures/renderer-components.js");
+  const { SchedulerLine } = await import("../src/desktop/renderer/ScheduleParts.jsx");
+  const options = { background: { supported: true, enabled: false }, count: 1, scheduler: { enabled: true } };
+  assert.match(markup(SchedulerLine, options), /background-offer/);
+  assert.doesNotMatch(markup(SchedulerLine, { ...options, count: 0 }), /background-offer/);
+  assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler: { runsDisabled: true } }), /background-offer/);
 });
 
 test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {

@@ -18,6 +18,7 @@ import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
 import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
+import { checkRemoteCall, connectionLabel, desktopTarget, matchesScope, remoteSession, wrongTarget } from "../remote-approval.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
 const winrm = chatWinRm;
@@ -268,19 +269,22 @@ async function hostTestTool(args = {}, { signal } = {}) {
   try { return await hostTest(host, { signal }); } catch (error) { return fail(error); }
 }
 
-async function openRemoteDesktop(args = {}, { ui, signal, headless, subagent, chatId, prompt } = {}) {
+async function openRemoteDesktop(args = {}, { ui, signal, headless, subagent, chatId, prompt, state, taskId } = {}) {
   const refused = error => ({ error, not_executed: true });
   if (!chatId || subagent || headless?.() || signal?.aborted || !ui?.requestRemoteDesktop || !prompt) {
     return refused("Remote Desktop requires an interactive Windows chat.");
   }
   const host = getHost(args.name);
   if (host?.os !== "windows") return refused("Choose a saved Windows host from host_list.");
+  if (!matchesScope(state?.scope, [host])) return wrongTarget().blocked;
+  const target = desktopTarget(host);
   const port = args.port ?? 3389;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return refused("Invalid RDP port.");
   const status = await prompt(() => ui.requestRemoteDesktop(chatId, host.address, port, signal), { signal });
   if (status === "busy") return refused("Another desktop is already open. The user can disconnect it in the RDP panel.");
   if (status === "unavailable") return refused("Bring this chat to the front to request Remote Desktop.");
   if (status !== "signed-in") return { error: "Remote Desktop did not confirm sign-in. No commands were sent." };
+  if (state && taskId && !signal?.aborted) state.scope = { taskId, target };
   return { host: host.name, signed_in: true, control: "user", commands: "run_remote uses its own connection and permissions." };
 }
 
@@ -301,12 +305,27 @@ async function hostCredentialSet(args = {}, { signal, ui, headless, prompt = (sh
     note: "Stored encrypted for this Windows account (DPAPI). The user name and password are not available to you; run_remote and host_test load it by name." };
 }
 
-async function runRemoteTool(args = {}, { signal, featureStates, headless, onOutput } = {}) {
+async function runRemoteTool(args = {}, { signal, featureStates, headless, onOutput, state } = {}) {
   // Defense in depth: the dispatcher already assessed this call; refusals
   // (read-only hosts, unattended non-read-only commands) are re-checked here.
-  const assessment = await assessRemoteCommand(args, { headless: headless?.() === true, signal });
+  const assessment = await checkRemoteCall(args, args.hosts, assessRemoteCommand,
+    { headless: headless?.() === true, signal }, { executing: true, scope: state?.scope });
   if (assessment.blocked) return assessment.blocked;
-  return runRemote(args, { signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile, onOutput });
+  return runRemote(args, { hosts: assessment.hosts, signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile, onOutput });
+}
+
+// A task drafted from a desktop is for one computer. A stale draft cannot
+// change its own inventory or switch to a different remote tool or host.
+function guardDesktopTask(tool, state) {
+  if (!state?.scope) return;
+  const { name, args = {} } = tool;
+  if (name === "run_remote" || name === "host_list") return;
+  if (["host_test", "host_facts", "open_remote_desktop"].includes(name)) {
+    const host = getHost(name === "host_facts" ? args.host : args.name);
+    if (host && matchesScope(state.scope, [host])) return;
+  } else if (!name.startsWith("host_") && !name.startsWith("change_") && !name.startsWith("health_") &&
+      !["script_run", "event_log_query", "run_shell", "run_shell_elevated"].includes(name)) return;
+  return { refuse: wrongTarget().blocked };
 }
 
 // The local machine or an inventory host for facts and notes.
@@ -385,7 +404,14 @@ export default {
   },
   actions: {
     remoteDesktopHosts: () => readHosts().filter(host => host.os === "windows")
-      .map(({ name, address, transport, read_only, production }) => ({ name, address, transport, read_only, production })),
+      .map(host => ({ name: host.name, address: host.address, transport: host.transport, read_only: host.read_only,
+        production: host.production, connection: connectionLabel(host), target: desktopTarget(host) })),
+  },
+  session: remoteSession,
+  requiredGroups: state => state?.scope ? ["hosts"] : [],
+  dispatch: {
+    prepare: (tool, { state }) => guardDesktopTask(tool, state),
+    beforeRun: (tool, claim, { state }) => guardDesktopTask(tool, state),
   },
   definitions,
   readOnly: ["host_list", "host_test", "host_facts"],
@@ -401,7 +427,11 @@ export default {
     host_facts: hostFacts,
     host_note: hostNote,
   },
-  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd, host_remove: assessHostRemove },
+  assess: {
+    run_remote: (args, options = {}) => checkRemoteCall(args, args.hosts, assessRemoteCommand, options,
+      { scope: options.featureStates?.["remote-hosts"]?.scope }),
+    host_update: assessHostUpdate, host_add: assessHostAdd, host_remove: assessHostRemove,
+  },
   context: environmentContext,
   guidance: "Remote hosts: the ENVIRONMENT section lists inventory hosts (host_list for details). Check host_facts before investigating a host and refresh it when stale instead of rediscovering the environment; record durable quirks with host_note. Use run_remote for commands on inventory hosts (not ad-hoc Invoke-Command in run_shell); health_check_run and event_log_query take host too. Never ask for passwords in chat: host_credential_set opens a secure prompt.",
 };

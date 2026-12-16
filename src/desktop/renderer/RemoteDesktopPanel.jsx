@@ -17,6 +17,24 @@ const phases = {
 
 export const isSessionOpen = view => Boolean(view && Object.hasOwn(phases, view.phase));
 
+function Disconnect({ chatId, view, onError }) {
+  return <button type="button" className="outline-button small-button" onClick={() => api.rdp.disconnect(chatId, view.id).catch(onError)}>
+    {['connected', 'signed-in'].includes(view.phase) ? 'Disconnect' : 'Cancel'}
+  </button>;
+}
+
+export function HiddenDesktop({ chatId, view, onShow, onError }) {
+  return <section className="rdp-hidden" aria-label="Hidden Remote Desktop">
+    <Icon name="monitor" size={16} />
+    <div role="status">
+      <strong>{view.address} · {view.port}</strong>
+      <span>{phases[view.phase]}{view.phase === 'signed-in' && ' · Smart card redirection on'}</span>
+    </div>
+    <button type="button" className="outline-button small-button" onClick={onShow}>Show desktop</button>
+    <Disconnect chatId={chatId} view={view} onError={onError} />
+  </section>;
+}
+
 function Desktop({ chatId, view, onError }) {
   const stage = useRef(null);
   const active = !['confirming', 'starting'].includes(view.phase);
@@ -27,9 +45,7 @@ function Desktop({ chatId, view, onError }) {
         <strong>{view.address} · {view.port}</strong>
         <span role="status">{phases[view.phase]}</span>
       </div>
-      <button className="outline-button small-button" type="button" onClick={() => api.rdp.disconnect(chatId, view.id).catch(onError)}>
-        {['connected', 'signed-in'].includes(view.phase) ? 'Disconnect' : 'Cancel'}
-      </button>
+      <Disconnect chatId={chatId} view={view} onError={onError} />
     </div>
     <div className="browser-stage rdp-stage">
       <div ref={stage} className="rdp-screen">
@@ -96,8 +112,8 @@ function RemoteTask({ hosts, address, onAsk }) {
     <button type="button" className="outline-button small-button" onClick={() => onAsk(`Help me set up ${address} in the Windows host inventory. Ask me about the name, transport and permissions before adding it.`)}>Draft setup</button>
   </div>;
   return <div className="rdp-work">
-    <span>Wingman uses a separate {host.transport === 'ssh' ? 'SSH' : 'WinRM'} connection to {host.name}{host.read_only ? ' (read-only)' : ''}{host.production ? ' (production)' : ''}.</span>
-    <button type="button" className="outline-button small-button" onClick={() => onAsk(`Use run_remote on inventory host ${host.name} (verify its address is ${address} first) to `)}>Draft task</button>
+    <span>Separate connection · {host.connection} · {host.name}{host.read_only ? ' (read-only)' : ''}{host.production ? ' (production)' : ''}. Each command needs approval.</span>
+    <button type="button" className="outline-button small-button" onClick={() => onAsk(`${host.target}\nUse run_remote on inventory host ${host.name} to `)}>Draft task</button>
   </div>;
 }
 

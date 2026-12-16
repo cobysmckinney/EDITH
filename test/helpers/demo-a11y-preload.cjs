@@ -21,9 +21,10 @@ function wrap(value) {
   const overview = value.overview;
   value.overview = async (...args) => {
     const data = await overview(...args);
-    return window.a11yDemo.windows ? { ...data, featurePacks: { windowsAdmin: true } } : data;
+    return window.a11yDemo.windows ? { ...data, policy: window.a11yDemo.policy, featurePacks: { windowsAdmin: true } } : data;
   };
-  value.rdp.hosts = async () => [{ name: 'lab', address: 'lab.example.invalid', transport: 'winrm', production: true, read_only: true }];
+  value.rdp.hosts = async () => [{ name: 'lab', address: 'lab.example.invalid', transport: 'winrm', production: true, read_only: true,
+    connection: 'WinRM 5985 · current Windows identity', target: 'Remote Desktop target: lab' }];
   value.rdp.setBounds = async (chatId, id, bounds) => {
     window.a11yDemo.surface = { chatId, id, bounds };
     return true;

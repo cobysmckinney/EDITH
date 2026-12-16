@@ -81,9 +81,9 @@ Activity and diagnostics, in the chat's ⋯ menu, opens a drawer: what Wingman d
 
 Choose **RDP** in the chat header. Select a Windows computer from your inventory or enter its full name and port. You can also ask Wingman to open Remote Desktop for an inventory host. Check the destination before you connect. The remote computer can use your redirected smart card during the connection.
 
-Select your CAC in Windows Security and enter your PIN only there. You control the live desktop. A dot beside RDP means there is an active session or sign-in. **Disconnect** ends the connection. To end your Windows session, sign out on the remote computer first.
+Select your CAC in Windows Security and enter your PIN only there. You control the live desktop. A dot beside RDP means there is an active session or sign-in. When the panel is hidden, the bar above the workspace shows the destination and status. Choose **Show desktop**, **Cancel** or **Disconnect** there. To end your Windows session, sign out on the remote computer first.
 
-To have Wingman do work on the computer, choose **Draft task**, finish the request in the message box and send it. Commands use a separate WinRM or SSH connection with its own permissions. For a computer outside your inventory, **Draft setup** helps you get started. See [Remote Desktop and CAC sign-in](tools.md#remote-desktop-and-cac-sign-in) for requirements.
+To have Wingman do work on the computer, choose **Draft task**, keep the destination line, finish the request in the message box and send it. Commands use a separate WinRM or SSH connection with its own permissions. Review the destination and account type before approving each command. For a computer outside your inventory, **Draft setup** helps you get started. See [Remote Desktop and CAC sign-in](tools.md#remote-desktop-and-cac-sign-in) for requirements.
 
 ## Wingman's browser
 

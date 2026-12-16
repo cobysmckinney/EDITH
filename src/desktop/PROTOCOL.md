@@ -1061,8 +1061,8 @@ in main.
 | `subagents.remove(name)` | `subagent-delete` | `name`: text | Invalid subagent. |
 | `customTools()` | `custom-tools` | none | |
 | `memories()` | `memories` | none | |
-| `saveMemory(fields)` | `memory-save` | none | |
-| `deleteMemory(name)` | `memory-delete` | none | |
+| `saveMemory(fields)` | `memory-save` | `fields`: an object | Invalid memory. |
+| `deleteMemory(name, revision?)` | `memory-delete` | `name`: text of 1 to 64 characters; `revision`: text of 64 to 64 characters (optional) | Invalid memory. |
 | `undoMemory(name, version)` | `memory-undo` | `name`: text; `version`: a safe integer | Invalid memory. |
 | `skills()` | `skills` | none | |
 | `learning.view()` | `learning` | none | |

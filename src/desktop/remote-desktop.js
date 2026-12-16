@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { shellEnvironment } from '../shell-environment.js';
 import { scaleBounds } from './zoom.js';
 import { powerShellChildEnv, powerShellHost } from '../windows-system.js';
+import { machinePolicy } from '../machine-policy.js';
+import { refuseLiveRemoteUnderTests } from '../test-remote-guard.js';
 
 const source = fileURLToPath(new URL('./RemoteDesktop.cs', import.meta.url));
 const hostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -39,6 +41,7 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:WINGMAN_RDP_SOURCE)) -Refe
 `;
 
 export function startControl({ address, port }, parent, test = false) {
+  if (test !== true) refuseLiveRemoteUnderTests('Remote Desktop');
   const host = powerShellHost();
   return spawn(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', bootstrap], {
     cwd: dirname(host.path), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
@@ -47,7 +50,7 @@ export function startControl({ address, port }, parent, test = false) {
   });
 }
 
-export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000 }) {
+export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, policy = machinePolicy() }) {
   let current = null, sequence = 0;
   const state = chatId => current?.chatId === chatId ? current.view : null;
   function update(session, phase, reason = null) {
@@ -75,6 +78,7 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000 }
     current = null;
   }
   function begin(chatId, address, port) {
+    if (policy.disableRemoteDesktop) throw new Error('Remote Desktop is disabled by your administrator.');
     const target = targetOf(address, port);
     if (current && !current.finished) throw new Error('Disconnect the current remote desktop first.');
     const session = { chatId, complete: Promise.withResolvers(), dialog: new AbortController(), view: { ...target, id: ++sequence, phase: 'confirming' } };

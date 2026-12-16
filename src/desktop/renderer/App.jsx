@@ -5,7 +5,8 @@ import { SectionPage } from './SectionPage.jsx';
 import { useAppShortcuts } from './app-shortcuts.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
-import { RemoteDesktopPanel, isSessionOpen } from './RemoteDesktopPanel.jsx';
+import { HiddenDesktop, RemoteDesktopPanel, isSessionOpen } from './RemoteDesktopPanel.jsx';
+import { ManagedNotice } from './ManagedNotice.jsx';
 import { FilesPanel } from './ArtifactPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
@@ -190,7 +191,7 @@ export function App() {
     setRemote(event);
     if (event.view.phase === 'starting' && event.chatId === storeRef.current.selectedChatId) layout.switchPanel('rdp');
   }), []);
-  const rdp = overview?.featurePacks?.windowsAdmin === true;
+  const rdp = overview?.featurePacks?.windowsAdmin === true && !overview.policy?.disableRemoteDesktop;
   const rdpView = remote?.chatId === selectedId ? remote?.view : null;
   const rdpActive = isSessionOpen(rdpView);
   const chat = selectedId ? store.chats[selectedId] : null;
@@ -357,6 +358,9 @@ export function App() {
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
+      <ManagedNotice policy={overview?.policy} />
+      {rdpActive && !rdpShown && <HiddenDesktop chatId={selectedId} view={rdpView}
+        onShow={() => { layout.openPage('chat'); switchPanel('rdp'); }} onError={report} />}
       <div className="workspace-body">
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}

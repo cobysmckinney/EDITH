@@ -67,7 +67,12 @@ export function useLoader(fetcher, refresh, key) {
     );
   }, []);
   useEffect(() => { reload(); }, [refresh, key]);
-  const setData = useCallback(data => setState({ data, error: '' }), []);
+  const setData = useCallback(data => {
+    // A save can finish before a refresh that started before it. Never
+    // replace the save's result with that older list.
+    requests.current.start();
+    setState({ data, error: '' });
+  }, []);
   return { ...state, reload, setData };
 }
 
@@ -252,14 +257,15 @@ export function SettingsLink({ tab }) {
 // Two clicks: the first arms the button, the second confirms. Armed, it
 // shows confirmLabel and has the class "armed". label and title: for a
 // button whose children are only an icon.
-export function ConfirmButton({ children, confirmLabel, onConfirm, className = 'danger-button small-button', label, title }) {
+export function ConfirmButton({ children, confirmLabel, onConfirm, className = 'danger-button small-button', label, title, disabled = false }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return undefined;
+    if (disabled) { setArmed(false); return undefined; }
     const timer = setTimeout(() => setArmed(false), 4000);
     return () => clearTimeout(timer);
-  }, [armed]);
-  return <button type="button" className={armed ? `${className} armed` : className} aria-label={armed ? undefined : label} title={title}
+  }, [armed, disabled]);
+  return <button type="button" disabled={disabled} className={armed ? `${className} armed` : className} aria-label={armed ? undefined : label} title={title}
     onClick={() => (armed ? (setArmed(false), onConfirm()) : setArmed(true))}>
     {armed ? confirmLabel : children}
   </button>;

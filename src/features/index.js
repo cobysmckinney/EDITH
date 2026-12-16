@@ -41,6 +41,9 @@
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
 //                such a tool is not listed in readOnly.
+//                inspectionKey(args) → string: optional resource identity for
+//                retrying an interrupted write. A read must return the same
+//                key to count as an inspection. Only a digest survives.
 //                evidence: false keeps a tool's calls out of the task record: they are
 //                Wingman's own validated bookkeeping, not an effect of the task (a bot's
 //                notebook), so they never leave a task with an unverified action.
@@ -141,6 +144,8 @@
 //     restore(state, value, { taskId }): on resume, recovery and a new task
 //                (value is then undefined). Keep the value only when it
 //                belongs to taskId.
+//     userMessage(state, { taskId, userText }): optional. Apply task restrictions
+//                on new messages, including continuations and in-turn updates.
 //     keepNewest(value) → boolean, optional: true keeps the newest recovery
 //                record carrying this value out of recovery pruning (a bot's
 //                chat reopens its last conversation, however old).
@@ -530,6 +535,10 @@ export function featureSessionKeepKey(saved = {}) {
 // Restores (or, with no saved fields, clears) each feature's per-task state.
 export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
   for (const feature of sessionFeatures()) feature.session.restore(states[feature.name], saved[feature.session.field], { taskId });
+}
+
+export function applyFeatureMessage(states, taskId, userText) {
+  for (const feature of sessionFeatures()) feature.session.userMessage?.(states[feature.name], { taskId, userText });
 }
 
 // The feature preflight for a tool call, or null when no feature has one.

@@ -134,6 +134,8 @@ async function detachScheduler(options) {
 // desktop's "Run when Wingman is closed" switch (with --sign-in), or by hand
 // (npm start scheduler, a systemd user service). options: argv after the mode.
 async function runSchedulerDaemon(options = []) {
+  const { machinePolicy, SCHEDULE_BLOCKED } = await import("./machine-policy.js");
+  if (machinePolicy().disableScheduledRuns) { console.log(SCHEDULE_BLOCKED); return; }
   if (options.includes("--detach")) return detachScheduler(options);
   installCrashReporting();
   const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);

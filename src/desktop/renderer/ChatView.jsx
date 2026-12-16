@@ -289,7 +289,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
         aria-label="Browser" title={withShortcut("This chat's browser: watch Wingman work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
         <Icon name="globe" size={16} /><span className="header-label" aria-hidden="true">Browser</span></button>
       {onToggleRdp && <button id="rdp-toggle" type="button" className="header-button" onClick={onToggleRdp} aria-pressed={rdpOpen}
-        aria-label={rdpActive ? 'Remote Desktop session active' : 'Remote Desktop'} title="Remote Desktop (RDP) with CAC sign-in">
+        aria-label={rdpActive ? 'RDP · Remote Desktop session active' : 'RDP · Remote Desktop'} title="Remote Desktop (RDP) with CAC sign-in">
         <Icon name="monitor" size={16} /><span className="header-label" aria-hidden="true">RDP</span>{rdpActive && <span className="rdp-dot" />}</button>}
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
         aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat, beside it">
@@ -428,7 +428,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
     <ErrorBoundary area="chat-header">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} rdpOpen={rdpOpen} rdpActive={rdpActive}
-      onToggleRdp={overview?.featurePacks?.windowsAdmin ? actions.toggleRdp : null} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
+      onToggleRdp={overview?.featurePacks?.windowsAdmin && !overview.policy?.disableRemoteDesktop ? actions.toggleRdp : null} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onRename={value => actions.rename(chat.id, value)}
       onDelete={() => setDeleting(true)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser} onOpenUsage={() => actions.navigate('usage')}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />

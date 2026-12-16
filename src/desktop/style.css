@@ -147,6 +147,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* The workspace: the chat (or a place) and, when it is open, the right
    panel with the chat's browser or its files beside it (#754). */
 .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.managed-notice { flex: none; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); background: var(--well); padding: 7px 16px; font-size: var(--t-small); }
+.managed-notice summary { cursor: pointer; width: fit-content; font-weight: 600; }
+.managed-notice p { margin: 6px 0 0; }
 .workspace-body { flex: 1; min-height: 0; display: flex; }
 .workspace-empty { gap: 12px; align-content: center; }
 .workspace-empty .page-note { margin: 0; }
@@ -508,6 +511,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .target-hosts ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 18vh; overflow: auto; }
 .target-hosts li { padding: 2px 8px; border-radius: 5px; background: var(--raised); font: var(--t-ui) var(--mono); color: var(--ink); }
 .target-hosts li.production { background: var(--danger-tint); }
+.target-hosts li { min-width: 0; overflow-wrap: anywhere; }
+.target-hosts li small { display: block; font: var(--t-small)/1.5 var(--sans); color: var(--muted); }
 .host-badge { margin-left: 6px; font: 600 var(--t-small) var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .target-reason { margin-top: 6px; font-size: var(--t-ui); color: var(--attention); }
 .credential-field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: var(--t-ui); color: var(--muted); }
@@ -1155,6 +1160,10 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
 .rdp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.rdp-hidden { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--well); border-bottom: 1px solid var(--line); }
+.rdp-hidden div { flex: 1; min-width: 0; display: flex; gap: 2px 12px; align-items: baseline; flex-wrap: wrap; font-size: var(--t-ui); overflow-wrap: anywhere; }
+.rdp-hidden span { font-size: var(--t-small); color: var(--muted); }
+.rdp-hidden button { flex: none; }
 .rdp-panel { min-height: 0; }
 .rdp-setup { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 24px; background: var(--well); }
 .rdp-setup form { width: min(100%, 390px); margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -1571,4 +1580,26 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .help-group-title { margin: 0 0 4px; padding: 0 10px; color: var(--faint); font-size: var(--t-small); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 @media (forced-colors: active) {
   .first-run-service, .first-run-mode, .tour-offer, .help-card { border: 1px solid CanvasText; }
+}
+
+/* Memory page: filters, review status bar, inline editor and feedback notices. */
+.memory-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 10px; }
+.memory-filters select { max-width: 100%; min-height: 32px; padding: 4px 10px; font-size: var(--t-small); }
+.memory-status-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 12px; font-size: var(--t-small); color: var(--faint); }
+.memory-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.memory-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); font-size: var(--t-ui); }
+.memory-notice-attention { border-left: 3px solid var(--attention); }
+.memory-notice-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.memory-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.memory-load-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.memory-inline-editor { margin: 4px 0 0; padding: 16px; border: 1px solid var(--line); background: var(--ground); }
+.memory-file { margin: 8px 0 0; font-size: var(--t-small); color: var(--faint); overflow-wrap: anywhere; }
+.memory-file code { font-family: var(--mono); color: var(--muted); }
+.memory-editor-meta { margin-top: 10px; font-size: var(--t-small); color: var(--muted); }
+.memory-editor-warning { color: var(--attention); }
+.memory-editor-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.memory-editor-error .form-error { margin-top: 0; }
+.memory-empty-action { margin-top: 10px; }
+@media (forced-colors: active) {
+  .memory-notice, .memory-inline-editor { border: 1px solid CanvasText; }
 }

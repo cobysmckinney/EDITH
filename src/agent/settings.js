@@ -3,6 +3,7 @@
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
 import { CONFIG_PATH } from "../constants.js";
+import { machinePolicy, toolDisabled } from "../machine-policy.js";
 import { parseSetting } from "../settings-registry.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
 import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
@@ -24,12 +25,13 @@ export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it o
 
 export function installSettings(ctx) {
   const { ui, dependencies, agentToolHandlers, checkCurrent } = ctx;
+  const managed = dependencies.machinePolicy ?? machinePolicy();
 
   async function refreshExtensions(current) {
     ensureExtensionDirs();
     const personal = readUserSkillFiles();
     const skills = [...readBuiltInSkills(), ...personal.skills];
-    const tools = await (dependencies.loadCustomTools ?? loadCustomTools)();
+    const tools = managed.disableCustomTools ? [] : await (dependencies.loadCustomTools ?? loadCustomTools)();
     if (current) checkCurrent(current);
     if (ctx.closed) return;
     ctx.userSkills = skills;
@@ -50,7 +52,7 @@ export function installSettings(ctx) {
     ctx.combinedToolDefinitions = [
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...customToolDefinitions(ctx.userTools),
-    ].filter((definition) => !excluded.has(definition.function.name));
+    ].filter(({ function: fn }) => !excluded.has(fn.name) && !toolDisabled(fn.name, managed));
     ctx.combinedToolRegistry = { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null, prompt: (show, options) => ctx.promptSerially(show, options),
       // A call waiting on the user outside a prompt (a browser hand-off)

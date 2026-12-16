@@ -8,13 +8,15 @@
 // its history, toolset, signal, UI sink and policy, so a subagent's calls go
 // through exactly the same approval, evidence and recovery rules as Wingman's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
+import { machinePolicy, toolDisabled } from "../machine-policy.js";
 import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolResultData, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
 import { referenceLargeResult } from "../result-store.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
+import { modeName, WAITING_FOR_ANSWER, MAX_APPROVAL_LABEL } from "../approval-wording.js";
+import { formatToolApproval } from "../ui-helpers.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
@@ -116,7 +118,7 @@ async function approvalRequest(tool, definition, risk, context) {
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
     return { request: { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) }, detail };
   } catch (error) {
-    return { request: { ...request, approval_text: `Details unavailable: ${error.message}` }, detail: null };
+    return { request: { ...request, approval_text: `Details unavailable: ${error.message}` }, detail: null, unavailable: true };
   }
 }
 
@@ -207,12 +209,18 @@ export function liveOutput(sink, tool) {
 }
 
 export function installToolDispatch(ctx) {
+  const managed = ctx.dependencies?.machinePolicy ?? machinePolicy();
   const { telemetry, toolStarts, actionIds, featureClaims, featureRefusals, confirmSerially, checkCurrent, isCurrent } = ctx;
   // Feature dispatch hooks (src/features/index.js) see the agent's feature
   // states and the active task.
   const hookContext = (extra) => ({ taskId: ctx.activeTaskEvidence?.taskId ?? null, ...extra });
   const isHeadless = () => ctx.isHeadless();
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
+  function inspectionKey(turn, tool) {
+    const definition = turn.toolset.definitions.find(item => item.function?.name === tool.name);
+    try { return definition?.inspectionKey?.(ownToolArgs(tool.name, tool.args)); }
+    catch { return null; } // Invalid arguments get their usual validation result.
+  }
   // Approval-file warnings are shown once, not on every call.
   const shownApprovalWarnings = new Set();
   function warnOnce(sink, warning) {
@@ -255,6 +263,10 @@ export function installToolDispatch(ctx) {
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);
     if (refused) return refused;
+    if (toolDisabled(tool.name, managed)) {
+      recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
+      return { error: "Disabled by your administrator. Nothing ran.", denied: true, not_executed: true };
+    }
     const approvalRules = loadApprovalRules();
     for (const warning of approvalRules.warnings) warnOnce(sink, warning);
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
@@ -277,7 +289,7 @@ export function installToolDispatch(ctx) {
     }
     // Feature checks (run_remote: target hosts, read-only hosts, production,
     // fan-out, unattended runs). A refusal never runs anything.
-    const assessment = denied ? null : await assessFeatureTool(tool, { headless: isHeadless(), signal: context.signal });
+    const assessment = denied ? null : await assessFeatureTool(tool, { headless: isHeadless(), signal: context.signal, featureStates: ctx.featureStates });
     checkTurn(turn);
     if (assessment?.blocked) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
@@ -295,7 +307,8 @@ export function installToolDispatch(ctx) {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(tunables),
       confirmToolsSkip: tunables.confirmToolsSkip, approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
-      alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
+      alwaysConfirm: definition?.alwaysConfirm === true || managed.requireApproval.includes(tool.name),
+      location, learning: Boolean(context.learningSource),
     });
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
     // Categories only: the command text is a tool argument and never logged.
@@ -310,7 +323,6 @@ export function installToolDispatch(ctx) {
       if (risk && isHeadless()) return headlessRiskDenial(risk);
       // A scheduled run's own mode is its task's (src/scheduler.js sets it).
       if (isHeadless()) return headlessApprovalDenial(tool, source, ctx.dependencies?.scheduledJob ? ctx.approvalMode : null);
-      sink.setState(WAITING_FOR_ANSWER, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
@@ -321,9 +333,17 @@ export function installToolDispatch(ctx) {
       const targets = assessment?.targets;
       // A detail that never settles (a page that stopped answering) must not
       // keep /stop from ending the request.
-      const { request: base, detail } = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
+      const reviewRequired = source === "always" || Boolean(policy) || approval === "always";
+      const { request: base, detail, unavailable } = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
+      if (reviewRequired && unavailable) {
+        return { error: "Wingman could not prepare the required approval details. Nothing ran.", not_executed: true };
+      }
       const request = { ...base, ...plainWords(tool, base, detail, { turn, location }), ...(preflight?.details ? { details: preflight.details } : {}),
+        ...(reviewRequired ? { reviewRequired: true } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
+      if (reviewRequired && formatToolApproval(request).length > MAX_APPROVAL_LABEL) {
+        return { error: "The request is too large to show for approval. Split it into smaller requests. Nothing ran.", not_executed: true };
+      }
       const allowAlways = tool.name !== "save_skill" && approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;
       // What "Always allow" saves is worked out before asking, so the prompt
@@ -332,6 +352,7 @@ export function installToolDispatch(ctx) {
       const offer = allowAlways ? alwaysAllowOffer(tool, { folder, location }) : null;
       const always = offer?.rule ? { allowAlways: true, alwaysScope: offer.scope }
         : { allowAlways: false, ...(offer?.unavailable ? { alwaysUnavailable: offer.unavailable } : {}) };
+      sink.setState(WAITING_FOR_ANSWER, true);
       const approved = await confirmSerially(request, { ...context, ...always, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
       checkTurn(turn);
@@ -367,8 +388,14 @@ export function installToolDispatch(ctx) {
       // The watchdog names the tool running during a stall (src/watchdog.js).
       const finished = toolStarted(tool.name);
       // Parameters a feature added (a batch_link) are its hooks', not the tool's.
-      try { return Promise.resolve(handler(ownToolArgs(tool.name, tool.args), context)).finally(finished); }
-      catch (error) { finished(); throw error; }
+      try {
+        const call = Promise.resolve(handler(ownToolArgs(tool.name, tool.args), context)).finally(finished);
+        // A stop or the deadline gives up on the call, not the tool: until
+        // it returns, its change counts as running (src/task-evidence.js).
+        const actionId = actionIds.get(tool);
+        if (actionId && !/^(?:blocked|running):/.test(actionId)) turn.taskEvidence?.untilReturned?.(actionId, call);
+        return call;
+      } catch (error) { finished(); throw error; }
     }), context.signal);
     if (tool.name === "save_skill" && result?.action === "skill_saved") ctx.skillAuthoringName = "";
     return result;
@@ -444,7 +471,7 @@ export function installToolDispatch(ctx) {
       if (!featureRefusals.has(tool) && !turn.verificationFollowUp && recordsEvidence(tool) && !readOnly(turn, tool)) {
         const unknown = turn.taskEvidence.unknownFor(tool.name, tool.args);
         const running = unknown ? null : turn.taskEvidence.runningFor(tool.name, tool.args);
-        const action = unknown || running ? null : turn.taskEvidence.begin(tool.name, tool.args);
+        const action = unknown || running ? null : turn.taskEvidence.begin(tool.name, tool.args, inspectionKey(turn, tool));
         actionIds.set(tool, unknown ? `blocked:${unknown.id}` : running ? `running:${running.id}` : action.id);
         if (action) turn.ownActions?.add(action.id);
         const refusal = action ? bindFeatureCall(ctx.featureStates, tool, prepared.claims, action, hookContext({ signal })) : null;
@@ -478,6 +505,10 @@ export function installToolDispatch(ctx) {
             + 'the retry is allowed once a read of that target has succeeded.', not_executed: true, blocked_by_unknown: true };
         }
         if (actionIds.get(tool)?.startsWith('running:')) {
+          if (turn.taskEvidence.stillReturning?.(actionIds.get(tool).slice('running:'.length))) {
+            return { error: 'Not executed: the same change was stopped earlier and has not returned yet, so it may still be taking effect. '
+              + 'Look at its target once it has finished instead of repeating it.', not_executed: true, blocked_by_running: true };
+          }
           return { error: 'Not executed: the same change is running now in another subagent. Check its result once it finishes instead of repeating it.',
             not_executed: true, blocked_by_running: true };
         }
@@ -609,7 +640,9 @@ export function installToolDispatch(ctx) {
     // target postcondition. Exclusive skill installation checks itself, and
     // a delegation's effects are its subagent's own recorded calls.
     if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_running && !result.blocked_by_verification && !featureRefusals.has(tool)) {
-      turn.taskEvidence.record(tool.name, tool.args, result, readOnly(turn, tool) ? "read-only" : "mutating", actionIds.get(tool), tool.id);
+      const reading = readOnly(turn, tool);
+      turn.taskEvidence.record(tool.name, tool.args, result, reading ? "read-only" : "mutating", actionIds.get(tool), tool.id,
+        reading ? inspectionKey(turn, tool) : null);
       notifyFeatureEvidence(ctx.featureStates, turn.taskEvidence, hookContext({ signal: turn.signal }));
     }
   }

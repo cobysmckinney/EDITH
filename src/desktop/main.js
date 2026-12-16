@@ -12,6 +12,7 @@ import { startScheduler, sendRunNotification, spawnJobProcess } from '../schedul
 import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
+import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
@@ -411,7 +412,7 @@ function createChats() {
     createAgent, send: sendEvent,
     createUI: (send, close) => Object.assign(createDesktopUI(send, close), {
       requestRemoteDesktop(chatId, address, port, signal) {
-        if (!windowsAdminAvailable() || closing || !windowInFront(window) || chats.activeChatId !== chatId) return 'unavailable';
+        if (!windowsAdminAvailable() || machinePolicy().disableRemoteDesktop || closing || !windowInFront(window) || chats.activeChatId !== chatId) return 'unavailable';
         return remoteDesktop.request(chatId, address, port, signal);
       },
     }),
@@ -683,6 +684,7 @@ function installSettingsHandlers() {
     const saved = readSavedConfig();
     const chat = chats.configured ? chats.settingsChat() : null;
     return { ...desktopSettingsSnapshot(saved, process.env, guidanceSharingEnabled()),
+      ...(machinePolicy().disableScheduledRuns ? { runsDisabled: true } : {}),
       ...(chat?.agent.ready ? { toolMode: chat.agent.toolMode } : {}) };
   };
   handle('get-settings', settingsSnapshot);
@@ -825,6 +827,7 @@ const remoteDesktop = createRemoteDesktop({
 
 function installRemoteDesktopHandlers() {
   const active = chatId => {
+    if (machinePolicy().disableRemoteDesktop) throw new Error('Remote Desktop is disabled by your administrator.');
     if (!windowsAdminAvailable() || closing || !window.isVisible() || chats.activeChatId !== chatId) {
       throw new Error('Remote Desktop needs the active Windows chat.');
     }
@@ -1071,7 +1074,7 @@ function installDataHandlers() {
   const openableSessions = () => bots.withoutBotSessions(listSessions());
   handle('memories', () => data.memoriesView(openableSessions()));
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
-  handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
+  handle('memory-delete', (name, revision) => data.deleteMemoryFromDesktop(name, openableSessions(), revision));
   handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
   handle('schedule', () => withBackground(data.scheduleView()));
   handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
@@ -1352,7 +1355,8 @@ const schedulingPaused = () => readTunables().tunables.schedulerEnabled === fals
 function installTrayHost(scheduler) {
   trayIcon = createTrayIcon({ electron: { Tray, Menu, nativeImage }, iconPath: appIcon, open: bringWindowForward,
     notify: ({ title, body }) => raiseNotification({ title, body, chatId: null }),
-    menu: () => trayMenuTemplate({ paused: schedulingPaused(), open: bringWindowForward, togglePause: () => { togglePause().catch(() => {}); }, quit: () => { quitFromTray().catch(() => {}); } }) });
+    menu: () => trayMenuTemplate({ paused: schedulingPaused(), runsDisabled: machinePolicy().disableScheduledRuns,
+      open: bringWindowForward, togglePause: () => { togglePause().catch(() => {}); }, quit: () => { quitFromTray().catch(() => {}); } }) });
   async function togglePause() {
     try { await saveConfigAsync({ SCHEDULER_ENABLED: schedulingPaused() ? '1' : '0' }); }
     catch (error) { recordDiagnostic('desktop_tray_failed', { phase: 'desktop', error }); }

@@ -25,6 +25,7 @@ import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
 import { deleteBot } from "../bots.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
+import { machinePolicy, SCHEDULE_BLOCKED } from "../machine-policy.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
 import { historyEntries, interruptedOperations, resumeSummary } from "./history-view.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
@@ -125,6 +126,7 @@ export function installCommandHandlers(ctx) {
   }
 
   function schedulerRunnerText(status) {
+    if (machinePolicy().disableScheduledRuns) return SCHEDULE_BLOCKED;
     if (status.blocked) return `Scheduling is blocked: ${status.reason ?? `the scheduler lock at ${DATA_DIR_LABEL}/scheduler.lock could not be checked.`}`;
     return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
       : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";

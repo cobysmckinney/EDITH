@@ -160,6 +160,7 @@ function whileClosed(background) {
 // background: whether they run while Wingman is closed (see whileClosed).
 export function schedulerNotice(scheduler, background = null) {
   const state = scheduler && typeof scheduler === 'object' ? scheduler : {};
+  if (state.runsDisabled) return { tone: 'note', text: 'Scheduling is paused by your administrator. Your saved schedule and reports are still available.' };
   if (state.blocked) {
     const reason = text(state.reason);
     return { tone: 'warning', text: `Scheduled tasks can't run right now${reason ? `: ${reason}` : '.'}` };

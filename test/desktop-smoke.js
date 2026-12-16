@@ -1676,7 +1676,12 @@ try {
     await shotAcross('remote-desktop-session');
     await js("document.querySelector('#rdp-panel .rdp-work button').click()");
     await until("document.getElementById('input').value.includes('run_remote on inventory host lab')");
-    assert.match(await js("document.getElementById('input').value"), /^An unsent draft\n\nUse run_remote/);
+    assert.match(await js("document.getElementById('input').value"), /^An unsent draft\n\nRemote Desktop target: lab @ desktop\.example\.invalid .*\nUse run_remote/);
+    await js("document.getElementById('panel-close').click()");
+    await until("document.querySelector('.rdp-hidden')?.textContent.includes('desktop.example.invalid')");
+    assert.match(await js("document.querySelector('.rdp-hidden').textContent"), /Smart card redirection on.*Disconnect/);
+    await js("document.querySelector('.rdp-hidden button').click()");
+    await until("!!document.querySelector('#rdp-panel .rdp-work') && !document.querySelector('.rdp-hidden')");
     await fill('#input', '');
     simulate('ended', { reason: 8711 });
     await until("document.querySelector('#rdp-panel [role=alert]')?.textContent.includes('smart card is blocked')");
@@ -2305,6 +2310,33 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
+  // Filtering and folding an inline editor must preserve the correction.
+  const helix = 'main[aria-label=Memory] [data-memory-name="uses-helix"]';
+  const editor = helix + ' textarea';
+  await js(`[...document.querySelectorAll('${helix} button')].find(button => button.textContent.trim() === 'Edit').click()`);
+  await until(`!!document.querySelector('${editor}')`);
+  await fill(editor, 'Use Helix for terminal editing.');
+  await js(`document.querySelector('${helix} .row-head').click()`);
+  await until(`!document.querySelector('${editor}')`);
+  await js(`document.querySelector('${helix} .row-head').click()`);
+  await until(`document.querySelector('${editor}')?.value === 'Use Helix for terminal editing.'`);
+  // A second view changes this record between opening the editor and
+  // saving it. The same draft stays in place until the conflict is reviewed.
+  await js("window.wingman.saveMemory({ name: 'uses-helix', type: 'preference', description: 'Current editor', content: 'Newer saved preference.' }).then(() => true)");
+  await js(`document.querySelector('${helix} button[type=submit]').click()`);
+  await until(`document.querySelector('${helix} .memory-editor-error')?.textContent.includes('Newer saved preference.')`);
+  assert.equal(await js(`document.querySelector('${editor}').value`), 'Use Helix for terminal editing.');
+  assert.equal(await js(`document.querySelector('${helix} button[type=submit]').disabled`), true);
+  await js(`document.querySelector('${helix} .memory-editor-error button').click()`);
+  await until(`!document.querySelector('${helix} button[type=submit]').disabled`);
+  await js(`document.querySelector('${helix} button[type=submit]').click()`);
+  await until(`!document.querySelector('${editor}') && document.querySelector('${helix} .tag-sage')?.textContent === 'You told Wingman'`);
+  assert.match(await js(`document.querySelector('${helix}').textContent`), /Use Helix for terminal editing/);
+  await fill('main[aria-label=Memory] input[type=search]', 'no-match-anywhere');
+  await until(`${memoryRows}.length === 0`);
+  await js("[...document.querySelectorAll('.memory-status-actions button')].find(button => button.textContent.startsWith('Review inferred')).click()");
+  await until(`${memoryRows}.length === 1 && ${memoryRows}[0].textContent.includes('Prefers green tea')`);
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] input[type=search]').value"), '');
   // Bots and scheduled tasks are one list (#757, board M9). The sidebar lists
   // the task after the bots, with a clock, and its row shows it on the Bots
   // page, where every bot and task is a row once and says what it is.

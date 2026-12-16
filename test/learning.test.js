@@ -403,7 +403,7 @@ test("the Memory page's data shows provenance, scope, replacements and the conve
   applyProposal({ action: "save_memory", memory: { name: "finance-rules-2", description: "Finance mailbox rules", type: "project", content: "Rules moved to the web app.", project: "finance", application: "outlook", replaces: "finance-rules" } },
     { mode: "auto", sessionId: "conv-gone" });
   const view = Object.fromEntries(memoriesView().map((memory) => [memory.name, memory]));
-  assert.deepEqual(Object.keys(view["finance-rules"]).sort(), ["application", "content", "description", "learnedFrom", "name", "observedAt", "project", "provenance", "replacedBy", "replaces", "status", "type", "updated"]);
+  assert.deepEqual(Object.keys(view["finance-rules"]).sort(), ["application", "content", "description", "learnedFrom", "name", "observedAt", "project", "provenance", "replacedBy", "replaces", "revision", "status", "type", "updated"]);
   assert.deepEqual([view["lives-in-lyon"].provenance, view["lives-in-lyon"].learnedFrom, view["lives-in-lyon"].status], ["user-explicit", null, "active"]);
   assert.deepEqual([view["finance-rules"].provenance, view["finance-rules"].project, view["finance-rules"].application], ["inferred", "finance", "outlook"]);
   assert.deepEqual([view["finance-rules"].status, view["finance-rules"].replacedBy, view["finance-rules-2"].replaces], ["replaced", "finance-rules-2", "finance-rules"]);

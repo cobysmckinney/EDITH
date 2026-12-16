@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
+import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { defineStore } from "./core/store.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
@@ -528,6 +529,7 @@ export async function queueJobRunAsync(id, path = SCHEDULE_PATH, now = Date.now(
 }
 
 function queueRunPlan(id, now) {
+  if (machinePolicy().disableScheduledRuns) throw new Error(SCHEDULE_BLOCKED);
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;

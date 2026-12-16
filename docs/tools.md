@@ -136,6 +136,12 @@ The computer needs the Microsoft Remote Desktop ActiveX control and permission t
 
 Use the expand button for a larger desktop. Closing the panel hides the session. **Disconnect**, switching chats or closing Wingman ends the connection. Sign out inside Windows to end the remote login. **Draft setup** helps you add a computer to inventory. **Draft task** adds a request to the message box when exactly one inventory host matches the address. Review and send it to use `run_remote` through WinRM or SSH with its own identity and approval rules. Commands run separately from the graphical session.
 
+Keep the **Remote Desktop target** line in the draft. It identifies the inventory entry and limits the task to that computer. A confirmed chat request to open the desktop sets the same limit. Wingman checks the saved destination and account settings again before dispatch and asks you to approve each `run_remote` call. The task cannot change inventory or switch to local shell commands, scripts, health checks, event queries or recorded changes. Closing the panel leaves the task limit in place. If the inventory changes, or you want another computer, use `/task new` and draft a fresh request.
+
+When a command stops before its result arrives, check the computer's state before trying again. A recorded change interrupted during apply needs `change_verify`. If the check fails, review the difference, then decide whether to roll back or plan a new change.
+
+One Wingman process at a time can work on a recorded change. If a rollback stops before it finishes, take a fresh `change_snapshot` with phase `after`. Wingman compares each target to the original snapshot. If everything matches, the rollback is complete. If differences remain, review them before approving another attempt. An incomplete comparison keeps the retry on hold.
+
 ## Bridge and native tool modes
 
 `TOOL_MODE` (or `/tools bridge|native`) sets how the model asks for tools. `/tools test` runs a read-only connection test.

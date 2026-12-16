@@ -5,7 +5,7 @@ import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
-import { listMemories, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
@@ -25,6 +25,7 @@ import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
+import { machinePolicy, SCHEDULE_BLOCKED } from '../machine-policy.js';
 import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { DATA_DIR_LABEL } from '../data-dir.js';
@@ -57,7 +58,7 @@ export function memoriesView(sessions = listSessions()) {
     name: memory.name, description: memory.description, type: memory.type, updated: memory.updated, content: memory.content,
     provenance: memory.provenance, project: memory.project ?? null, application: memory.application ?? null,
     observedAt: memory.observed_at ?? null, status: memory.status, replaces: memory.replaces ?? null, replacedBy: memory.replaced_by ?? null,
-    learnedFrom: learnedFromView(memory.learned_from, sessions),
+    learnedFrom: learnedFromView(memory.learned_from, sessions), revision: memoryRevision(memory),
   })).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
@@ -76,7 +77,8 @@ export async function undoLearnedMemoryFromDesktop(name, version) {
 // holding up the window (the store layer's updateAsync, #915).
 export async function saveMemoryFromDesktop(fields, sessions) {
   if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000)) ||
-      !['undefined', 'boolean'].includes(typeof fields.create)) {
+      !['undefined', 'boolean'].includes(typeof fields.create) ||
+      (fields.revision !== undefined && (typeof fields.revision !== 'string' || !/^[0-9a-f]{64}$/.test(fields.revision)))) {
     throw new Error('Invalid memory.');
   }
   if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
@@ -86,13 +88,14 @@ export async function saveMemoryFromDesktop(fields, sessions) {
   }
   // What the user types or corrects on the Memory page is their own statement:
   // it may edit a memory they stated, and a later inference cannot overwrite it.
-  await saveMemoryAsync({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  await saveMemoryAsync({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' },
+    { expectedRevision: fields.create ? null : fields.revision });
   return memoriesView(sessions);
 }
 
-export async function deleteMemoryFromDesktop(name, sessions) {
+export async function deleteMemoryFromDesktop(name, sessions, revision) {
   if (!shortText(name, 64)) throw new Error('Invalid memory name.');
-  await deleteMemoryAsync(name);
+  await deleteMemoryAsync(name, revision);
   return memoriesView(sessions);
 }
 
@@ -157,10 +160,18 @@ export function editorApprovalMode(value) {
   return value;
 }
 
+// The schedule remains editable. While a machine policy pauses all runs,
+// neither a queued slot nor a stale network wait is a promise to run.
+export function jobTimingView(job, policy = machinePolicy()) {
+  const paused = Boolean(policy.disableScheduledRuns);
+  return { enabled: job.enabled, nextRunAt: paused ? null : job.next_run_at, lastRunAt: job.last_run_at,
+    waitingForNetwork: !paused && isWaitingForNetwork(job), ...(paused ? { runsDisabled: true } : {}) };
+}
+
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
-    enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at, waitingForNetwork: isWaitingForNetwork(job),
+    ...jobTimingView(job),
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
     ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
@@ -193,7 +204,11 @@ function scheduleFileView() {
 }
 
 // Whether the scheduler runs, and where. The Bots view needs only this part.
-export function schedulerView() {
+export function schedulerView(policy = machinePolicy()) {
+  if (policy.disableScheduledRuns) {
+    return { running: false, here: false, enabled: false, blocked: true, runsDisabled: true,
+      reason: SCHEDULE_BLOCKED, fileNotice: scheduleFileView() };
+  }
   const status = schedulerStatus();
   return { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
     blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null, fileNotice: scheduleFileView() };
@@ -358,13 +373,13 @@ function runsSince(jobs, since) {
 // The small facts the welcome screen shows. since: when the user last saw
 // it (an ISO time the renderer keeps); the runs after it are listed. Without
 // one, the last day's.
-export function overviewView(since = null, now = Date.now()) {
+export function overviewView(since = null, now = Date.now(), policy = machinePolicy()) {
   // An unreadable schedule must not break the welcome screen; the schedule
   // page reports the error itself.
   let stored = [];
   try { stored = readJobs(); } catch {}
   // Next up: a task or a bot, whichever runs first.
-  const upcoming = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  const upcoming = policy.disableScheduledRuns ? [] : stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
   return {
     next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: isBotJob(upcoming[0]), id: upcoming[0].id } : null,
@@ -376,5 +391,6 @@ export function overviewView(since = null, now = Date.now()) {
     // Optional packs this platform has; the renderer shows their pages
     // (Scripts, Changes) only when present.
     featurePacks: { windowsAdmin: windowsAdminAvailable() },
+    ...(policy.managed ? { policy } : {}),
   };
 }

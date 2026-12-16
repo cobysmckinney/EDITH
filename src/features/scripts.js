@@ -16,6 +16,7 @@ import { formatParseErrors } from "../script-check.js";
 import { runShellInSession } from "./shell-session.js";
 import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
+import { checkRemoteCall } from "../remote-approval.js";
 import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
@@ -146,9 +147,9 @@ for (const entry of definitions) Object.assign(entry, HOST_FIELDS[entry.function
 // production hosts always ask, unattended runs only run read-only scripts.
 
 // The inventory hosts a `host` argument names (a name or tag:<tag>), or throws.
-function remoteScriptTargets(host) {
+function remoteScriptTargets(host, hosts) {
   if (typeof host !== "string" || !host.trim()) throw new Error("host must be an inventory host name or tag:<tag>.");
-  const targets = resolveTargets([host]);
+  const targets = resolveTargets([host], hosts);
   const unsupported = targets.filter((entry) => entry.transport !== "winrm");
   if (unsupported.length) throw new Error(`${unsupported.map((entry) => entry.name).join(", ")} ${unsupported.length === 1 ? "is not a WinRM (Windows) host" : "are not WinRM (Windows) hosts"}; saved scripts run on WinRM hosts only.`);
   return targets;
@@ -156,14 +157,14 @@ function remoteScriptTargets(host) {
 
 // Approval-time policy for script_run with host (null for local runs). The
 // script's own risk findings come from the preflight, so they are not repeated.
-async function assessScriptRunHost(args = {}, { headless = false, signal } = {}) {
+async function assessScriptRunHost(args = {}, { headless = false, signal, hosts } = {}) {
   if (args.host === undefined) return null;
   let plan;
   try {
     plan = prepareScriptRun(args);
-    remoteScriptTargets(args.host);
+    remoteScriptTargets(args.host, hosts);
   } catch (error) { return { blocked: { error: `Not executed: ${error.message}`, not_executed: true } }; }
-  const assessment = await assessRemoteCommand({ hosts: [args.host], command: plan.text }, { headless, signal });
+  const assessment = await assessRemoteCommand({ hosts: [args.host], command: plan.text }, { headless, signal, hosts });
   if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `script ${plan.name} is`) } };
   return { ...assessment, findings: [] };
 }
@@ -288,12 +289,13 @@ function handleShow(args = {}) {
 // ok/exit_code for the whole run (exit_code only for a single host).
 async function runRemote(plan, args, context) {
   // Defense in depth: the dispatcher already assessed this call.
-  const assessment = await assessScriptRunHost(args, { headless: context.headless?.() === true, signal: context.signal });
+  const assessment = await checkRemoteCall(args, [args.host], assessScriptRunHost,
+    { headless: context.headless?.() === true, signal: context.signal }, { executing: true });
   if (assessment?.blocked) return assessment.blocked;
   if (args.fresh === true) return { error: "Not executed: fresh applies to local runs only; remote runs always use a new PowerShell process on each host.", not_executed: true };
   const started = Date.now();
   const result = await runRemoteScript({ hosts: [args.host], script: plan.text, parameters: plan.values, ...(args.timeout_ms ? { timeoutMs: args.timeout_ms } : {}) },
-    { signal: context.signal, state: context.featureStates?.["shell-session"], writeOutput: writeOutputFile });
+    { hosts: assessment.hosts, signal: context.signal, state: context.featureStates?.["shell-session"], winrm: context.winrm, writeOutput: writeOutputFile });
   if (result.not_executed) return result;
   const rows = result.results ?? [];
   return { ...result, host: args.host, ...(rows.length === 1 ? { exit_code: rows[0].exit_code } : {}), duration_ms: Date.now() - started,
@@ -373,7 +375,7 @@ export default {
     script_generate_tests: handleGenerateTests, script_delete: handleDelete, script_export: handleExport,
   },
   preflight: { script_save: preflightScriptSave, script_run: preflightScriptRun, script_test: preflightScriptTest },
-  assess: { script_run: assessScriptRunHost },
+  assess: { script_run: (args, options = {}) => args.host === undefined ? null : checkRemoteCall(args, [args.host], assessScriptRunHost, options) },
   guidance: "Script library: before writing a new PowerShell script, check script_list for an existing one and prefer script_run "
     + "(named parameters) over retyping it. After a script you wrote works for the user, offer to save it with script_save "
     + "(name, description, tags; use a param() block for inputs). A .ps1 file the user already has is saved with script_save path, "
