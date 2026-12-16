@@ -14,21 +14,22 @@
 //     visibly marked.
 // Screens: the chat with a finished reply, a risky approval, every place in
 // the sidebar (Settings with each of its tabs, Help, History, Memory,
-// Skills, Bots, Upcoming), the Browser panel, and first-run setup's screens.
+// Skills, Bots, Upcoming), Browser, Remote Desktop and first-run setup.
 //
 // Why the demo and not the desktop app: the demo replays recorded runs, so
 // every screen looks the same on every run, with no model, network or
 // timing in the way. It is served from this checkout on 127.0.0.1; any
 // other request is refused, so the check runs offline. A preload
-// (test/helpers/demo-a11y-preload.cjs) only lets it reach first-run setup.
+// (test/helpers/demo-a11y-preload.cjs) adds Windows fixtures and first-run setup.
 import { app, BrowserWindow, nativeTheme, session } from 'electron';
 import os from 'node:os';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import './helpers/machine-guard.js';
+import { removeTreeSync } from '../src/core/remove-tree.js';
 
 const ROOT = fileURLToPath(new URL('../site/public/demo/', import.meta.url));
 const PRELOAD = fileURLToPath(new URL('./helpers/demo-a11y-preload.cjs', import.meta.url));
@@ -134,9 +135,12 @@ async function press(key, code = 9) {
 // Tab through the screen: each stop is on screen and visibly marked (an
 // outline or a ring), and the order never stalls. What is found is noted;
 // a stop that cannot be seen at all fails.
-async function keyboard(screen) {
-  await js("document.activeElement?.blur(); window.scrollTo(0, 0); true");
+async function keyboard(screen, required = []) {
+  // Zoom can unmount the last focused control. Start a panel walk on its
+  // switch so Chromium doesn't send the first Tab outside the document.
+  await js("document.activeElement?.blur(); window.scrollTo(0, 0); document.getElementById('panel-browser')?.focus(); true");
   const seen = new Set();
+  const missing = new Set(required);
   for (let stop = 0; stop < MAX_TAB_STOPS; stop++) {
     await press('Tab');
     const at = await js(`(() => {
@@ -150,18 +154,21 @@ async function keyboard(screen) {
       let marked = ring(node);
       for (let around = node.parentElement, up = 0; !marked && around && up < 3; around = around.parentElement, up++) marked = around.matches(':focus-within') && ring(around);
       const shown = box.width > 0 && box.height > 0 && style.visibility !== 'hidden';
-      return { name, marked, shown, path: name + '@' + Math.round(box.left) + ',' + Math.round(box.top) };
+      const matches = ${JSON.stringify(required)}.filter(selector => node.matches(selector));
+      return { name, marked, shown, matches, path: name + '@' + Math.round(box.left) + ',' + Math.round(box.top) };
     })()`);
     if (!at) break;
     if (seen.has(at.path)) break;
     seen.add(at.path);
+    for (const selector of at.matches) missing.delete(selector);
     if (!at.shown) failures.push(`${screen}: keyboard focus on something not shown: ${at.name}`);
     else if (!at.marked) notes.push(`${screen}: focus not marked by an outline or ring: ${at.name}`);
   }
+  for (const selector of missing) failures.push(`${screen}: Tab did not reach ${selector}`);
   if (seen.size === 0) notes.push(`${screen}: Tab reaches nothing`);
 }
 
-async function check(screen, { keys = true } = {}) {
+async function check(screen, { keys = true, required = [] } = {}) {
   screens++;
   await settle();
   for (const theme of ['dark', 'light']) {
@@ -172,7 +179,7 @@ async function check(screen, { keys = true } = {}) {
   nativeTheme.themeSource = 'dark';
   await namesWithoutTitles(screen);
   await reflow(screen);
-  if (keys) await keyboard(screen);
+  if (keys) await keyboard(screen, required);
   console.log(`checked: ${screen}`);
 }
 
@@ -245,9 +252,45 @@ async function run() {
   // The Browser panel, empty in the demo.
   await js("document.getElementById('browser-toggle').click()");
   await until("!!document.getElementById('browser-panel')", 'the Browser panel');
-  await check('browser panel');
+  await check('browser panel', { required: ['#panel-files', '#browser-address'] });
   await js("document.getElementById('browser-toggle').click()");
   await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
+
+  // Check the Windows panel's controls. There is no native client in the demo.
+  await js("window.a11yDemo.windows = true; window.a11yDemo.deliver({ type: 'schedule-changed' })");
+  await until("!!document.getElementById('rdp-toggle')", 'the Windows pack');
+  await js("document.getElementById('rdp-toggle').click()");
+  await until("!!document.querySelector('#rdp-panel select')", 'the Windows inventory');
+  await js(`(() => {
+    const picker = document.querySelector('#rdp-panel select');
+    picker.value = 'lab';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until("!document.getElementById('rdp-connect').disabled", 'the selected computer');
+  await check('Remote Desktop sign-in', { required: ['#rdp-panel select', '#rdp-address', '#rdp-port', '#rdp-connect'] });
+  const chatId = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const showDesktop = phase => js(`window.a11yDemo.deliver(${JSON.stringify({ type: 'rdp-state', chatId,
+    view: { id: 1, address: 'lab.example.invalid', port: 3389, phase } })})`);
+  await showDesktop('signed-in');
+  await until("!!document.querySelector('#rdp-panel .rdp-work button')", 'the desktop controls');
+  await check('Remote Desktop session', { required: ['.rdp-bar button', '.rdp-work button'] });
+  // The real native child sits above the renderer. An overlay should
+  // hide the child, and removing the overlay should restore the same chat.
+  const visible = `window.a11yDemo.surface?.chatId === ${JSON.stringify(chatId)} && window.a11yDemo.surface.id === 1 && window.a11yDemo.surface.bounds?.width > 250`;
+  await until(visible, 'the desktop has a usable surface');
+  await js(`(() => {
+    const mask = document.createElement('div');
+    mask.id = 'desktop-overlay';
+    mask.style.cssText = 'position:fixed;inset:0;z-index:5000';
+    document.body.append(mask);
+  })()`);
+  await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
+  await js("document.getElementById('desktop-overlay').remove()");
+  await until(visible, 'closing the overlay reveals the desktop');
+  await showDesktop('ended');
+  await until("window.a11yDemo.surface?.bounds === null", 'disconnect removes the desktop');
+  await js("document.getElementById('panel-close').click(); window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
+  await until("!document.getElementById('rdp-toggle') && !document.getElementById('rdp-panel')", 'the demo closes Remote Desktop');
 
   // Every place in the sidebar; Settings tab by tab.
   const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
@@ -297,6 +340,6 @@ app.whenReady().then(run).catch(error => { failures.push(`the check stopped: ${e
   } else {
     console.log(`\nAccessibility check passed: ${screens} screens, no serious or critical issue.`);
   }
-  try { rmSync(fixture, { recursive: true, force: true }); } catch { /* the runtime may still hold a file */ }
+  try { removeTreeSync(fixture); } catch { /* the runtime may still hold a file */ }
   app.exit(code);
 });

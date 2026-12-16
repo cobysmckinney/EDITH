@@ -455,6 +455,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 // answered above or listed here: test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([
+  'rdp.hosts', 'rdp.connect', 'rdp.setBounds', 'rdp.disconnect',
   'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
   ...['open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close', 'activate', 'reloadFresh', 'zoom', 'historyMenu', 'tabMenu',
     'reopen', 'find', 'stopFind', 'answerDialog', 'chooseCertificate', 'handoff', 'takeOver', 'handBack', 'clearData', 'showDownload',

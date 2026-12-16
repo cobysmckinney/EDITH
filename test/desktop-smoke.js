@@ -1616,6 +1616,86 @@ try {
   assert.deepEqual(tourSteps, ['composer', 'conversation', 'answer', 'sidebar'], 'the message box, watching it work, answering, the sidebar');
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
   assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
+  if (process.platform === 'win32') {
+    // Exercise the real native child and its pipe without contacting a server.
+    const { startControl } = await import('../src/desktop/remote-desktop.js');
+    const { addHost, removeHost } = await import('../src/hosts.js');
+    const { createInterface } = await import('node:readline');
+    const { once } = await import('node:events');
+    const host = { name: 'lab', address: 'desktop.example.invalid', read_only: true, production: true };
+    addHost(host);
+    await until("!!document.getElementById('rdp-toggle')");
+    await js("document.getElementById('rdp-toggle').click()");
+    await until("!!document.getElementById('rdp-address')");
+    assert.equal(await js("document.getElementById('rdp-port').value"), '3389');
+    assert.equal(await js("document.getElementById('rdp-connect').disabled"), true);
+    await until("document.querySelector('#rdp-panel select')?.options.length === 2");
+    await js("const inventory = document.querySelector('#rdp-panel select'); inventory.value = 'lab'; inventory.dispatchEvent(new Event('change', { bubbles: true }))");
+    await until("document.getElementById('rdp-address').value === 'desktop.example.invalid'");
+    assert.match(await js("document.querySelector('#rdp-panel .rdp-policy').textContent"), /Production.*read-only/);
+    await shotAcross('remote-desktop');
+    const control = startControl({ address: host.address, port: 3389 }, window.getNativeWindowHandle().readUInt32LE(), true);
+    const deadline = setTimeout(() => control.kill(), 30000);
+    try {
+      const closed = once(control, 'close');
+      const lines = createInterface({ input: control.stdout })[Symbol.asyncIterator]();
+      assert.equal((await lines.next()).value, 'ready');
+      for (const [message, reply] of [['100 100 480 300', 'positioned'], ['hide', 'hidden'], ['100 100 320 200', 'positioned']]) {
+        control.stdin.write(message + '\n');
+        assert.equal((await lines.next()).value, reply);
+      }
+      // Even if the parent disappears without a stop message, the
+      // smart-card client must not outlive the parent pipe.
+      control.stdin.end();
+      assert.equal((await closed)[0], 0);
+    } finally {
+      clearTimeout(deadline);
+      if (control.exitCode === null) control.kill();
+    }
+    await fill('#rdp-address', 'https://invalid.example/');
+    await js("document.getElementById('rdp-connect').click()");
+    await until("!!document.querySelector('#rdp-panel [role=alert]')");
+    const previous = dialog.showMessageBox;
+    let confirmation;
+    try {
+      dialog.showMessageBox = async (_owner, options) => { confirmation = options; return { response: 0 }; };
+      await fill('#rdp-address', 'desktop.example.invalid');
+      await js("document.getElementById('rdp-connect').click()");
+      await waitFor(() => Boolean(confirmation));
+      assert.equal(confirmation.defaultId, 0);
+      assert.match(confirmation.message, /desktop\.example\.invalid.*3389/);
+      await until("document.getElementById('rdp-address')?.value === 'desktop.example.invalid'");
+    } finally { dialog.showMessageBox = previous; }
+    const chatId = await selectedChat();
+    const simulate = (phase, overrides) => window.webContents.send('wingman:event', { type: 'rdp-state', chatId,
+      view: { id: 999, address: host.address, port: 3389, phase, ...overrides } });
+    await fill('#input', 'An unsent draft');
+    simulate('signed-in');
+    await until("!!document.querySelector('#rdp-panel .rdp-work button')");
+    assert.match(await js("document.querySelector('#rdp-panel .rdp-work').textContent"), /WinRM.*read-only.*production/);
+    await shotAcross('remote-desktop-session');
+    await js("document.querySelector('#rdp-panel .rdp-work button').click()");
+    await until("document.getElementById('input').value.includes('run_remote on inventory host lab')");
+    assert.match(await js("document.getElementById('input').value"), /^An unsent draft\n\nUse run_remote/);
+    await fill('#input', '');
+    simulate('ended', { reason: 8711 });
+    await until("document.querySelector('#rdp-panel [role=alert]')?.textContent.includes('smart card is blocked')");
+    await fill('#rdp-address', 'new.example.invalid');
+    await until("!document.querySelector('#rdp-panel [role=alert]')");
+    simulate('signed-in', { id: 1000, address: 'new.example.invalid' });
+    await until("document.querySelector('#rdp-panel .rdp-work button')?.textContent === 'Draft setup'");
+    await js("document.querySelector('#rdp-panel .rdp-work button').click()");
+    await until("document.getElementById('input').value.includes('new.example.invalid')");
+    await fill('#input', '');
+    simulate('ended', { id: 1000, address: 'new.example.invalid' });
+    removeHost(host.name);
+    await js("document.getElementById('panel-browser').click()");
+    await until("!!document.getElementById('browser-panel')");
+    await js("document.getElementById('panel-rdp').click()");
+    await until("!!document.getElementById('rdp-panel')");
+    await js("document.getElementById('panel-close').click()");
+    await until("!document.getElementById('rdp-panel')");
+  }
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {

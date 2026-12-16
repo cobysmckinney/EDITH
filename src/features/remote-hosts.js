@@ -53,6 +53,8 @@ const definitions = [
     { name: { type: "string" }, keep_facts: { type: "boolean", description: `Keep ${DATA_DIR_LABEL}/hosts/<name>/facts.json (default true).` } }, ["name"]),
   definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Wingman's commands in.",
     { name: { type: "string" } }, ["name"]),
+  definition("open_remote_desktop", "Request a live RDP panel for a saved Windows host in the active desktop chat. The user confirms the computer and signs in with Windows Security (CAC supported). Never request a PIN or credentials. Only the user sees or controls the desktop. Use run_remote separately for commands.",
+    { name: { type: "string", description: "Inventory host name." }, port: { type: "integer", minimum: 1, maximum: 65535, description: "RDP port (default 3389)." } }, ["name"]),
   definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
     { name: { type: "string" } }, ["name"]),
   definition("run_remote",
@@ -95,7 +97,7 @@ function formatRemoteApproval(tool, color) {
 // and approval text, and the inventory changes subagents never make.
 const DEFINITION_HOST_FIELDS = {
   run_remote: { shellCommand: "remote", formatApproval: formatRemoteApproval },
-  ...Object.fromEntries(["host_add", "host_update", "host_remove", "host_credential_set", "host_note"].map((name) => [name, { subagents: false }])),
+  ...Object.fromEntries(["host_add", "host_update", "host_remove", "open_remote_desktop", "host_credential_set", "host_note"].map((name) => [name, { subagents: false }])),
 };
 for (const entry of definitions) Object.assign(entry, DEFINITION_HOST_FIELDS[entry.function.name]);
 
@@ -266,6 +268,22 @@ async function hostTestTool(args = {}, { signal } = {}) {
   try { return await hostTest(host, { signal }); } catch (error) { return fail(error); }
 }
 
+async function openRemoteDesktop(args = {}, { ui, signal, headless, subagent, chatId, prompt } = {}) {
+  const refused = error => ({ error, not_executed: true });
+  if (!chatId || subagent || headless?.() || signal?.aborted || !ui?.requestRemoteDesktop || !prompt) {
+    return refused("Remote Desktop requires an interactive Windows chat.");
+  }
+  const host = getHost(args.name);
+  if (host?.os !== "windows") return refused("Choose a saved Windows host from host_list.");
+  const port = args.port ?? 3389;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return refused("Invalid RDP port.");
+  const status = await prompt(() => ui.requestRemoteDesktop(chatId, host.address, port, signal), { signal });
+  if (status === "busy") return refused("Another desktop is already open. The user can disconnect it in the RDP panel.");
+  if (status === "unavailable") return refused("Bring this chat to the front to request Remote Desktop.");
+  if (status !== "signed-in") return { error: "Remote Desktop did not confirm sign-in. No commands were sent." };
+  return { host: host.name, signed_in: true, control: "user", commands: "run_remote uses its own connection and permissions." };
+}
+
 async function hostCredentialSet(args = {}, { signal, ui, headless, prompt = (show) => show() } = {}) {
   const host = getHost(args.name);
   if (!host) return { error: `No host named ${args.name}. Add it with host_add first.` };
@@ -353,6 +371,7 @@ export default {
   present: {
     ...Object.fromEntries(Object.entries({
       host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host", host_remove: "Removing host",
+      open_remote_desktop: "Opening Remote Desktop",
       host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts", host_note: "Noting host fact",
     }).map(([tool, label]) => [tool, { label, target: (args) => commonTarget(args) || args.name || args.host }])),
     run_remote: { label: "Running on hosts", target: (args) => commonTarget(args) || (Array.isArray(args.hosts) ? args.hosts.join(", ") : "") },
@@ -362,7 +381,11 @@ export default {
     id: "hosts",
     title: "Remote hosts and host facts",
     summary: "Load to work on inventory hosts listed in ENVIRONMENT or to add hosts: run_remote (not ad-hoc Invoke-Command), " +
-      "host facts/notes, host tests, secure credential prompts (never ask for passwords in chat).",
+      "RDP with CAC, host facts/notes, host tests, secure credential prompts (never ask for passwords in chat).",
+  },
+  actions: {
+    remoteDesktopHosts: () => readHosts().filter(host => host.os === "windows")
+      .map(({ name, address, transport, read_only, production }) => ({ name, address, transport, read_only, production })),
   },
   definitions,
   readOnly: ["host_list", "host_test", "host_facts"],
@@ -372,6 +395,7 @@ export default {
     host_update: hostUpdate,
     host_remove: hostRemove,
     host_test: hostTestTool,
+    open_remote_desktop: openRemoteDesktop,
     host_credential_set: hostCredentialSet,
     run_remote: runRemoteTool,
     host_facts: hostFacts,

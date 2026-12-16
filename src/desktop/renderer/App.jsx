@@ -5,6 +5,7 @@ import { SectionPage } from './SectionPage.jsx';
 import { useAppShortcuts } from './app-shortcuts.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
+import { RemoteDesktopPanel, isSessionOpen } from './RemoteDesktopPanel.jsx';
 import { FilesPanel } from './ArtifactPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
@@ -183,6 +184,15 @@ export function App() {
   const { navigate } = requests;
 
   const selectedId = store.selectedChatId;
+  const [remote, setRemote] = useState(null);
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type !== 'rdp-state') return;
+    setRemote(event);
+    if (event.view.phase === 'starting' && event.chatId === storeRef.current.selectedChatId) layout.switchPanel('rdp');
+  }), []);
+  const rdp = overview?.featurePacks?.windowsAdmin === true;
+  const rdpView = remote?.chatId === selectedId ? remote?.view : null;
+  const rdpActive = isSessionOpen(rdpView);
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
@@ -315,11 +325,16 @@ export function App() {
   const { toggleWide, closeBrowser, pickArtifact, switchPanel, showChatInView, openLink: openArtifactLink } = layout;
   const artifactCount = chat?.artifacts.length ?? 0;
   // The panel's head: one object per change, so the memoized panels keep still.
-  const panelHead = useMemo(() => ({ kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
-    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
+  const rdpShown = panelShown && layout.panel.kind === 'rdp';
+  const panelHead = useMemo(() => ({ rdp, rdpActive, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
+    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
-  const askWingman = useStableCallback(text => { requests.compose(text); if (browserSolo) showChatInView(null); });
+  const askWingman = useStableCallback(text => {
+    const draft = document.getElementById('input')?.value ?? handlers.savedDraft(selectedId)?.text ?? '';
+    requests.compose(draft.trim() ? `${draft}\n\n${text}` : text);
+    if (browserSolo) showChatInView(null);
+  });
   // A request for approval is in a chat, which solo mode hides: the panel says so.
   const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(list, selectedId, sidebarBots) : null), [browserSolo, list, selectedId, sidebarBots]);
   // The sidebar's button where the window's top left is, while it is hidden.
@@ -351,7 +366,7 @@ export function App() {
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
-              setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
+              setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} rdpOpen={rdpShown} rdpActive={rdpActive} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
               composeRequest={requests.composeRequest} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
               revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
@@ -372,6 +387,9 @@ export function App() {
         {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult}
           waiting={hiddenRequest} onShowChat={showChatInView} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onAsk={askWingman} onError={report} /></ErrorBoundary>}
+        {rdpShown && <ErrorBoundary key={selectedId} area="remote-desktop"><RemoteDesktopPanel head={panelHead} chatId={selectedId}
+          view={rdpView} onAsk={askWingman} waiting={hiddenRequest} onShowChat={showChatInView} toast={browserSolo ? toast : ''}
+          onDismissToast={dismissToast} onError={report} refresh={refresh} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
           artifact={layout.artifact} artifacts={chat?.artifacts ?? NO_ARTIFACTS} head={panelHead} onPick={pickArtifact}
           onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={showChatInView} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} /></ErrorBoundary>}

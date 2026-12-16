@@ -27,9 +27,11 @@ A place opens in the middle of the window, in the chat's stead, and replaces the
 
 It never does so for a pinned chat, a bot's chat, or one that is working, waits for you (an approval, a question, its browser) or has a reply you have not read, and a new message to the chat before you leave it cancels it. Settings, General, Chats has the switch "Wingman may mark finished chats Done". *Pin* (in the chat's ⋯ menu, the sidebar or History) keeps a chat at the top of Chats and its conversation in History for good. *History* lists every saved conversation; a row still in Chats says In Chats. *Delete* (in the chat's ⋯ menu, or in History) removes a conversation for good once you confirm; files Wingman saved in your folders stay. A bot's chat has none of these: it stays with its bot.
 
-There is no tab strip: the sidebar is the only list of chats, and picking one shows it. The panel on the right shows the chat in view's **Browser** or its **Files** (the documents Wingman made in it), with a switch between the two at its top and a line saying whose they are. The Browser and Files buttons in the chat's header open it on either, or close it. It sits beside the chat (or a place) when the window is wide enough (the sidebar makes room if it has to); the expand button gives it the whole window, and **Chat** brings the conversation back. In a narrow window it always has the whole window. Switching chats switches what the panel shows; it never jumps to another chat. Closing the panel (its ×, or Ctrl+W) keeps the browser's pages open, and a chat keeps working. Whether the panel is open, on Browser or Files, and whether it has the whole window is kept across launches.
+Pick a chat in the sidebar to see its conversation. The panel on the right can show that chat’s **Browser**, **Files** (documents Wingman made in it), or **RDP** (Remote Desktop on Windows). Use the buttons in the chat header to open or close the panel. Switch views at the top of the panel. Expand gives the panel the whole window, and **Chat** brings the conversation back. In a narrow window the panel always takes the whole window.
 
-The chat's header shows its title and state, **Done**, **Browser**, **Files** (once the chat has documents, with how many), the **⋯** menu (Copy conversation, Pin, Rename, Activity and diagnostics, Usage, Delete) and, while it works, **Stop**. In a narrow window the buttons keep their names for screen readers and show only their icons.
+Closing the panel with × or Ctrl+W keeps browser pages and remote desktops connected. Switching chats disconnects Remote Desktop and shows the new chat’s own panel. Wingman remembers the size and visibility of Browser and Files across launches. Remote Desktop always starts closed.
+
+The chat's header shows its title and state, **Done**, **Browser**, **RDP** (on Windows), **Files** (once the chat has documents, with how many), the **⋯** menu (Copy conversation, Pin, Rename, Activity and diagnostics, Usage, Delete) and, while it works, **Stop**. In a narrow window the buttons keep their names for screen readers and show only their icons.
 
 Saved conversations are listed in History, pinned ones first, then by period, each with its folder, model and length; scheduled runs are marked with a clock. Search matches titles at once and, a moment later, words inside conversations, with a snippet of where they appear. A row can be renamed (renaming a chat names its conversation too), pinned or deleted; a row whose chat is still in Chats says In Chats, one that became Done by itself says so, and one Wingman marked Done says Done by Wingman. A resumed conversation is listed once, however many recovery records continue it; deleting it removes them all. Only the chat on screen starts at launch; the others open their conversation when you first show or use them.
 
@@ -75,6 +77,14 @@ Activity and diagnostics, in the chat's ⋯ menu, opens a drawer: what Wingman d
 
 **Show usage and cost** (Settings, General, Chats) adds token figures to each finished reply's summary line and to Usage in the chat's ⋯ menu. It is off in a new installation and on in one that had Wingman before; when it is off, token and cost figures appear only in Settings and the Activity drawer. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.wingman/usage.json`.
 
+## Remote Desktop on Windows
+
+Choose **RDP** in the chat header. Select a Windows computer from your inventory or enter its full name and port. You can also ask Wingman to open Remote Desktop for an inventory host. Check the destination before you connect. The remote computer can use your redirected smart card during the connection.
+
+Select your CAC in Windows Security and enter your PIN only there. You control the live desktop. A dot beside RDP means there is an active session or sign-in. **Disconnect** ends the connection. To end your Windows session, sign out on the remote computer first.
+
+To have Wingman do work on the computer, choose **Draft task**, finish the request in the message box and send it. Commands use a separate WinRM or SSH connection with its own permissions. For a computer outside your inventory, **Draft setup** helps you get started. See [Remote Desktop and CAC sign-in](tools.md#remote-desktop-and-cac-sign-in) for requirements.
+
 ## Wingman's browser
 
 Browser in the chat header opens the chat's own browser in the panel on the right, beside the chat, or with the whole window when it is narrow. It has its own page tabs, an address bar (a web address, or words to search for; your bookmarks are suggested as you type), back, forward and reload.
@@ -112,7 +122,7 @@ Wingman makes documents for you as real files (artifacts) and shows them beside 
 
 A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows a presentation, workbook or PDF in PowerPoint, Excel or your PDF reader; a page is shown only in the panel, never opened in another program. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask Wingman to change a document and the panel shows the new version.
 
-The panel's page is offline and separate from the app: it cannot load anything from the internet, reach Wingman or leave for another address. A link it follows is offered to you to open in Wingman's browser. The browser and Files take turns in the panel: whichever was asked for last is shown, and the switch at the top goes back to the other.
+The panel's page is offline and separate from the app: it cannot load anything from the internet, reach Wingman or leave for another address. A link it follows is offered to you to open in Wingman's browser. Use the switch at the top of the panel to return to Browser or Files.
 
 Files are saved in `~/.wingman/artifacts` unless you name a place or the chat works in a folder you chose, and they stay there when a chat is closed. The terminal and scheduled runs create the same files and say where they are. A resumed conversation lists its artifacts again in the panel, without their cards. What the tools take is in [Tools](tools.md#artifacts).
 

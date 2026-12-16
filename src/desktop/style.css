@@ -1154,7 +1154,28 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open:not(.browser-solo) .header-button { padding: 0 8px; }
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
-.nav-icon[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
+.rdp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.rdp-panel { min-height: 0; }
+.rdp-setup { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 24px; background: var(--well); }
+.rdp-setup form { width: min(100%, 390px); margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.rdp-setup h2 { font: 600 var(--t-page)/1.2 var(--display); letter-spacing: -.025em; }
+.rdp-setup p, .rdp-foot, .rdp-work, .rdp-bar span { color: var(--muted); font-size: var(--t-ui); line-height: 1.5; }
+.rdp-setup p[role=alert] { color: var(--danger); }
+.rdp-setup .rdp-info, .rdp-foot { font-size: var(--t-small); }
+.rdp-setup .rdp-policy { display: flex; gap: 4px 10px; flex-wrap: wrap; color: var(--muted); }
+.rdp-policy strong { color: var(--attention); }
+.rdp-target { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 12px; }
+.rdp-setup input, .rdp-setup select { min-width: 0; width: 100%; }
+.rdp-bar, .rdp-work { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 16px; }
+.rdp-bar div { min-width: 0; }
+.rdp-bar strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rdp-stage { container-type: size; }
+.rdp-screen { display: grid; place-items: center; width: min(100cqw, 160cqh); aspect-ratio: 1.6; overflow: hidden; }
+.rdp-foot { padding: 10px 16px; }
+.rdp-work { border-top: 1px solid var(--line); }
+.rdp-work span { overflow-wrap: anywhere; }
+.rdp-work button { flex: none; }
+.nav-icon[aria-pressed=true], #rdp-toggle[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
 /* The panel's head (board M1): the switch between the chat's Browser and its
    Files, whose they are, then expand and close; "Chat" with the whole place. */
 .panel-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px 2px 12px; }
@@ -1166,6 +1187,21 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .panel-scope { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: var(--t-small); }
 .panel-head-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 .panel-chat { flex: none; gap: 6px; padding: 0 10px 0 6px; color: var(--ink); font-weight: 600; }
+/* At large text sizes even the minimum window can be under 300 CSS pixels. */
+@media (max-width: 440px) {
+  .panel-switch button { padding-inline: 6px; }
+  .panel-head { gap: 3px; padding-inline: 6px; }
+  .rdp-setup { padding: 16px; }
+}
+@media (max-width: 360px) {
+  .panel-switch button svg { display: none; }
+  .rdp-work { flex-wrap: wrap; }
+}
+@media (max-height: 400px) {
+  .rdp-work, .rdp-bar, .rdp-foot { padding: 4px 10px; gap: 6px; }
+  .rdp-work { flex-wrap: nowrap; font-size: var(--t-small); }
+  .rdp-foot { display: none; }
+}
 /* The tab strip (direction C, #848): Wingman's tabs with its count, then the
    user's after a line. Close shows on the shown tab and on hover. */
 .browser-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 8px 0 10px; }

@@ -21,7 +21,7 @@ const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
 // the sidebar back (#962).
 const SIDEBAR_FOR_PANEL_KEY = 'wingman.sidebarHiddenForPanel';
 const NARROW = '(max-width: 760px)';
-// The right panel: open or not, Browser or Files, and whether it has the whole place.
+// Browser, Files or Remote Desktop, beside the chat or in the whole window.
 const PANEL_KEY = 'wingman.panel';
 // The tabs releases before 27.1 kept as edith.tabs (never written now; read
 // through readStoredText's fallback): the panel starts from the browser's
@@ -136,10 +136,20 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // Wingman opened a page in the chat in view (the main process never asks
   // for another chat's): the browser shows unless the user closed it; a
   // page that needs the user always shows.
-  const followBrowser = useCallback(requested => { if (requested || readFlag(BROWSER_FOLLOW_KEY, true)) showBrowser(); }, []);
+  const followBrowser = useCallback(requested => {
+    const { open, kind } = panelRef.current;
+    if (requested || (!(open && kind === 'rdp') && readFlag(BROWSER_FOLLOW_KEY, true))) showBrowser();
+  }, []);
   const closeShownPanel = useCallback(() => {
     if (panelRef.current.open && panelRef.current.kind === 'browser') writeFlag(BROWSER_FOLLOW_KEY, false);
     updatePanel(closePanel);
+    // Closing a focused panel removes its controls. Leave focus alone if
+    // the user has already moved to another control or a dialog.
+    requestAnimationFrame(() => {
+      if (!panelRef.current.open && document.activeElement === document.body && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+        document.getElementById('input')?.focus();
+      }
+    });
   }, []);
   // A header button or the panel's switch: Browser or Files. toggle: the
   // header's button closes the panel when it is on that kind already.
@@ -149,6 +159,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     if (kind === 'browser') writeFlag(BROWSER_FOLLOW_KEY, true);
     openPanel(kind);
   }, []);
+  const toggleRdp = useCallback(() => choosePanel('rdp', { toggle: true }), []);
   const toggleBrowser = useCallback(() => choosePanel('browser', { toggle: true }), []);
   // A document of the chat in view, in the Files panel.
   const showArtifact = useCallback((chatId, id) => {
@@ -226,7 +237,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   return {
     page, place, collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
     showChat, select, openPage, back, chatForKeys, closeFront,
-    followBrowser, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
+    followBrowser, toggleRdp, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };
 }

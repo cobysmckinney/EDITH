@@ -22,10 +22,16 @@ export function useStage(stage, active, setBounds) {
       });
       setCovered(over);
       const next = over ? null : bounds;
-      const key = JSON.stringify(next);
+      // Moving between displays or changing zoom can leave the CSS
+      // rectangle unchanged while the native rectangle changes.
+      const key = JSON.stringify([next, window.devicePixelRatio]);
       if (key === last) return;
       last = key;
-      setBounds(next).catch(() => { last = 'unset'; });
+      setBounds(next).catch(() => {
+        if (last !== key) return;
+        last = 'unset';
+        if (next) setBounds(null).catch(() => {});
+      });
     };
     const observer = new ResizeObserver(report);
     observer.observe(node);
@@ -33,6 +39,8 @@ export function useStage(stage, active, setBounds) {
     const timer = setInterval(report, PROBE_MS);
     report();
     return () => {
+      // An old rejection must not hide a replacement panel's native view.
+      last = 'disposed';
       observer.disconnect();
       window.removeEventListener('resize', report);
       clearInterval(timer);

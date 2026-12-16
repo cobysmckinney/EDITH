@@ -111,6 +111,32 @@ test("inventory add/update/remove with validation", () => {
   assert.throws(() => hosts.removeHost("lin01", path), /No host named/);
 });
 
+test("open_remote_desktop asks through the foreground chat and reports only sign-in", async t => {
+  hosts.addHost(winHost("rdplab", { port: 5986, production: true, read_only: true, notes: "private" }));
+  t.after(() => hosts.removeHost("rdplab"));
+  const open = feature.handlers.open_remote_desktop;
+  const signal = new AbortController().signal;
+  const calls = [];
+  const context = { chatId: "chat-aaaaaaaaaaaa", signal,
+    prompt: async (show, options) => { assert.equal(options.signal, signal); return show(); },
+    ui: { requestRemoteDesktop: (...args) => { calls.push(args); return "signed-in"; } } };
+  const args = { name: "rdplab" };
+  for (const extra of [{ headless: () => true }, { subagent: true }, { chatId: null }, { ui: {} }, { signal: AbortSignal.abort() }]) {
+    assert.equal((await open(args, { ...context, ...extra })).not_executed, true);
+  }
+  assert.equal((await open({ ...args, port: 0 }, context)).not_executed, true);
+  assert.equal((await open({ name: "unknown" }, context)).not_executed, true);
+  assert.equal(calls.length, 0);
+  const result = await open(args, context);
+  assert.equal(result.signed_in, true);
+  assert.equal(result.control, "user");
+  assert.deepEqual(calls, [[context.chatId, "rdplab.corp.example", 3389, signal]]);
+  assert.doesNotMatch(JSON.stringify(result), /private|corp\.example/);
+  assert.deepEqual(feature.actions.remoteDesktopHosts().find(item => item.name === "rdplab"),
+    { name: "rdplab", address: "rdplab.corp.example", transport: "winrm", production: true, read_only: true });
+  assert.ok((await open(args, { ...context, ui: { requestRemoteDesktop: () => "cancelled" } })).error);
+});
+
 test("tag expansion resolves names and tags without duplicates", () => {
   const list = [winHost("web01", { tags: ["iis", "prod"] }), winHost("web02", { tags: ["iis"] }), winHost("dc01", { tags: ["dc", "prod"] }), sshHost("lin01", { tags: ["linux"] })];
   assert.deepEqual(hosts.resolveTargets(["tag:iis", "web01", "tag:prod"], list).map((host) => host.name), ["web01", "web02", "dc01"]);
