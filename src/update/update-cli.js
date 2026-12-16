@@ -186,7 +186,7 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
     const report = lineReporter(statusProgress(root, status, write, { now }), { progress: true });
     // The task passes no --channel: the copy keeps its own.
     const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(env), report,
-      runtimeDirectory: paths.runtimeDirectory, keep: options.keep, downloads });
+      runtimeDirectory: paths.runtimeDirectory, keep: options.keep, retainRollback: true, downloads });
     if (inbox) cleanInbox(inbox, { before: startedAt });
     const upToDate = result.status === "up-to-date";
     writeTaskStatus(root, { ...status, state: "done", result: upToDate ? "up-to-date" : "updated", version: result.version ?? null, finishedAt: new Date(now()).toISOString() });
@@ -223,7 +223,7 @@ export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write 
     // Before the update prunes releases, which reads the records.
     protectRunningRecords(root, { platform, run, folders, write });
     const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(env), report,
-      runtimeDirectory: options.runtimeDirectory, keep: options.keep });
+      runtimeDirectory: options.runtimeDirectory, keep: options.keep, ...(machine ? { retainRollback: true } : {}) });
     // Again: the release now active may name another runtime.
     if (machine) write(result.status === "up-to-date" ? turnedOn : await turnOnAfterUpdate(task));
     if (result.status === "up-to-date") {

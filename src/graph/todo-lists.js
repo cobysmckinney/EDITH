@@ -7,7 +7,7 @@
 // one for a calendar other than the default. Before such a write, Graph is
 // asked about each list it changes: only a list the user owns that is not
 // shared stays routine. A list that cannot be checked counts as shared.
-import { batchRequests, normalizeMethod, parseGraphPath, segmentName } from "./policy.js";
+import { batchRequests, isGraphBatch, normalizeMethod, parseGraphPath, segmentName } from "./policy.js";
 
 export const SHARED_LIST = "writes to a To Do list that is shared with other people or owned by someone else";
 export const UNCHECKED_LIST = "writes to a To Do list that Wingman could not confirm is yours alone, which may be shared with other people";
@@ -39,7 +39,7 @@ function listsChangedBy(method, path, nested, version) {
 // read. Throws, as the policy does, on a request that is not valid.
 export function todoListsWritten(args = {}) {
   const { segments } = parseGraphPath(args.path, { version: args.version });
-  const lists = segments.length === 1 && segments[0].toLowerCase() === "$batch"
+  const lists = isGraphBatch(segments)
     ? batchRequests(args.body).flatMap((request) => listsChangedBy(request.method, request.url, true))
     : listsChangedBy(args.method ?? "GET", args.path, false, args.version);
   return [...new Set(lists)];

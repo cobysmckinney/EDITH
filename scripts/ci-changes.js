@@ -32,7 +32,7 @@ const POWERSHELL_RELEVANT = [
   /^src\/(?:shell[a-z-]*|ps-session|powershell-[a-z-]+|script-check[a-z-]*|elevation|health|changes|changes-[a-z-]+|change-[a-z-]+|remote|hosts|host-facts|scripts|command-scripts|data-transfer|windows-[a-z-]+|launcher-executable|protected-store)\.js$/,
   /^src\/features\/(?:windows-[a-z-]+|changes|elevation|remote-hosts|health|scripts|script-check|shell[a-z-]*)\.js$/,
   /^src\/update\//,
-  /^src\/desktop\/launch\.js$/,
+  /^src\/desktop\/(?:(?:launch|remote-desktop)\.js|RemoteDesktop\.cs)$/,
   /^scripts\/(?:install-|uninstall)/,
   /^site\/public\/install\./,
   lanePattern,

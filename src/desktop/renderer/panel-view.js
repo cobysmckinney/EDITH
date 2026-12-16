@@ -1,16 +1,16 @@
 // The right panel (board M1, #754): one panel beside the chat that shows the
-// chat in view's browser or its files (documents), with a two-part switch,
+// chat in view's browser, files or remote desktop with a switch,
 // or has the whole place (wide). There is no tab strip: the sidebar is the
 // only list of chats, and Ctrl+Tab and Ctrl+1..9 walk its order. Pure
 // functions over a plain state, unit-tested in Node; useWorkspaceLayout
 // (workspace-layout.js) holds the state.
 //
-// The panel: { open, kind: 'browser' | 'files', wide }.
+// The panel: { open, kind: 'browser' | 'files' | 'rdp', wide }.
 import { fitsBesideChat } from './browser-panel-view.js';
 import { sidebarSections } from './chat-store.js';
 import { chatsWithoutBots } from './bots-view.js';
 
-export const PANEL_KINDS = Object.freeze(['browser', 'files']);
+export const PANEL_KINDS = Object.freeze(['browser', 'files', 'rdp']);
 export const CLOSED_PANEL = Object.freeze({ open: false, kind: 'browser', wide: false });
 
 const panelOf = ({ open, kind, wide }) => ({ open: open === true, kind: PANEL_KINDS.includes(kind) ? kind : 'browser', wide: open === true && wide === true });
@@ -24,7 +24,7 @@ export const samePanel = (a, b) => a.open === b.open && a.kind === b.kind && a.w
 // saved with the tabs. Anything unreadable gives a closed panel.
 export function readPanel(text, legacyTabs = null) {
   const parsed = parse(text);
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return panelOf(parsed);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed.kind === 'rdp' ? CLOSED_PANEL : panelOf(parsed);
   const tabs = parse(legacyTabs);
   if (!tabs || typeof tabs !== 'object' || !Array.isArray(tabs.keys) || !tabs.keys.includes('browser')) return CLOSED_PANEL;
   if (tabs.beside === 'browser') return { open: true, kind: 'browser', wide: false };
@@ -37,7 +37,7 @@ function parse(text) {
 }
 
 // The state worth keeping across launches, as JSON text.
-export const storedPanel = panel => JSON.stringify(panelOf(panel));
+export const storedPanel = panel => JSON.stringify(panel.kind === 'rdp' ? CLOSED_PANEL : panelOf(panel));
 
 // A header button (Browser or Files): the panel on that kind closes; closed
 // or on the other kind, it opens on this one.

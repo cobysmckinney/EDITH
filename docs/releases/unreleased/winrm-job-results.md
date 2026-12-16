@@ -1,0 +1,1 @@
+If PowerShell cannot read a WinRM job result, Wingman warns that the command may have run and continues with the other hosts. It no longer reports that you cancelled the run. An uncertain result stays marked for review even if other hosts finish successfully.

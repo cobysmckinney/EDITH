@@ -124,10 +124,12 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // Imported once home is the fixture: the resolver reads it when loaded.
 // The data folder as a first start of 27.1 makes it (#765): ~/.wingman with
 // its marker, and ~/.edith a link to it.
-const { dataDir } = await import('../../src/data-dir.js');
+const { settleDataDir } = await import('../../src/data-dir.js');
 const { createFresh, dataFolders } = await import('../../src/data-folder-move.js');
 createFresh(dataFolders(home));
-const dataFolder = dataDir({ home });
+// Refresh the exported directory and label before the desktop imports
+// constants. The resolver loaded before the fresh marker existed.
+const dataFolder = settleDataDir();
 mkdirSync(join(dataFolder, 'memory'), { recursive: true });
 writeFileSync(join(dataFolder, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
   `SEARCH_PROVIDER=searxng\nSEARCH_URL=${base}/\nPRICE_INPUT_PER_MTOK=0.2\nPRICE_OUTPUT_PER_MTOK=0.6\n`);

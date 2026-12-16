@@ -7,9 +7,8 @@ import {
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
-import { isWaitingForNetwork } from '../schedule.js';
 import { listSessions } from '../sessions.js';
-import { schedulerView, shortText, jobModeView, editorApprovalMode } from './data.js';
+import { schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
 
 export const validBotId = isBotId;
 
@@ -60,7 +59,7 @@ function botView(bot) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at, waitingForNetwork: isWaitingForNetwork(bot),
+    ...jobTimingView(bot),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,

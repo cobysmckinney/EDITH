@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -16,6 +16,8 @@ import { DETECTION_KEY, DETECTION_KEY_POWERSHELL, DETECTION_VALUE, SET_DETECTION
 import { elevatedSteps } from "../src/update/elevate.js";
 import { adminRemovalScript, runUninstall } from "../src/update/uninstall.js";
 import { UPDATE_TASK_USAGE } from "../src/update/update-cli.js";
+import { parseMachinePolicy, toolDisabled } from "../src/machine-policy.js";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
 const setupPs1 = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
@@ -25,7 +27,7 @@ const runtimePin = JSON.parse(readFileSync(new URL("../src/desktop/electron-runt
 const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in PowerShell on Windows" };
 
 const folders = [];
-test.after(() => { for (const path of folders) rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
+test.after(() => { for (const path of folders) removeTreeSync(path, { maxRetries: 3, retryDelay: 200 }); });
 const scratch = () => { const path = mkdtempSync(join(tmpdir(), "wingman-deploy-")); folders.push(path); return path; };
 
 // A function's body in install.ps1 (the text an elevated PowerShell runs).
@@ -33,8 +35,19 @@ const psFunctionBody = (name) => new RegExp(`^( *)function ${name}(?:\\([^\\r\\n
 const psLiteral = (text) => `'${String(text).replaceAll("'", "''")}'`;
 const runText = (host, script) => spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
   "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
-// The page's fenced commands, in order.
-const pageCommands = [...page.matchAll(/```\r?\n([\s\S]*?)\r?\n```/g)].map(([, body]) => body.trim());
+// Consume each whole fence, including examples in another language. The
+// closing fence of the policy sample must not start the first command.
+const fences = [...page.matchAll(/^```([^\r\n]*)\r?\n([\s\S]*?)\r?\n```$/gm)];
+const pageCommands = fences.filter(([, language]) => !language).map(([, , body]) => body.trim());
+
+test("the deployment example is a working Windows policy", () => {
+  const policy = parseMachinePolicy(JSON.parse(fences.find(([, language]) => language === "json")[2]));
+  assert.ok(policy.managed && !policy.invalid);
+  assert.equal(toolDisabled("run_shell_elevated", policy), true);
+  assert.equal(toolDisabled("open_remote_desktop", policy), false);
+  assert.deepEqual(policy.requireApproval, ["run_remote", "script_run"]);
+  assert.ok(policy.disableCustomTools && policy.disableScheduledRuns);
+});
 
 test("the page is in the README's documentation index", () => {
   assert.match(readme, /^- \[Deploying in an organization\]\(docs\/deploying\.md\): /m);

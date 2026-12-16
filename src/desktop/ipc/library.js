@@ -5,8 +5,11 @@ import { arg, method, v } from './declare.js';
 
 export default [
   method('memories', 'memories'),
-  method('saveMemory', 'memory-save', { params: [arg('fields')] }),
-  method('deleteMemory', 'memory-delete', { params: [arg('name')] }),
+  method('saveMemory', 'memory-save', { params: [arg('fields', v.plainObject())], invalid: 'Invalid memory.' }),
+  method('deleteMemory', 'memory-delete', {
+    params: [arg('name', v.string({ min: 1, max: 64 })), arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],
+    invalid: 'Invalid memory.',
+  }),
   // Undo on a "saved a memory" notice; version is the notice's.
   method('undoMemory', 'memory-undo', {
     params: [arg('name', v.string()), arg('version', v.integer())],

@@ -10,6 +10,7 @@ import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
 import { readSkillText } from "./learning/skill-store.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
+import { machinePolicy } from "./machine-policy.js";
 
 // Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
@@ -154,7 +155,9 @@ export function buildSkillsPromptContext(skills) {
   return combined;
 }
 
-export async function loadCustomTools() {
+export async function loadCustomTools(policy = machinePolicy()) {
+  // Loading a JavaScript module already executes code, before any tool call.
+  if (policy.disableCustomTools) return [];
   ensureExtensionDirs();
   const customTools = [];
   // Retired compatibility tombstone: old approvals must not authorize a new custom tool.

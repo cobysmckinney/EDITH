@@ -25,7 +25,9 @@ const root = readEnv(process.env, "EVAL_ROOT");
 function startRun() {
   const browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR });
   const host = { run: browser.run, describe: browser.describe, endRun: browser.endRun };
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", WINGMAN_BROWSER_CHANNEL: "1" };
+  // The worker is a Node child, like a scheduled run. It needs both the
+  // feature at module load and the channel to this browser at dispatch.
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", WINGMAN_SCHEDULED_CHILD: "1", WINGMAN_BROWSER_CHANNEL: "1" };
   const child = fork(WORKER, [], { cwd: process.cwd(), env, stdio: ["ignore", "inherit", "inherit", "ipc"] });
   serveRunBrowser(child, { browser: () => host, runId: "eval" });
   let reported = Promise.resolve();

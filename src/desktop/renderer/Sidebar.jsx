@@ -141,7 +141,7 @@ const BotItem = memo(function BotItem({ bot, chat, selected, onOpen, onRun, onMa
       </span>
     </button>
     <span className="chat-actions">
-      {!running && <button type="button" className="icon-button" aria-label={`Run ${bot.name} now`} title="Run now" onClick={() => onRun(bot.id)}><Icon name="play" size={13} /></button>}
+      {!running && !bot.runsDisabled && <button type="button" className="icon-button" aria-label={`Run ${bot.name} now`} title="Run now" onClick={() => onRun(bot.id)}><Icon name="play" size={13} /></button>}
       <button type="button" className="icon-button" aria-label={`Notebook and settings of ${bot.name}`} title="Notebook and settings" onClick={() => onManage(bot.id)}><Icon name="settings" size={13} /></button>
     </span>
   </li>;
@@ -160,7 +160,7 @@ const TaskItem = memo(function TaskItem({ job, onRun, onManage }) {
         <span className="chat-sub">{view.sub}</span>
       </span>
     </button>
-    {!running && <span className="chat-actions">
+    {!running && !job.runsDisabled && <span className="chat-actions">
       <button type="button" className="icon-button" aria-label={`Run ${job.name} now`} title="Run now" onClick={() => onRun(job.id)}><Icon name="play" size={13} /></button>
     </span>}
   </li>;

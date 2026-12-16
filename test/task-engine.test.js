@@ -336,3 +336,50 @@ test("a call to a tool declared with evidence: false leaves no action in the tas
   assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions, []);
   agent.quit();
 });
+
+// --- A stopped call that keeps running ---------------------------------------
+
+test("a stopped call that has not returned yet holds back the same change, and a look taken meanwhile does not release it", async () => {
+  config("RECOVERY_ENABLED=1\n");
+  let executions = 0, round = 0;
+  const started = deferred(), returned = deferred();
+  // The tool ignores the stop signal: it returns only when the test lets it.
+  const post = custom("post_once", async () => {
+    if (++executions === 1) { started.resolve(); await returned.promise; }
+    return { ok: true };
+  }, "mutating");
+  const look = custom("look", () => ({ status: "nothing posted yet" }), "read-only");
+  const scripts = [["post_once"], ["look", "post_once"], ["post_once", "look", "post_once"]];
+  let script = [];
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => (round < script.length ? call(script[round++]) : final()),
+    loadCustomTools: async () => [post, look] });
+  await agent.start();
+  const begin = (index) => { script = scripts[index]; round = 0; };
+  begin(0);
+  const running = agent.submit("Post the update once");
+  await started.promise;
+  agent.cancel(false, "/stop");
+  await running;
+  assert.equal(toolResults(agent).at(-1).cancelled, true);
+  // The stopped call is still running: a look now proves nothing about it,
+  // and the same call is refused instead of being sent a second time.
+  begin(1);
+  await agent.submit("go on");
+  let results = toolResults(agent);
+  assert.equal(results.at(-1).blocked_by_running, true, JSON.stringify(results.at(-1)));
+  assert.match(results.at(-1).error, /stopped earlier and has not returned yet/);
+  assert.equal(executions, 1);
+  // It returns: still unknown until something is looked at afterwards.
+  returned.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  begin(2);
+  await agent.submit("go on");
+  results = toolResults(agent);
+  assert.equal(results.at(-3).blocked_by_unknown, true, JSON.stringify(results.at(-3)));
+  assert.equal(results.at(-1).ok, true, JSON.stringify(results.at(-1)));
+  assert.equal(executions, 2, "one more run, after a look taken once the first had returned");
+  const states = agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state);
+  assert.deepEqual(states, ["outcome_unknown", "submitted"]);
+  agent.quit();
+});

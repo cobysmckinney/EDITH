@@ -167,12 +167,12 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
     <div className="row-actions">
       <button type="button" className="primary-button small-button" onClick={() => onChat(bot.id)}
         title="Talk to this bot: ask what it found, correct it, or have it do the task while you watch"><Icon name="chat" size={14} /> Chat</button>
-      <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'run')} disabled={bot.lastStatus === 'running'}>
-        <Icon name="play" size={14} /> Run now</button>
+      {!bot.runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'run')} disabled={bot.lastStatus === 'running'}>
+        <Icon name="play" size={14} /> Run now</button>}
       <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
         title="Opens the chat with this bot, ready to do its task with you watching"><Icon name="bot" size={14} /> Teach in chat</button>
       <button type="button" className="outline-button small-button" onClick={() => onEdit(bot)}><Icon name="pencil" size={14} /> Edit</button>
-      <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, bot.enabled ? 'pause' : 'resume')}>
+      <button type="button" className="outline-button small-button" disabled={bot.runsDisabled && !bot.enabled} onClick={() => onAction(bot.id, bot.enabled ? 'pause' : 'resume')}>
         <Icon name={bot.enabled ? 'pause' : 'play'} size={14} /> {bot.enabled ? 'Pause' : 'Resume'}
       </button>
       <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(bot.id, 'remove')}>Delete</ConfirmButton>

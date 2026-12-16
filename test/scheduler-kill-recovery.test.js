@@ -136,6 +136,7 @@ test('SIGKILL of scheduled child owner closes the IPC fence before the orphan ef
     grandchild = (await armed).pid;
     owner.kill('SIGKILL');
     await new Promise(resolve => owner.once('exit', resolve));
+    writeFileSync(effect + '.due', '');
     await new Promise(resolve => setTimeout(resolve, 750));
     assert.equal(existsSync(effect), false);
     assert.throws(() => process.kill(grandchild, 0), { code: 'ESRCH' });

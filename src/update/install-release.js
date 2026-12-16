@@ -139,7 +139,8 @@ async function updateInstalled(root, channel, common) {
   const unlock = lockStaging(root);
   if (!unlock) throw new Error("Wingman is downloading an update into this folder right now. Run this again when it has finished.");
   try {
-    const followed = channel ?? readActive(root).channel;
+    const before = readActive(root);
+    const followed = channel ?? before.channel;
     const latest = await latestForChannel(followed, common);
     const current = currentRelease(channelRoot(root, followed));
     if (!isUpdate(latest, current)) {
@@ -153,7 +154,11 @@ async function updateInstalled(root, channel, common) {
     if (!staged.reused) reportStaged(report, latest, staged.modules, platformKey);
     selectChannel(root, followed);
     activateVersion(root, followed, latest, common.resultPath ? { resultPath: common.resultPath } : {});
-    const remaining = pruneVersions(root, { keep });
+    // A managed update can run while no user is signed in. If the outgoing
+    // release never started, its predecessor may be the only working copy.
+    // Keep it through this update without reading any user's boot records.
+    const reserve = common.retainRollback && before.previous[followed];
+    const remaining = pruneVersions(root, { keep: reserve ? [...keep, reserve] : keep });
     try { pruneRuntimes?.([...remaining, root].map((directory) => join(directory, "src", "desktop", "electron-runtime.json"))); } catch { /* next time */ }
     return { status: "updated", directory: root, channel: followed, version: latest.version, commit: latest.commit, from: current.version ?? null,
       dependencies: staged.reused ? "on disk" : staged.modules };
@@ -183,19 +188,20 @@ async function desktopRuntime(runtimeDirectory = null) {
 //   node         the Node.js that runs npm ci (default: this one)
 //   runtimeDirectory  where a new desktop runtime goes (default: this user's own folder)
 //   keep         commits of releases to keep although no channel names them
+//   retainRollback  keep the outgoing channel's predecessor for one more update
 // Tests also pass nodeVersion (the Node.js Wingman would start on), platformKey, install (npm ci), downloads, prepareRuntime,
 // pruneRuntimes, resultPath and now.
 // Returns { status: "installed" | "updated" | "up-to-date", directory,
 // channel?, version, commit, from?, dependencies? }.
 export async function installRelease({ directory, installed, channel = null, base, publicKeys, cached, sourceArchive = null, report = quiet,
   node = process.execPath, platformKey = `${process.platform}-${process.arch}`, install = installModules, downloads = installerDownloads({ cached }),
-  prepareRuntime, pruneRuntimes, resultPath, now, runtimeDirectory = null, keep = [], nodeVersion = launcherNodeVersion() } = {}) {
+  prepareRuntime, pruneRuntimes, resultPath, now, runtimeDirectory = null, keep = [], retainRollback = false, nodeVersion = launcherNodeVersion() } = {}) {
   if (channel !== null && !CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const target = resolve(directory);
   const runtime = installed && prepareRuntime === undefined ? await desktopRuntime(runtimeDirectory) : { prepareRuntime, pruneRuntimes };
   const common = { baseUrl: base, publicKeys, download: downloads.download, downloadFile: downloads.downloadFile, retrieve: downloads.retrieve,
     sourceArchive, report, platformKey, install, node, env: { ...process.env, ...envPair("NODE", node) }, onProgress: progressReporter(report),
-    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, nodeVersion, ...(now ? { now: now() } : {}) };
+    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, retainRollback, nodeVersion, ...(now ? { now: now() } : {}) };
   try {
     return installed ? await updateInstalled(target, channel, common) : await installNew(target, channel ?? "stable", common);
   } finally { report.stop(); }

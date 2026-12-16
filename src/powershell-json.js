@@ -12,6 +12,7 @@ import { removeTreeSync } from "./core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPowerShellScript } from "./powershell-run.js";
+import { refuseLiveRemoteUnderTests } from "./test-remote-guard.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 
 // ConvertFrom-EdithJson: reads JSON that Wingman wrote, keeping every string
@@ -165,6 +166,12 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
 // `files` lists extra file names the script writes into $EdithDir.
 // `remote: { connect }` runs the body on another computer (see remotePowerShellBody).
 export async function runPowerShellJson(body, { params = {}, timeoutMs = 60_000, signal, files = [], run = runPowerShellScript, remote } = {}) {
+  // An empty connection map runs the collection wrapper in this PowerShell
+  // process. All other test destinations need an injected transport.
+  if (remote && remote.connect !== "$__connect = @{}" && run === runPowerShellScript) {
+    try { refuseLiveRemoteUnderTests("remote PowerShell"); }
+    catch (error) { return { error: error.message, not_executed: true }; }
+  }
   const directory = mkdtempSync(join(tmpdir(), "wingman-ps-"));
   try {
     // The script goes in a file (an -EncodedCommand line is limited to 32K

@@ -1,0 +1,178 @@
+// Windows-only STA host for the system Remote Desktop control. Its parent
+// is Wingman's client area. No desktop pixels or input cross the pipe.
+using System;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+public sealed class RemoteDesktop : AxHost {
+    private static readonly Guid EventId = new Guid("336D5562-EFA8-482E-8CB3-C5C0FC7A7DB6");
+    private RemoteDesktop() : base("A0C63C30-F08D-4AB4-907C-34905D770C7D") {}
+
+    // IMsRdpClientNonScriptable5 inherits these setters from versions 3
+    // and 4. The gaps skip unused methods in the MsTscAx type library.
+    [ComImport, Guid("4F6996D5-D7B1-412C-B0FF-063718566907"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface SignIn {
+        void _VtblGap1_16();
+        void PromptForCredentials([MarshalAs(UnmanagedType.VariantBool)] bool value);
+        [return: MarshalAs(UnmanagedType.VariantBool)] bool IsPromptRequired();
+        void _VtblGap2_24();
+        void AllowCredentialSaving([MarshalAs(UnmanagedType.VariantBool)] bool value);
+        [return: MarshalAs(UnmanagedType.VariantBool)] bool CanSave();
+        void PromptForCredsOnClient([MarshalAs(UnmanagedType.VariantBool)] bool value);
+        [return: MarshalAs(UnmanagedType.VariantBool)] bool PromptsLocally();
+        void _VtblGap4_14();
+        void AllowPromptingForCredentials([MarshalAs(UnmanagedType.VariantBool)] bool value);
+    }
+
+    private static object Get(object target, string name) {
+        return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
+    }
+    private static void Set(object target, string name, object value) {
+        target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, new object[] { value });
+    }
+    private void Call(string method) {
+        object client = GetOcx();
+        client.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, client, null);
+    }
+    private void Configure(string server, int port) {
+        object client = GetOcx();
+        Set(client, "Server", server);
+        Set(client, "DesktopWidth", 1440);
+        Set(client, "DesktopHeight", 900);
+        Set(client, "ColorDepth", 32);
+        object settings = Get(client, "AdvancedSettings9");
+        Set(settings, "RDPPort", port);
+        Set(settings, "SmartSizing", true);
+        Set(settings, "AuthenticationLevel", 1);
+        Set(settings, "EnableCredSspSupport", true);
+        Set(settings, "NegotiateSecurityLayer", true);
+        Set(settings, "PublicMode", true);
+        foreach (string name in new string[] {
+            "EnableAutoReconnect", "RedirectClipboard", "RedirectDrives", "RedirectPrinters",
+            "RedirectPorts", "RedirectDevices", "RedirectPOSDevices", "AudioCaptureRedirectionMode"
+        }) {
+            Set(settings, name, false);
+            if (Convert.ToBoolean(Get(settings, name))) throw new InvalidOperationException();
+        }
+        Set(settings, "RedirectSmartCards", true);
+        SignIn prompt = (SignIn)client;
+        prompt.AllowPromptingForCredentials(true);
+        prompt.AllowCredentialSaving(false);
+        prompt.PromptForCredsOnClient(true);
+        prompt.PromptForCredentials(true);
+        if (!prompt.IsPromptRequired() || prompt.CanSave() || !prompt.PromptsLocally() ||
+            !Convert.ToBoolean(Get(settings, "PublicMode")) ||
+            !Convert.ToBoolean(Get(settings, "RedirectSmartCards")) ||
+            !Convert.ToBoolean(Get(settings, "EnableCredSspSupport")) ||
+            Convert.ToInt32(Get(settings, "AuthenticationLevel")) != 1)
+            throw new InvalidOperationException();
+        ComEventsHelper.Combine(client, EventId, 2, new Action(delegate { Console.WriteLine("connected"); }));
+        ComEventsHelper.Combine(client, EventId, 3, new Action(delegate { Console.WriteLine("signed-in"); }));
+        ComEventsHelper.Combine(client, EventId, 4, new Action<int>(delegate(int reason) {
+            Console.WriteLine("ended " + reason);
+            BeginInvoke(new Action(Application.ExitThread));
+        }));
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr child, IntPtr after, int x, int y, int w, int h, uint flags);
+
+    private sealed class Surface : Form {
+        private readonly IntPtr owner;
+        public Surface(IntPtr parent) {
+            owner = parent;
+            TopLevel = false;
+            FormBorderStyle = FormBorderStyle.None;
+            AutoScaleMode = AutoScaleMode.None;
+            ShowInTaskbar = false;
+        }
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.Parent = owner;
+                return cp;
+            }
+        }
+    }
+
+    // Offline checks use a hidden form or the test Electron window. Neither connects.
+    public static void Run(long parent, string server, int port, bool test) {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        using (Form fixture = test && parent == 0 ? new Form() : null) {
+            IntPtr hwnd = fixture != null ? fixture.Handle : new IntPtr(parent);
+            using (Surface surface = new Surface(hwnd))
+            using (RemoteDesktop desktop = new RemoteDesktop()) {
+                desktop.Dock = DockStyle.Fill;
+                surface.Controls.Add(desktop);
+                surface.SetBounds(0, 0, 1, 1);
+                surface.Show();
+                if (hwnd == IntPtr.Zero || GetParent(surface.Handle) != hwnd) throw new InvalidOperationException();
+                surface.Hide();
+                surface.SetBounds(0, 0, 640, 400);
+                desktop.Configure(server, port);
+                Console.WriteLine("ready");
+                if (fixture != null) return;
+                bool started = false;
+                var input = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var reader = new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+                    string command;
+                    while ((command = Console.ReadLine()) != null) input.Enqueue(command);
+                    input.Enqueue("stop");
+                    // If the parent disappears during a modal Windows prompt,
+                    // the UI thread may never run its next timer tick.
+                    System.Threading.Thread.Sleep(2000);
+                    Environment.Exit(0);
+                }));
+                reader.IsBackground = true;
+                reader.Start();
+                using (Timer timer = new Timer()) {
+                    timer.Interval = 40;
+                    timer.Tick += delegate {
+                        string message;
+                        if (!input.TryDequeue(out message)) return;
+                        // Don't replay stale positions after a resize or a modal prompt.
+                        string newer;
+                        while (message != "stop" && input.TryDequeue(out newer)) message = newer;
+                        if (message == "stop") {
+                            timer.Stop();
+                            if (started) {
+                                // Disconnect may race a rejected or ended sign-in.
+                                try { desktop.Call("Disconnect"); }
+                                catch (TargetInvocationException) {}
+                                catch (COMException) {}
+                            }
+                            Application.ExitThread();
+                            return;
+                        }
+                        if (message == "hide") {
+                            surface.Hide();
+                            if (test) Console.WriteLine("hidden");
+                            return;
+                        }
+                        string[] box = message.Split(' ');
+                        if (!SetWindowPos(surface.Handle, IntPtr.Zero, int.Parse(box[0]), int.Parse(box[1]),
+                            int.Parse(box[2]), int.Parse(box[3]), 0x10)) throw new InvalidOperationException();
+                        surface.Show();
+                        if (test) {
+                            if (desktop.Width != int.Parse(box[2]) || desktop.Height != int.Parse(box[3]))
+                                throw new InvalidOperationException();
+                            Console.WriteLine("positioned");
+                            return;
+                        }
+                        if (!started) {
+                            started = true;
+                            Console.WriteLine("connecting");
+                            desktop.Call("Connect");
+                        }
+                    };
+                    timer.Start();
+                    Application.Run();
+                }
+            }
+        }
+    }
+}

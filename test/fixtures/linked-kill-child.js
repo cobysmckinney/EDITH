@@ -32,7 +32,12 @@ const api = async () => {
 };
 agent = createAgent(ui, { executeLlmCall: api });
 await agent.start();
-if (phase === 'hang') await agent.submit('Write linked output');
+if (phase === 'hang') {
+  // A pending approval promise alone doesn't keep Node alive. Hold the IPC
+  // channel until the parent kills us, or exit if the parent itself dies.
+  process.once('disconnect', () => process.exit(1));
+  await agent.submit('Write linked output');
+}
 else {
   await agent.submit(`/resume ${recoveryId}`);
   const before = agent.sessionSnapshot();

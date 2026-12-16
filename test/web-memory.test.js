@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -15,7 +16,7 @@ const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
-test.after(() => rmSync(home, { recursive: true, force: true }));
+test.after(() => removeTreeSync(home, { maxRetries: 5 }));
 
 const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
@@ -205,7 +206,7 @@ test("the downloads folder keeps only the newest files", () => {
     const kept = readdirSync(dir);
     assert.equal(kept.length, 40);
     assert.ok(kept.some((name) => name.endsWith("-f44.csv")) && !kept.some((name) => name.endsWith("-f0.csv")));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir, { maxRetries: 5 }); }
 });
 
 test("web_fetch pages from a bounded, expiring cache instead of downloading again", async (t) => {
@@ -550,6 +551,57 @@ test("the Memory page's Add refuses a name that is taken instead of replacing th
   assert.ok((await saveMemoryFromDesktop({ ...added, name: "parents-address", create: true })).some((memory) => memory.name === "parents-address"));
   assert.equal((await saveMemoryFromDesktop({ ...added, create: false })).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
   for (const name of ["home-address", "parents-address"]) memoryDeleteTool({ name });
+});
+
+test("a stale Memory page cannot confirm, edit or forget a newer fact, or recreate a deleted one", async () => {
+  const { saveMemoryFromDesktop, deleteMemoryFromDesktop, memoriesView } = await import("../src/desktop/data.js");
+  const original = { name: "office-days", description: "Office days", type: "fact", content: "Monday" };
+  memorySaveTool(original);
+  const find = () => memoriesView([]).find(item => item.name === original.name);
+  const { revision } = find();
+  assert.match(revision, /^[a-f0-9]{64}$/);
+  await saveMemoryFromDesktop({ ...original, revision, content: "Tuesday" }, []);
+  const updated = find();
+  assert.equal(updated.content, "Tuesday");
+  assert.notEqual(updated.revision, revision);
+  await assert.rejects(saveMemoryFromDesktop({ ...original, revision }, []), /changed elsewhere/);
+  await assert.rejects(deleteMemoryFromDesktop(original.name, [], revision), /changed elsewhere/);
+  assert.deepEqual(find(), updated);
+  await deleteMemoryFromDesktop(original.name, [], updated.revision);
+  await assert.rejects(saveMemoryFromDesktop({ ...original, revision: updated.revision }, []), /changed elsewhere/);
+  assert.equal(find(), undefined);
+});
+
+test("an edit racing with Forget cannot partially relink a replacement chain", async () => {
+  const { deleteMemoryFromDesktop, memoriesView } = await import("../src/desktop/data.js");
+  const fact = (name, content, replaces) => memorySaveTool({ name, type: "fact", description: "Office location", content, ...(replaces ? { replaces } : {}) });
+  const entry = name => memoriesView([]).find(item => item.name === name);
+  const first = "location-one", second = "location-two", third = "location-three";
+  try {
+    fact(first, "First");
+    fact(second, "Second", first);
+    fact(third, "Third", second);
+    const forgetting = deleteMemoryFromDesktop(second, [], entry(second).revision);
+    fact(second, "Edited while waiting");
+    await assert.rejects(forgetting, /changed elsewhere/);
+    assert.equal(entry(second).content, "Edited while waiting");
+    assert.equal(entry(second).status, "replaced");
+    assert.equal(entry(third).replaces, second);
+    await deleteMemoryFromDesktop(second, [], entry(second).revision);
+    assert.equal(entry(third).replaces, first);
+    assert.equal(entry(first).status, "replaced");
+  } finally {
+    for (const name of [third, second, first]) memoryDeleteTool({ name });
+  }
+});
+
+test("two simultaneous desktop creates cannot silently overwrite the same memory", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  const fields = { name: "office-race", description: "Office days", type: "fact", create: true };
+  const results = await Promise.allSettled(["Monday", "Tuesday"].map(content => saveMemoryFromDesktop({ ...fields, content }, [])));
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.match(results.find(r => r.status === "rejected").reason.message, /already exists|changed elsewhere/);
+  memoryDeleteTool({ name: fields.name });
 });
 
 test("process killed immediately after replacement rename restores both logical links", () => {

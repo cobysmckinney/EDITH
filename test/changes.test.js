@@ -429,6 +429,7 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
     verify_script: verifyValue(key, "Mode", 5) });
   const applied = await changes.applyChange({ id });
   assert.equal(applied.status, "verify_failed");
+  assert.match(applied.error, /did not pass verification/);
   assert.equal(applied.verify.passed, false);
   run(`Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 5 -Type DWord`);
   const verified = await changes.verifyChange({ id });
@@ -439,6 +440,7 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
     apply_script: "throw 'deliberate failure'", verify_script: "exit 0" });
   const failed = await changes.applyChange({ id: failing });
   assert.equal(failed.status, "failed");
+  assert.match(failed.error, /apply script failed/);
   assert.match(failed.apply.output, /deliberate failure/);
 });
 
@@ -497,6 +499,62 @@ function editRecord(id, edit) {
   edit(record);
   writeFileSync(path, JSON.stringify(record));
 }
+
+test("an interrupted rollback is compared with its before snapshot before any repeat", { skip: skipWindows, timeout: 90000 }, async () => {
+  for (const status of ["rolling_back", "rollback_failed"]) {
+    const file = join(workspace, status + ".txt");
+    writeFileSync(file, "original");
+    const id = await planned({ title: "Check interrupted rollback", reason: "test", targets: [{ type: "file", path: file }],
+      apply_script: "throw 'must not run'", verify_script: "exit 1" });
+    const before = await changes.snapshotChange({ id, phase: "before" });
+    assert.equal(before.complete, true);
+    const differs = status === "rollback_failed";
+    if (differs) writeFileSync(file, "changed");
+    editRecord(id, record => {
+      record.status = status;
+      if (differs) record.rollback = { outcome_unknown: true };
+    });
+    const refusal = (await changes.assessChangeTool("change_rollback", { id })).blocked;
+    assert.match(refusal.error, /change_snapshot/);
+    assert.equal(refusal.not_executed, true);
+    assert.deepEqual(await changes.rollbackChange({ id }), refusal);
+    await changes.snapshotChange({ id, phase: "after" }, { signal: AbortSignal.abort() });
+    assert.deepEqual(await changes.rollbackChange({ id }), refusal);
+    assert.equal(readFileSync(file, "utf8"), differs ? "changed" : "original");
+    const check = await changes.snapshotChange({ id, phase: "after" });
+    assert.equal(check.restored_matches_before, !differs, JSON.stringify(check));
+    assert.equal(check.status, differs ? "rollback_failed" : "rolled_back");
+    assert.equal(records.loadRecord(id).rollback.outcome_unknown, false);
+    if (differs) {
+      assert.match(check.error, /left differences/);
+      assert.equal((await changes.rollbackChange({ id })).status, "rolled_back");
+      assert.equal(readFileSync(file, "utf8"), "original");
+    } else assert.match((await changes.rollbackChange({ id })).error, /nothing to roll back/);
+  }
+});
+
+test("after restart an uncertain apply is checked before any repeat, including an interrupted checkpoint", { skip: skipWindows }, async () => {
+  for (const [status, exit] of [["failed", 0], ["applying", 1]]) {
+    const id = await planned({ title: "Verify interrupted change", reason: "test", targets: [{ type: "registry", path: newKey() }],
+      apply_script: "throw 'must not run'", verify_script: "exit " + exit });
+    editRecord(id, record => {
+      record.status = status;
+      if (status === "failed") record.apply = { exit_code: null, outcome_unknown: true };
+    });
+    const refusal = (await changes.assessChangeTool("change_apply", { id })).blocked;
+    assert.match(refusal.error, /change_verify/);
+    assert.equal(refusal.not_executed, true);
+    assert.deepEqual(await changes.applyChange({ id }), refusal);
+    const stopped = await changes.verifyChange({ id }, { signal: AbortSignal.abort() });
+    assert.equal(stopped.passed, null);
+    assert.equal((await changes.applyChange({ id })).verification_required, true);
+    const check = await changes.verifyChange({ id });
+    assert.equal(check.passed, !exit);
+    assert.equal(records.loadRecord(id).status, exit ? "verify_failed" : "applied");
+    assert.equal(Boolean(check.error), Boolean(exit));
+    assert.match((await changes.applyChange({ id })).error, /plan a new change/);
+  }
+});
 
 test("apply refuses a before snapshot that a cancel cut short", { skip: skipWindows }, async () => {
   const first = newKey();
@@ -1229,7 +1287,8 @@ test("remote changes: read_only hosts refuse apply and rollback, production is s
     assert.match(detail.approval_text.split("\n")[0], /^Host: prod-chg \[PRODUCTION\] \(remote, WinRM\)/);
     assert.ok(detail.risk.findings.some((finding) => /Production host prod-chg/.test(finding.label)));
     const prodApply = await changes.assessChangeTool("change_apply", { id: prodId }, { headless: false });
-    assert.deepEqual(prodApply.targets.hosts, [{ name: "prod-chg", production: true, read_only: false }]);
+    assert.deepEqual(prodApply.targets.hosts, [{ name: "prod-chg", production: true, read_only: false,
+      destination: "prod-chg.corp.example · WinRM 5985 · current Windows identity" }]);
     assert.match(formatToolApproval({ name: "change_apply", args: { id: prodId }, approval_text: detail.approval_text, targets: prodApply.targets }), /Targets \(1 host\): prod-chg \[PRODUCTION\]/);
     const prodVerify = await changes.assessChangeTool("change_verify", { id: prodId }, { headless: false });
     assert.match(prodVerify.policy.reasons.join(" "), /production host/);
@@ -1240,6 +1299,31 @@ test("remote changes: read_only hosts refuse apply and rollback, production is s
     const roVerify = await planned({ ...base, host: "ro-chg", verify_script: `Remove-Item -LiteralPath '${key}' -Recurse; exit 0` });
     assert.match((await changes.assessChangeTool("change_verify", { id: roVerify }, { headless: false })).blocked.error, /read-only/);
   } finally { await session.dispose(); }
+});
+
+test("remote changes bind the plan to the destination and the approval to the account and policy", { skip: skipWindows }, async () => {
+  const inventory = await import("../src/hosts.js");
+  const name = "change-binding";
+  const calls = [];
+  const context = { winrm: unreachableTransport(calls), shellState: {}, headless: () => false };
+  inventory.addHost({ name, address: "lab.invalid" });
+  try {
+    const id = await planned({ title: "Check destination", host: name, reason: "offline fixture",
+      targets: [{ type: "registry", path: newKey() }], apply_script: "Write-Output 1", verify_script: "exit 0" });
+    const args = { id, phase: "before" };
+    await changes.assessChangeTool("change_snapshot", args);
+    inventory.updateHost(name, { production: true });
+    const refused = await changes.snapshotChange(args, context);
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /changed during approval/);
+    inventory.updateHost(name, { port: 6000 });
+    const moved = await changes.assessChangeTool("change_apply", { id });
+    assert.match(moved.blocked.error, /changed since planning/);
+    assert.equal((await changes.snapshotChange({ ...args }, context)).not_executed, true);
+    assert.equal((await changes.applyChange({ id }, context)).not_executed, true);
+    assert.equal(calls.length, 0);
+    assert.equal(records.loadRecord(id).status, "planned");
+  } finally { inventory.removeHost(name); }
 });
 
 // ---------------------------------------------------------------------------

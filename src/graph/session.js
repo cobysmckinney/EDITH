@@ -18,6 +18,14 @@ const RENEW_MARGIN_MS = 5 * 60_000;
 const MAX_SIGN_IN_URL_CHARS = 2_000;
 export const SIGN_IN_METHODS = ["browser", "device_code"];
 
+// The public sign-in summary stays the same through silent renewals. An
+// interactive sign-in, even to the same mailbox, starts a new approval scope.
+export function sameGraphAccount(first, second) {
+  if (!first || !second) return !first && !second;
+  return first.cloud === second.cloud && first.tenant === second.tenant
+    && first.username === second.username && first.signed_in_at === second.signed_in_at;
+}
+
 // No usable sign-in: there is none, or Microsoft wants the user again
 // (expired: password change, sign-in frequency policy, revoked session).
 export class SignInRequired extends Error {
@@ -173,15 +181,22 @@ export function createGraphSession({
   // { token, cloud, permissions, account } for one Graph request, renewed when
   // needed. `account` says who is signed in, so a path under /users/{id} can
   // be told from the user's own data.
-  async function accessToken({ force = false } = {}) {
+  async function accessToken({ force = false, expectedAccount } = {}) {
     await sync();
     requireSignIn();
+    const checkAccount = () => {
+      if (expectedAccount !== undefined && !sameGraphAccount(expectedAccount, accountSummary(record))) {
+        throw new Error("The Microsoft 365 sign-in changed. Check the current account and review the request again.");
+      }
+    };
+    checkAccount();
     if (force || !access || access.expiresAt - now() <= RENEW_MARGIN_MS) {
       // One renewal serves every caller waiting for it. It is bounded by the
       // token request's own timeout, not by any one caller's cancellation.
       renewing ??= renewCurrent().finally(() => { renewing = null; });
       await renewing;
       requireSignIn();
+      checkAccount();
     }
     // The record changed again during the second renewal. The sign-in is still
     // there, so this is not a reason to send the user through a new one.

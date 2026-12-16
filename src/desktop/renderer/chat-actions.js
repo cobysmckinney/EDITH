@@ -214,6 +214,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     // The chat with a bot: run the bot unattended, open its page, close the chat.
     runBot, manageBot, closeChat,
     toggleActivity: () => dispatch({ type: 'drawer' }),
+    toggleRdp: layout.toggleRdp,
     toggleBrowser: layout.toggleBrowser,
     // An artifact card: the document in the Files panel.
     openArtifact: layout.showArtifact,

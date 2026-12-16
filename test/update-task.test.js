@@ -509,6 +509,7 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
   assert.equal(seen[0].status.state, "running");
   assert.equal(seen[0].channel, null, "the copy keeps its channel");
   assert.equal(seen[0].runtimeDirectory, runtimeDirectory);
+  assert.equal(seen[0].retainRollback, true, "the task keeps an extra fallback without reading user profiles");
   assert.deepEqual([seen[1].status.state, seen[1].status.step], ["running", "Downloading the release"], "each step, for the desktop to show");
   assert.deepEqual(readFileSync(join(root, "versions", "source.zip.part")), bytes, "taken from the inbox");
   const done = readTaskStatus(root);

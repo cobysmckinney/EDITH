@@ -4,8 +4,9 @@
 // becoming an artifact, and what the desktop's conversation makes of one. The panel's page
 // and PDF printing are exercised in the real app by test/desktop-smoke.js.
 import test, { after } from "node:test";
+import { removeTree } from "./helpers/fixture-home.js";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -17,7 +18,7 @@ process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 const { ARTIFACTS_DIR } = await import("../src/constants.js");
@@ -723,7 +724,7 @@ test("a file too large for the panel is not reported as shown", async () => {
     assert.equal(huge.ok, true);
     assert.equal(huge.shown_to_user, false);
     assert.match(huge.note, /larger than 64 MB, too large for the Files panel/);
-  } finally { setArtifactHost(null); rmSync(folder, { recursive: true, force: true }); }
+  } finally { setArtifactHost(null); removeTree(folder); }
 });
 
 test("two artifacts with the same title and no file name both get a file", async () => {

@@ -34,7 +34,8 @@ const MAX_TARGET_HOSTS = 100;
 function approvalTargets(targets) {
   if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
   const hosts = targets.hosts.slice(0, MAX_TARGET_HOSTS).filter((host) => host && typeof host.name === 'string')
-    .map((host) => ({ name: riskText(host.name, 80), production: host.production === true, read_only: host.read_only === true }));
+    .map((host) => ({ name: riskText(host.name, 80), production: host.production === true, read_only: host.read_only === true,
+      ...(host.destination ? { destination: riskText(host.destination, 350) } : {}) }));
   const count = Number.isSafeInteger(targets.count) && targets.count >= hosts.length ? targets.count : hosts.length;
   const reasons = (Array.isArray(targets.reasons) ? targets.reasons : []).slice(0, 5).map((reason) => riskText(reason, 300)).filter(Boolean);
   return { count, hosts, reasons };
@@ -361,6 +362,7 @@ export function createDesktopUI(send, onClose = () => {}) {
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
           ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
+          ...(tool?.reviewRequired === true ? { reviewRequired: true } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
           ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
           ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),

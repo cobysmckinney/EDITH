@@ -4,7 +4,51 @@
 
 How an organization's IT installs Wingman on Windows computers: on one computer at the desk, or silently from a deployment tool such as Microsoft Intune (a Win32 app) or Configuration Manager; how the tool detects it; how it is updated and removed. On macOS and Linux, see [Installing and updating](installing.md).
 
-Wingman has no administrator policy layer: there are no registry or Group Policy settings that lock its options. Each user's settings, chats, keys and data are their own, in `%USERPROFILE%\.wingman`. Nothing here installs Node.js: the desktop runtime Wingman runs on contains it. PowerShell is only ever started by its full path, from `Program Files\PowerShell\7` or `System32`.
+Administrators can set [machine policy](#machine-policy) for Wingman on Windows. Each user's settings, chats, keys and data are their own, in `%USERPROFILE%\.wingman`. The desktop runtime includes Node.js. Wingman starts PowerShell by its full path from `Program Files\PowerShell\7` or `System32`.
+
+## Machine policy
+
+Deploy a UTF-8 JSON file at `C:\Program Files\Wingman\policy.json` using the system's Program Files directory. Keep the directory and file writable only by administrators and SYSTEM, and readable by users. Use a regular file and directory. Replace the file atomically and restart all Wingman processes, including the tray app and any scheduler. Each process reads the policy once. It applies to every user of a build that supports it, including per-user installs.
+
+For example, this policy permits the Remote Desktop panel, requires approval for each remote command and prevents custom JavaScript tools from loading.
+
+```json
+{
+  "version": 1,
+  "disabledTools": ["run_shell_elevated"],
+  "requireApproval": ["run_remote", "script_run"],
+  "disableCustomTools": true,
+  "disableScheduledRuns": true,
+  "disableRemoteDesktop": false
+}
+```
+
+Only `version` is required. Omitted switches are off and omitted lists are empty.
+
+| Setting | Effect |
+| --- | --- |
+| `disabledTools` | Hides the named tools and blocks their use in chat, delegated and unattended calls. A block wins over an approval requirement. |
+| `requireApproval` | Asks every time, including in Auto and with a saved allow rule. Unattended runs refuse these calls. User rules can still deny them. |
+| `disableCustomTools` | Prevents Wingman from importing user JavaScript tools. A disabled tool name alone does not prevent a module from loading. |
+| `disableScheduledRuns` | Pauses scheduled tasks, bots, direct jobs and Run now. Existing schedules stay on disk. Review overdue jobs before lifting the restriction. |
+| `disableRemoteDesktop` | Removes the panel and blocks connections from the user interface and agent. To restrict only agent requests, list `open_remote_desktop` in `disabledTools`. |
+
+Use the exact case-sensitive tool names from the deployed build, up to 256 per list. Names accept ASCII letters, digits and underscores, start with a letter or underscore, and are at most 64 characters. There are no wildcards. A valid name that matches no tool has no effect. The file limit is 32 KiB. A missing file leaves the normal settings in force. An unreadable file, invalid field, unknown setting or unsupported version pauses agent tools, scheduled runs, custom JavaScript and Remote Desktop. The desktop displays an alert. Fix the file and restart Wingman.
+
+Open **Managed by your organization** above the workspace to review the active restrictions. These controls apply to Wingman's named capabilities. A shell, script, custom extension or another application can perform similar work. Use Windows application control, user rights and network policy to enforce isolation. Apply the same review when rolling back to an older build that may predate these settings.
+
+## Pilot checks
+
+Before broad deployment, use a managed test computer and a disposable account with your organization's usual policies. Record the build, policy, runtime and result for each check. Keep credentials, conversation content and card details out of test reports.
+
+| Check | Passing result |
+| --- | --- |
+| Fresh install and upgrade | An ordinary user can launch the approved runtime. The version reported to deployment tools agrees with the active release. Existing chats and settings survive an upgrade. |
+| Restrictions | A blocked tool stays unavailable. A required approval still appears with Auto and an allow rule. An unattended call is refused. Removing a restriction takes effect after restart. |
+| Remote Desktop | Windows Security owns certificate selection and PIN entry. Check the trusted destination, cancel, card removal, reconnect, chat switch, sign-out and disconnect under the site's policies. Verify a separate command shows the intended host and account type. |
+| Microsoft 365 | Use a test tenant to check the configured cloud and permissions. Verify the recipient list and file before any share and confirm that denying it leaves the item private. |
+| Recovery | Stop an in-progress task, reopen the app and inspect uncertain effects before continuing. Exercise signed rollback and verify the older build can open the same data. |
+| Support | Verify accessibility with the assistive technologies in use, review local diagnostic contents and confirm how to collect a report with the user's consent. |
 
 ## Hosts to allow
 
@@ -89,6 +133,8 @@ In Intune, use a registry detection rule on that key and value with "Value exist
 The install script writes it after it installs or updates a copy under Program Files, or finds one already up to date; the Wingman Update task (below) writes it after each run that installs a release or finds the copy up to date, an update installed from Settings, Updates writes it too, and uninstalling removes it. A copy in a user's own folder has none. A copy installed before Wingman 27.1, or last updated by one, has no value until the install script, the update task or an update from 27.1 or later runs on it.
 
 ## Updates
+
+The Windows update task and elevated Wingman updates for machine installations keep the outgoing channel's predecessor through one additional update. This gives the boot guard another option if two consecutive releases fail. Allow disk space for that release and any dependencies it needs. The update process uses the install's channel records and does not read a user's fallback history.
 
 A copy for every user keeps itself up to date with the **Wingman Update** scheduled task (`\Wingman\Update`): it runs as SYSTEM every day at 03:00 (within four hours; a missed run runs when the computer is next on) and 15 minutes after anyone signs in, and installs each new release with no prompt for anyone. The newer release is installed beside the running one and starts the next time Wingman does, so nobody's open window is interrupted; Settings, Updates offers Restart to update. The task checks the release information's signature and every file's SHA-256 exactly as the install script does, keeps the channel the copy follows, and records the version for detection after each run. It needs SYSTEM to reach the [hosts above](#hosts-to-allow); where a proxy lets only signed-in users through, a user's Wingman downloads the release into the task's inbox (`%ProgramData%\Wingman\inbox`) and the task checks it there. [Installing and updating](installing.md#automatic-updates-under-program-files) describes the task and the inbox in full.
 

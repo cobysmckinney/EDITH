@@ -75,10 +75,14 @@ const endedByDeadline = (signal) => signal.reason?.name === "TimeoutError";
 // How a task turn ended, from its evidence. A subagent that did not report
 // complete leaves part of the task undone (src/agent/root-frame.js). This is
 // the one outcome the terminal, the desktop chat and a scheduled run's
-// report all show.
+// report all show. A request the round limit or the time budget wrapped up
+// (cutShort) stopped because a limit was reached, not because the work was
+// done: it is Partial at best, unless the wrap-up reply itself marked the
+// request finished (mark_done, #911).
 function taskTurnOutcome(current, evidence) {
   const outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(evidence);
-  return current.helpersPartial ? partialOutcome(outcome) : outcome;
+  const cutShort = Boolean(current.cutShort) && current.doneSignal !== true;
+  return current.helpersPartial || cutShort ? partialOutcome(outcome) : outcome;
 }
 
 export function installRequests(ctx) {

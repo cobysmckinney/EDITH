@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
+import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
@@ -626,7 +627,7 @@ export async function sendRunNotification(args) {
 // cannot, up to networkWaitMs of waking time, without using its slot: the
 // slot is taken only when the run starts (markStarted). now: the clock.
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
-  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree } = {}) {
+  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree, policy = machinePolicy() } = {}) {
   let running = false;
   let acquiring = false;
   let stopped = false;
@@ -742,7 +743,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   }
 
   async function tick() {
-    if (stopped) return;
+    if (stopped || policy.disableScheduledRuns) return;
     // Beat before the running check, so the lock stays fresh during a job.
     beatSchedulerLock(LOCK_PATH, owner);
     const time = now();
@@ -909,7 +910,8 @@ async function discardRunCheckpoint(id, job) {
 // A direct job runs through its kind's feature: no agent, no model request.
 // A kind no loaded feature declares (a health job on a platform without the
 // Windows admin pack) fails with a clear error instead of reaching a model.
-export async function runDirectJobHere(job, { notify, kind } = {}) {
+export async function runDirectJobHere(job, { notify, kind, policy = machinePolicy() } = {}) {
+  if (policy.disableScheduledRuns) return { outcome: "Blocked", error: SCHEDULE_BLOCKED };
   const definition = kind ?? await directJobKind(job.kind);
   const label = typeof definition?.label === "string" ? definition.label : "Scheduled task";
   const started = new Date().toISOString();
@@ -1013,7 +1015,8 @@ const stoppedAtLimitNote = (limitMs) => `The run reached its time limit (about $
 // now (runJobCli: from the owner's WINGMAN_JOB_TIMEOUT_MS); the run stops its
 // own work RESULT_MARGIN_MS before that. stopWaitMs: how long a stopped run
 // may take to wind down, and to quit.
-export async function runJobHere(jobId, { createAgent, notify, limitMs = scheduledRunTimeoutMs(), stopWaitMs = STOP_WAIT_MS } = {}) {
+export async function runJobHere(jobId, { createAgent, notify, limitMs = scheduledRunTimeoutMs(), stopWaitMs = STOP_WAIT_MS, policy = machinePolicy() } = {}) {
+  if (policy.disableScheduledRuns) return { outcome: "Blocked", error: SCHEDULE_BLOCKED };
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
   if (isDirectJob(job)) return runDirectJobHere(job, { notify });

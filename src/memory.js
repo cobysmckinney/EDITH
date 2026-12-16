@@ -3,6 +3,7 @@
 // one-line descriptions) goes into every request; full text is read on
 // demand with memory_search.
 import { readdirSync, statSync, mkdirSync, chmodSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
@@ -153,6 +154,20 @@ export function readMemory(name) {
   return listMemories().find((memory) => memory.name === name) ?? null;
 }
 
+// A hand edit may leave the timestamp alone. Compare the values in the
+// file, excluding reverse links and status derived from other files.
+export function memoryRevision(memory) {
+  const { description, type, updated, content, provenance, project, application, observed_at, replaces, learned_from } = memory;
+  return createHash("sha256").update(JSON.stringify([description, type, updated, content, provenance,
+    project, application, observed_at, replaces, learned_from])).digest("hex");
+}
+
+function checkRevision(text, expected) {
+  if (expected === undefined) return;
+  const actual = text === null ? null : memoryRevision(parseMemory(text));
+  if (expected !== actual) throw Object.assign(new Error("This memory changed elsewhere. Reopen Memory and review the latest copy before trying again."), { code: "ESTALE" });
+}
+
 // origin.learnedFrom: the conversation the learning loop took this memory
 // from. It is the host's record, not something a model can set through
 // memory_save, and later edits keep it.
@@ -166,7 +181,7 @@ export function saveMemory(fields, options) {
 // never holds up the window (#915).
 export async function saveMemoryAsync(fields, options) {
   const { memory, created } = memoryToSave(fields, options);
-  const path = await writeMemoryFileAsync(memory, SAVE_FAILED);
+  const path = await writeMemoryFileAsync(memory, SAVE_FAILED, options?.expectedRevision);
   return { ...memory, path, created };
 }
 
@@ -224,13 +239,16 @@ function writeMemoryFile(memory, failure) {
   return path;
 }
 
-// writeMemoryFile without holding up the desktop's main process: the whole
-// file is replaced under its lock (updateAsync), whatever it held.
-async function writeMemoryFileAsync(memory, failure) {
+// Compare and save under one lock, including the check for a free name.
+async function writeMemoryFileAsync(memory, failure, expectedRevision) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
   try {
-    await memoryStore(memory.name).updateAsync(() => formatMemory(memory));
-  } catch {
+    await memoryStore(memory.name).updateAsync(text => {
+      checkRevision(text, expectedRevision);
+      return formatMemory(memory);
+    });
+  } catch (error) {
+    if (error.code === "ESTALE") throw error;
     throw new Error(failure);
   } finally {
     invalidateMemoryCache();
@@ -245,31 +263,58 @@ async function writeMemoryFileAsync(memory, failure) {
 // can say so, or delete that one too.
 export function deleteMemory(name) {
   const deletion = memoryDeletion(name);
-  if (deletion.relink) writeMemoryFile(deletion.relink, DELETE_FAILED);
-  return deletion.finish();
+  memoryStore(name).update(deletion.change);
+  return deletion.result();
 }
 
 // deleteMemory for the desktop's main process (#915).
-export async function deleteMemoryAsync(name) {
-  const deletion = memoryDeletion(name);
-  if (deletion.relink) await writeMemoryFileAsync(deletion.relink, DELETE_FAILED);
-  return deletion.finish();
+export async function deleteMemoryAsync(name, expectedRevision) {
+  const deletion = memoryDeletion(name, expectedRevision);
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      await memoryStore(name).updateAsync(deletion.change, { waitMs: Math.max(0, deadline - Date.now()) });
+      return deletion.result();
+    } catch (error) {
+      if (error.code !== "ELOCKED" || Date.now() >= deadline) throw error;
+      // The successor was busy. Drop the first lock and yield before
+      // rechecking both files. Never hold either lock across an await.
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
 }
 
-// { relink, finish }: relink is the successor to write first (or null);
-// finish() removes the memory and returns what deleteMemory returns.
-function memoryDeletion(name) {
+// Check the memory being forgotten under its lock, then check and relink
+// its successor without waiting on a second lock. A conflict must leave
+// the original chain intact, including when a user edits the middle link.
+function memoryDeletion(name, expectedRevision) {
   const memories = listMemories();
   const memory = memories.find((entry) => entry.name === name);
   if (!memory) throw new Error(`No memory named ${name}.`);
   const previous = memories.find((entry) => entry.name === memory.replaces && entry.replaced_by === name);
   const successor = memories.find((entry) => entry.name === memory.replaced_by && entry.replaces === name);
-  const finish = () => {
+  const revision = expectedRevision ?? memoryRevision(memory);
+  const successorRevision = successor && memoryRevision(successor);
+  let result;
+  const change = text => {
+    checkRevision(text, revision);
+    if (previous && successor) {
+      try {
+        memoryStore(successor.name).update(current => {
+          checkRevision(current, successorRevision);
+          return formatMemory({ ...successor, replaces: previous.name });
+        }, { waitMs: 0 });
+      } catch (error) {
+        if (error.code === "ESTALE" || error.code === "ELOCKED") throw error;
+        throw new Error(DELETE_FAILED);
+      }
+    }
     try { memoryStore(memory.name).remove(); } finally { invalidateMemoryCache(); }
     const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
-    return { ...memory, reactivated };
+    result = { ...memory, reactivated };
+    // The file is gone. Return undefined so the store leaves it empty.
   };
-  return { relink: previous && successor ? { ...successor, replaces: previous.name } : null, finish };
+  return { change, result: () => result };
 }
 
 // Whether a memory belongs to the given project/application context (an

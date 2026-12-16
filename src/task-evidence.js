@@ -18,6 +18,7 @@ function actionTarget(name, args) {
 // Untargeted actions (run_shell, custom tools, memory_save, ...) are matched
 // by their exact operation. Only a digest is kept: sessions never store arguments.
 const operationHash = (name, args) => createHash('sha256').update(toolOperationKey({ name, args })).digest('hex');
+const inspectionHash = key => typeof key === 'string' && key ? createHash('sha256').update(key).digest('hex') : null;
 
 // Whether a host check can ever verify this action: a file write with a
 // returned revision. A computer action from a 6.4 task cannot be checked
@@ -95,12 +96,19 @@ const cameAfter = (later, action, sameRecord) => sameRecord ? serialOf(later) > 
   : (later.observedAt ?? later.verifiedAt) > action.observedAt;
 const RETRIED_STATES = new Set(['failed', 'not_executed']);
 const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
+// These tools multiplex unrelated requests and destinations. For example,
+// updating an inbox category cannot settle a denied send. Their receipts
+// already carry an operation digest, so no addresses or bodies are needed.
+const MATCH_OPERATION = new Set(['graph_request', 'run_remote', 'script_run', 'open_remote_desktop',
+  'change_snapshot', 'change_apply', 'change_rollback', 'change_verify', 'memory_save', 'memory_delete']);
 // archived: the record's verified actions no longer in `actions`. A retry
 // that was verified and archived still settles the attempt before it.
 export function wasRetried(action, actions, archived = [], sameRecord = true) {
   if (!RETRIED_STATES.has(action.state)) return false;
   return [...actions, ...archived].some(later => LATER_SETTLED_STATES.has(later.state ?? 'verified') &&
-    later.name === action.name && later.target === action.target && cameAfter(later, action, sameRecord));
+    later.name === action.name && later.target === action.target &&
+    (!MATCH_OPERATION.has(action.name) || Boolean(action.operationHash && action.operationHash === later.operationHash)) &&
+    cameAfter(later, action, sameRecord));
 }
 // An edit that left the file as it was (edit_file answers "unchanged"): the
 // call settled, so it still retries a failed attempt, but it wrote nothing.
@@ -206,6 +214,7 @@ export function validTaskEvidence(value) {
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
         (action.operationHash !== undefined && (!revision(action.operationHash) || action.target !== null)) ||
+        (action.inspectionHash !== undefined && (!revision(action.inspectionHash) || action.target !== null || action.state !== 'outcome_unknown')) ||
         (action.unchanged !== undefined && (action.unchanged !== true || action.name !== 'edit_file' ||
           action.state !== 'submitted' || action.expectedRevision !== null)) ||
         (action.inspectedAt !== undefined && (action.state !== 'outcome_unknown' || typeof action.inspectedAt !== 'string' ||
@@ -216,6 +225,7 @@ export function validTaskEvidence(value) {
       expectedRevision: action.expectedRevision, observedAt: action.observedAt,
       ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
       ...(action.operationHash ? { operationHash: action.operationHash } : {}),
+      ...(action.inspectionHash ? { inspectionHash: action.inspectionHash } : {}),
       ...(action.inspectedAt ? { inspectedAt: action.inspectedAt } : {}),
       ...(action.unchanged ? { unchanged: true } : {}),
       ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
@@ -389,7 +399,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     if (actions.length < MAX_ACTIONS) return;
     compact();
     while (actions.length >= MAX_ACTIONS) {
-      const oldest = actions.findIndex(action => !inFlight.has(action.id));
+      const oldest = actions.findIndex(action => !busy(action.id));
       if (oldest < 0) throw new Error(`Task evidence capacity reached: ${MAX_ACTIONS} changes in this task are still running, so nothing more was dispatched.`);
       drop(oldest);
     }
@@ -420,9 +430,17 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   // A look taken while the call is still running (begun here, result not yet
   // recorded) says nothing about its result and is not noted.
   const inFlight = new Set();
+  // Calls dispatched whose handler has not returned yet (untilReturned). A
+  // call that was stopped or ran past its deadline is recorded as unknown at
+  // once, but a tool that ignores the stop can still be working: until it
+  // returns it counts as running, so a look taken meanwhile does not release
+  // it and the same change is not sent a second time beside it. Kept in
+  // memory only: a restarted Wingman has no handler left running.
+  const unreturned = new Set();
+  const busy = id => inFlight.has(id) || unreturned.has(id);
   function noteInspection(inspects, observedAt) {
     for (const action of actions) {
-      if (action.state === 'outcome_unknown' && !action.inspectedAt && !inFlight.has(action.id) && inspects(action)) action.inspectedAt = observedAt;
+      if (action.state === 'outcome_unknown' && !action.inspectedAt && !busy(action.id) && inspects(action)) action.inspectedAt = observedAt;
     }
   }
   const ledger = {
@@ -467,28 +485,30 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       excludedActionIds.push(actionId);
       return true;
     },
-    begin(name, args = {}) {
+    begin(name, args = {}, inspectionKey = null) {
       reserve();
       const target = actionTarget(name, args);
       const action = { id: `${taskId}:${++serial}`, name, target,
         state: 'outcome_unknown', expectedRevision: null, observedAt: stamp(),
         ...(target === null ? { operationHash: operationHash(name, args) } : {}) };
+      const key = inspectionHash(inspectionKey);
+      if (target === null && key) action.inspectionHash = key;
       actions.push(action);
       inFlight.add(action.id);
       return action;
     },
     // A look, recorded in every record of the task: a subagent's read can
     // verify the task's change, and the other way round.
-    observe(name, args = {}, result = {}, observedAt = stamp()) {
+    observe(name, args = {}, result = {}, observedAt = stamp(), inspected = null) {
       {
         if (FILE_OBSERVATIONS.has(name) && result.complete !== false && (!result.error || confirmsAbsence(result))) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
           if (target) noteInspection(item => FILE_MUTATIONS.has(item.name) && item.target === target, observedAt);
         }
-        // An action without a target has nothing the host can match a look
-        // to, so any successful look at something counts for it.
+        // A feature can identify the resource a call acted on. A read of
+        // something unrelated then leaves the retry block in place.
         if (!result.error && result.ok !== false && result.complete !== false && !BOOKKEEPING_TOOLS.has(name)) {
-          noteInspection(item => item.target === null, observedAt);
+          noteInspection(item => item.target === null && (!item.inspectionHash || item.inspectionHash === inspected), observedAt);
         }
         if (FILE_OBSERVATIONS.has(name) && !result.error && result.complete !== false) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
@@ -511,10 +531,11 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       }
     },
     // callId: the model's id of the call, when it has one (callNotes).
-    record(name, args = {}, result = {}, effect = 'read-only', actionId = null, callId = null) {
+    record(name, args = {}, result = {}, effect = 'read-only', actionId = null, callId = null, inspectionKey = null) {
       const observedAt = stamp();
       if (effect === 'read-only') {
-        for (const record of familyRecords()) record.observe(name, args, result, observedAt);
+        const inspected = inspectionHash(inspectionKey);
+        for (const record of familyRecords()) record.observe(name, args, result, observedAt, inspected);
         return null;
       }
       const target = FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
@@ -528,6 +549,8 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       delete action.artifact;
       // Only an unknown action carries an inspection mark (validTaskEvidence).
       delete action.inspectedAt;
+      if (state !== 'outcome_unknown' || target !== null) delete action.inspectionHash;
+      else if (!action.inspectionHash && inspectionKey) action.inspectionHash = inspectionHash(inspectionKey);
       if (name === 'edit_file' && state === 'submitted' && result.action === 'unchanged' && !action.expectedRevision) action.unchanged = true;
       inFlight.delete(action.id);
       if (target !== null) delete action.operationHash;
@@ -569,9 +592,30 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       return firstMatch(record => record.matchingOwn(name, args, 'running'));
     },
     matchingOwn(name, args, kind) {
-      return matching(name, args, kind === 'running' ? action => inFlight.has(action.id)
-        : action => !inFlight.has(action.id) && !action.inspectedAt);
+      return matching(name, args, kind === 'running' ? action => busy(action.id)
+        : action => !busy(action.id) && !action.inspectedAt);
     },
+    // The handler of an action's call has been started: until `call`
+    // settles, the action counts as running in whichever record of the task
+    // holds it (unreturned), even once its result was recorded.
+    untilReturned(actionId, call) {
+      const record = familyRecords().find(item => item.ownsAction(actionId));
+      if (!record || !call || typeof call.then !== 'function') return false;
+      record.holdUntil(actionId, call);
+      return true;
+    },
+    ownsAction(actionId) { return actions.some(action => action.id === actionId); },
+    holdUntil(actionId, call) {
+      unreturned.add(actionId);
+      const release = () => { unreturned.delete(actionId); };
+      Promise.resolve(call).then(release, release);
+    },
+    // An action whose result is recorded although its call has not returned:
+    // it was stopped, or ran past its deadline, and the tool kept working.
+    stillReturning(actionId) {
+      return familyRecords().some(record => record.ownStillReturning(actionId));
+    },
+    ownStillReturning(actionId) { return unreturned.has(actionId) && !inFlight.has(actionId); },
     // An action begun for a call that was then refused before dispatch (a
     // feature's bind hook): the call stays out of the record.
     discard(actionId) {

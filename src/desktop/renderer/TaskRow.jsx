@@ -12,6 +12,7 @@ import { runTone, entryKindText } from './bots-view.js';
 import { outcomeTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 
 function statusTag(job) {
+  if (job.runsDisabled) return <span className={PAUSED_TAG}>Paused by administrator</span>;
   if (!job.enabled) return <span className={PAUSED_TAG}>Paused</span>;
   if (job.lastStatus === 'running') return <span className={RUNNING_TAG}>Running</span>;
   if (job.waitingForNetwork) return <span className={RUNNING_TAG}>{NETWORK_WAIT_LABEL}</span>;
@@ -49,8 +50,8 @@ export function TaskRow({ job, focused, onAction, onOpenSession, onEdit }) {
         <ul className="bot-runs">{job.recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} onOpenSession={onOpenSession} />)}</ul></section>
       : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
     <div className="row-actions">
-      <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, 'run')}><Icon name="play" size={14} /> Run now</button>
-      <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, job.enabled ? 'pause' : 'resume')}>
+      {!job.runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, 'run')}><Icon name="play" size={14} /> Run now</button>}
+      <button type="button" className="outline-button small-button" disabled={job.runsDisabled && !job.enabled} onClick={() => onAction(job.id, job.enabled ? 'pause' : 'resume')}>
         <Icon name={job.enabled ? 'pause' : 'play'} size={14} /> {job.enabled ? 'Pause' : 'Resume'}
       </button>
       <button type="button" className="outline-button small-button" onClick={() => onEdit(job)}><Icon name="pencil" size={14} /> Edit</button>

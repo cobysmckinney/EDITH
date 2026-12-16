@@ -70,7 +70,7 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
   const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
-    {!dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
+    {!scheduler?.runsDisabled && !dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
       <span>{rename(backgroundOfferText(background))}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>

@@ -18,6 +18,8 @@ A memory can replace another: an entry stays hidden while the one that replaced 
 
 The desktop Memory page marks each memory "You told Wingman" or "Wingman inferred", shows the project or application it applies to, and keeps replaced memories in a folded list. A memory the learning loop saved records the conversation it came from (`learned_from` in its file), which the page can open, and its chat notice has Undo. What you type or edit on the page is saved as your own statement.
 
+Choose **Review inferred** to check what Wingman learned. Filter by source or scope, sort by date or summary, and expand an entry to confirm, correct, copy or forget it. Editing keeps the original file name, scope and replacement links. If another window changes a memory while you are editing, review the newer copy before saving. When forgetting a memory restores an older one, the notice lets you review or forget that entry too.
+
 ## Plans and notes
 
 `update_plan` keeps a checklist for multi-step work: shown above the desktop composer, printed in the terminal, repeated to the model each step, and saved with the session.

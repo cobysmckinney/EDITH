@@ -26,6 +26,7 @@ function TargetHosts({ targets }) {
     <ul>
       {targets.hosts.map(host => <li key={host.name} className={host.production ? 'production' : ''}>
         {host.name}{host.production && <span className="host-badge">production</span>}{host.readOnly && <span className="host-badge">read-only</span>}
+        {host.destination && <small>{host.destination}</small>}
       </li>)}
       {targets.count > targets.hosts.length && <li>+{targets.count - targets.hosts.length} more</li>}
     </ul>
@@ -94,7 +95,7 @@ function ApprovalCard({ prompt, onAnswer }) {
   const approveRef = useRef(null);
   const denyRef = useRef(null);
   // Deny is the default focus for risky and Administrator actions and for
-  // forced remote approvals (production hosts, large fan-out), so Enter never
+  // required approvals (outbound mail, production hosts), so Enter never
   // approves one. No button gets focus while the user is typing, and Approve
   // accepts nothing for a moment after the prompt appears.
   const careful = view.defaultAction === 'deny';
@@ -118,7 +119,8 @@ function ApprovalCard({ prompt, onAnswer }) {
   const evidence = view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>;
   const evidenceLabel = view.details.startsWith('$ ') ? 'Exact command' : 'Exact request';
   return <section id="prompt" ref={cardRef} tabIndex={-1} className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
-    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby={plain ? 'approval-effect' : 'prompt-description'} onKeyDown={useEscape(onAnswer)}>
+    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby={plain ? 'approval-effect' : 'prompt-description'}
+    aria-details={careful && evidence ? 'prompt-label' : undefined} onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">{careful ? '⚠' : '?'}</span>
       <div>

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createReplUI } from "../src/repl.js";
@@ -17,6 +18,8 @@ import { MAX_SKILLS_CHARS } from "../src/constants.js";
 import { createMarkdownRenderer } from "../src/terminal-markdown.js";
 import { createColorizer } from "../src/ui-helpers.js";
 
+// The simulated interactive terminal supports cursor keys and line editing.
+process.env.TERM = "xterm-256color";
 function terminal(tty = false, columns = 80, rows) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -393,7 +396,7 @@ test("a .cmd editor on Windows runs through cmd.exe with every word quoted", () 
       assert.equal(result.status, 0);
       assert.equal(readFileSync(target, "utf8").trim(), "edited", "the editor got the path with its & intact");
     }
-  } finally { rmSync(bin, { recursive: true, force: true }); }
+  } finally { removeTreeSync(bin, { maxRetries: 5 }); }
 });
 
 test("terminal replies and their live preview drop bare control characters", () => {

@@ -11,7 +11,8 @@ import { isWingmanPrivateFile } from "../shareable-files.js";
 import { writeOutputFile } from "../output-files.js";
 import { dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { MAX_DOCUMENT_BYTES } from "../constants.js";
-import { classifyGraphRequest, HEADER_NAMES, normalizeMethod, parseGraphPath } from "./policy.js";
+import { cloudNamed } from "./clouds.js";
+import { batchRequests, classifyGraphRequest, HEADER_NAMES, isGraphBatch, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
 import { lacksPermission, permissionDescription, requiredPermission } from "./permissions.js";
 
@@ -255,7 +256,7 @@ function forbiddenHint(required, permissions) {
 // A request the sign-in cannot make is not sent: the result names what is
 // missing and how to ask the user for it. Only the user can grant it, on
 // Microsoft's consent page.
-function missingPermissionResult(required, grant) {
+function missingPermissionResult(required, cloudName) {
   const { permission } = required;
   const allows = permissionDescription(permission);
   return {
@@ -263,8 +264,44 @@ function missingPermissionResult(required, grant) {
       "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
       `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
     missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),
-    sign_in_arguments: { cloud: grant.cloud.name, scopes: [permission] }, not_executed: true,
+    sign_in_arguments: { cloud: cloudName, scopes: [permission] }, not_executed: true,
   };
+}
+
+// Checks whether a sign-in with known permissions lacks what this request
+// needs. Returns the missing_permission result, or null when covered, unknown
+// or not safely decidable without sending.
+export function missingPermissionFor(args = {}, { effect, permissions, cloud, account } = {}) {
+  if (!Array.isArray(permissions) || !permissions.length || !cloud) return null;
+  let resolvedCloud;
+  let segments;
+  let resolvedEffect = effect;
+  try {
+    resolvedCloud = typeof cloud === "string" ? cloudNamed(cloud) : cloud;
+    segments = parseGraphPath(args.path, { origin: resolvedCloud.graph, version: args.version }).segments;
+    resolvedEffect ??= classifyGraphRequest(args).effect;
+    if (isGraphBatch(segments)) {
+      // Reject the whole batch before sending any of it. A permission
+      // failure in one subrequest need not stop Graph running the others.
+      for (const [index, item] of batchRequests(args.body).entries()) {
+        const subrequest = { method: item.method, path: item.url, body: item.body };
+        const inner = classifyGraphRequest(subrequest, { nested: true });
+        const missing = missingPermissionFor(subrequest, { effect: inner.effect, permissions, cloud: resolvedCloud, account });
+        if (missing) return { ...missing, batch_request: index + 1, error: `Batch request ${index + 1}. ${missing.error}` };
+      }
+      return null;
+    }
+  } catch { return null; }
+  // Without objectId (e.g. accountSummary), a non-UPN /users/{id} could be the
+  // signed-in user's own objectId; leave that check to sendGraphRequest.
+  const targetUser = segments[0]?.toLowerCase() === "users" ? segments[1] ?? "" : "";
+  const resolvedAccount = targetUser && !account?.objectId && !targetUser.includes("@") &&
+    targetUser.toLowerCase() !== String(account?.username ?? "").toLowerCase()
+    ? { username: "", objectId: "" }
+    : account;
+  const required = requiredPermission({ segments, effect: resolvedEffect }, resolvedAccount);
+  if (!lacksPermission(permissions, required)) return null;
+  return missingPermissionResult(required, resolvedCloud.name);
 }
 
 function failedResult(response, { json, text }, { effect, permissions, required }) {
@@ -291,6 +328,38 @@ async function readAnswer(response) {
   }
   if (isText(type)) return { text: bytes.toString("utf8") };
   return { bytes, type, disposition: response.headers.get("content-disposition") ?? "" };
+}
+
+// The outer HTTP result reports delivery of the batch. Each request has
+// its own response, possibly out of order. Never count a missing, repeated
+// or malformed response as proof that a change ran.
+function batchOutcome(requests, responses) {
+  const byId = new Map();
+  let unexpected = false;
+  const expected = new Set(requests.map(item => item.id.toLowerCase()));
+  for (const response of Array.isArray(responses) ? responses : []) {
+    const id = typeof response?.id === "string" ? response.id.toLowerCase() : null;
+    if (!expected.has(id)) { unexpected = true; continue; }
+    byId.set(id, byId.has(id) ? null : response.status);
+  }
+  const batch = { total: requests.length, succeeded: 0, failed: 0, unconfirmed: 0 };
+  let uncertainWrite = false;
+  for (const request of requests) {
+    const status = byId.get(request.id.toLowerCase());
+    const valid = Number.isInteger(status) && status >= 200 && status < 600;
+    if (valid && status < 300) { batch.succeeded++; continue; }
+    if (!valid) batch.unconfirmed++;
+    else batch.failed++;
+    if (!valid || status >= 500 || status === 408) {
+      const inner = { method: request.method, path: request.url, body: request.body };
+      if (classifyGraphRequest(inner, { nested: true }).effect !== "read") uncertainWrite = true;
+    }
+  }
+  if (!unexpected && batch.succeeded === batch.total) return { batch };
+  return { batch, error: `Microsoft 365 confirmed ${batch.succeeded} of ${batch.total} requests. `
+      + (unexpected ? "The response included unexpected results. " : "")
+      + "Check each response and inspect uncertain changes. Do not repeat the whole batch.",
+    ...(uncertainWrite ? { outcome_unknown: true } : {}) };
 }
 
 function successResult(response, answer, { effect, url, saveOutput, saveDownload }) {
@@ -362,22 +431,26 @@ function sameSignIn(first, second) {
 // cancellation, which the dispatcher reports.
 export async function sendGraphRequest(args = {}, {
   session, fetch = globalThis.fetch, signal, saveOutput = writeOutputFile, saveDownload = saveDocument, onRequest = () => {},
-  timeZone = localTimeZone(),
+  timeZone = localTimeZone(), expectedAccount, forReview = false,
 } = {}) {
   let effect;
   try { effect = classifyGraphRequest(args).effect; } catch (error) { return { error: error.message, not_executed: true }; }
   let grant;
   let request;
   try {
-    grant = await session.accessToken();
+    grant = await session.accessToken({ expectedAccount });
     request = buildGraphRequest(args, grant.cloud, { timeZone });
   } catch (error) {
     if (error instanceof SignInRequired) return signInRequiredResult(error);
     return { error: error.message, not_executed: true };
   }
-  const permissions = Array.isArray(grant.permissions) ? grant.permissions : [];
+  let permissions = Array.isArray(grant.permissions) ? grant.permissions : [];
   const required = requiredPermission({ segments: request.segments, effect }, grant.account);
-  if (lacksPermission(permissions, required)) return missingPermissionResult(required, grant);
+  const batch = isGraphBatch(request.segments);
+  const permissionGap = () => batch ? missingPermissionFor(args, { effect, permissions, cloud: grant.cloud, account: grant.account })
+    : lacksPermission(permissions, required) ? missingPermissionResult(required, grant.cloud.name) : null;
+  const missing = permissionGap();
+  if (missing) return missing;
   const send = (token) => fetch(request.url, { method: request.method, body: request.body, redirect: "manual",
     headers: { ...request.headers, Authorization: `Bearer ${token}` }, signal: requestSignal(signal, REQUEST_TIMEOUT_MS) });
   const started = Date.now();
@@ -389,7 +462,7 @@ export async function sendGraphRequest(args = {}, {
     if (response.status === 401) {
       discard(response);
       let renewed;
-      try { renewed = await session.accessToken({ force: true }); }
+      try { renewed = await session.accessToken({ force: true, expectedAccount }); }
       catch (error) {
         if (signal?.aborted || error instanceof SignInRequired) throw error;
         onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started, error });
@@ -402,6 +475,9 @@ export async function sendGraphRequest(args = {}, {
           not_executed: true };
       }
       grant = renewed;
+      permissions = Array.isArray(grant.permissions) ? grant.permissions : [];
+      const lost = permissionGap();
+      if (lost) return lost;
       response = await send(grant.token);
     }
     if (request.method === "GET" && response.status >= 300 && response.status < 400 && response.headers.get("location")) {
@@ -417,9 +493,17 @@ export async function sendGraphRequest(args = {}, {
       response = await send(grant.token);
       answer = await readAnswer(response);
     }
-    onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started });
+    const outcome = batch && response.ok ? batchOutcome(batchRequests(args.body), answer.json?.responses) : {};
+    onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started,
+      ...(outcome.error ? { error: new Error("Incomplete Microsoft 365 batch") } : {}) });
     if (!response.ok) return failedResult(response, answer, { effect, permissions, required });
-    return { ...successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload }), ...timeZoneNote };
+    // Internal metadata lookups never go to the model or an output file.
+    // Review the full recipient list even when the tool's text budget is small.
+    if (forReview && effect === "read") {
+      return answer.json ? { status: response.status, ...shapeJson(answer.json) }
+        : { error: "The item could not be read for review." };
+    }
+    return { ...successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload }), ...timeZoneNote, ...outcome };
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof SignInRequired) return signInRequiredResult(error);

@@ -3,9 +3,10 @@
 // message or event (send this draft, delete that meeting) the item itself is
 // looked up, so the user approves real recipients and a real subject instead
 // of an opaque id.
+import { createHash } from "node:crypto";
 import { htmlToText } from "../web.js";
 import { isRecord as isObject } from "../is-record.js";
-import { batchRequests, classifyGraphRequest, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
+import { batchRequests, classifyGraphRequest, isGraphBatch, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
 import { todoListReason } from "./todo-lists.js";
 
 const MAX_BODY_PREVIEW = 1_200;
@@ -16,13 +17,21 @@ const FULL_PREVIEW = { text: MAX_BODY_PREVIEW, json: MAX_JSON_PREVIEW };
 const MAX_ATTACHMENTS = 10;
 const LOOKUP_TIMEOUT_MS = 8_000;
 // A message is asked for with its text body and the names of its attachments,
-// so a draft is approved for what it really says and carries.
+// so a draft is approved for what it really says and carries. A drive item
+// shared by id (/invite, /createLink) is asked for by its metadata only, so
+// the user approves a real file name instead of an opaque id.
+const DRIVE_SHARE_ACTIONS = new Set(["invite", "createlink"]);
 const LOOKUPS = {
   messages: {
     select: "subject,from,toRecipients,ccRecipients,bccRecipients,body,bodyPreview,isDraft,hasAttachments",
     expand: "attachments($select=name,size)", headers: { Prefer: 'outlook.body-content-type="text"' }, describe: describeMessage,
+    label: (data) => `message${data?.isDraft === true ? " (a draft)" : ""}`,
   },
-  events: { select: "subject,start,end,organizer,attendees,location", describe: describeEvent },
+  events: { select: "subject,start,end,organizer,attendees,location", describe: describeEvent, label: () => "event" },
+  driveItem: {
+    select: "name,parentReference,folder,size", describe: describeDriveItem,
+    label: (data) => field(data, "folder") ? "folder" : "file",
+  },
 };
 
 const flat = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -41,19 +50,39 @@ function textLine(label, value, limit) {
 // a property twice in different case.
 const field = (object, name) => fields(object, name)[0];
 
-// Who a message or meeting reaches, as written in a request or read from
-// Graph. Every recipient is listed in full: a long list or a long address is
-// never shortened, and an entry Wingman cannot read is shown as it was given.
+// Who a message, meeting or file share reaches, as written in a request or
+// read from Graph. Every recipient is listed in full: a long list or a long
+// address is never shortened, and an entry Wingman cannot read is shown as it
+// was given.
 const RECIPIENT_FIELDS = new Map([
   ["torecipients", "To"], ["ccrecipients", "Cc"], ["bccrecipients", "Bcc"], ["replyto", "Reply-To"], ["attendees", "Attendees"],
+  ["recipients", "Recipients"],
 ]);
+const DRIVE_RECIPIENT_FIELDS = [
+  ["email", (value) => value],
+  ["alias", (value) => `${value} (alias)`],
+  ["objectid", (value) => `${value} (object ID)`],
+];
 
-function person(entry) {
+function mailPerson(entry) {
   const mailbox = field(entry, "emailaddress");
   const address = field(mailbox, "address") ?? field(entry, "address");
+  if (typeof address !== "string" || !flat(address)) return "";
   const name = field(mailbox, "name") ?? field(entry, "name");
-  if (typeof address !== "string" || !flat(address)) return JSON.stringify(entry);
   return typeof name === "string" && flat(name) && flat(name) !== flat(address) ? `${flat(name)} <${flat(address)}>` : flat(address);
+}
+
+function drivePerson(entry) {
+  const values = DRIVE_RECIPIENT_FIELDS.flatMap(([key, format]) => fields(entry, key).map((value) => ({ value, format })));
+  if (!values.length || values.some(({ value }) => typeof value !== "string")) return "";
+  return values.map(({ value, format }) => ({ text: flat(value), format })).filter(({ text }) => text).map(({ text, format }) => format(text)).join(" / ");
+}
+
+function person(entry) {
+  const mail = mailPerson(entry);
+  const drive = drivePerson(entry);
+  if (mail && drive) return mail === drive ? mail : `${mail} / ${drive}`;
+  return mail || drive || JSON.stringify(entry);
 }
 
 function people(label, list) {
@@ -184,18 +213,57 @@ function describeBody(args, limits = FULL_PREVIEW) {
   return describeObject(body, limits);
 }
 
-// The message or event a path acts on: { kind, path }, or null. The item is
-// the segment after the collection, or a key in parentheses on it:
-// messages/AAMk… and messages('AAMk…') are the same message.
+function driveLocation(item) {
+  const raw = field(field(item, "parentreference"), "path");
+  if (typeof raw !== "string" || !flat(raw)) return "";
+  const cleaned = flat(raw).replace(/^\/(?:drives\/[^/]+|drive)\/root:?/i, "");
+  return cleaned || "/";
+}
+
+function describeDriveItem(item = {}) {
+  const name = field(item, "name");
+  const location = driveLocation(item);
+  const size = field(item, "size");
+  return [
+    ...(typeof name === "string" && flat(name) ? [`Name: ${clip(name, 200)}`] : []),
+    ...(location ? [`Location: ${clip(location, 200)}`] : []),
+    ...(!field(item, "folder") && Number.isFinite(size) ? [`Size: ${byteSize(size)}`] : []),
+  ];
+}
+
+// A drive item addressed by id right before /invite or /createLink.
+// Colon-addressed paths (/drive/root:/a/b:/invite, /drive/items/id:/a:/invite)
+// already name the file in the path and are not looked up by a parent id.
+function actedOnDriveItem(segments) {
+  if (segments.length < 4) return null;
+  const actionAt = segments.length - 1;
+  if (!DRIVE_SHARE_ACTIONS.has(segmentName(segments[actionAt]))) return null;
+  if (segments.some((segment) => segment.endsWith(":"))) return null;
+  const prev = segments[actionAt - 1];
+  const keyed = segmentName(prev) === "items" && /\([^)]+\)$/.test(prev);
+  const itemsAt = keyed ? actionAt - 1 : actionAt - 2;
+  if (itemsAt < 1 || segmentName(segments[itemsAt]) !== "items") return null;
+  if (!keyed && /\([^)]+\)$/.test(segments[itemsAt])) return null;
+  const parent = segments[itemsAt - 1];
+  const underDrive = segmentName(parent) === "drive"
+    || (segmentName(parent) === "drives" && /\([^)]+\)$/.test(parent))
+    || (itemsAt >= 2 && segmentName(segments[itemsAt - 2]) === "drives" && !/\([^)]+\)$/.test(segments[itemsAt - 2]));
+  if (!underDrive) return null;
+  return { kind: "driveItem", path: `/${segments.slice(0, actionAt).map(encodeURIComponent).join("/")}` };
+}
+
+// The message, event or shared drive item a path acts on: { kind, path }, or
+// null. The item is the segment after the collection, or a key in parentheses
+// on it: messages/AAMk… and messages('AAMk…') are the same message.
 function actedOnItem(segments) {
-  for (const kind of Object.keys(LOOKUPS)) {
+  for (const kind of ["messages", "events"]) {
     const at = segments.findLastIndex((segment) => segmentName(segment) === kind);
     if (at < 0) continue;
     const keyed = /\([^)]+\)$/.test(segments[at]);
     if (!keyed && segments.length <= at + 1) continue;
     return { kind, path: `/${segments.slice(0, at + (keyed ? 1 : 2)).map(encodeURIComponent).join("/")}` };
   }
-  return null;
+  return actedOnDriveItem(segments);
 }
 
 const lookupArgs = (path, { select, expand, headers }, withExpand) => ({
@@ -213,30 +281,68 @@ async function lookUpItem(item, lookup) {
   return plain?.data ? plain : found;
 }
 
-async function describeTarget(segments, lookup, limits = FULL_PREVIEW) {
+// Keep a digest of the complete selection, including any text past the
+// preview. A response can reorder its properties without changing the item.
+function itemDigest(data) {
+  const json = JSON.stringify(data, (_, value) => isObject(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+  return createHash("sha256").update(json).digest("hex");
+}
+
+async function describeTarget(segments, { lookup, targets }, limits = FULL_PREVIEW) {
   const item = actedOnItem(segments);
-  if (!item || typeof lookup !== "function") return [];
+  if (!item || typeof lookup !== "function") return { lines: [], data: null };
+  const spec = LOOKUPS[item.kind];
+  const draftSend = item.kind === "messages" && segmentName(segments.at(-1)) === "send";
+  const review = { item, draftSend, digest: null };
+  targets?.push(review);
   try {
     const found = await lookUpItem(item, lookup);
-    if (!found?.data) return [`(The ${item.kind === "events" ? "event" : "message"} could not be loaded to show it here${found?.error ? `: ${clip(found.error, 160)}` : "."})`];
-    const draft = found.data.isDraft === true ? " (a draft)" : "";
-    return [`Acts on this ${item.kind === "events" ? "event" : `message${draft}`}:`, ...LOOKUPS[item.kind].describe(found.data, limits).map((line) => `  ${line}`)];
-  } catch { return ["(The item could not be loaded to show it here.)"]; }
+    if (!found?.data) {
+      return {
+        lines: [`(The ${spec.label()} could not be loaded to show it here${found?.error ? `: ${clip(found.error, 160)}` : "."})`],
+        data: null,
+      };
+    }
+    const described = spec.describe(found.data, limits);
+    if (targets && !found.truncated && (!draftSend || (found.data.isDraft === true && recipientCount(found.data)))) {
+      review.digest = itemDigest(found.data);
+    }
+    const lines = described.length ? [`Acts on this ${spec.label(found.data)}:`, ...described.map((line) => `  ${line}`)] : [];
+    return { lines, data: found.data };
+  } catch { return { lines: ["(The item could not be loaded to show it here.)"], data: null }; }
+}
+
+// A draft send has no recipients in its arguments. It needs an inspected
+// draft. Other lookups are best effort, but when the user saw an item it
+// must still match their review. Never store the message or file metadata.
+export async function graphTargetsCurrent(targets, lookup) {
+  for (const { item, draftSend, digest } of targets) {
+    if (!digest) {
+      if (draftSend) return false;
+      continue;
+    }
+    try {
+      const current = await lookUpItem(item, lookup);
+      if (!current?.data || current.truncated || itemDigest(current.data) !== digest) return false;
+    } catch { return false; }
+  }
+  return true;
 }
 
 // One request of a $batch: its own line, and for a request that always asks,
 // why, what it carries and the item it acts on.
-async function describeBatchRequest(request, index, lookup) {
+async function describeBatchRequest(request, index, review) {
   const args = { method: request.method, path: request.url, body: request.body };
   const { effect, reasons } = classifyGraphRequest(args, { nested: true });
   const lines = [`Request ${index + 1}: ${normalizeMethod(request.method)} ${clip(request.url, 200)}`];
   if (effect !== "outward") return lines;
   const { segments } = parseGraphPath(request.url, { relativeOnly: true });
-  const detail = [...describeBody(args, BATCH_PREVIEW), ...await describeTarget(segments, lookup, BATCH_PREVIEW)];
+  const target = await describeTarget(segments, review, BATCH_PREVIEW);
+  const detail = [...describeBody(args, BATCH_PREVIEW), ...target.lines];
   return [...lines, ...reasons.map((reason) => `  Always asks: ${reason}`), ...detail.map((line) => `  ${line}`)];
 }
 
-const isBatch = (segments) => segments.length === 1 && segments[0].toLowerCase() === "$batch";
 
 // ---- the approval's plain words (src/approval-effect.js) -----------------
 
@@ -272,15 +378,16 @@ const MAIL_ACTIONS = {
 const MEETING_ANSWERS = { accept: "Accept a meeting invitation", decline: "Decline a meeting invitation", tentativelyaccept: "Tentatively accept a meeting invitation" };
 const SHARING = { invite: "Share a file with other people", createlink: "Create a sharing link", grant: "Give other people access" };
 
-// What a graph_request that asks will do, from the request alone: the method,
-// the action names in its path and the number of recipients in its body,
-// never a subject or message text. null for a read.
-export function graphEffect(args = {}) {
+// What a graph_request that asks will do, from the request alone (and for a
+// draft send, the looked-up draft's recipient count): the method, the action
+// names in its path and the number of recipients, never a subject or message
+// text. null for a read.
+export function graphEffect(args = {}, { target = null } = {}) {
   const { effect } = classifyGraphRequest(args);
   if (effect === "read") return null;
   const method = normalizeMethod(args.method);
   const { segments } = parseGraphPath(args.path, { version: args.version });
-  if (isBatch(segments)) {
+  if (isGraphBatch(segments)) {
     const count = batchRequests(args.body).length;
     return { kind: "change_account", what: `Make ${count} Microsoft 365 request${count === 1 ? "" : "s"} at once`, where: "Your Microsoft 365 account",
       count, undo: "Not known: check each request below", undoable: "unknown" };
@@ -289,7 +396,7 @@ export function graphEffect(args = {}) {
   const where = areaOf(names);
   const action = names.findLast((name) => MAIL_ACTIONS[name] || MEETING_ANSWERS[name] || SHARING[name] || name === "cancel" || name === "permanentdelete");
   if (MAIL_ACTIONS[action]) {
-    const count = recipientCount(args.body);
+    const count = recipientCount(args.body) || (action === "send" ? recipientCount(target) : 0);
     return { kind: "send_mail", what: `${MAIL_ACTIONS[action]}${count ? ` to ${count} ${count === 1 ? "person" : "people"}` : ""}`, where,
       ...(count ? { count } : {}), ...SENT };
   }
@@ -304,30 +411,32 @@ export function graphEffect(args = {}) {
 // { approval_text } for a graph_request call. `lookup(args, signal)` reads
 // one item from Graph and resolves a tool result; it is only used for
 // requests that always ask.
-export async function graphApprovalDetail(args = {}, { lookup } = {}) {
-  const detail = await graphApprovalText(args, { lookup });
+export async function graphApprovalDetail(args = {}, review = {}) {
+  const { approval_text, target } = await graphApprovalText(args, review);
   let effect = null;
-  try { effect = graphEffect(args); } catch { /* the text alone */ }
-  return effect ? { ...detail, effect } : detail;
+  try { effect = graphEffect(args, { target }); } catch { /* the text alone */ }
+  return effect ? { approval_text, effect } : { approval_text };
 }
 
-async function graphApprovalText(args, { lookup }) {
+async function graphApprovalText(args, review) {
+  const { lookup, account } = review;
   const method = normalizeMethod(args.method);
   const { segments, version } = parseGraphPath(args.path, { version: args.version });
   const { effect, reasons } = classifyGraphRequest(args);
   // A routine write to a shared To Do list asks too; it says why.
   const shared = effect === "write" ? await todoListReason(args, { lookup }) : null;
   const lines = [`Microsoft 365: ${method} ${clip(args.path, 300)}${version === "beta" ? " (beta)" : ""}`];
+  if (account?.username) lines.push(`Account: ${flat(account.username)} · ${flat(account.cloud)}`);
   for (const reason of [...reasons, ...(shared ? [shared] : [])]) lines.push(`Always asks: ${reason}`);
   if (args.query && typeof args.query === "object" && Object.keys(args.query).length) lines.push(`Query: ${clip(JSON.stringify(args.query), 300)}`);
-  if (isBatch(segments)) {
+  if (isGraphBatch(segments)) {
     // The same checked list the policy judged: a batch with any other name in it never gets this far.
-    const requests = await Promise.all(batchRequests(args.body).map((request, index) => describeBatchRequest(request, index, lookup)));
+    const requests = await Promise.all(batchRequests(args.body).map((request, index) => describeBatchRequest(request, index, review)));
     lines.push("", ...requests.flat());
-    return { approval_text: lines.join("\n") };
+    return { approval_text: lines.join("\n"), target: null };
   }
   const body = describeBody(args);
-  const target = effect === "outward" ? await describeTarget(segments, lookup) : [];
-  if (body.length || target.length) lines.push("", ...body, ...target);
-  return { approval_text: lines.join("\n") };
+  const target = effect === "outward" ? await describeTarget(segments, review) : { lines: [], data: null };
+  if (body.length || target.lines.length) lines.push("", ...body, ...target.lines);
+  return { approval_text: lines.join("\n"), target: target.data };
 }

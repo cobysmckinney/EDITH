@@ -131,10 +131,11 @@ export function createResidentClaim(hold) {
 // The tray icon's menu (decision D2): Open, Pause scheduling, Quit.
 // paused: scheduled tasks and bots are turned off (SCHEDULER_ENABLED, the
 // same switch as Settings, General).
-export function trayMenuTemplate({ paused = false, open, togglePause, quit }) {
+export function trayMenuTemplate({ paused = false, runsDisabled = false, open, togglePause, quit }) {
   return [
     { label: "Open", click: () => open() },
-    { label: "Pause scheduling", type: "checkbox", checked: paused === true, click: () => togglePause() },
+    runsDisabled ? { label: "Scheduling paused by administrator", enabled: false }
+      : { label: "Pause scheduling", type: "checkbox", checked: paused === true, click: () => togglePause() },
     { type: "separator" },
     { label: "Quit", click: () => quit() },
   ];

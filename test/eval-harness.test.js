@@ -4,7 +4,9 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { fork, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
+import { desktopRuntime } from "../eval/lib/desktop.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +20,7 @@ import { fixtureResponse, isFixtureHost } from "../eval/lib/fixture-web.js";
 
 const EVAL_DIR = fileURLToPath(new URL("../eval/", import.meta.url));
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-eval-test-")));
-after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+after(() => removeTreeSync(scratch, { maxRetries: 10, retryDelay: 200 }));
 
 const quiet = () => {};
 let dryRun = null;
@@ -264,6 +266,18 @@ test("every task but the desktop's passes its dry run: research on the fixture w
   assert.ok(byTask["long-chat-recall"].requests >= 5, "one request per message of the chat");
   assert.equal(byTask["research-citations"].tools.web_fetch, 3);
   assert.equal(byTask["research-citations"].tool_failures, 0, "the fixture pages were read, not refused");
+});
+
+test("the desktop eval worker gets the browser tool and submits the local form once", { timeout: 180_000 }, async t => {
+  const runtime = await desktopRuntime();
+  if (!runtime.executable) return t.skip(runtime.reason);
+  const { results } = await runEval({ ...parseArguments(["--dry-run", "--task", "browser-form"]), out: join(scratch, "desktop-results") },
+    { log: quiet, desktop: async () => runtime });
+  const [result] = results;
+  assert.equal(result.error_kind, undefined);
+  assert.equal(result.tools.browser, 3);
+  assert.equal(result.checks.sent_once, true);
+  assert.equal(result.pass, true, JSON.stringify(result.checks));
 });
 
 test("a task that needs the desktop is skipped where there is none, and never counted", { timeout: 300_000 }, async () => {

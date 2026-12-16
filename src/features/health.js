@@ -9,6 +9,7 @@ import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js"
 import { mapLimit } from "../map-limit.js";
 import { toolDefinition } from "./tool-definition.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
+import { checkRemoteCall } from "../remote-approval.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
@@ -145,7 +146,7 @@ const refusal = (error) => ({ blocked: { error, not_executed: true } });
 // PowerShell's parser (tests).
 // health_baseline takes `host` the same way, and health_schedule `hosts` (a
 // list): scheduling checks on production hosts asks like running them does.
-export async function assessHealthRun(args = {}, { headless = false, signal, hosts, customChecks, parse } = {}) {
+async function assessHealthInventory(args = {}, { headless = false, signal, hosts, customChecks, parse } = {}) {
   const entries = (args.hosts !== undefined ? [].concat(args.hosts) : [args.host])
     .filter((entry) => entry !== undefined && entry !== null && entry !== "" && !isLocalHostName(entry));
   if (!entries.length) return null;
@@ -168,13 +169,18 @@ export async function assessHealthRun(args = {}, { headless = false, signal, hos
   return combined;
 }
 
+export function assessHealthRun(args = {}, options = {}, executing = false) {
+  if (!args.host || isLocalHostName(args.host)) return assessHealthInventory(args, options);
+  return checkRemoteCall(args, [args.host], assessHealthInventory, options, { executing });
+}
+
 async function healthCheckRun(args = {}, { signal, headless } = {}) {
   // Defense in depth: the dispatcher already assessed this call.
-  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal });
+  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal }, true);
   if (assessment?.blocked) return assessment.blocked;
   if (args.host !== undefined) {
     let targets;
-    try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
+    try { targets = remoteTargets(args.host, assessment?.hosts); } catch (error) { return { error: error.message }; }
     if (targets.length !== 1 || targets[0].remote || targets[0].error) return healthOnHosts(targets, args, { signal });
   }
   let run;
@@ -215,11 +221,11 @@ export async function hostBaselines(targets, args, { signal, runChecks = runHeal
 
 async function healthBaseline(args = {}, { signal, headless } = {}) {
   // Defense in depth, as for health_check_run.
-  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal });
+  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal }, true);
   if (assessment?.blocked) return assessment.blocked;
   if (args.host !== undefined) {
     let targets;
-    try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
+    try { targets = remoteTargets(args.host, assessment?.hosts); } catch (error) { return { error: error.message }; }
     if (targets.length !== 1 || targets[0].remote || targets[0].error) return hostBaselines(targets, args, { signal });
   }
   try {

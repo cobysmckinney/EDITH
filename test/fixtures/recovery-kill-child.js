@@ -31,6 +31,9 @@ let request = 0;
 const tools = [
   custom('fixture_hang', async () => {
     appendFileSync(join(root, 'unknown-dispatches'), 'one\n');
+    // An unresolved promise alone does not keep Node alive. Hold the IPC
+    // channel until the parent kills this process after reading its checkpoint.
+    process.channel.ref();
     process.send?.({ event: 'dispatched' });
     await new Promise(() => {});
   }),

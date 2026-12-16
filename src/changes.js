@@ -31,15 +31,17 @@ import { writeOutputFile, fileStamp } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { targetsProgram } from "./changes-powershell.js";
 import { getHost, isLocalHostName } from "./hosts.js";
+import { connectionLabel } from "./remote-approval.js";
 import { powerShellHost } from "./windows-system.js";
 import { winRmTarget, assessRemoteCommand, remoteSyntaxTarget, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
 import { normalizeTarget, artifactName, stateName, targetArgs, targetType } from "./change-targets.js";
 import {
-  ROLLBACKABLE, isChangeId, recordDir, nowIso, text, reserveId, loadRecord, saveRecord, addHistory, readScript, scriptHash,
+  ROLLBACKABLE, isChangeId, recordDir, nowIso, text, reserveId, loadRecord, withChangeOperation, saveRecord, addHistory, readScript, scriptHash,
   statePath, readState, flattenState, clip, computeDiff, writeDiff, readDiff, boundedDiff, headLines,
 } from "./change-records.js";
 import {
   isRemoteRecord, isElevated, runnerFor, ensureRunner, approveElevation, runTargetsProgram, scriptPreamble, scriptEpilogue,
+  changeDestination, changedPlace, rememberChangePlace,
 } from "./change-runners.js";
 
 const APPLYABLE = new Set(["planned", "failed"]);
@@ -126,14 +128,6 @@ function changedScriptRefusal(record, names) {
   return { error: `Not executed: ${changed.map((name) => `scripts/${name}.ps1`).join(", ")} of ${record.id} changed after the change was planned. Plan a new change to run a different script.`, not_executed: true };
 }
 
-// The refusal when the record's inventory host now names another address
-// than the one its before snapshot was taken on, else null.
-function movedHostRefusal(record, runner) {
-  const taken = record.snapshots?.before?.address;
-  if (runner.kind !== "remote" || !taken || taken === runner.host.address) return null;
-  return { error: `Not executed: ${record.host} now points to ${runner.host.address}, but the before snapshot of ${record.id} was taken on ${taken}. Restore the host's address with host_update, or plan a new change.`, not_executed: true };
-}
-
 // One operation at a time per change id, across this process's chats.
 const locks = new Map();
 async function withLock(id, work) {
@@ -153,8 +147,8 @@ async function changeOperation(args, work) {
   if (process.platform !== "win32") return { error: WINDOWS_ONLY };
   const id = text(args?.id);
   if (!isChangeId(id)) return { error: "id must be a change id like CHG-20260115-001." };
-  try { return await withLock(id, () => work(loadRecord(id))); }
-  catch (error) { return { error: error.message }; }
+  try { return await withLock(id, () => withChangeOperation(id, work)); }
+  catch (error) { return { error: error.message, ...(error.not_executed === true ? { not_executed: true } : {}) }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +187,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   if (process.platform !== "win32") return { error: WINDOWS_ONLY };
   let plan;
   try { plan = validatePlan(args); } catch (error) { return { error: error.message }; }
+  const remoteHost = isRemoteRecord(plan) ? getHost(plan.host) : null;
+  if (isRemoteRecord(plan) && !remoteHost) return { error: "The inventory host is no longer available.", not_executed: true };
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
   const analysis = await analyzeScripts(scripts, ["apply"], signal, scriptTarget({ host: plan.host }));
   if (analysis.error) return { error: analysis.error };
@@ -211,6 +207,7 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const risk = scriptRisk(plan.scripts.apply);
   const record = {
     id, version: 1, title: plan.title, reason: plan.reason, host: plan.host,
+    ...(remoteHost ? { destination: changeDestination(remoteHost) } : {}),
     created_at: nowIso(), updated_at: nowIso(), ...(agentId ? { agent: String(agentId) } : {}),
     status: "planned",
     targets: plan.targets,
@@ -229,7 +226,6 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   addHistory(record, "planned");
   saveRecord(record);
   recordDiagnostic("change", { action: "plan", outcome: "planned", count: plan.targets.length });
-  const remoteHost = isRemoteRecord(record) ? getHost(record.host) : null;
   const elevated = remoteHost ? null : await isElevated(signal);
   const warnings = [];
   if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and Wingman is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
@@ -402,6 +398,7 @@ export async function snapshotChange(args = {}, context = {}) {
       const diff = computeDiff(record, "before", "after");
       writeDiff(record, diff);
       result.diff = boundedDiff(diff);
+      if (rollbackUnconfirmed(record)) checkInterruptedRollback(record, summary, diff, result);
     }
     if (summary.targets.some((target) => target.needs_admin)) {
       result.warning = runner.kind === "local" && !summary.elevated
@@ -437,10 +434,10 @@ function scriptSummary(run) {
   };
 }
 
-const passed = (run) => run.exit_code === 0 && !run.error;
+const passed = (run) => finished(run) && run.exit_code === 0 && !run.error;
 // The script ran to its own end: it reported an exit code and was not stopped
 // (cancel, timeout) or prevented from starting (unreachable host, no session).
-const finished = (run) => typeof run.exit_code === "number" && !run.timed_out && !run.cancelled && !run.not_executed;
+const finished = (run) => typeof run.exit_code === "number" && !run.timed_out && !run.cancelled && !run.not_executed && !run.outcome_unknown;
 
 function saveOutputFile(kind, runs) {
   const body = runs.filter(([, run]) => run?.log).map(([title, run]) => {
@@ -683,9 +680,22 @@ function beforeSnapshotGaps(record) {
   return gaps.length || before?.complete !== false ? gaps : ["the snapshot was cut short"];
 }
 
+// A process that died after the checkpoint leaves "applying". A stopped
+// runner can return without a final result. Neither is evidence that the
+// script failed before making changes, even after a chat or app restart.
+function applyUnconfirmed(record) {
+  return record.status === "applying" || (record.status === "failed" && record.apply?.outcome_unknown === true);
+}
+
+function unconfirmedRefusal(record) {
+  return { error: `${record.id} may already have changed the target. Run change_verify before deciding whether to roll back or plan a new change.`,
+    not_executed: true, verification_required: true };
+}
+
 export async function applyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
+    if (applyUnconfirmed(record)) return unconfirmedRefusal(record);
     if (!APPLYABLE.has(record.status)) {
       return { error: `${record.id} is ${record.status}; only planned (or failed) changes can be applied. Roll it back or plan a new change.` };
     }
@@ -694,7 +704,6 @@ export async function applyChange(args = {}, context = {}) {
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
     const snapshotDue = await beforeSnapshotIsDue(record, runner, signal);
-    if (!snapshotDue) { const moved = movedHostRefusal(record, runner); if (moved) return moved; }
     if (snapshotDue) await takeSnapshot(record, "before", { signal, runner });
     if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
     const missing = beforeSnapshotGaps(record);
@@ -715,7 +724,8 @@ export async function applyChange(args = {}, context = {}) {
     let verifyRun = null;
     if (passed(applyRun) && !signal?.aborted) verifyRun = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
     record.status = !passed(applyRun) ? "failed" : verifyRun && passed(verifyRun) ? "applied" : "verify_failed";
-    record.apply = { at: nowIso(), exit_code: applyRun.exit_code ?? null, ...(applyRun.error ? { error: applyRun.error } : {}), log: applyRun.log, duration_ms: applyRun.duration_ms };
+    record.apply = { at: nowIso(), exit_code: applyRun.exit_code ?? null, ...(!finished(applyRun) ? { outcome_unknown: true } : {}),
+      ...(applyRun.error ? { error: applyRun.error } : {}), log: applyRun.log, duration_ms: applyRun.duration_ms };
     if (verifyRun) record.verify = { at: nowIso(), passed: passed(verifyRun), exit_code: verifyRun.exit_code ?? null, log: verifyRun.log };
     addHistory(record, record.status, { exit_code: applyRun.exit_code ?? null });
     saveRecord(record);
@@ -731,13 +741,16 @@ export async function applyChange(args = {}, context = {}) {
     recordDiagnostic("change", { action: "apply", outcome: record.status, count: record.targets.length, exit_code: applyRun.exit_code ?? undefined });
     return {
       action: "change_applied", id: record.id, host: record.host, status: record.status,
+      ...(record.apply.outcome_unknown ? { outcome_unknown: true, error: "The apply script did not report a final result. Inspect the target before retrying." }
+        : record.status !== "applied" ? { error: record.status === "verify_failed" ? "The change did not pass verification." : "The apply script failed." } : {}),
       ...(runner.kind === "elevated" ? { elevated: true } : {}),
       apply: scriptSummary(applyRun),
       ...(verifyRun ? { verify: { passed: passed(verifyRun), ...scriptSummary(verifyRun) } } : { verify: "not run (apply did not succeed)" }),
       ...(diff ? { diff: boundedDiff(diff) } : { diff: "not captured (cancelled)" }),
       ...(outputFile ? { output_file: outputFile } : {}),
       record_path: recordDir(record.id),
-      next: record.status === "applied"
+      next: record.apply.outcome_unknown ? "Check the recorded change and its current state with change_verify before deciding how to proceed."
+        : record.status === "applied"
         ? `Verified. Offer change_rollback {"id":"${record.id}"} if the user wants to undo it.`
         : `The change did not verify. Inspect the output, then offer change_rollback {"id":"${record.id}"} to restore the before state.`,
     };
@@ -789,20 +802,50 @@ export async function verifyChange(args = {}, context = {}) {
     if (!finished(run)) return verifyNotFinished(record, run);
     const ok = passed(run);
     record.verify = { at: nowIso(), passed: ok, exit_code: run.exit_code ?? null, log: run.log };
-    if (record.status === "applied" && !ok) record.status = "verify_failed";
-    else if (record.status === "verify_failed" && ok) record.status = "applied";
+    if (applyUnconfirmed(record) || record.status === "applied" || record.status === "verify_failed") {
+      record.status = ok ? "applied" : "verify_failed";
+    }
     addHistory(record, ok ? "verify_passed" : "verify_failed");
     saveRecord(record);
     recordDiagnostic("change", { action: "verify", outcome: ok ? "passed" : "failed", exit_code: run.exit_code ?? undefined });
     return {
       action: "change_verified", id: record.id, host: record.host, passed: ok, status: record.status, ...scriptSummary(run),
-      ...(["rolled_back", "rollback_failed"].includes(record.status) ? { note: "This change was rolled back; a failing verify_script is expected." } : {}),
+      ...(!ok && record.status !== "rolled_back" ? { error: run.error || "The change did not pass verification." } : {}),
+      ...(record.status === "rolled_back" ? { note: "This change was rolled back; a failing verify_script is expected." } : {}),
+      ...(rollbackUnconfirmed(record) ? { note: "This checks the applied state. Use change_snapshot with phase after to check the interrupted rollback." } : {}),
     };
   });
 }
 
 // ---------------------------------------------------------------------------
 // change_rollback
+
+function rollbackUnconfirmed(record) {
+  return record.status === "rolling_back" || (record.status === "rollback_failed" && record.rollback?.outcome_unknown === true);
+}
+
+function interruptedRollback(record) {
+  return { error: `${record.id} may already have been rolled back. Run change_snapshot with phase after to compare the current state with the before snapshot before retrying.`,
+    not_executed: true, verification_required: true };
+}
+
+// A verify script checks the desired (applied) state, not the original
+// one. Only a complete comparison can resolve an interrupted rollback.
+function checkInterruptedRollback(record, summary, diff, result) {
+  if (!summary.complete || !diff.targets.every(target => target.comparable)) {
+    result.error = "The interrupted rollback is still unconfirmed. A complete snapshot of every target is required.";
+    result.verification_required = true;
+    return;
+  }
+  const restored = diff.count === 0;
+  record.status = restored ? "rolled_back" : "rollback_failed";
+  record.rollback = { ...record.rollback, checked_at: nowIso(), ok: restored, outcome_unknown: false, remaining_differences: diff.count };
+  addHistory(record, "rollback_checked", { remaining: diff.count });
+  saveRecord(record);
+  result.status = record.status;
+  result.restored_matches_before = restored;
+  if (!restored) result.error = "Rollback left differences. Review the comparison before requesting another rollback.";
+}
 
 function restorableProblems(record) {
   const before = record.snapshots.before;
@@ -881,6 +924,7 @@ async function restoreTargets(record, { signal, runner }) {
 export async function rollbackChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
+    if (rollbackUnconfirmed(record)) return interruptedRollback(record);
     if (!ROLLBACKABLE.has(record.status)) return { error: `${record.id} is ${record.status}; there is nothing to roll back.` };
     const useScript = Boolean(record.scripts.rollback);
     const problems = useScript ? [] : restorableProblems(record);
@@ -889,8 +933,6 @@ export async function rollbackChange(args = {}, context = {}) {
     if (changed) return changed;
     const { runner, refusal } = await changingRunner(record, "change_rollback", { signal, args, context });
     if (refusal) return refusal;
-    const moved = movedHostRefusal(record, runner);
-    if (moved) return moved;
     if (signal?.aborted) return { error: "Cancelled before rollback; nothing executed.", not_executed: true };
 
     record.status = "rolling_back";
@@ -910,14 +952,19 @@ export async function rollbackChange(args = {}, context = {}) {
     const comparison = restored ? computeDiff(record, "before", "restored") : null;
     const ran = steps.every((step) => step.ok);
     const remaining = comparison ? comparison.targets.filter((target) => target.changes.length || !target.comparable) : [];
-    record.status = ran && comparison && remaining.length === 0 ? "rolled_back" : "rollback_failed";
-    record.rollback = { at: nowIso(), method: useScript ? "script" : "snapshot", ok: ran, remaining_differences: comparison?.count ?? null, ...(scriptRun ? { log: scriptRun.log } : {}) };
+    const unknown = !restored?.complete || !comparison?.targets.every(target => target.comparable)
+      || Boolean(scriptRun && !finished(scriptRun) && !scriptRun.not_executed);
+    record.status = ran && !unknown && remaining.length === 0 ? "rolled_back" : "rollback_failed";
+    record.rollback = { at: nowIso(), method: useScript ? "script" : "snapshot", ok: record.status === "rolled_back", remaining_differences: comparison?.count ?? null,
+      ...(unknown ? { outcome_unknown: true } : {}), ...(scriptRun ? { log: scriptRun.log } : {}) };
     addHistory(record, record.status, { remaining: comparison?.count ?? null });
     saveRecord(record);
     const outputFile = scriptRun ? saveOutputFile(`change-rollback-${record.id}`, [["rollback", scriptRun]]) : undefined;
     recordDiagnostic("change", { action: "rollback", outcome: record.status, count: record.targets.length });
     return {
       action: "change_rolled_back", id: record.id, host: record.host, status: record.status, method: useScript ? "rollback_script" : "restore from before snapshot",
+      ...(record.status === "rolled_back" ? {} : { error: "Rollback did not confirm the original state. Inspect the remaining differences." }),
+      ...(unknown ? { outcome_unknown: true, verification_required: true } : {}),
       ...(runner.kind === "elevated" ? { elevated: true } : {}),
       steps,
       restored_matches_before: record.status === "rolled_back",
@@ -963,7 +1010,8 @@ const placeFindings = (place) => [
 
 // The approval card's host view (desktop and terminal).
 function placeTargets(place, reasons = []) {
-  const host = place.host ? { name: place.host.name, production: place.host.production === true, read_only: place.host.read_only === true } : { name: "localhost" };
+  const host = place.host ? { name: place.host.name, production: place.host.production === true, read_only: place.host.read_only === true,
+    destination: `${place.host.address} · ${connectionLabel(place.host)}` } : { name: "localhost" };
   return { count: 1, hosts: [host], ...(reasons.length ? { reasons } : {}) };
 }
 
@@ -1021,7 +1069,13 @@ function unattendedScriptRefusal(name, record, findings) {
 export async function assessChangeTool(name, args = {}, { headless = false, signal } = {}) {
   let record;
   try { record = loadRecord(text(args.id)); } catch { return null; }
+  if (name === "change_apply" && applyUnconfirmed(record)) return { blocked: unconfirmedRefusal(record) };
+  if (name === "change_rollback" && rollbackUnconfirmed(record)) return { blocked: interruptedRollback(record) };
   const place = await executionPlace(record, signal);
+  if (place.host?.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
+  const moved = changedPlace(record, place.host);
+  if (moved) return { blocked: { error: `Not executed: ${moved}`, not_executed: true } };
+  rememberChangePlace(args, place.host);
   const commands = scriptsRunBy(name, record).map((script) => script.text);
   if (!place.host) {
     const findings = [];
@@ -1035,12 +1089,11 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
     const reasons = [ELEVATION_REASON];
     return { elevated: true, ...(findings.length ? { findings } : {}), targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
   }
-  if (place.host.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
   if ((name === "change_apply" || name === "change_rollback") && place.host.read_only) return { blocked: readOnlyHostError(record, name) };
   const findings = [];
   const reasons = [];
   for (const command of commands) {
-    const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal });
+    const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal, hosts: [place.host] });
     if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `this ${name} script is`) } };
     findings.push(...(assessment.findings ?? []));
     reasons.push(...(assessment.policy?.reasons ?? []));

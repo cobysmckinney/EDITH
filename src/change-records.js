@@ -11,11 +11,12 @@
 //                          (.reg export, file copy, task XML, secedit .inf...)
 //     logs/                full output of every script run
 //     diff.json            before -> after differences
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { defineStore } from "./core/store.js";
+import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
 import { isRecord } from "./is-record.js";
 import { isLocalHostName } from "./hosts.js";
 import { stateName, targetType } from "./change-targets.js";
@@ -75,6 +76,32 @@ export function loadRecord(id) {
 export function saveRecord(record) {
   record.updated_at = nowIso();
   recordStore(record.id).replace(record);
+}
+
+// The store locks each write for milliseconds, but a snapshot or script
+// runs between writes and can take minutes. Claim the change across
+// processes before reading the state that decides whether it can run.
+// Keep ownership separate from the record needed for recovery and rollback.
+export async function withChangeOperation(id, work) {
+  if (!isChangeId(id) || !existsSync(recordDir(id))) return { error: "No such change record. List changes with change_log.", not_executed: true };
+  const store = defineStore({ name: "change-operation", path: join(recordDir(id), "operation.json") });
+  const owner = { pid: process.pid, started: PROCESS_STARTED_AT, token: randomUUID() };
+  const claimed = await store.updateAsync(current => {
+    if (current.owner && processAlive(current.owner.pid, current.owner.started)) return;
+    return { ...current, owner };
+  });
+  if (!claimed) {
+    return { error: `${id} is in use by another Wingman process. Wait for it to finish, then check change_log.`, not_executed: true };
+  }
+  try {
+    return await work(loadRecord(id));
+  } finally {
+    await store.updateAsync(current => {
+      if (current.owner?.token !== owner.token) return;
+      const { owner: _released, ...rest } = current;
+      return rest;
+    });
+  }
 }
 
 export function addHistory(record, event, extra = {}) {
