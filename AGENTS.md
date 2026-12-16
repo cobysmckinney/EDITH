@@ -140,7 +140,7 @@ protect the folder by name match every name it has had or will have.
   update path, scheduled and utility processes) runs that electron.exe: the
   one the desktop runs on, found Program Files first (src/desktop/launch.js).
   A new one goes on the checklist in docs/maintaining.md. Treat upgrades of
-  the native modules (sherpa-onnx, @napi-rs/canvas,
+  the native modules (sherpa-onnx,
   napi-windows-process-start-time) the same way
   until whitelisting is known not to cover them. Its Chromium ages, so pages
   go without features Wingman does not use (src/desktop/page-hardening.js).

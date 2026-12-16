@@ -76,7 +76,7 @@ function workflowRelease(t, files, { channel = "stable", commit, version, tag, n
   const release = temporary(t, "wingman-signed-");
   const built = releaseFiles(commit, version, channel);
   const sourceAsset = sourceAssetName(built.manifest.source.sha256);
-  const modulesAsset = `deps-ffffffffffff/modules-win32-x64-${built.manifest.modules.builds["win32-x64"].sha256.slice(0, 16)}.zip`;
+  const modulesAsset = `deps-ffffffffffff-r3/modules-win32-x64-${built.manifest.modules.builds["win32-x64"].sha256.slice(0, 16)}.zip`;
   writeFileSync(join(release, sourceAsset), built.source);
   writeFileSync(join(release, "unsigned.json"), JSON.stringify({ tag, channel, previousCommit: null, manifest: built.manifest,
     assets: { [built.manifest.source.file]: sourceAsset, [built.manifest.modules.builds["win32-x64"].file]: modulesAsset } }));
