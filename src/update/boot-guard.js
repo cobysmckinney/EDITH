@@ -59,6 +59,9 @@
 // active.json (#727); when that is missing (a copy that came from 6.4, or
 // whose active.json a 6.4 release rewrote), the newest other complete
 // release in versions/; else the install folder's own copy, with a warning.
+// A release an earlier decision fell back from (it did not start for this
+// user) is passed over while another release in versions/ is there: after a
+// fallback, the next update names it as the channel's previous release.
 // The target's src/main.js is imported and its run(argv) called: nothing in
 // versions/ is written, so it works under Program Files too. A release up to
 // 6.4 throws on `update` options it does not know, so an `update` handed
@@ -326,20 +329,29 @@ const hasBootGuard = (directory) => existsSync(join(directory, "src", "update", 
 // The release to run in place of `commit` of `install`, or null:
 // { commit (null: the install folder's own copy), directory, entry,
 // version, source: "previous" | "newest" | "install_folder" }.
-export function fallbackTarget(install, commit, { active = readActive(install) } = {}) {
+// avoid: commits known not to start (an earlier decision fell back from
+// them), passed over while another release in versions/ is there; never in
+// favour of the install folder's copy, which may be older than the data.
+export function fallbackTarget(install, commit, { active = readActive(install), avoid = [], preferred = null } = {}) {
   const release = (candidate, source) => {
     const directory = versionPath(install, candidate);
     return { commit: candidate, directory, entry: entryOf(directory), version: releaseVersion(directory), source };
   };
-  const usable = (candidate) => Boolean(validCommit(candidate)) && candidate !== commit && isCompleteVersion(versionPath(install, candidate));
-  const previous = active.previous?.[active.channel];
-  if (usable(previous)) return release(previous, "previous");
   let names = [];
   try { names = readdirSync(versionsDir(install)); } catch { /* none */ }
-  const newest = names.filter(usable)
-    .map((name) => ({ name, at: Date.parse(readJson(join(versionPath(install, name), "release.json"))?.releasedAt ?? "") || 0 }))
-    .sort((a, b) => b.at - a.at || a.name.localeCompare(b.name))[0];
-  if (newest) return release(newest.name, "newest");
+  const pick = (skipped) => {
+    const usable = (candidate) => Boolean(validCommit(candidate)) && candidate !== commit && !skipped.includes(candidate)
+      && isCompleteVersion(versionPath(install, candidate));
+    const previous = active.previous?.[active.channel];
+    if (usable(previous)) return release(previous, "previous");
+    if (usable(preferred)) return release(preferred, "decided");
+    const newest = names.filter(usable)
+      .map((name) => ({ name, at: Date.parse(readJson(join(versionPath(install, name), "release.json"))?.releasedAt ?? "") || 0 }))
+      .sort((a, b) => b.at - a.at || a.name.localeCompare(b.name))[0];
+    return newest ? release(newest.name, "newest") : null;
+  };
+  const chosen = (avoid.length ? pick(avoid) : null) ?? pick([]);
+  if (chosen) return chosen;
   const root = resolve(install);
   if (existsSync(entryOf(root))) return { commit: null, directory: root, entry: entryOf(root), version: releaseVersion(root), source: "install_folder" };
   return null;
@@ -435,6 +447,13 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     return start(argv, {});
   }
   const context = { install, commit, packageRoot, role, dataDir, log };
+  // A release an earlier decision fell back from did not start for this
+  // user. Once a newer release is active it is often still the channel's
+  // previous one (the updater cannot read these records), so it is passed
+  // over when this release fails too. Elevated roles never read the records.
+  const earlier = ELEVATED_ROLES.has(role) ? null : readFallback({ dataDir });
+  const avoid = earlier && samePath(earlier.install, install) && earlier.from.commit !== commit ? [earlier.from.commit] : [];
+  const targetFor = () => fallbackTarget(install, commit, { avoid, preferred: avoid.length ? earlier.to.commit : null });
   const fallBack = async (target, reason, { error = null, attempts = null } = {}) => {
     const decision = decide(target, { ...context, reason, now: now() });
     log(`Wingman: ${saidVersion(decision.from.version)} did not start, so ${saidVersion(target.version)} runs instead.`);
@@ -459,7 +478,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     // this process: it is the same start, not a new one.
     const sameLaunch = sameRelease(record, install, commit) && record.pid === parentPid;
     if (!sameLaunch && startsNeverHealthy(record, install, commit, { isAlive })) {
-      const target = fallbackTarget(install, commit);
+      const target = targetFor();
       if (target) {
         await fallBack(target, "unhealthy", { attempts: record.attempts });
         return handOver(target, argv, { ...context, from: commit });
@@ -471,7 +490,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   // A start that fails inside the desktop runtime's main process has loaded
   // part of this release there, so the fallback runs in a fresh process.
   const restartInto = async (error) => {
-    const target = fallbackTarget(install, commit);
+    const target = targetFor();
     if (!target) return false;
     await fallBack(target, "start_failed", { error });
     return true;
@@ -480,7 +499,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   try {
     result = await start(argv, { onStartFailure: role === "desktop" ? restartInto : null });
   } catch (error) {
-    const target = fallbackTarget(install, commit);
+    const target = targetFor();
     if (!target || NEWER_ROLES.has(role)) throw error;
     if (ELEVATED_ROLES.has(role)) {
       log(`Wingman: ${role} could not start (${error.message}); trying ${saidVersion(target.version)}.`);
@@ -491,7 +510,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     return handOver(target, argv, { ...context, from: commit });
   }
   if (role === "update" && process.exitCode === 1) {
-    const target = fallbackTarget(install, commit);
+    const target = targetFor();
     if (target && hasBootGuard(target.directory)) {
       log(`Wingman: trying the update of ${saidVersion(target.version)}, since this release's did not finish.`);
       process.exitCode = undefined;

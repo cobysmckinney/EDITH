@@ -22,6 +22,7 @@ import { installerSources, releaseFiles } from "./installer-release.js";
 import { everyPowerShell, spawnPowerShell } from "./powershells.js";
 import { installerDownloads } from "../src/update/install-release.js";
 import { findCurl } from "../src/update/curl.js";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
@@ -54,7 +55,7 @@ async function server(t, files) {
 
 function folder(t) {
   const directory = mkdtempSync(join(tmpdir(), "edith-installer-update-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(() => removeTreeSync(directory, { maxRetries: 5, retryDelay: 200 }));
   return directory;
 }
 
@@ -117,6 +118,19 @@ test("the installer run again stages the newer release beside the installed copy
   site.requests.length = 0;
   assert.equal((await install({ directory: target, base: site.base, ...options })).status, "up-to-date");
   assert.deepEqual(site.requests, ["channels/stable.json", "channels/stable.json.sig"], "nothing else is downloaded when up to date");
+});
+
+test("managed updates keep one extra rollback release even when no process is running it", async (t) => {
+  const options = { ...quietOptions(t), retainRollback: true };
+  const { site, target } = await installed(t, options);
+  const commits = [TWO, THREE, FOUR, "5555555eeeeeee"];
+  for (const [index, commit] of commits.entries()) {
+    site.publish(release(`5.${index + 1}.0`, commit, `2026-11-${22 + index}T10:00:00.000Z`));
+    const result = await install({ directory: target, base: site.base, ...options });
+    assert.equal(result.status, "updated");
+    const existing = commits.filter(id => existsSync(versionPath(target, id)));
+    assert.deepEqual(existing, commits.slice(Math.max(0, index - 2), index + 1));
+  }
 });
 
 test("changed dependencies get a shared set by lockfile, and releases nothing uses are removed", async (t) => {

@@ -16,6 +16,7 @@ import {
 import { folderId, homeTag, readActive, runningDir, versionPath, writeActive } from "../src/update/versions.js";
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
+import { activateVersion, pruneVersions } from "../src/update/updater.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const HANDED_OVER = Symbol.for("wingman.bootGuard.handedOver");
@@ -386,4 +387,49 @@ test("under a 6.4 launcher, a release that does not load or throws in run() ends
     assert.equal(update.stdout.trim(), `6.4 ran ["update","--channel","stable","--keep","${PREV}"]`);
     assert.equal(existsSync(join(root, "versions", BAD)), true);
   }
+});
+
+// An enterprise copy falls back from BAD to PREV, then the update task
+// installs NEWER while the app still runs PREV. The updater (which may run
+// as SYSTEM and never reads this user's records) names BAD, the release the
+// channel had, as previous. When NEWER fails to start too, the guard must
+// not hand over to BAD, which this user's records say does not start, while
+// PREV, which does, is still installed; and the user's data stays as it was.
+test("a release that fails after a fallback goes back to the release that started, not the one it fell back from", async (t) => {
+  const root = install(t), dataDir = folder(t);
+  write(join(dataDir, "sessions", "chat.json"), "{\"kept\":true}");
+  const broken = async () => { throw new Error("Cannot find module './agent.js'"); };
+  assert.deepEqual((await launchBad(root, dataDir, ["node", "main.js"], broken)).ran.map((ran) => ran.commit), [PREV]);
+
+  release(root, NEWER, { version: "27.3.0", releasedAt: "2026-12-20T00:00:00Z" });
+  activateVersion(root, "stable", { commit: NEWER, channel: "stable", version: "27.3.0" }, { resultPath: join(folder(t), "last-update.json") });
+  assert.deepEqual([readActive(root).stable, readActive(root).previous.stable], [NEWER, BAD], "the updater only knows what the channel had");
+  // The desktop passes the release it runs as --keep.
+  pruneVersions(root, { keep: [PREV], isAlive: () => false });
+  assert.ok(existsSync(versionPath(root, PREV)));
+  // Another channel's newer copy is present, but the user's earlier
+  // fallback has already selected a complete release from this channel.
+  release(root, "abcabcabcdef", { version: "27.3.0", releasedAt: "2026-12-19T00:00:00Z" });
+
+  const newer = await launchBad(root, dataDir, ["node", "main.js", "desktop"], broken, { packageRoot: versionPath(root, NEWER) });
+  assert.deepEqual(newer.ran.map((ran) => ran.commit), [PREV]);
+  const decision = readFallback({ dataDir });
+  assert.deepEqual([decision.from.commit, decision.to.commit, decision.reason], [NEWER, PREV, "start_failed"]);
+  // The next launch stays on PREV without trying NEWER again.
+  const next = await launchBad(root, dataDir, ["node", "main.js", "desktop"], broken, { packageRoot: versionPath(root, NEWER) });
+  assert.deepEqual([next.started, next.ran.map((ran) => ran.commit)], [false, [PREV]]);
+  assert.equal(readFileSync(join(dataDir, "sessions", "chat.json"), "utf8"), "{\"kept\":true}", "the user's data is untouched");
+  assert.ok(existsSync(versionPath(root, BAD)) && existsSync(versionPath(root, NEWER)), "nothing in versions/ is removed by the guard");
+
+  // An elevated role never reads the records: it keeps the channel's previous release.
+  assert.equal(fallbackTarget(root, NEWER).commit, BAD);
+  // With PREV gone (pruned while nothing ran it), BAD is still preferred to the install folder's older copy.
+  const lone = install(t), loneData = folder(t);
+  await launchBad(lone, loneData, ["node", "main.js"], broken);
+  release(lone, NEWER, { version: "27.3.0", releasedAt: "2026-12-20T00:00:00Z" });
+  activateVersion(lone, "stable", { commit: NEWER, channel: "stable", version: "27.3.0" }, { resultPath: join(folder(t), "last-update.json") });
+  pruneVersions(lone, { isAlive: () => false });
+  assert.equal(existsSync(versionPath(lone, PREV)), false);
+  const only = await launchBad(lone, loneData, ["node", "main.js"], broken, { packageRoot: versionPath(lone, NEWER) });
+  assert.deepEqual(only.ran.map((ran) => ran.commit), [BAD]);
 });
