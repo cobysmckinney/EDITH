@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -27,6 +28,10 @@ function fakeHost() {
   host.exit = (code) => { host.exits.push(code); };
   return host;
 }
+
+// Both Wingman and Node's readline check TERM. The fake terminal has cursor
+// keys and supports erasing a line even when the test runner has neither.
+process.env.TERM = "xterm-256color";
 
 // A fake terminal. `tty: false` is piped input; `rows` enables the screen.
 function terminal({ tty = true, rows } = {}) {
@@ -358,7 +363,7 @@ function runFixture(ending, { signal } = {}) {
     });
     child.on("error", reject);
     child.on("close", (code, killedBy) => {
-      rmSync(home, { recursive: true, force: true });
+      removeTreeSync(home, { maxRetries: 5 });
       resolve({ code, killedBy, stdout, stderr });
     });
   });

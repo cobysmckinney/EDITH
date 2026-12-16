@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTreeSync } from '../src/core/remove-tree.js';
 const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-scheduler-'));
 const home = join(fixture, 'home');
 fs.mkdirSync(home);
@@ -16,7 +17,7 @@ const { CONFIG_DIR, SCHEDULE_PATH } = await import('../src/constants.js');
 const schedule = await import('../src/schedule.js');
 const scheduler = await import('../src/scheduler.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+after(() => removeTreeSync(fixture, { maxRetries: 5 }));
 const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
   next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });
 

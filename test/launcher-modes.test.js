@@ -4,11 +4,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { USAGE, versionText } from "../src/cli-usage.js";
+import { DATA_DIR_LABEL, dataDir, dataDirLabel } from "../src/data-dir.js";
 import { describeDebugPack, formatDebugPack, parseDebugPackFile, readDebugPackFile, powerShellFacts, PACK_BEGIN, DEBUG_USAGE } from "../src/debug.js";
 import { sanitizeDiagnostic, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "../src/diagnostics.js";
 
@@ -17,15 +19,19 @@ const mainJs = join(repo, "src", "main.js");
 
 function folder(t, prefix = "edith-modes-") {
   const directory = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(() => removeTreeSync(directory, { maxRetries: 5, retryDelay: 200 }));
   return directory;
 }
 
 // Runs a script with Node.js: no input, and `home` as the home folder.
 function run(home, script, args = [], env = {}) {
   return spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 120_000, windowsHide: true, cwd: home,
-    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: home, USERPROFILE: home, EDITH_LOG: "1", ...env } });
+    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WINGMAN_HOME: "", HOME: home, USERPROFILE: home, EDITH_LOG: "1", ...env } });
 }
+
+// The parent may already have moved its data folder. Help describes the
+// child's empty home, where the host has not performed that move yet.
+const usageAt = home => USAGE.replace(DATA_DIR_LABEL, dataDirLabel(dataDir({ home, env: {} }), { home }));
 
 const lines = (text) => text.trim().split(/\r?\n/);
 // --version's first line (src/cli-usage.js versionLine): "Wingman 6.4.0" before
@@ -49,7 +55,7 @@ test("--version and --help print and end without opening the terminal interface 
   for (const argument of ["--help", "help", "-h"]) {
     const result = run(home, mainJs, [argument]);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim().replace(/\r\n/g, "\n"), USAGE);
+    assert.equal(result.stdout.trim().replace(/\r\n/g, "\n"), usageAt(home));
   }
   for (const mode of ["desktop", "scheduler", "run-job <id>", "check", "debug", "--version", "--help"]) assert.ok(USAGE.includes(`  ${mode} `), mode);
   assert.equal(existsSync(join(home, ".edith", "config")), false, "setup did not run");
@@ -62,7 +68,7 @@ test("a first argument that names no mode prints the usage and exits with 2", (t
     assert.equal(result.status, 2, argument);
     assert.equal(result.stdout, "", "the terminal interface did not start");
     assert.ok(result.stderr.startsWith(`Wingman: unknown mode "${argument}".`), result.stderr);
-    assert.ok(result.stderr.replace(/\r\n/g, "\n").includes(USAGE));
+    assert.ok(result.stderr.replace(/\r\n/g, "\n").includes(usageAt(home)));
   }
   // What was typed is echoed as printable characters only.
   const odd = run(home, mainJs, ["\u001b[31mred"]);
@@ -335,7 +341,7 @@ function installedCopyWithUpdate(t) {
   // the folder that holds it: cleanup must never reach through it.
   t.after(() => {
     try { unlinkSync(join(release, "node_modules")); } catch { /* never made */ }
-    if (!existsSync(join(release, "node_modules"))) rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!existsSync(join(release, "node_modules"))) removeTreeSync(parent, { maxRetries: 5, retryDelay: 200 });
   });
   mkdirSync(join(root, "src", "update"), { recursive: true });
   for (const file of ["main.js", "entry-point.js", "data-dir.js", join("update", "versions.js"), join("update", "boot-guard.js")]) cpSync(join(repo, "src", file), join(root, "src", file));

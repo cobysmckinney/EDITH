@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -54,6 +55,6 @@ test('SIGKILL after durable pre-dispatch checkpoint preserves unknown effect and
     assert.equal(readFileSync(join(root, 'unknown-dispatches'), 'utf8'), 'one\n', 'the unknown operation must never be replayed');
   } finally {
     first?.child.kill('SIGKILL'); second?.child.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
