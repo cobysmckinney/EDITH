@@ -192,6 +192,34 @@ export function segmentName(segment) {
   return unqualified(open < 0 ? lowered : lowered.slice(0, open));
 }
 
+// A read can let a person or agent inspect an uncertain write. It cannot
+// prove the write took effect. Keep opaque item IDs case-sensitive and
+// omit query parameters, request bodies and credentials. The caller hashes
+// this key before the recovery checkpoint.
+export function graphInspectionKey(args, account) {
+  const { segments } = parseGraphPath(args.path, { version: args.version });
+  const resource = [...segments];
+  const method = normalizeMethod(args.method);
+  const last = segmentName(resource.at(-1));
+  const owner = resource[0].toLowerCase() === "users" ? 2 : 1;
+  const inMailbox = folder => [...resource.slice(0, owner), "mailFolders", folder, "messages"];
+  let target = resource;
+  if (isGraphBatch(segments)) {
+    // An arbitrary batch of reads cannot inspect an interrupted batch of
+    // writes. Review and retry individual requests, never replay the group.
+    target = ["$batch", classifyGraphRequest(args).effect];
+  } else if (method === "POST") {
+    if (["sendmail", "send", "reply", "replyall", "forward"].includes(last)) target = inMailbox("sentitems");
+    else if (["createreply", "createreplyall", "createforward"].includes(last)) target = inMailbox("drafts");
+    else if (["invite", "createlink"].includes(last)) target = [...resource.slice(0, -1), "permissions"];
+    else if (["move", "copy", "accept", "decline", "tentativelyaccept", "cancel"].includes(last)) target = resource.slice(0, -1);
+  } else if (method === "GET" && resource.length === owner + 3 && resource[owner].toLowerCase() === "mailfolders" &&
+      ["sentitems", "drafts"].includes(resource[owner + 1].toLowerCase()) && last === "messages") {
+    target = inMailbox(resource[owner + 1].toLowerCase());
+  }
+  return JSON.stringify(["graph", account?.cloud, account?.tenant, account?.username, target]);
+}
+
 // A key in parentheses is the item below the collection: "events('AAMk…')"
 // is the same place as "events/AAMk…".
 function segmentNames(segment) {
@@ -427,8 +455,17 @@ export function batchRequests(body) {
   const unknown = unknownKey(body, new Set(["requests"]));
   if (unknown !== undefined) throw new Error(`A $batch body carries only "requests" (spelled exactly so); ${quoted(unknown)} cannot be sent with it.`);
   requests.forEach(checkBatchRequest);
+  const ids = new Set();
+  for (const { id } of requests) {
+    if (typeof id !== "string" || !id.trim() || ids.has(id.toLowerCase())) {
+      throw new Error("Each $batch request needs a unique non-empty text id to match its result.");
+    }
+    ids.add(id.toLowerCase());
+  }
   return requests;
 }
+
+export const isGraphBatch = segments => segments.length === 1 && segmentName(segments[0]) === "$batch";
 
 function classifyBatch(body) {
   let effect = "read";

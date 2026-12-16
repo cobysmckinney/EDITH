@@ -13,11 +13,11 @@
 // asks too, and subagents can neither sign in nor out.
 import { recordDiagnostic } from "../diagnostics.js";
 import { CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
-import { SIGN_IN_METHODS } from "../graph/session.js";
+import { SIGN_IN_METHODS, sameGraphAccount } from "../graph/session.js";
 import { sharedGraphConnection } from "../graph/connection.js";
-import { classifyGraphRequest, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
-import { sendGraphRequest, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
-import { graphApprovalDetail } from "../graph/approval.js";
+import { classifyGraphRequest, graphInspectionKey, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
+import { sendGraphRequest, missingPermissionFor, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
+import { graphApprovalDetail, graphTargetsCurrent } from "../graph/approval.js";
 import { todoListReason } from "../graph/todo-lists.js";
 import { isAdminConsentError } from "../graph/oauth.js";
 
@@ -80,7 +80,20 @@ export function graphTarget(args = {}) {
 // that reads an item before a request is approved.
 export function createGraphFeature({ connection = sharedGraphConnection(), lookup: lookupItem = null } = {}) {
   const { session } = connection;
-  const lookup = lookupItem ?? ((args, signal) => sendGraphRequest(args, { session, signal }));
+  // The dispatcher passes the same argument object to assessment, approval
+  // and execution. Keep the review with that call, never in chat history.
+  const pending = new WeakMap();
+  const lookupFor = (expectedAccount, signal) => (args, timeout) => {
+    const combined = signal && timeout ? AbortSignal.any([signal, timeout]) : signal ?? timeout;
+    combined?.throwIfAborted();
+    return lookupItem ? lookupItem(args, combined)
+      : sendGraphRequest(args, { session, signal: combined, expectedAccount, forReview: true });
+  };
+
+  function approvalDetail(args, { signal } = {}) {
+    const review = pending.get(args);
+    return graphApprovalDetail(args, { lookup: lookupFor(review?.account, signal), account: review?.account, targets: review?.targets });
+  }
 
   function statusView() {
     const { signedIn, account, problem, persistent, storage } = session.status();
@@ -130,16 +143,28 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
   }
 
   // Unattended runs cannot ask, so an always-ask request is refused with the reason.
+  // Interactive writes check known missing permissions before prompting, so the
+  // user is not asked to approve a call the sign-in cannot send.
   // A routine write to a To Do list asks when the list is shared (todoListReason).
-  async function assessRequest(args = {}, { headless = false, signal } = {}) {
+  async function assessRequest(args = {}, { headless = false, signal, executing = false } = {}) {
     let verdict;
     try { verdict = classifyGraphRequest(args); } catch (error) { return { blocked: { error: error.message, not_executed: true } }; }
     if (verdict.effect === "read") return null;
+    const { signedIn, account } = session.status();
+    const review = { account: account ? { ...account } : null, forced: false, targets: [] };
+    if (!executing) pending.set(args, review);
+    if (!headless) {
+      if (signedIn && account) {
+        const missing = missingPermissionFor(args, { effect: verdict.effect, permissions: account.permissions, cloud: account.cloud, account });
+        if (missing) return { blocked: missing };
+      }
+    }
     if (verdict.effect === "write") {
-      const shared = await todoListReason(args, { lookup, signal });
+      const shared = await todoListReason(args, { lookup: lookupFor(review.account, signal), signal });
       if (!shared) return null;
       verdict = { effect: "outward", reasons: [shared] };
     }
+    review.forced = true;
     if (!headless) return { policy: { reasons: verdict.reasons } };
     return { blocked: {
       error: `Not executed: this Microsoft 365 request ${verdict.reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one ` +
@@ -149,15 +174,27 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
   }
 
   function recordRequest({ method, status, duration_ms, error }) {
-    recordDiagnostic("graph_request", { action: method, status, duration_ms, outcome: status >= 200 && status < 400 ? "ok" : "failed", ...(error ? { error } : {}) });
+    recordDiagnostic("graph_request", { action: method, status, duration_ms, outcome: !error && status >= 200 && status < 400 ? "ok" : "failed", ...(error ? { error } : {}) });
   }
 
   async function graphRequest(args = {}, { signal, headless } = {}) {
     const unattended = headless?.() === true;
+    const review = pending.get(args);
+    pending.delete(args);
+    if (review && !sameGraphAccount(review.account, session.status().account)) {
+      return { error: "The Microsoft 365 sign-in changed. Check the account and review the request again.", not_executed: true };
+    }
     // Defense in depth: the dispatcher already assessed this call.
-    const assessment = await assessRequest(args, { headless: unattended, signal });
+    const assessment = await assessRequest(args, { headless: unattended, signal, executing: true });
     if (assessment?.blocked) return assessment.blocked;
-    const result = await sendGraphRequest(args, { session, signal, onRequest: recordRequest });
+    if (review && !review.forced && assessment?.policy) {
+      return { error: "This request now needs the user's approval. Review the sharing settings and ask again.", not_executed: true };
+    }
+    if (review?.targets.length && !await graphTargetsCurrent(review.targets, lookupFor(review.account, signal))) {
+      return { error: "The Microsoft 365 item changed or could not be checked. Review the current item and ask for approval again.", not_executed: true };
+    }
+    signal?.throwIfAborted();
+    const result = await sendGraphRequest(args, { session, signal, onRequest: recordRequest, expectedAccount: review?.account });
     // A scheduled run that finds the sign-in expired tells the user (once).
     if (result.sign_in_expired && unattended) connection.noteExpired();
     return result;
@@ -186,7 +223,8 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
       "to full_output_path; downloaded file content is saved to saved_path.",
       REQUEST_PARAMETERS, ["path"], {
         effect: (args) => classifyGraphRequest(args).effect === "read" ? "read-only" : "mutating",
-        approvalDetail: (args) => graphApprovalDetail(args, { lookup }),
+        inspectionKey: args => graphInspectionKey(args, session.status().account),
+        approvalDetail,
       }),
   ];
 
