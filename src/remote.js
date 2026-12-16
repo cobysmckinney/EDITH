@@ -307,7 +307,15 @@ try {
         Stop-Job -Job $__job -ErrorAction SilentlyContinue
       } else {
         $__jobErrors = $null
-        $__out = @(Receive-Job -Job $__job -ErrorAction SilentlyContinue -ErrorVariable __jobErrors)
+        try {
+          $__out = @(Receive-Job -Job $__job -ErrorAction SilentlyContinue -ErrorVariable __jobErrors)
+        } catch {
+          # A local job store error can terminate Receive-Job even with
+          # SilentlyContinue. It does not mean the user stopped the run.
+          $__out = @()
+          $__r.outcome_unknown = $true
+          $__jobErrors = 'Wingman could not read the WinRM result. The command may have run. Check the host before retrying.'
+        }
         $__value = $__out | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['edith_result'] } | Select-Object -Last 1
         if ($null -ne $__value) {
           $__r.output = [string]$__value.output
@@ -586,11 +594,12 @@ function clip(text, budget) {
 function rowFor(result, host, budget) {
   const output = String(result.output ?? "");
   const stderr = String(result.stderr ?? "");
-  const ok = !result.error && !result.timed_out && !result.cancelled && result.exit_code === 0 && !result.had_errors;
+  const ok = !result.error && !result.outcome_unknown && !result.timed_out && !result.cancelled && result.exit_code === 0 && !result.had_errors;
   const row = { host: host.name, transport: host.transport, ok, exit_code: result.exit_code ?? null, duration_ms: result.duration_ms ?? null };
   if (host.transport === "winrm") row.had_errors = Boolean(result.had_errors);
   if (result.error) row.error = String(result.error).slice(0, 500);
   for (const flag of ["timed_out", "cancelled", "not_executed", "connect_failed", "session_broken", "output_truncated"]) if (result[flag]) row[flag] = true;
+  if (result.outcome_unknown || (result.started && (result.timed_out || result.cancelled))) row.outcome_unknown = true;
   if (result.session) row.session = result.session;
   // Which PowerShell ran: the WinRM endpoint, the SSH shell, the edition.
   for (const field of ["endpoint", "shell", "ps_edition", "ps_version"]) if (result[field]) row[field] = String(result[field]).slice(0, 40);
@@ -606,7 +615,8 @@ function fullOutputText(rows, results, targets) {
   targets.forEach((host, index) => {
     const result = results[index] ?? {};
     const row = rows[index];
-    sections.push(`===== ${host.name} (${host.transport}, ${row.ok ? "ok" : "failed"}, exit ${row.exit_code ?? "none"}, ${row.duration_ms ?? "?"} ms) =====`);
+    const status = row.outcome_unknown ? "outcome unknown" : row.ok ? "ok" : "failed";
+    sections.push(`===== ${host.name} (${host.transport}, ${status}, exit ${row.exit_code ?? "none"}, ${row.duration_ms ?? "?"} ms) =====`);
     if (result.error) sections.push(`error: ${result.error}`);
     sections.push(String(result.output ?? ""));
     if (String(result.stderr ?? "").trim()) sections.push("----- stderr -----", String(result.stderr));
@@ -656,10 +666,15 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
     try { result.full_output_path = writeOutput({ kind: "run-remote", text: fullOutputText(rows, results, targets) }).path; }
     catch (error) { result.full_output_error = error.message; }
   }
-  if (summary.failed) result.error_summary = `${summary.failed} of ${summary.hosts} host${summary.hosts === 1 ? "" : "s"} failed.`;
+  // Carry uncertainty to the tool receipt so a retry cannot repeat a
+  // possible change just because another host returned a result.
+  if (rows.some(row => row.outcome_unknown)) {
+    result.outcome_unknown = true;
+    result.error_summary = "The outcome is unknown on one or more hosts. Check those hosts before retrying.";
+  } else if (summary.failed) result.error_summary = `${summary.failed} of ${summary.hosts} host${summary.hosts === 1 ? "" : "s"} failed.`;
   // Every host failing is a failed step (later dependent steps stop);
   // partial failure is reported per host.
-  if (!summary.ok) result.error = `The command failed on all ${summary.hosts} host${summary.hosts === 1 ? "" : "s"}; see results.`;
+  if (!summary.ok) result.error = result.outcome_unknown ? result.error_summary : `The command failed on all ${summary.hosts} host${summary.hosts === 1 ? "" : "s"}; see results.`;
   // Counts only: host names, commands and output never reach diagnostics.
   recordDiagnostic("remote_run", { count: summary.hosts, ok: summary.ok, dropped: summary.failed, duration_ms: summary.duration_ms });
   return result;

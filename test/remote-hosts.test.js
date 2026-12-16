@@ -358,6 +358,23 @@ test("run_remote limits parallel hosts and times out each host separately", asyn
   assert.ok(Date.now() - started < 5_000);
 });
 
+test("uncertain WinRM results reach the tool receipt, including partial results", async () => {
+  const list = [winHost("lab01"), winHost("lab02")];
+  const winrm = async ({ hosts }) => hosts.map(({ name }) => name === "lab01"
+    ? { host: name, started: true, outcome_unknown: true, error: "Cannot read the result." }
+    : { host: name, output: "done", exit_code: 0 });
+  const run = hosts => remote.runRemote({ hosts, command: "'done'" }, { winrm, hosts: list });
+  const all = await run(["lab01"]);
+  assert.equal(all.outcome_unknown, true);
+  assert.match(all.error, /unknown.*before retrying/);
+  const mixed = await run(["lab01", "lab02"]);
+  assert.equal(mixed.outcome_unknown, true);
+  assert.match(mixed.error_summary, /unknown.*before retrying/);
+  assert.equal(mixed.results[0].outcome_unknown, true);
+  assert.equal(mixed.results[1].ok, true);
+  assert.equal(mixed.results[1].outcome_unknown, undefined);
+});
+
 test("run_remote validates its arguments before anything runs", async () => {
   const list = [winHost("web01")];
   let called = false;
@@ -489,6 +506,30 @@ function global:Invoke-Command {
 }
 `;
 
+test("a local Receive-Job failure reports the uncertain host without cancelling the rest", { skip: !windows, timeout: 90_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  const setup = await session.run({ command: FAKE_REMOTING + IN_PROCESS_JOBS + String.raw`
+$global:attempts = 0
+function global:Receive-Job {
+  [CmdletBinding()] param($Job)
+  $global:attempts++
+  if ($global:attempts -eq 1) { throw 'private job store error' }
+  Microsoft.PowerShell.Core\Receive-Job -Job $Job
+}
+` });
+  assert.equal(setup.exit_code, 0, setup.stderr);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const rows = await winrm({ hosts: [winHost("lab01"), winHost("lab02")], command: "'done'", timeoutMs: 30_000, parallel: 1 });
+  assert.equal(rows[0].started, true);
+  assert.match(rows[0].error, /could not read the WinRM result.*may have run/);
+  assert.doesNotMatch(rows[0].error, /private/);
+  assert.equal(rows[0].outcome_unknown, true);
+  assert.equal(rows[0].cancelled, undefined);
+  assert.equal(rows[1].exit_code, 0, JSON.stringify(rows));
+  assert.match(rows[1].output, /done/);
+});
+
 test("a stopped WinRM fan-out keeps finished hosts and says which hosts never started", { skip: !windows, timeout: 240_000 }, async () => {
   const session = new PowerShellSession({ cwd: root, stopGraceMs: 5_000 });
   sessions.push(session);
@@ -509,6 +550,8 @@ test("a stopped WinRM fan-out keeps finished hosts and says which hosts never st
   const byName = Object.fromEntries(result.results.map((row) => [row.host, row]));
   assert.equal(byName.wave01.ok, true, JSON.stringify(result.results));
   assert.equal(byName.wave02.cancelled, true, JSON.stringify(result.results));
+  assert.equal(byName.wave02.outcome_unknown, true);
+  assert.equal(result.outcome_unknown, true);
   assert.equal(byName.wave03.not_executed, true, JSON.stringify(result.results));
   assert.match(byName.wave03.error, /Not started/);
 });
