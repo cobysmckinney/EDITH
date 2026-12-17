@@ -1,6 +1,5 @@
-When you take over a browser tab, time Wingman spends waiting for you to
-hand it back no longer counts against the task’s time limit. Back stops
-at the first page, and typing with AltGr no longer triggers browser shortcuts.
-If a page crashes, the Browser panel shows how to reload it.
-When chat notifications are on, Wingman can tell you from the tray
-when a tab needs your help or asks you to choose a certificate.
+Taking over a tab pauses the task’s time limit. Wingman can notify you
+when a page needs your help or a certificate choice. Restoring tabs keeps
+the original visits, and clearing browsing data leaves History empty.
+Waiting for a new download ignores earlier files. Closing a chat or ending
+a run stops its unfinished downloads.

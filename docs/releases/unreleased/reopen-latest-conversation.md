@@ -1,1 +1,4 @@
-Closing Wingman now keeps the latest messages even if you turned recovery off and back on. Reopened chats also remember a change of working folder, a task you ended, and actions you took out of scope after saving. With recovery off, a bot saves its report in the chat before marking it delivered.
+Reopened chats keep your latest messages, folder, approval mode and task
+choices even if you changed recovery settings. After an error or a stop,
+you can edit or discard an unread follow-up without it returning on the
+next turn.

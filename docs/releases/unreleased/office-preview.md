@@ -1,10 +1,5 @@
-Workbook previews keep merged headings on large sheets. When a number
-format chooses a label or scale by comparing the value to a threshold,
-the preview shows the plain signed number so the label or units cannot
-misrepresent it.
-PowerPoint previews and outlines now include charts whose labels and
-values are stored directly in the presentation.
-Charts show negative stacked values below zero and extend the value
-axis to cover the whole range.
-Scatter plots use each series’ own horizontal coordinates and stay
-visible with more than 60 points.
+Excel previews use the workbook’s date system, keep merged headings on
+large sheets and flag missing formula results. PowerPoint previews show
+more charts and handle negative stacked values and large scatter plots.
+PDF extraction keeps text after long gaps, and document search matches
+words split by soft hyphens.

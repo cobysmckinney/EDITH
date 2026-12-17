@@ -1,5 +1,3 @@
-Remote Desktop accepts fully qualified computer names ending in a dot
-from your Windows inventory. Asking for an already signed-in desktop in
-the same chat now works when the computer name differs only in case.
-The sign-in form explains when a policy or an existing connection
-prevents you from connecting.
+Remote Desktop recognizes computer names regardless of capitalization,
+accepts a trailing dot and explains when a policy or an existing
+connection stops you from signing in.
