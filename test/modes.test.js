@@ -108,6 +108,30 @@ test("auto runs changes without asking even with CONFIRM_TOOLS=1; ask asks even 
   agent.quit();
 });
 
+for (const recovery of [true, false]) {
+  test(`an idle mode change survives reopening the chat with recovery ${recovery ? "on" : "off"}`, async (t) => {
+    const { loadSession } = await import("../src/sessions.js");
+    writeFileSync(CONFIG_PATH, `${baseConfig}RECOVERY_ENABLED=${recovery ? 1 : 0}\n`);
+    const { agent } = await agentWith(async () => final());
+    t.after(() => agent.quit());
+    agent.setApprovalMode("auto");
+    await agent.submit("Summarize");
+    const previous = agent.persistConversation({ unsavedOnly: true });
+    assert.equal(loadSession(previous).approvalMode, "auto");
+    agent.setApprovalMode("plan");
+    assert.equal(loadSession(previous).approvalMode, recovery ? "plan" : "auto");
+    const reopened = agent.persistConversation({ unsavedOnly: true });
+    assert.equal(loadSession(reopened).approvalMode, "plan");
+    assert.equal(agent.reopenSessionId, reopened);
+    assert.equal(agent.persistConversation({ unsavedOnly: true }), reopened);
+    agent.quit();
+    const { agent: restored } = await agentWith(async () => final());
+    t.after(() => restored.quit());
+    await restored.submit(`/resume ${reopened}`);
+    assert.equal(restored.approvalMode, "plan");
+  });
+}
+
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
   let count = 0;
   const api = async (messages) => {
@@ -133,7 +157,7 @@ test("the mode is saved with the conversation and restored by /resume; /mode rep
   assert.equal(agent.sessionSnapshot().approvalMode, "plan");
   await agent.submit("/save");
   const { listSessions } = await import("../src/sessions.js");
-  const saved = listSessions().find((entry) => !entry.recovery);
+  const saved = listSessions().find((entry) => !entry.recovery && entry.conversationId === agent.sessionSnapshot().conversationId);
   await agent.submit("/mode auto");
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(agent.approvalMode, "plan");
