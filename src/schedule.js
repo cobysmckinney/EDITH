@@ -501,13 +501,16 @@ function convertJobPlan(id, maxBots) {
   return { change, result: foundJob(found, id) };
 }
 
-// The slot a job waits for when it is turned on at `now`, or null when its
-// schedule has none. An interval keeps counting from the last run. A one-off
+// The slot a job waits for when it is turned on at `now`, or null for an
+// on-demand bot. An interval keeps counting from the last run. A one-off
 // whose time is still ahead runs at it whatever ran before: that run was an
 // earlier schedule's (the job was given this time since) or a Run now.
 export function resumeSlot(job, now = Date.now()) {
   if (!job.schedule) return null;
   const schedule = parseSchedule(job.schedule);
+  if (schedule.kind === "once" && schedule.at <= now) {
+    throw new Error("That time has passed. Choose a new time or use Run now.");
+  }
   const lastRun = schedule.kind !== "once" && job.last_run_at ? Date.parse(job.last_run_at) : null;
   return nextRunAfter(schedule, now, lastRun);
 }
@@ -524,8 +527,14 @@ function enabledPlan(id, enabled, now) {
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const next = enabled ? resumeSlot(job, now) : null;
     const { pause_after_run: _queuedRun, ...rest } = job;
+    // A second Resume must not postpone a due slot or cancel Run now.
+    // If this was a single run of a paused task, leave it on afterwards.
+    if (enabled && job.enabled && job.next_run_at) {
+      found.job = job.pause_after_run ? rest : job;
+      return found.job;
+    }
+    const next = enabled ? resumeSlot(job, now) : null;
     found.job = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found.job;
   });

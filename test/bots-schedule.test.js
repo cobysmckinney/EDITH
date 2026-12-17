@@ -270,9 +270,40 @@ test("a paused task given a one-off time stays paused, and Resume then waits for
   bots.updateBot(bot.id, { enabled: false });
   assert.deepEqual([bots.updateBot(bot.id, { schedule: later }).enabled, bots.findBot(bot.id).next_run_at], [false, null]);
   assert.equal(bots.updateBot(bot.id, { enabled: true }).next_run_at, slotOf(later));
-  // A one-off whose time has passed has nothing to wait for, resumed or not.
+  // A one-off whose time has passed has nothing to wait for. Resume
+  // explains why and cannot silently turn it on without a slot.
   const spent = await spentOneOff("Done");
-  assert.equal(schedule.setJobEnabled(spent.id, true).next_run_at, null);
+  assert.throws(() => schedule.setJobEnabled(spent.id, true), /time has passed/);
+  assert.equal(schedule.findJob(spent.id).next_run_at, null);
+  assert.equal(schedule.findJob(spent.id).enabled, false);
+});
+
+test("Resume explains a missed one-off and leaves it paused until the user chooses what to do", async (t) => {
+  const once = atSpec(Date.now() + 3_600_000);
+  const task = schedule.addJob({ name: "Missed", schedule: once, prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Check.", schedule: once });
+  schedule.setJobEnabled(task.id, false);
+  bots.updateBot(bot.id, { enabled: false });
+  const paused = schedule.readJobs();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 7_200_000 });
+  await assert.rejects(data.jobActionFromDesktop(task.id, "resume"), /time has passed.*new time.*Run now/);
+  await assert.rejects(botsData.botActionFromDesktop(bot.id, "resume"), /time has passed.*new time.*Run now/);
+  assert.deepEqual(schedule.readJobs(), paused);
+  await data.jobActionFromDesktop(task.id, "run");
+  await tickOnce(finishedRun);
+  assert.equal(schedule.findJob(task.id).runs, 1);
+  assert.equal(schedule.findJob(task.id).enabled, false);
+});
+
+test("repeating Resume keeps an enabled task's queued run and overdue slot", () => {
+  const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
+  assert.equal(schedule.setJobEnabled(task.id, true, undefined, Date.now() + 7_200_000).next_run_at, task.next_run_at);
+  schedule.setJobEnabled(task.id, false);
+  const queued = schedule.queueJobRun(task.id);
+  const active = schedule.setJobEnabled(task.id, true);
+  assert.equal(active.pause_after_run, undefined);
+  assert.equal(active.next_run_at, queued.next_run_at);
+  assert.ok(schedule.isRunNow(active));
 });
 
 test("/schedule run on a paused task runs it once, and /schedule remove takes a bot's notebook with it", async () => {
