@@ -102,7 +102,10 @@ function cellView(cell, styles, shared) {
   let text = "", kind = "text";
   if (cell.type === "s") text = shared[integer(cell.value, -1)] ?? "";
   else if (cell.type === "inlineStr" || cell.type === "str") text = cell.type === "str" ? cell.value : cell.inline;
-  else if (cell.type === "b") { text = cell.value === "1" ? "TRUE" : "FALSE"; kind = "boolean"; }
+  else if (cell.type === "b") {
+    if (cell.value === "1" || cell.value === "0") { text = cell.value === "1" ? "TRUE" : "FALSE"; kind = "boolean"; }
+    else text = cell.value;
+  }
   else if (cell.type === "e") { text = cell.value; kind = "error"; }
   else if (cell.value !== "") {
     const number = Number(cell.value);
@@ -119,7 +122,7 @@ function cellView(cell, styles, shared) {
 
 function sheetOf(xml, styles, shared, check) {
   const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
-  let row = null, cell = null, capture = null, rowNumber = 0;
+  let row = null, cell = null, capture = null, rowNumber = 0, phonetic = 0;
   try {
     parseXml(xml, {
       open(tag) {
@@ -149,7 +152,8 @@ function sheetOf(xml, styles, shared, check) {
           const column = reference?.column ?? row.next;
           row.next = column + 1;
           cell = { column, type: attribute("t") ?? "n", style: integer(attribute("s")), value: "", inline: "", formula: "" };
-        } else if (cell && (name === "v" || name === "f" || name === "t")) { capture = name; cell.textFrom = cell.inline.length; }
+        } else if (name === "rPh") phonetic++;
+        else if (cell && (name === "v" || name === "f" || (name === "t" && !phonetic))) { capture = name; cell.textFrom = cell.inline.length; }
       },
       text(value) {
         if (!cell || !capture) return;
@@ -158,6 +162,7 @@ function sheetOf(xml, styles, shared, check) {
       },
       close(tag) {
         const name = tag.local;
+        if (name === "rPh") phonetic--;
         // An inline string's _xHHHH_ escapes, one <t> at a time.
         if (name === "t" && cell && capture === "t") cell.inline = cell.inline.slice(0, cell.textFrom) + decodeCellText(cell.inline.slice(cell.textFrom));
         if (name === "v" || name === "f" || name === "t") capture = null;
@@ -188,14 +193,14 @@ export function parseWorkbook(bytes, { check = () => {} } = {}) {
   const styles = stylesOf(zip, check, date1904);
   const shared = sharedStringsOf(zip, check);
   const warnings = new Set();
-  const listed = children(child(workbook, "sheets"), "sheet");
+  const listed = children(child(workbook, "sheets"), "sheet")
+    .filter(entry => entry.attrs.state !== "hidden" && entry.attrs.state !== "veryHidden");
   if (listed.length > MAX_PREVIEW_SHEETS) warnings.add(`Showing the first ${MAX_PREVIEW_SHEETS} of ${listed.length} sheets.`);
   const sheets = [];
   for (const entry of listed.slice(0, MAX_PREVIEW_SHEETS)) {
     check();
     const relationship = relationships.get(entry.attrs["r:id"]);
     const name = String(entry.attrs.name ?? `Sheet${sheets.length + 1}`).slice(0, 80);
-    if (entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden") continue;
     if (!relationship || relationship.type !== "worksheet" || !zip.names.includes(relationship.target)) {
       sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
       continue;

@@ -284,6 +284,29 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
 });
 
+test("hidden tabs do not crowd visible sheets out of the workbook preview", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const main = "xl/workbook.xml";
+  const xml = await zip.file(main).async("string");
+  const hidden = Array.from({ length: 50 }, (_, index) =>
+    `<sheet name="Hidden${index}" sheetId="${index + 4}" state="veryHidden" r:id="rId${index + 4}"/>`).join("");
+  zip.file(main, xml.replace("<sheets>", `<sheets>${hidden}`), { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  assert.deepEqual(book.sheets.map(sheet => sheet.name), ["Sales", "Notes"]);
+  assert.deepEqual(book.warnings, []);
+});
+
+test("inline phonetic annotations stay out of cell text and missing boolean results stay unknown", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const file = "xl/worksheets/sheet2.xml";
+  const xml = await zip.file(file).async("string");
+  const cells = '<c r="B1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c>' +
+    '<c r="C1" t="b"><f>A1&gt;0</f></c><c r="D1" t="b"><v>0</v></c>';
+  zip.file(file, xml.replace("</row>", cells + "</row>"), { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  assert.deepEqual(book.sheets[1].rows[0].cells.map(cell => cell.text), ["3", "東京", "=A1>0", "FALSE"]);
+});
+
 test("a workbook preview uses its own date system without shifting elapsed time", async () => {
   const zip = await JSZip.loadAsync(await styledWorkbook());
   const main = "xl/workbook.xml";
