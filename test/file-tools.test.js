@@ -694,6 +694,38 @@ test("move_path allows a case-only rename of the same file", { skip: !windows &&
   assert.match(movePathTool({ source: other, destination }).error, /already exists/);
 });
 
+test("a case-only move never replaces a second directory entry for the same file", (t) => {
+  const root = folder("case-siblings");
+  const source = join(root, "Report.txt"), destination = join(root, "report.txt");
+  writeFileSync(source, "important");
+  let restore;
+  if (!existsSync(destination)) {
+    linkSync(source, destination);
+  } else {
+    // A case-insensitive fixture cannot create both spellings. Supply the
+    // listing a case-sensitive directory with two hard links would have.
+    const list = fs.readdirSync;
+    restore = mockFs(t, "readdirSync", (dir, ...args) => dir === root ? ["Report.txt", "report.txt"] : list(dir, ...args));
+  }
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore?.(); }
+  assert.match(result.error ?? "", /already exists/);
+  assert.equal(readFileSync(source, "utf8"), "important");
+  assert.equal(readFileSync(destination, "utf8"), "important");
+});
+
+test("a case-only move cannot replace a file with a symlink to itself", (t) => {
+  const root = folder("case-symlinks");
+  const source = join(root, "Report.txt"), destination = join(root, "report.txt");
+  writeFileSync(destination, "important");
+  if (existsSync(source)) return t.skip("requires a case-sensitive volume");
+  symlinkSync("report.txt", source);
+  const result = movePathTool({ source, destination });
+  assert.match(result.error ?? "", /already exists/);
+  assert.equal(lstatSync(source).isSymbolicLink(), true);
+  assert.equal(readFileSync(destination, "utf8"), "important");
+});
+
 // #406: a dangling link at the destination is still something there.
 test("move_path refuses a destination that is a broken symlink", () => {
   const source = file("keep-me.txt", "data");

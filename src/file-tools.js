@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import { copyFile, cp, mkdir, readdir } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
-import { join, basename, relative } from "node:path";
+import { join, basename, dirname, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
 } from "./constants.js";
@@ -543,10 +543,15 @@ export function movePathTool(args = {}) {
 }
 
 // On case-insensitive filesystems "Report.txt" -> "report.txt" names the same
-// entry, so the destination "exists". Allow that only for the very same file.
+// entry, so the destination "exists". Links can share a target or even a
+// file identity while still being separate names in a case-sensitive folder.
 function isCaseOnlyRename(source, destination) {
-  return source !== destination && source.toLowerCase() === destination.toLowerCase() &&
-    sameFile(source, destination);
+  if (basename(source) === basename(destination) || source.toLowerCase() !== destination.toLowerCase()) return false;
+  if (!sameFile(dirname(source), dirname(destination))) return false;
+  const from = lstatSync(source, { bigint: true }), to = lstatSync(destination, { bigint: true });
+  if (from.dev !== to.dev || from.ino !== to.ino) return false;
+  const name = basename(destination).toLowerCase();
+  return readdirSync(dirname(destination)).filter((entry) => entry.toLowerCase() === name).length === 1;
 }
 
 // rename cannot cross drives or volumes (EXDEV). Copy without overwriting,
