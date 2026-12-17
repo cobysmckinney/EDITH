@@ -296,6 +296,17 @@ function redoList(imported, keysIncluded, home, unusable = []) {
   return redo;
 }
 
+// Rollback owns this entire folder, so it must never share a previous
+// backup, even if the clock repeats a timestamp or the name is a link.
+function newImportBackup(target, now) {
+  const stem = join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`);
+  for (let index = 1; ; index++) {
+    const folder = index === 1 ? stem : `${stem}-${index}`;
+    try { mkdirSync(folder, { mode: 0o700 }); return folder; }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+}
+
 // Puts ~/.edith back as it was after an import failed partway: removes what
 // was copied in and moves what was moved aside back. Returns false when it
 // could not, and the backup folder then still holds the user's data.
@@ -341,7 +352,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   }
   const target = edithFolder(home);
   mkdirSync(target, { recursive: true, mode: 0o700 });
-  const backup = conflicts.length ? join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`) : null;
+  const backup = conflicts.length ? newImportBackup(target, now) : null;
   const movedAside = [], copied = [];
   try {
     for (const category of conflicts) {

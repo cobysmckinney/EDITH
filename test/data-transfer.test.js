@@ -131,6 +131,29 @@ test("import on a clean machine brings memories, skills, bots and conversations,
   assert.equal(existsSync(join(home, ".edith", "connections.json")), false);
 });
 
+test("imports with the same timestamp keep separate backups, including when a later copy fails", (t) => {
+  const source = fresh("backup-source"), home = fresh("backup-target");
+  const notes = join(home, ".edith", "notes.md");
+  write(join(source, ".edith", "notes.md"), "imported");
+  const { folder } = exportData(fresh("same-time"), { home: source });
+  const options = { home, replace: true, now: new Date("2026-11-02T02:00:00.000Z") };
+  write(notes, "first");
+  const first = importData(folder, options).backup;
+  write(notes, "second");
+  const second = importData(folder, options).backup;
+  assert.notEqual(first, second);
+  assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
+  assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
+  write(notes, "third");
+  const mock = t.mock.method(fs, "copyFileSync", () => { throw new Error("disk full"); });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, options), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(notes, "utf8"), "third");
+  assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
+  assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
+});
+
 test("import changes nothing where data exists, unless --replace, which moves it aside", () => {
   const { folder } = exportData(join(base, "export-conflict"), { home: machineA(), version: "5.4.0" });
   const home = fresh("c");
