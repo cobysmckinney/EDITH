@@ -257,9 +257,9 @@ export function takeUncleanExit(role, { install, commit = null, pid = process.pi
 export function attachLaunch(role, { install, commit = null, pid = process.pid, dataDir = dataDirectory(), isAlive = alive } = {}) {
   const record = readLaunchRecord(role, { dataDir });
   // Only the new primary gets here. The previous release may still be
-  // finishing chats in the background. Keep a failed release's record
-  // intact when this window is its fallback.
-  if (role === "desktop" && record?.closedAt === null && samePath(record.install, install) && record.commit !== commit
+  // finishing chats or have quit since we deferred this launch. Keep a
+  // failed release's record intact when this window is its fallback.
+  if (role === "desktop" && record && samePath(record.install, install) && record.commit !== commit
       && keptFallback(install, record.commit, dataDir)?.to.commit !== commit) {
     const version = releaseVersion(commit ? versionPath(install, commit) : install);
     return beginLaunch(role, { install, commit, pid, dataDir, version, isAlive });
