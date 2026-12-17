@@ -196,9 +196,13 @@ export function createChatManager(options) {
     return view;
   }
 
-  // The chat's working folder: the one saved with the open-chat list until
-  // the chat has started, then its agent's.
-  const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
+  // A reopened bot may be listed before /resume has loaded its folder.
+  // A choice from the open list wins, including an explicit clear (null).
+  function directoryOf(chat) {
+    if (chat.savedDirectory !== undefined) return chat.savedDirectory;
+    if (chat.restoreSessionId && !chat.agent?.conversation.length) return savedSessionInfo(chat.restoreSessionId)?.directory ?? null;
+    return chat.agent?.directory ?? null;
+  }
 
   // The saved session a chat reopens from after a restart: the one its agent
   // names (its most recent successful save or checkpoint), or for a
@@ -225,7 +229,7 @@ export function createChatManager(options) {
         createdAt: chat.createdAt, lastActivity: chat.lastActivity,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
-        ...(directoryOf(chat) ? { directory: directoryOf(chat) } : {}),
+        directory: directoryOf(chat) ?? undefined,
       })) });
       return true;
     } catch { return false; } // Chats keep working; handoffs retry before acknowledging.
@@ -389,9 +393,11 @@ export function createChatManager(options) {
       await chat.agent.start();
       if (!chat.agent.ready) throw new Error("Setup incomplete.");
       configured = true;
+      const restoring = chat.restoreSessionId && !chat.background;
       await restoreConversation(chat);
       applySelection(chat);
       nameConversation(chat);
+      if (restoring && chat.agent.conversation.length) persistList();
       recordChat("start");
     })().catch((error) => {
       chat.startPromise = null;
