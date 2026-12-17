@@ -583,6 +583,29 @@ test("an unattended run is shown what the chat said, and that is settled once th
   assert.deepEqual(bots.pendingChat(bot.id).map((entry) => entry.user), ["Said while the run worked."]);
 });
 
+test("a run clears only exchanges it saw, even when timestamps coincide or the clock goes back", () => {
+  const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  const now = Date.now();
+  bots.recordChatExchange(bot.id, { user: "First" }, now);
+  const done = bots.handOffPendingChat(bot.id);
+  bots.recordChatExchange(bot.id, { user: "Second" }, now);
+  bots.recordChatExchange(bot.id, { user: "Third" }, now - 1000);
+  bots.writeNotebook(bot.id, "- First request.");
+  done();
+  assert.deepEqual(bots.pendingChat(bot.id).map(entry => entry.user), ["Second", "Third"]);
+});
+
+test("finishing a run or review after bot deletion leaves its queue deleted", () => {
+  const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  bots.writeNotebook(bot.id, "- A note.");
+  const [entry] = bots.recordChatExchange(bot.id, { user: "First" });
+  const done = bots.handOffPendingChat(bot.id);
+  bots.deleteBot(bot.id);
+  done();
+  bots.markChatReviewed(bot.id, entry.at);
+  assert.deepEqual(readdirSync(BOTS_DIR).filter(name => name.startsWith(bot.id)), []);
+});
+
 test("the review prompt and its two answer forms", () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
   const exchanges = bots.recordChatExchange(bot.id, { user: "Skip newsletters from Acme.", reply: "Will do." });

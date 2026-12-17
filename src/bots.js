@@ -675,7 +675,10 @@ export function pendingChat(id) {
 function changePendingChat(id, change) {
   let exchanges;
   pendingChatStore(id).update((stored) => {
-    exchanges = change(queuedExchanges(stored));
+    const current = queuedExchanges(stored);
+    exchanges = change(current);
+    // A late review or run must not recreate a deleted bot's empty queue.
+    if (!current.length && !exchanges.length) return undefined;
     return { ...stored, exchanges };
   });
   return exchanges;
@@ -686,8 +689,14 @@ export function recordChatExchange(id, { user, reply }, now = Date.now()) {
   requireBot(id);
   const said = exchangeText(user);
   if (!said) return pendingChat(id);
-  const exchange = { at: new Date(now).toISOString(), user: said, reply: exchangeText(reply) };
-  return changePendingChat(id, (exchanges) => [...exchanges, exchange].slice(-MAX_PENDING_EXCHANGES));
+  const answer = exchangeText(reply);
+  return changePendingChat(id, (exchanges) => {
+    // Reviews clear through a timestamp. Assign it under the queue lock so
+    // two windows writing in the same millisecond get distinct cutoffs.
+    const previous = exchanges.at(-1);
+    const at = new Date(previous ? Math.max(now, Date.parse(previous.at) + 1) : now).toISOString();
+    return [...exchanges, { at, user: said, reply: answer }].slice(-MAX_PENDING_EXCHANGES);
+  });
 }
 
 // Drops the exchanges up to and including `through` (an exchange's `at`);
