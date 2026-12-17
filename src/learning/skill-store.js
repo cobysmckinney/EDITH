@@ -265,8 +265,11 @@ function freeArchiveId(name) {
 
 // Moves a skill out of the active list. Never deletes it, and never replaces
 // a skill archived earlier under the same name.
-export function archiveSkill(name) {
-  return changeSkill(name, (current) => moveToArchive(name, current));
+export function archiveSkill(name, { when } = {}) {
+  return changeSkill(name, (current) => {
+    if (when && !when(current)) return { action: "skipped", name };
+    return moveToArchive(name, current);
+  });
 }
 
 function moveToArchive(name, current) {

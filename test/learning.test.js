@@ -750,6 +750,46 @@ function curatorModel({ merges, skill: merged }) {
 }
 const longSteps = (label, lines = 110) => Array.from({ length: lines }, (_item, index) => `${index + 1}. ${label} step ${index + 1}: check the spooler state.`).join("\n");
 
+test("skills used, edited or removed while a review runs are not archived as unused", async () => {
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  for (const name of ["used-report", "edited-report", "removed-report", "still-unused"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+    const path = join(SKILLS_DIR, name + ".md");
+    writeFileSync(path, readFileSync(path, "utf8").replace(/created: .*/, "created: " + old).replace(/updated: .*/, "updated: " + old));
+  }
+  const result = await runCurator({ skills: readUserSkills(), callModel: async () => {
+    recordSkillUse("used-report", true);
+    const other = readSkillFile("edited-report");
+    writeFileSync(other.path, other.raw + "\nKeep this correction.\n");
+    undoSkillChange("removed-report", 1);
+    return { text: '{"merges":[]}' };
+  } });
+  assert.deepEqual(result.archived, ["still-unused"]);
+  assert.deepEqual(result.unused, ["still-unused"]);
+  assert.equal(readSkillFile("used-report").meta.uses, 1);
+  assert.match(readSkillFile("edited-report").body, /Keep this correction/);
+  assert.equal(readSkillFile("removed-report"), null);
+});
+
+test("a curator never merges from an out-of-date copy of either skill", async () => {
+  const names = ["printer-first", "printer-second"];
+  for (const name of names) applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  for (const name of names) {
+    const model = curatorModel({ merges: [{ into: names[0], from: [names[1]], reason: "same" }], skill: skill() });
+    const result = await runCurator({ skills: readUserSkills(), callModel: async (prompt) => {
+      const reply = await model.callModel(prompt);
+      if (model.prompts.length === 2) {
+        applyProposal({ action: "update_skill", skill: skill({ name, pitfalls: "- Keep the newer steps." }) }, { mode: "auto" });
+      }
+      return reply;
+    } });
+    assert.deepEqual(result.merged, []);
+    assert.equal(result.rejected, 1);
+    assert.match(readSkillFile(name).body, /newer steps/);
+    assert.ok(names.every((item) => readSkillFile(item)));
+  }
+});
+
 test("a merge is written from the skills' full text, never from the excerpt that found the group (#674)", async () => {
   applyProposal({ action: "create_skill", skill: skill({ name: "clear-print-queue", description: "Clear a stuck print queue.", steps: longSteps("Queue"), pitfalls: "- QUEUE-LATE-PITFALL: restart the dependent fax service." }) }, { mode: "auto", skills: [] });
   applyProposal({ action: "create_skill", skill: skill({ name: "flush-print-jobs", description: "Flush stuck print jobs.", steps: longSteps("Flush"), verification: "FLUSH-LATE-CHECK: print a test page." }) }, { mode: "auto", skills: [] });
