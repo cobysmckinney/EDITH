@@ -284,6 +284,24 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
 });
 
+test("a workbook preview uses its own date system without shifting elapsed time", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const main = "xl/workbook.xml";
+  const xml = await zip.file(main).async("string");
+  for (const flag of ["true", "1", "false", "0"]) {
+    zip.file(main, xml.replace("<sheets>", `<workbookPr date1904="${flag}"/><sheets>`), { createFolders: false });
+    const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+    assert.equal(book.sheets[0].rows[1].cells[2].text, ["true", "1"].includes(flag) ? "2030-11-27" : "2026-11-26");
+  }
+  assert.equal(formatNumber(0, "yyyy-mm-dd", { date1904: true }), "1904-01-01");
+  assert.equal(formatNumber(1.5, "[h]:mm", { date1904: true }), "36:00");
+  assert.equal(formatNumber(0.5, "yyyy-mm-dd hh:mm"), "1900-01-00 12:00");
+  assert.equal(formatNumber(1, "yyyy-mm-dd"), "1900-01-01");
+  assert.equal(formatNumber(59, "yyyy-mm-dd"), "1900-02-28");
+  assert.equal(formatNumber(60.5, "yyyy-mm-dd hh:mm"), "1900-02-29 12:00");
+  assert.equal(formatNumber(61, "yyyy-mm-dd"), "1900-03-01");
+});
+
 test("a workbook preview shows text stored with _xHHHH_ escapes as Excel does (#658)", async () => {
   const book = parseWorkbook(await styledWorkbook({ text: "one_x000D_\ntwo _x0041_ _x005F_x0041_ _x0007_" }));
   assert.equal(book.sheets[0].rows[1].cells[0].text, "one\r\ntwo A _x0041_ _x0007_", "a shared string");

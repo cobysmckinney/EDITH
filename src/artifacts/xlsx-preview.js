@@ -50,7 +50,7 @@ function colorOf(node, theme) {
 }
 
 // The cell styles of a workbook: for each style index, what the preview uses.
-function stylesOf(zip, check) {
+function stylesOf(zip, check, date1904) {
   if (!zip.names.includes("xl/styles.xml")) return [];
   const theme = themeColors(zip, check);
   const sheet = xmlTree(zip.read("xl/styles.xml"), check);
@@ -66,7 +66,7 @@ function stylesOf(zip, check) {
     const font = fonts[integer(xf.attrs.fontId)] ?? {};
     return { code: formats.get(id) ?? BUILTIN_FORMATS[id] ?? "General", bold: font.bold === true, italic: font.italic === true, color: font.color ?? null,
       fill: fills[integer(xf.attrs.fillId)] ?? null, align: child(xf, "alignment")?.attrs.horizontal ?? null,
-      wrap: child(xf, "alignment")?.attrs.wrapText === "1" };
+      wrap: child(xf, "alignment")?.attrs.wrapText === "1", date1904 };
   });
 }
 
@@ -106,7 +106,7 @@ function cellView(cell, styles, shared) {
   else if (cell.type === "e") { text = cell.value; kind = "error"; }
   else if (cell.value !== "") {
     const number = Number(cell.value);
-    text = Number.isFinite(number) ? (style.code && style.code !== "General" ? formatNumber(number, style.code) : formatGeneral(number)) : cell.value;
+    text = Number.isFinite(number) ? (style.code && style.code !== "General" ? formatNumber(number, style.code, style) : formatGeneral(number)) : cell.value;
     kind = "number";
   }
   // A formula without a stored result shows the formula itself.
@@ -184,7 +184,8 @@ export function parseWorkbook(bytes, { check = () => {} } = {}) {
   if (!zip.names.includes(main)) throw new Error("This is not an Excel workbook.");
   const workbook = xmlTree(zip.read(main), check);
   const relationships = relationshipsOf(zip, main, check);
-  const styles = stylesOf(zip, check);
+  const date1904 = ["1", "true"].includes(child(workbook, "workbookPr")?.attrs.date1904);
+  const styles = stylesOf(zip, check, date1904);
   const shared = sharedStringsOf(zip, check);
   const warnings = new Set();
   const listed = children(child(workbook, "sheets"), "sheet");

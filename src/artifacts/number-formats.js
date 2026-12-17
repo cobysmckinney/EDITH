@@ -20,9 +20,19 @@ export function isDateFormat(code) {
   return /[ymdhs]/i.test(bareCode(code).replace(/AM\/PM|A\/P/gi, ""));
 }
 
-// A date from its serial number (days since 1899-12-30), in UTC.
-const EPOCH = Date.UTC(1899, 11, 30);
-const dateFromSerial = (serial) => new Date(EPOCH + Math.round(serial * 86_400_000));
+// The 1900 system reserves day 60 for February 29, even though 1900 was
+// not a leap year. The 1904 system starts at zero and has no such gap.
+function calendarDate(serial, date1904) {
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+  const date = new Date(epoch + Math.round(serial * 86_400_000));
+  // Excel counts weekdays through the extra day, including before March.
+  const weekday = date.getUTCDay();
+  if (!date1904 && serial < 60) date.setUTCDate(date.getUTCDate() + (serial < 1 ? 2 : 1));
+  let day = date.getUTCDate();
+  if (!date1904 && serial < 1) day = 0;
+  if (!date1904 && Math.floor(serial) === 60) day = 29;
+  return { date, day, weekday };
+}
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -39,9 +49,9 @@ function elapsed(token, serial) {
   return { unit: letters[0], text: pad(whole, letters.length) };
 }
 
-function formatDate(serial, code) {
-  if (!Number.isFinite(serial) || serial < 0 || serial > 2_958_465) return String(serial);
-  const date = dateFromSerial(serial);
+function formatDate(serial, code, date1904) {
+  if (!Number.isFinite(serial) || serial < 0 || serial >= (date1904 ? 2_957_004 : 2_958_466)) return String(serial);
+  const { date, day, weekday } = calendarDate(serial, date1904);
   const twelveHour = /AM\/PM|A\/P/i.test(code);
   const hours = date.getUTCHours();
   let out = "", previous = "";
@@ -74,9 +84,9 @@ function formatDate(serial, code) {
       else if (lower.length === 5) out += MONTHS[date.getUTCMonth()][0];
       else out += MONTHS[date.getUTCMonth()];
     } else if (/^d+$/.test(lower)) {
-      if (lower.length === 1) out += String(date.getUTCDate());
-      else if (lower.length === 2) out += pad(date.getUTCDate());
-      else out += lower.length === 3 ? DAYS[date.getUTCDay()].slice(0, 3) : DAYS[date.getUTCDay()];
+      if (lower.length === 1) out += String(day);
+      else if (lower.length === 2) out += pad(day);
+      else out += lower.length === 3 ? DAYS[weekday].slice(0, 3) : DAYS[weekday];
     } else if (/^h+$/.test(lower)) {
       const shown = twelveHour ? (hours % 12 || 12) : hours;
       out += lower.length === 1 ? String(shown) : pad(shown);
@@ -140,11 +150,11 @@ const MAX_FORMAT_CODE_CHARS = 255;
 
 // A number as the format code shows it. Unsupported codes (fractions,
 // scientific notation, codes longer than Excel allows) show the plain number.
-export function formatNumber(value, code = "General") {
+export function formatNumber(value, code = "General", { date1904 = false } = {}) {
   if (typeof value !== "number" || !Number.isFinite(value)) return String(value ?? "");
   if (!code || code === "General" || code === "@" || code.length > MAX_FORMAT_CODE_CHARS) return formatGeneral(value);
   try {
-    if (isDateFormat(code)) return formatDate(value, code.split(";")[0]);
+    if (isDateFormat(code)) return formatDate(value, code.split(";")[0], date1904);
     if (/E[+-]|\?\/|#\/|\/\d/.test(bareCode(code))) return formatGeneral(value);
     const sections = code.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
     if (value < 0 && sections.length > 1) return formatSection(-value, sections[1]);
