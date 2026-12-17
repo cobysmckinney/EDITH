@@ -268,6 +268,49 @@ test("a recovery checkpoint does not rescan the session directory", () => {
 const budget = (conversations, bytes = Number.MAX_SAFE_INTEGER) => ({ conversations, bytes });
 const closedRecord = (id, day, extra = {}) => rawSession(id, { ...sessions.serializeSession(state()), savedAt: new Date(2020, 0, day).toISOString(), recovery: true, owner: null, ...extra });
 
+test("deleted jobs' runs can make room under the byte limit without spending the conversation budget", async () => {
+  const { updateJobs, removeJob } = await import("../src/schedule.js");
+  updateJobs(() => [{ id: "gone" }, { id: "paused", enabled: false }]);
+  closedRecord("recovery-paused", 1, { scheduled: "paused" });
+  closedRecord("recovery-pinned", 2, { scheduled: "gone", kept: true });
+  closedRecord("recovery-open", 3, { scheduled: "gone" });
+  closedRecord("recovery-live", 4, { scheduled: "gone", owner: { pid: process.pid } });
+  closedRecord("recovery-unknown", 5, { scheduled: "gone", owner: {} });
+  closedRecord("recovery-gone", 6, { scheduled: "gone" });
+  closedRecord("scheduled-gone-run", 7, { scheduled: "gone", recovery: false });
+  closedRecord("recovery-personal", 8);
+  closedRecord("recovery-new", 9);
+  const prune = (limits) => sessions.pruneRecoverySessions({ openChats: new Set(["recovery-open"]), limits });
+  removeJob("gone");
+  prune(budget(2));
+  assert.equal(sessions.listSessions().length, 9, "deleting a job keeps its history");
+  prune(budget(2, sessions.historyStorage().bytes - 1));
+  assert.equal(sessions.sessionExists("recovery-gone"), false);
+  assert.ok(sessions.sessionExists("recovery-personal"), "an older run made room");
+  prune(budget(1));
+  assert.equal(sessions.sessionExists("recovery-personal"), false);
+  assert.ok(sessions.sessionExists("scheduled-gone-run"), "only bytes count for runs");
+  prune(budget(0, sessions.historyStorage().bytes - 1));
+  assert.equal(sessions.sessionExists("scheduled-gone-run"), false);
+  assert.equal(sessions.sessionExists("recovery-new"), false, "ordinary conversations still count");
+  assert.deepEqual(sessions.listSessions().map((entry) => entry.id).sort(),
+    ["recovery-live", "recovery-open", "recovery-paused", "recovery-pinned", "recovery-unknown"]);
+});
+
+test("the History budget needs a readable schedule to identify a removed job", async (t) => {
+  const { SCHEDULE_PATH } = await import("../src/constants.js");
+  const { defineStore } = await import("../src/core/store.js");
+  const store = defineStore({ name: "schedule", path: SCHEDULE_PATH });
+  store.remove();
+  t.after(() => store.remove());
+  closedRecord("recovery-unconfirmed", 1, { scheduled: "uncertain" });
+  for (const contents of [null, "{bad", '{"jobs":[null]}']) {
+    if (contents !== null) fs.writeFileSync(SCHEDULE_PATH, contents);
+    sessions.pruneRecoverySessions({ openChats: new Set(), limits: budget(0, 0) });
+    assert.ok(sessions.sessionExists("recovery-unconfirmed"));
+  }
+});
+
 test("History's budget removes the oldest conversations that may go; kept, live and unknown-owner ones stay", () => {
   const manual = sessions.saveSession(state());
   const live = sessions.saveRecovery(state(), "recovery-live", "other-owner");

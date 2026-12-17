@@ -64,16 +64,19 @@ test("a damaged config-class file is set aside and its last good copy put back",
   const file = join(fixture, "policy", "list.json");
   const store = defineStore({ name: "list", path: file, empty: () => ({ items: [] }) });
   assert.deepEqual(store.read(), { items: [] }, "a missing file is empty");
+  assert.equal(store.check().intact, false);
   store.update((value) => ({ ...value, items: [...value.items, "one"] }));
   assert.equal(readFileSync(`${file}.bak`, "utf8"), readFileSync(file, "utf8"), "every write keeps a copy");
 
   writeFileSync(file, '{ "items": ["one", ');
-  const { value, incident } = store.check();
+  const { value, incident, intact } = store.check();
+  assert.equal(intact, false, "the value came from the backup");
   assert.deepEqual(value, { items: ["one"] });
   assert.deepEqual({ store: incident.store, outcome: incident.outcome }, { store: "list", outcome: "restored" });
   assert.equal(readFileSync(join(dirname(file), incident.kept), "utf8"), '{ "items": ["one", ', "the damaged file is kept as it was");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { items: ["one"] }, "the good copy is back in place");
   assert.equal(store.check().incident, null, "the next read finds nothing wrong");
+  assert.equal(store.check().intact, true);
 
   // Without a good copy: set aside and read as empty; the next write starts over.
   rmSync(`${file}.bak`);

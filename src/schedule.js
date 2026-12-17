@@ -186,8 +186,10 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
 function parseScheduleFile(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
-  return { ...data, jobs: data.jobs.filter((job) => job && typeof job.id === "string") };
+  return data;
 }
+
+const identifiedJob = (job) => job && typeof job.id === "string";
 
 const scheduleStores = new Map();
 function scheduleStore(path) {
@@ -204,8 +206,18 @@ function scheduleStore(path) {
 // antivirus) throws, so a read-modify-write never replaces the stored jobs
 // with an empty list.
 export function readJobs(path = SCHEDULE_PATH) {
-  try { return scheduleStore(path).read().jobs; }
+  try { return scheduleStore(path).read().jobs.filter(identifiedJob); }
   catch (error) { throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
+}
+
+// Before discarding a saved run, History needs positive evidence that the
+// job is gone. A fallback value or an incomplete job list cannot give it.
+export function jobIdsForPruning(path = SCHEDULE_PATH) {
+  try {
+    const { value, intact } = scheduleStore(path).check();
+    if (intact && value.jobs.every(identifiedJob)) return new Set(value.jobs.map((job) => job.id));
+  } catch { /* keep the runs until the schedule can be read */ }
+  return null;
 }
 
 // Read-modify-write in one step; `change` returns the new job list. The
@@ -232,8 +244,9 @@ export async function updateJobsAsync(change, path = SCHEDULE_PATH) {
 // The store change for updateJobs; result.jobs gets the new list.
 function jobsChange(change, result) {
   return (stored) => {
-    result.jobs = change(stored.jobs);
-    return sameJobs(stored.jobs, result.jobs) ? undefined : { ...stored, jobs: result.jobs };
+    const jobs = stored.jobs.filter(identifiedJob);
+    result.jobs = change(jobs);
+    return sameJobs(jobs, result.jobs) ? undefined : { ...stored, jobs: result.jobs };
   };
 }
 

@@ -4,7 +4,7 @@
 //
 //   const store = defineStore({ name, path, kind, parse, format, empty });
 //   store.read()               the value; a damaged file is dealt with below
-//   store.check()              { value, incident }: what was done about one
+//   store.check()              { value, intact, incident }: what was done about one
 //   store.update(change)       lock, read, change(value), replace
 //   store.updateAsync(change)  the same for the desktop's main process
 //   store.replace(value)       write the whole value, under the lock
@@ -233,7 +233,7 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     const parsed = attempt(text);
     if (parsed.ok) {
       if (backups && !locked) keepBackup(file, text);
-      return { value: parsed.value };
+      return { value: parsed.value, intact: true };
     }
     if (locked) return repair(file);
     try { return withStoreLock(file, () => repair(file), { waitMs: REPAIR_WAIT_MS }); }
@@ -269,13 +269,14 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     name, kind,
     path: () => pathOf(),
     read: () => load(pathOf(), false).value,
-    // read(), and what was done about a damaged file: { value, incident,
-    // problem }. incident is as storeIncidents() lists it, or null when the
+    // intact is true only for a successful read of the file itself, never
+    // a missing file, a repair or a fallback while another process repairs.
+    // incident is as storeIncidents() lists it, or null when the
     // file was fine; problem is the parser's message, for the caller alone
     // (it may quote the file): never put it in diagnostics.
     check: () => {
-      const { value, incident = null, problem = null } = load(pathOf(), false);
-      return { value, incident, problem: incident ? problem : null };
+      const { value, intact = false, incident = null, problem = null } = load(pathOf(), false);
+      return { value, intact, incident, problem: incident ? problem : null };
     },
     // Returns what was saved, or undefined when change saved nothing.
     update: (change, { waitMs } = {}) => {

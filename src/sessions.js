@@ -27,6 +27,7 @@ import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 import { isRecord as record } from './is-record.js';
 import { removeConversationResults, sweepToolResults } from './result-store.js';
+import { jobIdsForPruning } from './schedule.js';
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
 export { SESSION_ID_PATTERN };
@@ -787,7 +788,7 @@ function removeRedundantCopies(openChats) {
 // HISTORY_MAX_CONVERSATIONS conversations and HISTORY_MAX_BYTES of session
 // files. Past either, the oldest conversations that may go are removed, whole,
 // until both hold again. One may go when it is not kept (Keep, or a save made
-// before Keep existed), is not a scheduled run's (those are pruned per job), and
+// before Keep existed), does not belong to an existing job (pruned per job), and
 // none of its records is held by a running Wingman, reopened by an open desktop
 // chat or kept by a feature (a bot's chat conversation).
 
@@ -805,11 +806,11 @@ export function historyStorage() {
 }
 
 // Read again before removal: a listing alone is never permission to delete.
-function mayPruneRecord(id, openChats) {
+function mayPruneRecord(id, openChats, scheduled) {
   if (openChats.has(id)) return false;
   try {
     const current = loadSession(id);
-    return !current.kept && !current.scheduled && !(current.recovery && ownerAlive(current.owner));
+    return !current.kept && current.scheduled === scheduled && !(current.recovery && ownerAlive(current.owner));
   } catch { return false; }
 }
 
@@ -823,9 +824,10 @@ function pruneToBudget(openChats, limits) {
   const featureKept = new Set(sessions.map((entry) => entry.id));
   for (const entry of withoutKeptRecords(sessions)) featureKept.delete(entry.id);
   const byId = new Map(sessions.map((entry) => [entry.id, entry]));
-  const mayGo = (group) => !group.kept && !group.scheduled && group.ids.every((id) => {
+  const jobs = bytes > limits.bytes && sessions.some((entry) => entry.scheduled) ? jobIdsForPruning() : null;
+  const mayGo = (group) => !group.kept && group.ids.every((id) => {
     const entry = byId.get(id);
-    return !openChats.has(id) && !featureKept.has(id) && !entry.scheduled && !(entry.recovery && ownerAlive(entry.owner));
+    return !openChats.has(id) && !featureKept.has(id) && entry.scheduled === group.scheduled && !(entry.recovery && ownerAlive(entry.owner));
   });
   const removed = [];
   const conversations = [];
@@ -833,7 +835,10 @@ function pruneToBudget(openChats, limits) {
     // Oldest first: groups come newest first.
     for (const group of [...groups].reverse()) {
       if (within()) break;
-      if (!mayGo(group) || !group.ids.every((id) => mayPruneRecord(id, openChats))) continue;
+      // A removed job will never run its own rotation again. Its runs
+      // count only toward the byte limit, even after the job is gone.
+      if (group.scheduled && (bytes <= limits.bytes || !jobs || jobs.has(group.scheduled))) continue;
+      if (!mayGo(group) || !group.ids.every((id) => mayPruneRecord(id, openChats, group.scheduled))) continue;
       for (const id of group.ids) {
         const size = sessionFileBytes(id);
         try { unlinkSync(sessionPath(id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
@@ -841,7 +846,7 @@ function pruneToBudget(openChats, limits) {
         bytes -= size;
       }
       conversations.push(group.conversationId || group.id);
-      count--;
+      if (!group.scheduled) count--;
     }
   } finally { forgetIndexed(removed); dropStoredResults(conversations); }
 }
