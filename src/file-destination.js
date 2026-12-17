@@ -8,6 +8,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { atomicWriteFile, fileRevision } from "./file-writes.js";
+import { retryWhileBusy } from "./store-file.js";
 import { canonicalPath } from "./paths.js";
 
 // ownToolArgs gives an approval and its handler the same object. Remember
@@ -47,6 +48,12 @@ export function replaceableFile(path, { protectionOf, isKind, extension, refuse 
 
 const BUSY_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 const RETRY_MS = [50, 100, 200, 400, 800, 1000];
+
+// Synchronous file-tool callers use the same retry window. Agent requests
+// use the cancellable version below, so a busy file never stalls the UI.
+export function writeFileBytesSync(target, bytes, previous) {
+  return retryWhileBusy(() => atomicWriteFile(target, bytes, previous), previous ? RETRY_MS : []);
+}
 
 // A Windows indexer can hold a recently created document open for a second
 // or two. Leave no temporary file during the wait. Each new attempt checks

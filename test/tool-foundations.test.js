@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename, parse } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 // Import path constants only after isolating both home and workspace. No actual
 // Wingman configuration, extension, provider, or PowerShell process is accessed.
@@ -52,7 +53,7 @@ after(() => {
   process.chdir(oldCwd);
   if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
   if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 function file(name, content = "before\n") {
@@ -526,7 +527,8 @@ test("safe creation, explicit overwrite and revisions including paged reads", ()
   assert.match(editFileTool({ path, old_str: "one", new_str: "three", expected_revision: read.revision }).error, /Stale/);
   assert.match(editFileTool({ path, old_str: "", new_str: "oops", overwrite: true, expected_revision: read.revision }).error, /Stale/);
   const current = readFileTool({ filename: path }).revision;
-  assert.equal(editFileTool({ path, old_str: "", new_str: "whole\n", overwrite: true, expected_revision: current }).action, "file_overwritten");
+  const overwritten = editFileTool({ path, old_str: "", new_str: "whole\n", overwrite: true, expected_revision: current });
+  assert.equal(overwritten.action, "file_overwritten", JSON.stringify(overwritten));
   assert.equal(readFileSync(path, "utf8"), "whole\n");
   assert.match(editFileTool({ path, old_str: "whole", new_str: "legacy" }).note, /Compatibility/);
 });
@@ -587,6 +589,34 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
+
+for (const during of ["unlock", "edit", "cancel"]) {
+  test(`edit_file retries a busy file with its original revision and signal: ${during}`, async (t) => {
+    const path = file("retry-edit-" + during + ".txt", "draft note");
+    const controller = new AbortController();
+    const rename = fs.renameSync;
+    let attempts = 0;
+    const mocked = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to !== path || attempts++ > 0) return rename(from, to);
+      if (during === "edit") queueMicrotask(() => writeFileSync(path, "changed draft note"));
+      if (during === "cancel") queueMicrotask(() => controller.abort());
+      throw Object.assign(new Error("file is busy"), { code: "EPERM" });
+    });
+    syncBuiltinESMExports();
+    try {
+      const save = () => editFileTool({ path, old_str: "draft", new_str: "finished" }, { signal: controller.signal });
+      if (during === "cancel") await assert.rejects(save, { name: "AbortError" });
+      else {
+        const result = await save();
+        if (during === "edit") assert.match(result.error, /changed during edit/);
+        else assert.equal(result.action, "modified", JSON.stringify(result));
+      }
+      assert.equal(readFileSync(path, "utf8"), during === "edit" ? "changed draft note" : during === "cancel" ? "draft note" : "finished note");
+      if (during !== "unlock") assert.equal(attempts, 1);
+      assert.equal(readdirSync(workspace).some(name => name.startsWith(".retry-edit-")), false);
+    } finally { mocked.mock.restore(); syncBuiltinESMExports(); }
+  });
+}
 
 test("a brief file lock retries the rename only while the reviewed file still matches", async (t) => {
   const rename = fs.renameSync;

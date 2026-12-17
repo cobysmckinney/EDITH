@@ -1,4 +1,5 @@
-import { atomicWriteFile, fileRevision } from "./file-writes.js";
+import { fileRevision } from "./file-writes.js";
+import { writeDocumentBytes, writeFileBytesSync } from "./file-destination.js";
 import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -227,13 +228,28 @@ function matchEol(oldStr, eol) {
 // An edit_file error returned before any write began is a clean refusal: the
 // file was not touched, so the call is marked not_executed and a linked batch
 // row stays open for a corrected call. A failure during the write is not.
-export function editFileTool(args = {}) {
-  const attempt = { writing: false };
-  const result = editFile(args, attempt);
-  return result.error && !attempt.writing ? { ...result, not_executed: true } : result;
+export function editFileTool(args = {}, { signal } = {}) {
+  const plan = {};
+  const result = prepareEdit(args, plan);
+  if (result.error) return { ...result, not_executed: true };
+  if (!plan.write) return result;
+  const { target, bytes, previous } = plan.write;
+  // Retry only the planned write. Recomputing the edit could apply it to
+  // different text if another program saved the file while we waited.
+  const failed = error => {
+    if (signal?.aborted) throw error;
+    return editResult(result.path, { error: error.message });
+  };
+  // Agent calls have a signal and can yield to other chats or be stopped.
+  if (signal) return writeDocumentBytes(target, bytes, previous, signal).then(() => result, failed);
+  // Direct callers without a request keep the synchronous interface.
+  try {
+    writeFileBytesSync(target, bytes, previous);
+    return result;
+  } catch (error) { return failed(error); }
 }
 
-function editFile(args, attempt) {
+function prepareEdit(args, plan) {
   if (typeof args.path !== "string" || !args.path.trim()) {
     return { error: "edit_file needs a path." };
   }
@@ -257,8 +273,7 @@ function editFile(args, attempt) {
       if (oldStr !== "" || args.expected_revision !== undefined) {
         return editResult(fullPath, { action: "file_not_found", error: "File does not exist. Use empty old_str without expected_revision to create it." });
       }
-      attempt.writing = true;
-      atomicWriteFile(fullPath, args.new_str);
+      plan.write = { target: fullPath, bytes: args.new_str, previous: null };
       return editResult(fullPath, { action: "file_created", bytes_written: Buffer.byteLength(args.new_str), revision: fileRevision(args.new_str) });
     }
 
@@ -297,8 +312,7 @@ function editFile(args, attempt) {
         return editResult(fullPath, { error: "File already exists. Whole-file replacement requires overwrite:true and expected_revision from read_file. Use nonempty old_str for an exact edit." });
       }
       const replacementBytes = encode(normalizeText(args.new_str));
-      attempt.writing = true;
-      atomicWriteFile(writePath, replacementBytes, previous);
+      plan.write = { target: writePath, bytes: replacementBytes, previous };
       return editResult(fullPath, { action: "file_overwritten", bytes_before: originalBytes.length, bytes_written: replacementBytes.length, revision: fileRevision(replacementBytes) });
     }
     const normalizedOld = normalizeText(oldStr);
@@ -336,8 +350,7 @@ function editFile(args, attempt) {
     }
 
     const replacementBytes = encode(replacement);
-    attempt.writing = true;
-    atomicWriteFile(writePath, replacementBytes, previous);
+    plan.write = { target: writePath, bytes: replacementBytes, previous };
 
     const linesBefore = original.split("\n").length;
     const linesAfter = replacement.split("\n").length;

@@ -11,8 +11,7 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
 
-const BUSY_ATTEMPTS = 5;
-const BUSY_RETRY_MS = 50;
+const BUSY_RETRY_MS = [50, 100, 150, 200];
 // What Windows reports while antivirus, an indexer or another Wingman process
 // briefly holds a file open.
 const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -22,12 +21,12 @@ function pauseSync(ms) {
 }
 
 // Runs a file operation again, briefly, while Windows refuses it with a busy code.
-export function retryWhileBusy(action) {
-  for (let attempt = 1; ; attempt++) {
+export function retryWhileBusy(action, delays = BUSY_RETRY_MS) {
+  for (let attempt = 0; ; attempt++) {
     try { return action(); }
     catch (error) {
-      if (attempt >= BUSY_ATTEMPTS || !BUSY_CODES.has(error.code)) throw error;
-      pauseSync(BUSY_RETRY_MS * attempt);
+      if (attempt >= delays.length || !BUSY_CODES.has(error.code)) throw error;
+      pauseSync(delays[attempt]);
     }
   }
 }
