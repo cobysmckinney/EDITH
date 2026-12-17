@@ -545,18 +545,7 @@ function installChatHandlers() {
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
-  handle('chats:submit', async (chatId, text, attachmentIds = []) => {
-    await chats.whenStarted(chatId);
-    const chat = chats.get(chatId);
-    if (typeof text !== 'string' || text.length > 100_000) throw new Error('Enter a message under 100,000 characters.');
-    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_ATTACHMENTS || attachmentIds.some(id => !chat.staged.has(id))) {
-      throw new Error('An attachment is no longer available; attach it again.');
-    }
-    if (!text.trim() && !attachmentIds.length) throw new Error('Enter a message.');
-    const attachments = attachmentIds.map(id => chat.staged.get(id));
-    chats.submit(chatId, text, attachments);
-    for (const id of attachmentIds) chat.staged.delete(id);
-  });
+  handle('chats:submit', (chatId, text, attachmentIds) => chats.submitDraft(chatId, text, attachmentIds));
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));

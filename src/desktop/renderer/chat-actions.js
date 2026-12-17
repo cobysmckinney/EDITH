@@ -27,14 +27,10 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId, query }: resuming it asks first
   const forget = chatId => { drafts.current.delete(chatId); scrolls.current.delete(chatId); };
 
-  // A message that could not be sent after its chat's message box went
-  // away (the user switched chats): its text goes back to that box when it
-  // is next shown, and its attachments to the saved draft, unless the user
-  // has typed or attached something there since.
+  // The composer went away before a send failed or files finished staging.
+  // Deliver them to the right chat, including one already shown again.
   const restoreUnsent = useCallback((chatId, text, attachments = []) => {
-    if (text) dispatch({ type: 'restore-unsent', chatId, text, nonce: Date.now() });
-    const saved = drafts.current.get(chatId);
-    if (attachments.length && !saved?.attachments?.length) drafts.current.set(chatId, { text: saved?.text ?? '', attachments });
+    dispatch({ type: 'restore-unsent', chatId, text, attachments, nonce: Date.now() });
   }, []);
   const newChat = useCallback(async () => {
     const current = reusableChat(storeRef.current);

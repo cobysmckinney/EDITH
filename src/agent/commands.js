@@ -16,22 +16,12 @@ import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 import { MODE_NAMES, modeName } from "../approval-wording.js";
+import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
-const MAX_TASK_TEXT_CHARS = 50000;
 // A task id as Wingman makes them (randomUUID).
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // What /continue sends when it is given no message.
 const CONTINUE_TEXT = "Continue.";
-
-// Splits "/name rest" into a lower-cased command word and its argument.
-function parseInput(input) {
-  const separator = input.search(/\s/);
-  return {
-    isCommand: input.startsWith("/"),
-    command: (separator < 0 ? input : input.slice(0, separator)).toLowerCase(),
-    argument: separator < 0 ? "" : input.slice(separator).trim(),
-  };
-}
 
 export function installCommands(ctx) {
   const { ui, display } = ctx;
@@ -169,8 +159,9 @@ export function installCommands(ctx) {
   // The staged attachments and those offered with this message, within the
   // limit; staging is emptied, since they now belong to this request.
   function takeAttachments(offered) {
-    const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
+    const attachments = [...ctx.stagedAttachments, ...offered.attachments];
     ctx.stagedAttachments = [];
+    offered.onAttachmentsTaken?.();
     return attachments;
   }
 
@@ -222,7 +213,7 @@ export function installCommands(ctx) {
     const skill = ctx.userSkills.find((s) => s.name.toLowerCase() === name?.toLowerCase());
     if (!skill) return display("Skills", `Unknown workflow: ${name || ""}. Use /skills to list workflows.`);
     if (!task?.trim()) return display("Skills", `Usage: /skills run ${skill.name} <task>\n${skill.example || "Describe the outcome and application or files to use."}`);
-    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`, { attachments: offered });
+    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`, offered);
   }
 
   // The learning curator on demand: merge near-duplicate learned skills and
@@ -248,7 +239,7 @@ export function installCommands(ctx) {
     } catch (err) { return display("Skills", err.message); }
   }
 
-  async function skillsCommand(argument, { raw = argument, offered = [] } = {}) {
+  async function skillsCommand(argument, { raw, offered }) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
     if (arg === "path") return display("Skills Path", `Built-in skills ship with Wingman. User skills: ${SKILLS_DIR}`);
@@ -333,7 +324,7 @@ export function installCommands(ctx) {
   // /learn <source>: read a folder, document, page or described workflow and
   // save what it says as skills. Attached files count as the source too.
   function startLearn(argument, { raw, offered }) {
-    const attached = ctx.stagedAttachments.length + offered.length > 0;
+    const attached = ctx.stagedAttachments.length + offered.attachments.length > 0;
     const source = argument.trim() || (attached ? "the attached files" : "");
     if (!source) {
       return display("Learn", "Usage: /learn <what to learn from>\n" +
@@ -419,9 +410,13 @@ export function installCommands(ctx) {
 
   // options.attachments: files already stored by storeAttachment*.
   async function submit(raw, options = {}) {
-    const offered = Array.isArray(options.attachments) ? options.attachments : [];
-    const input = raw.trim() || (offered.length ? "Please look at the attached files." : "");
+    const attachments = Array.isArray(options.attachments) ? options.attachments : [];
+    const input = raw.trim() || (attachments.length ? "Please look at the attached files." : "");
     if (!input || ctx.closed) return;
+    if (ctx.stagedAttachments.length + attachments.length > MAX_ATTACHMENTS) {
+      return display("Attach", `At most ${MAX_ATTACHMENTS} attachments per message. Remove some files and try again.`);
+    }
+    const offered = { attachments, onAttachmentsTaken: options.onAttachmentsTaken };
 
     const { isCommand, command, argument } = parseInput(input);
     const handler = isCommand ? commandTable.get(command) : null;

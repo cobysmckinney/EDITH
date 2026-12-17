@@ -17,7 +17,8 @@ import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-ha
 import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
-import { discardStagedAttachments, stageAttachmentsFromPaths } from "../attachments.js";
+import { discardStagedAttachments, MAX_ATTACHMENTS, stageAttachmentsFromPaths } from "../attachments.js";
+import { acceptsAttachments, MAX_TASK_TEXT_CHARS } from "../message-input.js";
 import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
@@ -585,17 +586,43 @@ export function createChatManager(options) {
     return stageAttachmentsFromPaths(chat.staged, filePaths);
   }
 
+  // A command can reject its arguments after looking up a workflow. Keep
+  // the staged files until a turn accepts them, without waiting for a reply.
+  async function submitDraft(chatId, text, attachmentIds = []) {
+    await whenStarted(chatId);
+    const chat = get(chatId);
+    if (typeof text !== "string" || text.length > 100_000) throw new Error("Enter a message under 100,000 characters.");
+    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_ATTACHMENTS ||
+        new Set(attachmentIds).size !== attachmentIds.length || attachmentIds.some(id => !chat.staged.has(id))) {
+      throw new Error("An attachment is no longer available. Attach it again.");
+    }
+    if (!attachmentIds.length) {
+      if (!text.trim()) throw new Error("Enter a message.");
+      submit(chatId, text);
+      return;
+    }
+    if (!acceptsAttachments(text)) throw new Error("This command does not use attachments. The files are still in your draft.");
+    const files = attachmentIds.map(id => chat.staged.get(id));
+    const taken = Promise.withResolvers();
+    const { done } = submit(chatId, text, files, () => {
+      for (const id of attachmentIds) chat.staged.delete(id);
+      taken.resolve(true);
+    });
+    done.then(() => taken.resolve(false), taken.reject);
+    if (!await taken.promise) throw new Error("The request did not start. The files are still attached.");
+  }
+
   // Runs input in a chat. Validation errors throw at once; the returned
   // promise (done) settles when the request ends.
-  function submit(chatId, text, attachments = []) {
+  function submit(chatId, text, attachments = [], onAttachmentsTaken) {
     const chat = get(chatId);
     assertCanSubmit(chat);
+    const message = withHeldNotes(chat, text);
     // Writing in a settled chat picks its work back up; a new message
     // cancels a Done Wingman marked and that is still to happen.
     if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
     modelDoneRule.cancel(chat);
-    const message = withHeldNotes(chat, text);
-    return { done: run(chat, () => chat.agent.submit(message, { attachments })) };
+    return { done: run(chat, () => chat.agent.submit(message, { attachments, onAttachmentsTaken })) };
   }
 
   // --- Hand-back notes (#848) ------------------------------------------------
@@ -639,11 +666,16 @@ export function createChatManager(options) {
   // The user's message with the notes held for it in front, each a paragraph
   // of its own. A slash command leaves them held for the next message.
   function withHeldNotes(chat, text) {
-    if (!chat.heldNotes.length || typeof text !== "string" || text.trimStart().startsWith("/")) return text;
+    if (typeof text !== "string" || text.trimStart().startsWith("/")) return text;
     const notes = chat.heldNotes.join("\n\n");
+    const message = !notes ? text : text.trim() ? `${notes}\n\n${text}` : notes;
+    if (message.trim().length > MAX_TASK_TEXT_CHARS) {
+      throw new Error("A message, including any queued browser notes, can be at most 50,000 characters. Shorten it and try again.");
+    }
+    if (!notes) return text;
     chat.heldNotes = [];
     chat.ui.followUp({ status: "applied", text: notes, next: true });
-    return text.trim() ? `${notes}\n\n${text}` : notes;
+    return message;
   }
 
   // The chat to show when the active one is closed: the most recently used
@@ -1270,7 +1302,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    pickAttachments,
+    pickAttachments, submitDraft,
     list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,

@@ -621,6 +621,55 @@ for (const command of ["/skills run ticket-triage Classify this queue", "/author
   });
 }
 
+test("only messages and commands that use files take them from the composer", async () => {
+  const { acceptsAttachments } = await import("../src/message-input.js");
+  for (const text of ["", "Read it", "/LEARN", "/continue now", " /Skills  RUN\tmy-skill task", "/author-skill sort-files"]) {
+    assert.equal(acceptsAttachments(text), true, text);
+  }
+  for (const text of ["/mode plan", "/status", "/unknown", "/btw help", "/skills list", "/skills running", "/learn-more"]) {
+    assert.equal(acceptsAttachments(text), false, text);
+  }
+});
+
+test("an overlong draft leaves the message, held notes and attachments available for a retry", async () => {
+  const { manager, first } = await started(setup().listPath);
+  const chat = manager.get(first);
+  const file = stageAttachmentFromBytes(chat.staged, "note.txt", Buffer.from("A note"));
+  const tooLong = "x".repeat(50_001);
+  await assert.rejects(manager.submitDraft(first, tooLong), /50,000/);
+  await manager.handBackNote(first, "Time changed");
+  await assert.rejects(manager.submitDraft(first, tooLong.slice(1), [file.id]), /50,000/);
+  assert.deepEqual(chat.heldNotes, ["Time changed"]);
+  assert.equal(chat.staged.get(file.id), file);
+  assert.equal(chat.agent.conversation.length, 0);
+  await manager.submitDraft(first, "Confirm it", [file.id]);
+  await until(() => !manager.anyWorking());
+  assert.match(chat.agent.conversation[0].content, /^Time changed\n\nConfirm it/);
+  assert.equal(chat.agent.conversation[0].attachments[0].name, "note.txt");
+  assert.equal(chat.staged.size, 0);
+});
+
+test("the desktop releases files only once the agent accepts them, before the reply arrives", async () => {
+  const blocked = Promise.withResolvers();
+  gates.push(() => blocked.resolve());
+  const { manager, first } = await started(setup().listPath, { reply: async () => { await blocked.promise; return final("done"); } });
+  const chat = manager.get(first);
+  const file = stageAttachmentFromBytes(chat.staged, "brief.txt", Buffer.from("Meeting notes"));
+  for (const command of ["/mode auto", "/unknown", "/continue", "/skills run no-such-workflow check", "/author-skill !"]) {
+    await assert.rejects(manager.submitDraft(first, command, [file.id]), /attach|files/i);
+    assert.equal(chat.staged.get(file.id), file);
+    assert.equal(chat.agent.conversation.length, 0);
+  }
+  await assert.rejects(manager.submitDraft(first, "Read both", [file.id, file.id]), /attach/i);
+  await manager.submitDraft(first, "/skills run ticket-triage Read this brief", [file.id]);
+  assert.equal(chat.staged.size, 0);
+  assert.equal(chat.agent.busy, true);
+  assert.equal(chat.agent.conversation[0].attachments[0].name, "brief.txt");
+  blocked.resolve();
+  await until(() => !manager.anyWorking());
+  await assert.rejects(manager.submitDraft(first, "Again", [file.id]), /no longer available/);
+});
+
 test("files attached together are staged together or not at all (#32)", () => {
   const staged = new Map();
   const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));

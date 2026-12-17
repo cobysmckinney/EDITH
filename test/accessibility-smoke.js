@@ -253,6 +253,32 @@ async function checkDictation() {
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
 }
 
+async function checkAttachments() {
+  const original = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const other = await js("document.querySelector('.chat-item:not(.selected)').dataset.chatId");
+  const select = async id => {
+    await js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
+    await until(`document.querySelector('.chat-item.selected').dataset.chatId === '${id}'`, 'the selected chat');
+  };
+  const files = 'window.a11yDemo.files';
+  const chips = "document.querySelectorAll('#composer .attachment-chip').length";
+  await js("window.a11yDemo.enableAttachments(); document.getElementById('attach').click()");
+  await until("!!document.getElementById('attach-files')", 'the attach menu');
+  await js("document.getElementById('attach-files').click()");
+  await until(`${files}.opened`, 'the stand-in picker opens');
+  await select(other);
+  await js(`${files}.picker.resolve([{ id: 'file1', name: 'agenda.txt', size: 6, kind: 'text' }])`);
+  await until(`${chips} === 0`, 'the other chat has no files');
+  await select(original);
+  await until(`${chips} === 1`, 'a late file returns to its draft');
+  await send('/mode ask');
+  await until(`${files}.sent[0]?.ids.length === 0 && ${chips} === 1`, 'a control command keeps the attachment');
+  await check('chat: staged attachment', { keys: false });
+  await send('/skills run ticket-triage Read the agenda');
+  await until(`${files}.sent[1]?.ids.join() === 'file1' && ${chips} === 0`, 'a workflow takes the file once');
+  await js(`${files}.restore()`);
+}
+
 async function run() {
   const server = await serveDemo();
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -297,6 +323,7 @@ async function run() {
   await until("document.getElementById('activity')?.hidden !== false", 'the Activity drawer closes');
 
   await checkDictation();
+  await checkAttachments();
 
   // A risky approval, waiting in the chat.
   await newChat();

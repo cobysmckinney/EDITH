@@ -657,6 +657,12 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.equal(handedBack.chats["chat-b"], store.chats["chat-b"], "the shown chat is untouched");
   assert.equal(unsentInput(store, "chat-gone", "x", 1), store);
   assert.equal(unsentInput(store, "chat-a", "", 1), store);
+  const first = { id: "a1", name: "schedule.pdf" }, second = { id: "a2", name: "map.pdf" };
+  const withFiles = unsentInput(unsentInput(handedBack, "chat-a", "", 43, [first]), "chat-a", "", 44, [first, second]);
+  assert.deepEqual(pendingRestore(withFiles.chats["chat-a"]),
+    { text: "book the flight", nonce: 44, ifEmpty: true, attachments: [first, second] });
+  assert.equal(withFiles.chats["chat-b"], store.chats["chat-b"]);
+  assert.equal(unsentInput(store, "chat-gone", "", 45, [first]), store);
   // An error names its chat.
   const reported = localError(store, "chat-a", "Could not send", 5);
   assert.equal(reported.chats["chat-a"].entries.at(-1).text, "Could not send");

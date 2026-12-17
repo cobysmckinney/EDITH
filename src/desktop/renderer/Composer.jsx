@@ -5,7 +5,8 @@ import { DictationButton } from './Dictation.jsx';
 import { useDismiss, onMenuKeys } from './ui.jsx';
 import { insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
+import { acceptsAttachments } from '../../message-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, mergeAttachments, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.wingman;
 
@@ -132,10 +133,15 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDraft({ text, attachments }); }, [text, attachments]);
-  const addAttachments = promise => promise.then(added => setAttachments(previous => [...previous, ...added])).catch(onError);
+  const addAttachments = promise => promise.then(added => {
+    if (!added.length) return;
+    if (!mounted.current) { onUnsent?.('', added); return; }
+    setAttachments(previous => mergeAttachments(previous, added));
+  }).catch(onError);
   const removeAttachment = id => { setAttachments(previous => previous.filter(item => item.id !== id)); api.chats.removeAttachment(chatId, id).catch(() => {}); };
   useEffect(() => {
     if (!draft) return;
+    if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
     setText(current => (draft.ifEmpty && current.trim() ? current : draft.text));
     if (draft.ifEmpty) return;
     requestAnimationFrame(() => {
@@ -231,16 +237,15 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       if (action === 'stop') { setText(''); setSelected(0); onStop(); return; }
       if (action === 'refuse') { onError(new Error(BUSY_COMMAND_MESSAGE)); return; }
     }
-    const sent = attachments;
-    setText(''); setSelected(0); recalled.current = null; if (!busy) setAttachments([]);
-    const request = busy ? onUpdate(value) : onSubmit(value, sent.map(item => item.id));
+    const attached = !busy && acceptsAttachments(value) ? attachments : [];
+    setText(''); setSelected(0); recalled.current = null; if (attached.length) setAttachments([]);
+    const request = busy ? onUpdate(value) : onSubmit(value, attached.map(item => item.id));
     request.catch(error => {
       onError(error);
       // What was typed since stays; an empty box gets the message back.
-      const attached = busy ? [] : sent;
       if (!mounted.current) { onUnsent?.(value, attached); return; }
       setText(current => (current.trim() ? current : value));
-      if (attached.length) setAttachments(current => (current.length ? current : attached));
+      if (attached.length) setAttachments(current => mergeAttachments(attached, current));
     });
   };
   // Up in an empty box shows the previous message sent in this chat, Down the

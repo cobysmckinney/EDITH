@@ -43,6 +43,15 @@ Object.defineProperty(window, 'wingman', {
 
 window.a11yDemo = {
   deliver: (event) => { for (const listener of [...listeners]) listener(event); },
+  // The picker can finish after another chat is on screen. No real dialog,
+  // file or message is used.
+  enableAttachments() {
+    const { attachDialog, submit } = api.chats;
+    const files = window.a11yDemo.files = { opened: false, picker: Promise.withResolvers(), sent: [] };
+    api.chats.attachDialog = () => { files.opened = true; return files.picker.promise; };
+    api.chats.submit = async (id, text, ids) => { files.sent.push({ id, text, ids }); };
+    files.restore = () => { Object.assign(api.chats, { attachDialog, submit }); };
+  },
   // Exercise the built composer without granting microphone permission or
   // loading the speech model. The test decides when each pending step ends.
   enableDictation() {

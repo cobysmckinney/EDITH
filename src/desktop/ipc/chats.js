@@ -84,7 +84,7 @@ export default [
     doc: {
       table: 'chats',
       returns: '`undefined`',
-      notes: 'Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`.',
+      notes: 'Starts a turn or slash command and resolves on acceptance. Watch events for completion. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working.',
     },
   }),
   method('chats.cancel', 'chats:cancel', {
