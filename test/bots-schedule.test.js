@@ -146,6 +146,28 @@ function atSpec(time) {
 }
 const slotOf = (spec) => new Date(schedule.nextRunAfter(spec)).toISOString();
 
+test("Run now keeps a future one-off for both tasks and bots, then spends it once", async (t) => {
+  const later = atSpec(Date.now() + 7 * 86_400_000);
+  const slot = slotOf(later);
+  const task = schedule.addJob({ name: "Reminder", schedule: later, prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: later });
+  schedule.queueJobRun(task.id);
+  bots.queueBotRun(bot.id);
+  await tickOnce(finishedRun);
+  for (const id of [task.id, bot.id]) {
+    const job = schedule.findJob(id);
+    assert.deepEqual([job.runs, job.enabled, job.next_run_at, job.run_now_at], [1, true, slot, undefined]);
+  }
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(slot) });
+  await tickOnce(finishedRun);
+  t.mock.timers.tick(60_000);
+  await tickOnce(finishedRun);
+  for (const id of [task.id, bot.id]) {
+    const job = schedule.findJob(id);
+    assert.deepEqual([job.runs, job.enabled, job.next_run_at], [2, id === bot.id, null]);
+  }
+});
+
 // A one-off task whose time came and which the scheduler ran: turned off, with no next run.
 async function spentOneOff(name) {
   const task = schedule.addJob({ name, schedule: atSpec(Date.now() + 3_600_000), prompt: "Remind me." });

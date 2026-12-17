@@ -442,8 +442,10 @@ function recordChildProcess(job, pid) {
 // The next slot of a stored schedule as an ISO time, or null when it has
 // none. Throws when the schedule no longer parses (a hand edit, or a spec an
 // older version accepted) or its slot is not a valid time.
-function nextSlotTime(schedule, now) {
-  const next = nextRunAfter(schedule, now, now);
+function nextSlotTime(job, now) {
+  // An early Run now does not spend a future one-off. Intervals still
+  // count from now, and a one-off already due has no future slot.
+  const next = nextRunAfter(job.schedule, now, isRunNow(job) ? null : now);
   return next ? new Date(next).toISOString() : null;
 }
 
@@ -469,7 +471,7 @@ function markStarted(job, now) {
     // Next run counts from now, so a job missed while Wingman was closed runs
     // once on catch-up rather than once per missed slot.
     let next;
-    try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry.schedule, now) : null; }
+    try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry, now) : null; }
     catch (error) { unreadable = true; return unreadableSchedule(entry, error); }
     claimed = true;
     // A bot with no further slot stays active and waits to be run again.
