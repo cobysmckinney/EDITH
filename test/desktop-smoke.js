@@ -1644,8 +1644,8 @@ try {
       // must keep the same remote display, even at a new local size.
       for (const [message, reply] of [
         ['hide', 'hidden'], ['100 100 480 300', 'positioned 1024 640'],
-        ['100 100 480 300', 'positioned 1024 640'], ['hide', 'hidden'],
-        ['100 100 1120 700', 'positioned 1024 640'],
+        ['100 100 480 300', 'redrawn 1024 640'], ['hide', 'hidden'],
+        ['100 100 1120 700', 'redrawn 1024 640'],
       ]) {
         control.stdin.write(message + '\n');
         assert.equal((await lines.next()).value, reply);

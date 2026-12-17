@@ -26,6 +26,22 @@ public sealed class RemoteDesktop : AxHost {
         void AllowPromptingForCredentials([MarshalAs(UnmanagedType.VariantBool)] bool value);
     }
 
+    // IMsRdpExtendedSettings::put_Property takes a pointer to a VARIANT.
+    [ComImport, Guid("302D8188-0052-4807-806A-362B628F9AC5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ExtendedSettings {
+        void Put([MarshalAs(UnmanagedType.BStr)] string name, [MarshalAs(UnmanagedType.Struct)] ref object value);
+    }
+
+    private static void PreferSoftwareDecoding(object client) {
+        // Avoid a hardware decoder surface in the embedded child. This
+        // preference is local to this control, and is not a sign-in setting.
+        ExtendedSettings settings = client as ExtendedSettings;
+        if (settings == null) return;
+        object enabled = false;
+        try { settings.Put("EnableHardwareMode", ref enabled); }
+        catch (COMException) { } // Older controls may not support this optional property.
+    }
+
     private static object Get(object target, string name) {
         return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
     }
@@ -45,6 +61,7 @@ public sealed class RemoteDesktop : AxHost {
         Set(client, "DesktopWidth", units * 16);
         Set(client, "DesktopHeight", units * 10);
         Set(client, "ColorDepth", 32);
+        PreferSoftwareDecoding(client);
         object settings = Get(client, "AdvancedSettings9");
         Set(settings, "RDPPort", port);
         Set(settings, "SmartSizing", true);
@@ -87,8 +104,20 @@ public sealed class RemoteDesktop : AxHost {
         Console.WriteLine(phase);
         // Leave the ActiveX callback before asking the control to paint.
         BeginInvoke(new Action(delegate {
-            if (Visible) Refresh();
+            if (Visible) RedrawDisplay();
         }));
+    }
+
+    private void RedrawDisplay() {
+        // A paint alone can reuse a blank backing surface. Resize the
+        // docked ActiveX child inside the panel, then restore it before
+        // painting. Smart sizing keeps the remote resolution unchanged.
+        Control panel = Parent;
+        if (panel == null || !Visible) return;
+        Padding previous = panel.Padding;
+        try { panel.Padding = new Padding(0, 0, 1, 1); }
+        finally { panel.Padding = previous; }
+        Refresh();
     }
 
     private void CheckDisplay() {
@@ -186,6 +215,7 @@ public sealed class RemoteDesktop : AxHost {
                         string[] box = message.Split(' ');
                         int width = int.Parse(box[2]), height = int.Parse(box[3]);
                         bool first = !started;
+                        bool redraw = started && (!surface.Visible || (desktop.Width == width && desktop.Height == height));
                         if (first) {
                             // ActiveX initialization can pump messages. Do not
                             // re-enter setup on a second queued rectangle.
@@ -201,13 +231,15 @@ public sealed class RemoteDesktop : AxHost {
                             started = true;
                             timer.Start();
                         }
-                        surface.Refresh();
+                        if (redraw) desktop.RedrawDisplay();
+                        else surface.Refresh();
                         if (test) {
                             if (desktop.Width != width || desktop.Height != height ||
                                 (IsWindowVisible(hwnd) && !IsWindowVisible(desktop.Handle)))
                                 throw new InvalidOperationException();
                             desktop.CheckDisplay();
-                            Console.WriteLine("positioned " + Get(desktop.GetOcx(), "DesktopWidth") + " " + Get(desktop.GetOcx(), "DesktopHeight"));
+                            Console.WriteLine((redraw ? "redrawn " : "positioned ") +
+                                Get(desktop.GetOcx(), "DesktopWidth") + " " + Get(desktop.GetOcx(), "DesktopHeight"));
                             return;
                         }
                         if (first) {
