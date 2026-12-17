@@ -153,12 +153,17 @@ export function installRequests(ctx) {
     catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
   }
 
-  // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
+  // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage, linkedTaskId }
   //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
   //   checkpointAfter: save recovery when the request ends.
   //   userMessage: a plain user message (adds the incomplete-reply note).
   async function startRequest(request) {
+    // Only a continuation will read the paused task's follow-up. A new
+    // task or a maintenance request also ends with a desktop "finished"
+    // event, which would otherwise return that text after unrelated work.
+    const returned = !request.linkedTaskId && ctx.openTask?.outcome === "Paused" &&
+      typeof ui.followUp === "function" && ctx.cancelUnreadFollowUp();
     const current = beginOperation();
     const { controller } = current;
     ui.beginRun?.();
@@ -194,7 +199,7 @@ export function installRequests(ctx) {
         // A host with a follow-up composer hands unread text back when the
         // run ends. Other hosts keep it for /continue, as after a crash.
         if (outcome !== "Paused" && current.pendingUpdate && typeof ui.followUp === "function") ctx.cancelUnreadFollowUp();
-        if (request.checkpointAfter) checkpointAfter(current);
+        if (request.checkpointAfter || returned) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");
         // done: the model marked the work finished and the request ended as a

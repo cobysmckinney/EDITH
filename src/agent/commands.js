@@ -91,6 +91,7 @@ export function installCommands(ctx) {
   // /task new: the next message starts a new task instead of continuing this one.
   function newTaskCommand() {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a new task.");
+    ctx.cancelUnreadFollowUp();
     const closed = ctx.closeOpenTask();
     ctx.checkpoint(readTunables().tunables);
     return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
@@ -179,7 +180,7 @@ export function installCommands(ctx) {
   // without it the text starts a new task.
   function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
     return startMessage(offered, {
-      kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage,
+      kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage, linkedTaskId,
       run: (current, files) => ctx.runTurn(text, current, files, linkedTaskId),
     });
   }

@@ -82,8 +82,9 @@ export function installLifecycle(ctx) {
       ui.cancelModal();
       ui.setState("Stopping", true);
       ui.activity(`Request ${ctx.operation.id}: stop requested via ${source}`);
-    } else if (ctx.cancelPendingResume()) {
-      // Idle, with a paused task waiting: /stop cancels its continuation.
+    } else if (ctx.cancelPendingResume() || (ctx.openTask?.outcome === "Paused" && ctx.latestTaskUpdate?.status === "received")) {
+      // Another command may already have stopped the timer. /stop still
+      // returns an unread follow-up belonging to the paused task.
       if (cancelUnreadFollowUp()) ctx.checkpoint(readTunables().tunables);
       ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
     } else if (quitWhenIdle) {

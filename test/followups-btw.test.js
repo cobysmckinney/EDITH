@@ -232,6 +232,41 @@ for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
   });
 }
 
+for (const command of ["/task new", "/learn how to file reports", "/author-skill file-reports", "/tools test", "/stop", "/continue", "Go on"]) {
+  test(`an unread follow-up to a paused task stays with that task after ${command}`, async (t) => {
+    config("RECOVERY_ENABLED=1\n");
+    const entered = deferred(), release = deferred(), followUps = [];
+    const ui = mockUi({ followUp: (event) => followUps.push(event) });
+    let calls = 0;
+    const { agent } = await agentWith(async () => {
+      if (calls++) return final();
+      entered.resolve();
+      await release.promise;
+      throw Object.assign(new Error("Paused"), { usageLimit: true, resumeAt: new Date(Date.now() + 60_000) });
+    }, ui);
+    t.after(() => agent.quit());
+    const run = agent.submit("Original task");
+    await entered.promise;
+    await agent.submit("/update Read the appendix");
+    release.resolve();
+    await run;
+    assert.equal(agent.sessionSnapshot().openTask.outcome, "Paused");
+    if (command === "/stop") await agent.submit("/mode ask"); // cancels the timer, but the task is still paused
+    await agent.submit(command);
+    const linked = command === "/continue" || command === "Go on";
+    assert.deepEqual(followUps, [
+      { status: "queued", text: "Read the appendix" },
+      { status: linked ? "applied" : "cancelled", text: "Read the appendix" },
+    ]);
+    if (command === "/task new" || command === "/tools test" || command === "/stop") {
+      assert.equal(sessions.loadSession(agent.recoveryId).taskUpdate.status, "cancelled");
+      await agent.submit("Completely separate work");
+    }
+    assert.equal(messagesOf(ui, "YOU").filter((line) => line === "Read the appendix").length, linked ? 1 : 0);
+    assert.equal(followUps.length, 2);
+  });
+}
+
 // --- /btw ----------------------------------------------------------------------
 
 for (const mode of ["native", "bridge"]) {
