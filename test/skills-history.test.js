@@ -17,6 +17,7 @@ const { CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { saveLearnedSkill, readSkillFile, undoSkillChange, restoreSkillVersion, skillHistory, historyVersions, archiveSkill,
   listArchivedSkills, restoreArchivedSkill, recordSkillUse, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { parseLearnedSkill, formatLearnedSkill } = await import("../src/learning/skill-file.js");
+const { editSkill } = await import("../src/learning/skill-edit.js");
 const { learningView, unarchiveFromDesktop } = await import("../src/desktop/learning-data.js");
 
 beforeEach(() => {
@@ -69,6 +70,15 @@ test("an undo overtaken by an edit checks the notice's version again under the l
   assert.throws(() => undoSkillChange("demo", 2), /changed since/);
   assert.match(readSkillFile("demo").body, /newer edit/);
   assert.match(historyText("demo", 2), /second/);
+});
+
+test("an edit checks its expected version again when the skill becomes writable", (t) => {
+  create("1. original");
+  beforeNextSave(t, () => update("1. saved in a second window"));
+  const text = readSkillFile("demo").body.replace("1. original", "1. Read the latest report.");
+  assert.throws(() => editSkill({ name: "demo", text, version: 1 }), (error) => error.reasons?.includes("stale"));
+  assert.equal(readSkillFile("demo").meta.version, 2);
+  assert.match(readSkillFile("demo").body, /second window/);
 });
 
 test("a failed conversion to Markdown leaves the original text file active", (t) => {

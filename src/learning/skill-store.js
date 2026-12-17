@@ -111,8 +111,16 @@ const now = () => new Date().toISOString();
 // the app, update_skill) instead of as the learner's fields; skill then only
 // needs name and description.
 // Returns { action: "created"|"updated", name, version, previousVersion }.
-export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null }) {
-  return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode });
+export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null, expected = null }) {
+  return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode, expected });
+}
+
+// The procedure a writer read. Usage counters may advance while a review
+// is in flight, and a hand edit may change the body without a new version.
+export function skillMatches(current, expected) {
+  return Boolean(current && (current.meta?.version ?? 1) === expected.version &&
+    (expected.body === undefined || current.body.replace(/\r\n?/g, "\n") === expected.body.replace(/\r\n?/g, "\n")) &&
+    (expected.source === undefined || (current.meta?.source ?? "") === expected.source));
 }
 
 // The same, for a skill whose Markdown is already written (/learn). source:
@@ -124,7 +132,10 @@ export function saveSkillText(options) {
   return changeSkill(name, (existing) => nextSkill(existing, options));
 }
 
-function nextSkill(existing, { name, description, body, source = "", sessionId = "", mode = "create" }) {
+function nextSkill(existing, { name, description, body, source = "", sessionId = "", mode = "create", expected = null }) {
+  if (expected && !skillMatches(existing, expected)) {
+    throw Object.assign(new Error(`${name} changed since it was read. Read it again and repeat the correction.`), { code: "ESTALESKILL" });
+  }
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);
   const timestamp = now();

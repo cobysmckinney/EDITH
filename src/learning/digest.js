@@ -96,6 +96,9 @@ export function summarizeArgs(name, args = {}) {
 
 const MAX_STEPS = 60;
 
+// Only a skill whose whole procedure was shown can be updated automatically.
+export const reflectedSkillText = (skill) => redactText(String(skill.content ?? "")).slice(0, 6_000);
+
 // The TASK RECORD the reflection reads. Everything is redacted and bounded.
 const scopeLabel = (memory) => [memory.project && `project=${memory.project}`, memory.application && `application=${memory.application}`].filter(Boolean).join(", ");
 
@@ -113,7 +116,7 @@ export function buildDigest(info, { skills = [], usedSkillContents = [], memorie
   if (info.finalText) lines.push(`FINAL REPLY (excerpt): ${flat(info.finalText, 800)}`);
   if (info.usedSkills?.length) lines.push(`SKILLS USED THIS TASK: ${info.usedSkills.join(", ")}`);
   for (const skill of usedSkillContents) {
-    lines.push(`--- skill ${skill.name}${skill.builtIn ? " (built in, cannot be changed)" : ""} ---`, redactText(String(skill.content ?? "")).slice(0, 6_000), "--- end skill ---");
+    lines.push(`--- skill ${skill.name}${skill.builtIn ? " (built in, cannot be changed)" : ""} ---`, reflectedSkillText(skill), "--- end skill ---");
   }
   lines.push("EXISTING SKILLS:");
   for (const skill of skills.slice(0, 80)) {

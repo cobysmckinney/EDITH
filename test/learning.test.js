@@ -322,6 +322,59 @@ test("a reflection that never read a skill cannot rewrite it: the update is queu
   assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
 });
 
+test("a reflection cannot overwrite edits made after it read the skill, even an unversioned edit", () => {
+  const name = "restart-print-spooler";
+  const proposal = { action: "update_skill", skill: skill({ pitfalls: "- An earlier idea." }) };
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const seen = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  applyProposal({ action: "update_skill", skill: skill({ pitfalls: "- A newer fix." }) }, { mode: "auto", skills: readUserSkills() });
+  assert.equal(applyProposal(proposal, seen).status, "queued");
+  assert.equal(readSkillFile(name).meta.version, 2);
+  assert.match(readSkillFile(name).body, /newer fix/);
+
+  const next = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  const current = readSkillFile(name);
+  writeFileSync(current.path, current.raw.replace("A newer fix", "Edited by hand"));
+  assert.equal(applyProposal(proposal, next).status, "queued");
+  assert.match(readSkillFile(name).body, /Edited by hand/);
+});
+
+test("a pending reflection does not recreate a skill the user just undid", () => {
+  const name = "restart-print-spooler";
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto" });
+  const seen = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  undoSkillChange(name, 1);
+  for (const action of ["create_skill", "update_skill"]) {
+    const reply = applyProposal({ action, skill: skill() }, seen);
+    assert.equal(reply.status, "rejected");
+    assert.deepEqual(reply.reasons, ["missing_skill"]);
+    assert.equal(readSkillFile(name), null);
+  }
+  assert.equal(listSuggestions().length, 0);
+});
+
+test("the background learner queues a rewrite when it saw only an excerpt", async () => {
+  const name = "restart-print-spooler";
+  const path = join(SKILLS_DIR, name + ".md");
+  const original = "# Spooler\n\n" + "Step. ".repeat(1_100) + "\nFinal checks are essential.\n";
+  writeFileSync(path, original);
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode: "auto", dailyLimit: 10, curateWeekly: false }) });
+  let request, notice;
+  const receipt = learner.onRequestFinished({ kind: "turn", outcome: "Finished",
+    info: { userText: "fix the printer", toolLog: [call("run_shell", true), call("run_shell")], corrections: [], usedSkills: [name] },
+    skills: readUserSkills(), notify: (message) => { notice = message; },
+    callModel: async (prompt) => {
+      request = prompt;
+      return { text: JSON.stringify({ action: "update_skill", skill: skill(), patch_reason: "Added a step" }) };
+    } });
+  assert.equal(receipt.started, true);
+  await learningIdle();
+  assert.match(request, /--- skill restart-print-spooler ---/);
+  assert.doesNotMatch(request, /Final checks are essential/);
+  assert.equal(notice?.status, "queued");
+  assert.equal(readFileSync(path, "utf8"), original);
+});
+
 test("learned memories see the memory index and never overwrite a memory they do not replace", () => {
   saveMemory({ name: "prefers-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7 syntax.", provenance: "user-explicit" });
   saveMemory({ name: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in Outlook.", application: "outlook" });
