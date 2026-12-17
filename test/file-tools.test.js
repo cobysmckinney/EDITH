@@ -838,6 +838,27 @@ for (const failed of [false, true]) {
   });
 }
 
+test("a cross-volume move works when cp refuses every existing destination, including folders", (t) => {
+  const root = folder("strict-copy");
+  const source = join(root, "source"), destination = join(root, "destination");
+  mkdirSync(join(source, "empty"), { recursive: true });
+  writeFileSync(join(source, "file.txt"), "payload");
+  const restoreRename = crossVolumes(t, source);
+  const copy = fs.cpSync;
+  const restoreCopy = mockFs(t, "cpSync", (from, to, options) => {
+    assert.equal(options.force, false);
+    assert.equal(options.errorOnExist, true);
+    if (existsSync(to)) throw Object.assign(new Error("Target already exists"), { code: "EEXIST" });
+    return copy(from, to, options);
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreCopy(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.deepEqual(readdirSync(root), ["destination"]);
+  assert.deepEqual(readdirSync(join(destination, "empty")), []);
+  assert.equal(readFileSync(join(destination, "file.txt"), "utf8"), "payload");
+});
+
 test("a failed cross-volume folder copy removes its own partial output and keeps the source", (t) => {
   const root = folder("failed-move");
   const source = join(root, "source"), destination = join(root, "destination");
@@ -845,7 +866,7 @@ test("a failed cross-volume folder copy removes its own partial output and keeps
   writeFileSync(join(source, "a.txt"), "original");
   const restoreRename = mockFs(t, "renameSync", failing("EXDEV"));
   const restoreCopy = mockFs(t, "cpSync", (_from, to) => {
-    writeFileSync(join(to, "a.txt"), "partial");
+    writeFileSync(to, "partial");
     throw new Error("out of space");
   });
   let result;

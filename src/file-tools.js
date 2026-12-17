@@ -572,7 +572,7 @@ function publishFolder(staging, destination, mode) {
 // then delete the source; a failed copy removes only what it created.
 // Links keep their targets as written (verbatimSymlinks): fs.cp would
 // otherwise point a relative link into the source, which is then deleted.
-const COPY_LINK_OPTIONS = Object.freeze({ verbatimSymlinks: true });
+const COPY_TREE_OPTIONS = Object.freeze({ recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
 function copyThenRemove(source, destination) {
   const before = moveSourceRevision(source);
   let staging, after;
@@ -582,7 +582,10 @@ function copyThenRemove(source, destination) {
       symlinkSync(readlinkSync(source), destination);
     } else if (stats.isDirectory()) {
       staging = mkdtempSync(copyPrefix(destination));
-      cpSync(source, staging, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
+      // Some Node releases apply errorOnExist to the top-level folder
+      // too. Only the staging root exists, never an entry passed to cp.
+      const options = { ...COPY_TREE_OPTIONS, preserveTimestamps: true };
+      for (const name of readdirSync(source)) cpSync(join(source, name), join(staging, name), options);
     } else if (stats.isFile()) {
       copyFileSync(source, destination, fsConstants.COPYFILE_EXCL);
       try { utimesSync(destination, stats.atime, stats.mtime); }
@@ -650,7 +653,7 @@ async function copyTree(source, destination, { isPrivate, signal }) {
   const staging = await mkdtemp(copyPrefix(destination));
   const options = {
     // A relative link in the copy stays relative, not pointing back into the source tree.
-    recursive: true, force: false, errorOnExist: true, ...COPY_LINK_OPTIONS,
+    ...COPY_TREE_OPTIONS,
     filter: (entry) => {
       if (signal?.aborted) throw new Error("Copy cancelled.");
       if (isPrivate(entry)) throw new Error(`${PRIVATE_SOURCE} The folder contains ${entry}.`);
