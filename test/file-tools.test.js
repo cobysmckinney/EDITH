@@ -722,6 +722,91 @@ test("move_path moves a symlink whose target is gone", () => {
   assert.match(movePathTool({ source, destination }).error, /Source does not exist/);
 });
 
+for (const directory of [false, true]) {
+  test(`a cross-volume move leaves a ${directory ? "directory" : "file"} that appeared after the first check alone`, (t) => {
+    const root = folder("race-move");
+    const source = join(root, "source"), destination = join(root, "destination");
+    const original = directory ? join(source, "a.txt") : source;
+    const other = directory ? join(destination, "owned.txt") : destination;
+    if (directory) mkdirSync(source);
+    writeFileSync(original, "original");
+    const restore = mockFs(t, "renameSync", () => {
+      if (directory) mkdirSync(destination);
+      writeFileSync(other, "someone else's work");
+      throw Object.assign(new Error("different volumes"), { code: "EXDEV" });
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restore(); }
+    assert.match(result.error ?? "", /already exists|EEXIST/i, JSON.stringify(result));
+    assert.equal(readFileSync(original, "utf8"), "original");
+    assert.equal(readFileSync(other, "utf8"), "someone else's work");
+    if (directory) assert.deepEqual(readdirSync(destination), ["owned.txt"]);
+  });
+}
+
+test("a failed cross-volume folder copy removes its own partial output and keeps the source", (t) => {
+  const root = folder("failed-move");
+  const source = join(root, "source"), destination = join(root, "destination");
+  mkdirSync(source);
+  writeFileSync(join(source, "a.txt"), "original");
+  const restoreRename = mockFs(t, "renameSync", failing("EXDEV"));
+  const restoreCopy = mockFs(t, "cpSync", () => {
+    mkdirSync(destination, { recursive: true });
+    writeFileSync(join(destination, "a.txt"), "partial");
+    throw new Error("out of space");
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreCopy(); }
+  assert.match(result.error, /out of space/);
+  assert.equal(existsSync(destination), false);
+  assert.equal(readFileSync(join(source, "a.txt"), "utf8"), "original");
+});
+
+test("moving a single file across volumes preserves the file and its modification time", (t) => {
+  const root = folder("file-move");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const modified = new Date("2025-07-01T10:15:00.000Z");
+  fs.utimesSync(source, modified, modified);
+  const restore = mockFs(t, "renameSync", failing("EXDEV"));
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(existsSync(source), false);
+  assert.equal(readFileSync(destination, "utf8"), "original");
+  assert.equal(statSync(destination).mtimeMs, modified.getTime());
+});
+
+test("a cross-volume move reports the completed copy when removing the source fails", (t) => {
+  const root = folder("locked-source");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const restoreRename = mockFs(t, "renameSync", failing("EXDEV"));
+  const unlink = fs.unlinkSync;
+  const restoreUnlink = mockFs(t, "unlinkSync", (path) => {
+    if (path === source) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    return unlink(path);
+  });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restoreRename(); restoreUnlink(); }
+  assert.match(result.error, /copied to .*could not finish removing the source/i);
+  assert.equal(readFileSync(source, "utf8"), "original");
+  assert.equal(readFileSync(destination, "utf8"), "original");
+});
+
+test("a cross-volume move of a dangling link preserves the link text", (t) => {
+  const root = folder("link-move");
+  const source = join(root, "source"), destination = join(root, "destination");
+  try { symlinkSync("absent.txt", source); }
+  catch (error) { if (error.code === "EPERM") return t.skip("file symlinks require permission"); throw error; }
+  const restore = mockFs(t, "renameSync", failing("EXDEV"));
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(lstatSync(source, { throwIfNoEntry: false }), undefined);
+  assert.equal(fs.readlinkSync(destination), "absent.txt");
+});
+
 test("move_path falls back to copy and delete across volumes", (t) => {
   const source = join(workspace, "cross-src");
   mkdirSync(join(source, "nested"), { recursive: true });

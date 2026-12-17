@@ -1,6 +1,7 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmdirSync, mkdirSync, renameSync, cpSync, constants as fsConstants,
+  rmdirSync, mkdirSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
+  chmodSync, utimesSync, constants as fsConstants,
 } from "node:fs";
 import { copyFile, cp, mkdir, readdir } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
@@ -554,13 +555,34 @@ function isCaseOnlyRename(source, destination) {
 // otherwise point a relative link into the source, which is then deleted.
 const COPY_LINK_OPTIONS = Object.freeze({ verbatimSymlinks: true });
 function copyThenRemove(source, destination) {
+  let created = false;
   try {
-    cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
+    // Another writer may have claimed the name since rename failed. cpSync
+    // merges into existing directories, so claim the root exclusively first.
+    const stats = lstatSync(source);
+    if (stats.isSymbolicLink()) {
+      symlinkSync(readlinkSync(source), destination);
+    } else if (stats.isDirectory()) {
+      mkdirSync(destination, { mode: 0o700 });
+      created = true;
+      cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
+      if (process.platform !== "win32") chmodSync(destination, stats.mode & 0o777);
+    } else if (stats.isFile()) {
+      copyFileSync(source, destination, fsConstants.COPYFILE_EXCL);
+      created = true;
+      utimesSync(destination, stats.atime, stats.mtime);
+    } else {
+      throw new Error("Only files, folders and links can be moved across volumes.");
+    }
   } catch (err) {
-    try { removeTreeSync(destination); } catch {}
+    if (created) {
+      try { removeTreeSync(destination); }
+      catch { throw new Error(`Cross-volume move failed. The source is unchanged, and a partial copy may remain at ${destination}: ${err.message}`); }
+    }
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
   }
-  removeTreeSync(source);
+  try { removeTreeSync(source); }
+  catch (err) { throw new Error(`Copied to ${destination} but could not finish removing the source: ${err.message}`); }
 }
 
 // --- Copying -------------------------------------------------------------------
