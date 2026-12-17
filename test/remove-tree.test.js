@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeTree, removeTreeSync } from '../src/core/remove-tree.js';
 import { removeTreeNoFollow } from '../site/public/install.mjs';
+import { createFixture } from '../eval/lib/fixture.js';
 
 // #967: the desktop runtime's Node (Electron 44, Node 24.21), which the
 // Windows suite runs on in CI, deletes what a junction inside a tree points
@@ -47,6 +48,31 @@ function assertOutsideUntouched({ outside, kept }) {
   assert.equal(readFileSync(join(outside, 'inner', 'deeper.txt'), 'utf8'), 'deeper');
   assert.deepEqual(readdirSync(outside).sort(), ['inner', 'kept.txt']);
 }
+
+test('removing an eval workspace leaves the destination of a folder link alone', t => {
+  const folder = scratch(t);
+  const outside = outsideFolder(folder);
+  const fixture = createFixture('cleanup', folder);
+  t.after(fixture.remove);
+  linkFolder(outside.outside, join(fixture.workspace, 'shared'));
+  fixture.remove();
+  assert.equal(existsSync(fixture.root), false);
+  assertOutsideUntouched(outside);
+});
+
+test('an eval fixture cleans up after a failed setup', t => {
+  const folder = scratch(t);
+  const key = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
+  const original = process.env[key];
+  process.env[key] = folder;
+  try {
+    assert.throws(() => createFixture('incomplete', folder, { skills: ['missing'], skillsDir: folder }), { code: 'ENOENT' });
+    assert.deepEqual(readdirSync(folder), []);
+  } finally {
+    if (original === undefined) delete process.env[key];
+    else process.env[key] = original;
+  }
+});
 
 for (const [name, remove] of REMOVERS) {
   test(`${name}: a link to a folder outside the tree is removed, never followed`, async t => {
@@ -158,9 +184,10 @@ const ROOT_PATH = fileURLToPath(new URL('..', import.meta.url));
 // Where code that removes files lives. The renderer's build output is
 // generated; site/public/install.mjs is the installer's bootstrap, which
 // runs on its own and has its own copy (removeTreeNoFollow, tested above).
-const SCANNED = ['src', 'scripts'];
+const SCANNED = ['src', 'scripts', 'eval/lib'];
 const SKIPPED = new Set(['src/desktop/dist']);
-const EXTRA_FILES = ['site/public/install.mjs'];
+const EXTRA_FILES = ['site/public/install.mjs', 'test/desktop-smoke.js', 'test/desktop-kill-smoke.js',
+  'test/fixtures/request-budget-run.js', 'test/accessibility-smoke.js', 'site/demo/record.js'];
 // The only places allowed a removal the check would flag: none. Add a path
 // here only after review, with a comment saying why it cannot follow a link.
 const REVIEWED_EXCEPTIONS = new Set([]);
@@ -215,7 +242,7 @@ test('the source check finds recursive removals', () => {
   assert.equal(recursiveRemovals('removeTreeSync(dir, { maxRetries: 5 }); const rmSyncCount = 1; myrm(x, { recursive: true });').length, 0);
 });
 
-test('every recursive removal in src/, scripts/ and the installer goes through remove-tree.js', () => {
+test('the app, installer, eval and desktop fixtures always remove trees through remove-tree.js', () => {
   const files = [...SCANNED.flatMap((directory) => sourceFiles(directory)), ...EXTRA_FILES];
   assert.ok(files.length > 100, `scanned ${files.length} files`);
   assert.ok(files.includes('src/core/remove-tree.js'));

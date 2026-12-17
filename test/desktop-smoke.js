@@ -11,6 +11,7 @@ import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, webC
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { removeTreeSync } from '../src/core/remove-tree.js';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -307,6 +308,8 @@ const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
+// Children, including scheduled runs, resolve their own home from the environment.
+process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 // A data folder chosen for this computer would replace the fixture's.
 delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
@@ -912,7 +915,7 @@ try {
       assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
       assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
       assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
-      rmSync(exportParent, { recursive: true, force: true });
+      removeTreeSync(exportParent, { maxRetries: 5 });
     }
     // Escape (or "Page") brings the page back.
     await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
@@ -1505,13 +1508,7 @@ try {
     // for its runs, so the run does not refuse what would ask.
     const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
       approvalMode: 'auto' });
-    // The run's process finds ~/.edith through its environment: the fixture's.
-    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    let running;
-    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-    try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
-    finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
-    const portalRun = await running;
+    const portalRun = await spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 });
     removeJob(portalJob.id);
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
@@ -2815,7 +2812,7 @@ try {
 finally {
   clearTimeout(timeout); server.closeAllConnections(); server.close();
   os.homedir = originalHome; syncBuiltinESMExports();
-  try { rmSync(fixture, { recursive: true, force: true }); }
+  try { removeTreeSync(fixture); }
   catch { /* Windows may retain Electron profile locks until process exit. */ }
   app.exit(result);
 }
