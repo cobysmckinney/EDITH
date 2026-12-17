@@ -882,16 +882,14 @@ function helperCoverage(messages = []) {
 }
 
 async function saveRunSession(agent, job) {
-  const { saveSession, listSessions, deleteSession, pruneScheduledSessions } = await import("./sessions.js");
+  const { saveSession, pruneScheduledSessions } = await import("./sessions.js");
   const title = `${isBotJob(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
-  // Sessions saved before scheduled runs were marked carry only the title.
-  const legacy = listSessions().filter((entry) => !entry.recovery && !entry.scheduled && entry.title === title.slice(0, 60));
-  for (const entry of legacy.slice(SESSIONS_KEPT_PER_JOB - 1)) {
-    try { deleteSession(entry.id); } catch {}
-  }
-  try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB - 1); }
+  // A matching title alone cannot distinguish an old run from a personal
+  // conversation. Only prune marked sessions, after the new save succeeded.
+  const saved = saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id });
+  try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB, saved.id); }
   catch (error) { recordDiagnostic("scheduled_session_prune_failed", { job: job.id, phase: "run-job", error }); }
-  return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
+  return saved.id;
 }
 
 // A run's conversation is kept as its own scheduled session (saveRunSession).

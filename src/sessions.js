@@ -469,41 +469,32 @@ function dropStoredResults(conversations) {
   for (const id of new Set(conversations)) if (!remaining.has(id)) removeConversationResults(id);
 }
 
-// The conversation a listed record belongs to.
-const conversationOf = (id) => savedSessionInfo(id)?.conversationId || id;
-
-// The checkpoints of a job's runs that no running process holds any more:
-// left by a run that was killed or whose session could not be saved. They
-// are the job's (recoveryPayload) and kept and pruned with its sessions, not
-// by History's budget.
-function abandonedRunCheckpoints(jobId) {
-  return listSessions().filter((entry) => entry.recovery && entry.scheduled === jobId && !ownerAlive(entry.owner)).map((entry) => entry.id);
-}
-
-// Read again before removal: a listing alone is never permission to delete.
-function stillAbandonedCheckpoint(id, jobId) {
-  try {
-    const current = loadSession(id);
-    return current.recovery && current.scheduled === jobId && !ownerAlive(current.owner);
-  } catch { return false; }
+// Interrupted runs leave checkpoints. A running process's checkpoint and
+// anything kept or reopened by the user are outside the job's rotation.
+function prunableRun(entry, jobId, openChats) {
+  return entry.scheduled === jobId && !entry.kept && !openChats.has(entry.id) &&
+    !(entry.recovery && ownerAlive(entry.owner));
 }
 
 // Keeps the newest `keep` sessions of one scheduled job, counting the
 // checkpoints its interrupted runs left (ids sort by time after their prefix).
-export function pruneScheduledSessions(jobId, keep) {
+export function pruneScheduledSessions(jobId, keep, newestId) {
   if (typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) throw new Error("Invalid scheduled job id.");
-  // The timestamp anchor keeps job "ab" from matching job "ab-c".
-  const own = new RegExp(`^${SCHEDULED_PREFIX}${jobId}-\\d{4}-\\d{2}-\\d{2}T`);
-  const runs = sessionFileNames().filter((name) => own.test(name)).map((name) => name.slice(0, -5))
-    .map((id) => ({ id, time: id.slice(SCHEDULED_PREFIX.length + jobId.length + 1) }));
-  const checkpoints = abandonedRunCheckpoints(jobId).map((id) => ({ id, time: id.slice(id.indexOf("-") + 1), checkpoint: true }));
-  const sessions = [...runs, ...checkpoints].sort((a, b) => a.time.localeCompare(b.time));
+  const openChats = openChatRecords();
+  if (!openChats) return;
+  // A clock correction must never discard the session just saved.
+  const time = ({ id, recovery }) => id.slice(recovery ? id.indexOf("-") + 1 : SCHEDULED_PREFIX.length + jobId.length + 1);
+  const sessions = listSessions().filter(entry => prunableRun(entry, jobId, openChats))
+    .sort((a, b) => Number(a.id === newestId) - Number(b.id === newestId) || time(a).localeCompare(time(b)));
   const removed = [];
   const conversations = [];
   try {
     for (const session of sessions.slice(0, Math.max(0, sessions.length - keep))) {
-      if (session.checkpoint && !stillAbandonedCheckpoint(session.id, jobId)) continue;
-      conversations.push(conversationOf(session.id));
+      // Recheck the file before deletion, even if the listing came from cache.
+      let current;
+      try { current = loadSession(session.id); } catch { continue; }
+      if (!prunableRun(current, jobId, openChats)) continue;
+      conversations.push(current.conversationId || current.id);
       try { unlinkSync(sessionPath(session.id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
       removed.push(session.id);
     }

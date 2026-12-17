@@ -11,7 +11,7 @@ const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-sessions-'));
 const home = join(fixture, 'home');
 fs.mkdirSync(home);
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
-const { CONFIG_DIR, SESSION_DIR } = await import('../src/constants.js');
+const { CONFIG_DIR, SESSION_DIR, OPEN_CHATS_PATH } = await import('../src/constants.js');
 const schedule = await import('../src/schedule.js');
 const sessions = await import('../src/sessions.js');
 const { PROCESS_STARTED_AT } = await import('../src/process-owner.js');
@@ -96,6 +96,32 @@ test('recovery checkpoints skip reloading their own file and write compact JSON'
   // Pretty-printed legacy files still load.
   fs.writeFileSync(sessions.sessionPath('legacy-pretty'), JSON.stringify(sessions.serializeSession(state('legacy')), null, 2));
   assert.equal(sessions.loadSession('legacy-pretty').title, 'legacy');
+});
+
+test('scheduled pruning respects pinned records and the job saved in the file', () => {
+  const jobId = 'daily';
+  const pinned = sessions.saveSession(state('Important'), { scheduledJob: jobId }).id;
+  sessions.updateSavedConversation([pinned], { kept: true });
+  const other = sessions.saveSession(state('Other'), { scheduledJob: 'daily-2026-01-01T' }).id;
+  const old = sessions.saveSession(state('Old'), { scheduledJob: jobId }).id;
+  sessions.pruneScheduledSessions(jobId, 0);
+  assert.equal(sessions.sessionExists(old), false);
+  assert.equal(sessions.sessionExists(pinned), true);
+  assert.equal(sessions.sessionExists(other), true);
+});
+
+test('scheduled pruning leaves open chats and the run just saved after a clock correction', (t) => {
+  const scheduledJob = 'clock';
+  const open = sessions.saveSession(state('Open'), { scheduledJob }).id;
+  const old = sessions.saveSession(state('Old'), { scheduledJob }).id;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 60_000 });
+  const newest = sessions.saveSession(state('Latest'), { scheduledJob }).id;
+  fs.writeFileSync(OPEN_CHATS_PATH, JSON.stringify({ chats: [{ sessionId: open }] }));
+  try { sessions.pruneScheduledSessions(scheduledJob, 1, newest); }
+  finally { fs.unlinkSync(OPEN_CHATS_PATH); }
+  assert.equal(sessions.sessionExists(open), true);
+  assert.equal(sessions.sessionExists(old), false);
+  assert.equal(sessions.sessionExists(newest), true);
 });
 
 test('scheduled-run sessions are pruned per job', () => {

@@ -101,6 +101,16 @@ async function tickOnce(runJob, options = {}) {
 
 const finishedRun = async () => ({ outcome: "Finished", sessionId: "s1", runRecord: "recorded by the run" });
 
+test("a job never prunes personal conversations that happen to share its title", async () => {
+  const job = schedule.addJob({ name: "Weekly", schedule: "every 1h", prompt: "Check." });
+  const ids = Array.from({ length: 6 }, (_, index) => sessions.saveSession({
+    title: "[Scheduled] Weekly", messages: [{ role: "user", content: `My own conversation ${index}` }],
+  }).id);
+  const result = await runScripted(job.id, async () => final("Checked."));
+  assert.ok(result.sessionId);
+  assert.deepEqual(ids.filter(id => !sessions.sessionExists(id)), []);
+});
+
 test("Run now on a paused scheduled task runs it once and leaves it paused", async () => {
   const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail." });
   schedule.setJobEnabled(task.id, false);
