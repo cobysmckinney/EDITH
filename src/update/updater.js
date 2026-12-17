@@ -442,7 +442,7 @@ export async function checkReleaseTree(directory, files, { signal } = {}) {
     const file = listed.get(path);
     if (!file) throw wrong(`holds ${path}, which its signed manifest does not list`);
     listed.delete(path);
-    const actual = await hashFile(join(directory, ...path.split("/")));
+    const actual = await hashFile(join(directory, ...path.split("/")), { signal });
     if (actual.size !== file.size || actual.sha256 !== file.sha256) throw wrong(`file ${path} did not match its signed checksum`);
   }
   if (listed.size) throw wrong(`is missing ${[...listed.keys()][0]}`);
@@ -454,7 +454,8 @@ export async function checkReleaseTree(directory, files, { signal } = {}) {
 // archive already on disk (the installer downloaded it to run this code);
 // it is checked again here and left where it is.
 async function unpackSource(manifest, staging, { sourceArchive, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
-  const local = sourceArchive ? await hashFile(sourceArchive).catch(() => null) : null;
+  const local = sourceArchive ? await hashFile(sourceArchive, { signal }).catch(() => null) : null;
+  signal?.throwIfAborted();
   const reuse = local?.size === manifest.source.size && local?.sha256 === manifest.source.sha256;
   const archive = reuse ? sourceArchive : `${staging}.zip`;
   try {
@@ -489,7 +490,9 @@ export async function addModules(manifest, fingerprint, folder, { baseUrl = upda
   const build = fingerprint && manifest.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platformKey] : null;
   if (!build) {
     onProgress({ phase: "installing dependencies" });
+    signal?.throwIfAborted();
     await install(folder, node);
+    signal?.throwIfAborted();
     return "npm";
   }
   const archive = `${folder}.modules.zip`;
@@ -498,6 +501,7 @@ export async function addModules(manifest, fingerprint, folder, { baseUrl = upda
       onProgress: (progress) => onProgress({ ...progress, phase: "downloading dependencies" }),
       mismatch: "The downloaded dependencies did not match their signed checksum, so nothing was installed. Try again." });
     onProgress({ phase: "unpacking dependencies" });
+    signal?.throwIfAborted();
     extract(archive, folder);
   } finally { rmSync(archive, { force: true }); }
   if (!existsSync(join(folder, "node_modules"))) throw new Error("The downloaded dependencies archive has no node_modules folder.");
@@ -525,6 +529,7 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
       copyFileSync(join(staging, "package.json"), join(building, "package.json"));
       copyFileSync(join(staging, "package-lock.json"), join(building, "package-lock.json"));
       source = await addModules(manifest, fingerprint, building, { baseUrl, retrieve, downloadFile, onProgress, signal, extract, install, node, platformKey });
+      signal?.throwIfAborted();
       writeFileSync(join(building, COMPLETE_MARKER), `${fingerprint}\n`);
       removeTree(shared);
       renameWithRetry(building, shared);
@@ -576,6 +581,7 @@ function restampRelease(directory, manifest) {
 export async function stageVersion(manifest, { root, trees = [], sourceArchive = null, baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, env = process.env, extract = extractZip, install = installModules,
   platformKey = `${process.platform}-${process.arch}`, prepareRuntime = null, record = recordDiagnostic } = {}) {
+  signal?.throwIfAborted();
   const commit = validCommit(manifest.commit);
   if (!commit) throw new Error("The release manifest has an invalid commit.");
   const directory = versionPath(root, commit);
@@ -587,6 +593,7 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
   removeTree(staging);
   mkdirSync(staging, { recursive: true });
   const timed = async (phase, work) => {
+    signal?.throwIfAborted();
     const started = Date.now();
     const result = await work();
     record("update_stage", { phase, duration_ms: Date.now() - started, ...(result && typeof result === "object" ? result : {}) });
@@ -606,6 +613,9 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
           signal, onProgress: (progress) => onProgress({ ...progress, phase: "downloading runtime" }) });
       });
     }
+    // A dependency install or runtime preparation can finish after the
+    // caller cancelled. Never publish the staging folder in that case.
+    signal?.throwIfAborted();
     writeReleaseStamp(staging, manifest);
     writeFileSync(join(staging, COMPLETE_MARKER), `${JSON.stringify({ commit, staged: new Date().toISOString(), modules: modules.source })}\n`);
     removeTree(directory);

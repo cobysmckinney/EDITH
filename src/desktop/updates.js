@@ -250,6 +250,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       await stage(latest, { root, trees: [packageRoot], baseUrl: updateBaseUrl(env), env, signal: controller.signal,
         retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, prepareRuntime,
         onProgress: (progress) => { if (!disposed) setProgress(progress); } });
+      if (disposed) return;
       // Kept on disk either way; only the channel still chosen is switched.
       if (readActive(root).channel === channel) activateVersion(root, channel, latest);
       prune();
@@ -280,15 +281,15 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
 
   // Leaves in the inbox what the task needs for latest: the release
   // envelopes the check read, and its files, each checked against the signed
-  // manifest. Returns the names placed. Best effort: what is not there the
-  // task downloads itself.
-  async function fillInbox(inbox, latest, envelopes, signal) {
-    const placed = [];
+  // manifest. Record each file as we go so cancellation can clean up even
+  // a partial transfer. The task downloads any missing files itself.
+  async function fillInbox(inbox, latest, envelopes, signal, placed) {
     try { updateTask.removeOwn(inbox); } catch { /* the task clears it */ }
     for (const [channel, bytes] of envelopes) {
       try { placed.push(updateTask.putEnvelope(inbox, channel, bytes)); } catch { /* the task reads the server */ }
     }
     for (const file of inboxFiles(latest)) {
+      signal.throwIfAborted();
       try {
         placed.push(await updateTask.putBlob(inbox, file, { baseUrl: updateBaseUrl(env), retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, signal,
           onProgress: (progress) => { if (!disposed) setProgress(progress); } }));
@@ -297,7 +298,6 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
         recordDiagnostic("update_inbox", { ok: false, error });
       }
     }
-    return placed;
   }
 
   // Starts the task and follows its status file until the run it started
@@ -313,6 +313,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     start();
     for (;;) {
       await pause(taskPollMs, signal);
+      signal.throwIfAborted();
       if (now() - begun > taskLimitMs) throw new Error("The Wingman Update task did not finish in time.");
       const status = updateTask.status();
       const startedAt = Date.parse(status?.startedAt ?? "");
@@ -343,12 +344,15 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const started = Date.now();
     controller = new AbortController();
     const { signal } = controller;
-    let placed = [], inbox = null, taskRunning = false;
+    const placed = [];
+    let inbox = null, taskRunning = false;
     set({ phase: "updating", error: "", progress: { phase: "downloading", received: 0, total: 0 } });
     try {
       inbox = updateTask.inbox();
-      if (inbox) placed = await fillInbox(inbox, latest, envelopes, signal);
+      if (inbox) await fillInbox(inbox, latest, envelopes, signal, placed);
+      signal.throwIfAborted();
       setProgress({ phase: "updating", step: null, percent: null });
+      signal.throwIfAborted();
       taskRunning = true;
       const status = await followTask(signal);
       taskRunning = false;
@@ -372,6 +376,8 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   async function checkNow() {
     if (BUSY.has(state.phase) || disposed) return view();
     const channel = readActive(root).channel;
+    const checking = new AbortController();
+    controller = checking;
     set({ phase: "checking", error: "", progress: null });
     try {
       // The release envelopes the check reads (and verifies), for the inbox.
@@ -382,9 +388,8 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
         if (named && bytes instanceof Uint8Array) envelopes.set(named, bytes);
         return bytes;
       };
-      const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: keepEnvelopes, nodeVersion });
-      // The window closed during the check: dispose() had no download to
-      // stop yet, so none may start now. A new window checks for itself.
+      const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: keepEnvelopes, nodeVersion, signal: checking.signal });
+      // A new window checks for itself, even if the old check resolved.
       if (disposed) return view();
       const automatic = automaticState();
       const needsAdmin = result.available ? adminNeeded() : null;
@@ -398,8 +403,12 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       if (result.available && !blocker && viaTask) updateThroughTask(result.latest, channel, envelopes).catch(failed);
       else if (result.available && !blocker && !needsAdmin) download(result.latest, channel).catch(failed);
     } catch (error) {
+      if (disposed) return view();
       set({ phase: "error", error: error.message });
       recordDiagnostic("update_check", { ok: false, mode: channel, error });
+    } finally {
+      // A download started above now owns its own controller.
+      if (controller === checking) controller = null;
     }
     return view();
   }
@@ -504,6 +513,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   // switched (and its release installed) as one.
   async function setChannel(channel) {
     if (!CHANNELS.includes(channel)) throw new Error("Choose stable or beta.");
+    if (disposed) return view();
     if (blocker) throw new Error(blocker);
     if (BUSY.has(state.phase)) throw new Error("Wait for the current update check or download to finish.");
     if (platform === "win32" && !canChange(root)) {
@@ -545,7 +555,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   }
 
   function start() {
-    if (blocker || disposed) return;
+    if (blocker || disposed || timers.length) return;
     const tick = () => { checkNow().catch(() => {}); };
     const first = setTimeout(tick, firstCheckMs);
     const every = setInterval(tick, intervalMs);

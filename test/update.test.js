@@ -360,6 +360,26 @@ test("one failed download stops the others, and staging fails with its error onc
   assert.equal(running.size, 0);
 });
 
+test("cancellation during runtime preparation cannot publish or restamp a release", async t => {
+  const root = mkdtempSync(join(tmpdir(), "wingman-stage-abort-"));
+  t.after(() => removeTree(root));
+  installedCopy(root);
+  const staged = channelRelease({ "src/main.js": "// new", "src/desktop/electron-runtime.json": "{}" });
+  const manifest = parseChannelManifest(staged.bytes, "stable");
+  const server = await releaseServer(t, published(staged));
+  const controller = new AbortController();
+  const options = { root, baseUrl: server.baseUrl, record: () => {} };
+  const folder = versionPath(root, manifest.commit);
+  await assert.rejects(stageVersion(manifest, { ...options, signal: controller.signal,
+    prepareRuntime: async () => { controller.abort(new Error("closed during preparation")); } }), /closed during preparation/);
+  assert.equal(existsSync(folder), false);
+  assert.equal(existsSync(join(root, "versions", `.staging-${manifest.commit}`)), false);
+  await stageVersion(manifest, options);
+  const original = readFileSync(join(folder, "release.json"), "utf8");
+  await assert.rejects(stageVersion({ ...manifest, channel: "beta" }, { ...options, signal: controller.signal }), /closed during preparation/);
+  assert.equal(readFileSync(join(folder, "release.json"), "utf8"), original);
+});
+
 test("channels keep their own release, the launcher picks the active one, and unused releases are pruned", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-versions-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -706,6 +726,64 @@ test("an update check still running when the window closes starts no download", 
   assert.equal(readActive(root).stable, null);
 });
 
+test("starting automatic update checks twice keeps one schedule and closing clears it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let checks = 0;
+  const { controller } = controllerFor(t, { firstCheckMs: 10, intervalMs: 100, check: async () => {
+    checks++;
+    return { available: false, latest: null };
+  } });
+  controller.start();
+  t.mock.timers.tick(5);
+  controller.start();
+  t.mock.timers.tick(5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  t.mock.timers.tick(5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  t.mock.timers.tick(85);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 2);
+  controller.dispose();
+  t.mock.timers.tick(200);
+  assert.equal(checks, 2);
+});
+
+test("closing during the update check aborts it and suppresses its late error", async t => {
+  const pending = Promise.withResolvers();
+  const phases = [];
+  let signal;
+  const { controller } = controllerFor(t, { onChange: view => phases.push(view.phase),
+    check: (_root, _channel, options) => { signal = options.signal; return pending.promise; } });
+  const checking = controller.checkNow();
+  controller.dispose();
+  pending.reject(new Error("the window closed"));
+  await checking;
+  assert.equal(signal?.aborted, true);
+  assert.deepEqual(phases, ["checking"]);
+});
+
+test("a late stage completion after the window closes cannot switch releases or publish progress", async t => {
+  const pending = Promise.withResolvers();
+  const phases = [];
+  let signal;
+  const { root, controller } = controllerFor(t, { onChange: view => phases.push(view.phase),
+    stage: (_manifest, options) => { signal = options.signal; return pending.promise; } });
+  await controller.checkNow();
+  assert.equal(phases.at(-1), "downloading");
+  const beforeClose = [...phases];
+  controller.dispose();
+  assert.ok(signal.aborted);
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readActive(root).stable, null);
+  await controller.setChannel("beta");
+  assert.equal(readActive(root).channel, "stable");
+  assert.deepEqual(phases, beforeClose);
+  assert.equal(existsSync(join(root, "versions", ".staging.lock")), false);
+});
+
 test("a version bump alone does not count as changed dependencies", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-lock-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -936,6 +1014,33 @@ test("where the update task is on, a newer release goes into its inbox and the t
   await taskSettled(controller);
   assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip"]);
   controller.dispose();
+});
+
+test("closing while filling the update inbox never starts the task and cleans up just this attempt's files", async t => {
+  for (const lateSuccess of [false, true]) {
+    const stand = taskStandIn();
+    const started = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const views = [];
+    stand.task.putBlob = async (_inbox, file) => {
+      if (file.url.endsWith("/source.zip")) return "source";
+      started.resolve();
+      return pending.promise;
+    };
+    const { controller, latest } = controllerFor(t, { ...ADMIN, updateTask: stand.task, platformKey: "win32-x64",
+      onChange: view => views.push(view.phase),
+      check: async () => ({ latest: withArchives(latest), available: true }) });
+    await controller.checkNow();
+    await started.promise;
+    const beforeClose = [...views];
+    controller.dispose();
+    if (lateSuccess) pending.resolve("modules");
+    else pending.reject(new Error("closed"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stand.calls.start, 0);
+    assert.deepEqual(stand.calls.removed, [null, lateSuccess ? ["source", "modules"] : ["source"]]);
+    assert.deepEqual(views, beforeClose);
+  }
 });
 
 test("when Windows does not start the task, or its run fails, Install update is offered", async (t) => {
