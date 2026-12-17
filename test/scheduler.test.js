@@ -5,6 +5,9 @@ process.env.TZ = 'America/New_York';
 import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -161,6 +164,50 @@ test('a timed-out job whose kill fails is still reported, so the scheduler goes 
     assert.match(result.error, /did not exit/);
     assert.deepEqual(stopped, [pid]);
   } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
+});
+
+test('an unconfirmed stop holds only that job until its child actually exits', async () => {
+  const child = Object.assign(new EventEmitter(), {
+    pid: process.pid, stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null,
+    connected: true, disconnect() { child.connected = false; },
+  });
+  const spawn = mock.method(childProcess, 'spawn', () => child);
+  syncBuiltinESMExports();
+  schedule.updateJobs(() => [job('stillalive')]);
+  const runs = [], killed = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async (entry, options) => {
+    runs.push(entry.id);
+    if (runs.length > 1) return { outcome: 'Finished' };
+    return scheduler.spawnJobProcess(entry, { ...options, timeoutMs: 1, killGraceMs: 5, stop: async () => {
+      child.emit('error', new Error('the process could not be stopped'));
+      return false;
+    } });
+  } });
+  const kill = async pid => { killed.push(pid); return true; };
+  try {
+    await loop.tick();
+    const stuck = schedule.findJob('stillalive');
+    assert.equal(stuck.last_status, 'Timed out');
+    assert.equal(stuck.child_pid, child.pid);
+    assert.equal(child.connected, false, 'the child also loses its IPC owner');
+    assert.equal(scheduler.stopJobRun(stuck, { kill }), true);
+    schedule.queueJobRun(stuck.id);
+    schedule.updateJobs(entries => [...entries, job('unrelated')]);
+    await loop.tick();
+    assert.deepEqual(runs, ['stillalive', 'unrelated']);
+    child.exitCode = 1;
+    child.emit('exit', 1);
+    child.emit('close', 1);
+    assert.equal(schedule.findJob(stuck.id).child_pid, undefined);
+    assert.equal(scheduler.stopJobRun(stuck, { kill }), false, 'a stale record cannot target a reused pid');
+    assert.deepEqual(killed, [child.pid]);
+    await loop.tick();
+    assert.deepEqual(runs, ['stillalive', 'unrelated', 'stillalive']);
+  } finally {
+    loop.stop();
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('with schedule.json damaged, a due task still runs from the last good copy and the notice is there (#778)', async () => {

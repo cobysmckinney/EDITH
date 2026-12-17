@@ -339,6 +339,26 @@ function workspaceMissing(job) {
   try { return !statSync(job.workspace).isDirectory(); } catch { return true; }
 }
 
+// A timeout report need not mean the child exited. Keep its actual handle
+// until exit so a later stop never acts on a recycled timed-out PID.
+const stoppingChildren = new Map();
+
+function watchTimedOutChild(job, child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  stoppingChildren.set(job.id, child);
+  child.once("exit", () => {
+    if (stoppingChildren.get(job.id) !== child) return;
+    stoppingChildren.delete(job.id);
+    try {
+      if (findJob(job.id)?.child_pid !== child.pid) return;
+      updateJobs(jobs => jobs.map(entry => entry.id === job.id && entry.child_pid === child.pid && entry.last_status !== "running"
+        ? withoutChild(entry) : entry));
+    } catch (error) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error }); }
+  });
+  // The child's own fence can still stop it if the system kill failed.
+  try { if (child.connected) child.disconnect(); } catch { /* already disconnected */ }
+}
+
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
 // env: more variables for the run (OWNER_NOTIFIES_ENV when the scheduler's
@@ -378,10 +398,18 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = scheduled
       Promise.resolve().then(() => stop(child)).catch(() => {});
       grace = setTimeout(() => {
         recordDiagnostic("scheduled_job_kill_unconfirmed", { job: job.id, phase: "scheduler" });
+        watchTimedOutChild(job, child);
         resolve({ outcome: "Timed out", error: `Job process (pid ${child.pid}) did not exit after it was stopped.`, timeoutMs });
       }, killGraceMs);
     }, timeoutMs);
-    child.on("error", (error) => { clearTimeout(timer); clearTimeout(grace); resolve({ outcome: "Failed to start", error: error.message }); });
+    child.on("error", (error) => {
+      // A failed kill or IPC send also emits error. A process that started
+      // still has to exit, or run through the timeout and grace period.
+      if (child.pid) return;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      resolve({ outcome: "Failed to start", error: error.message });
+    });
     child.on("close", (code) => {
       clearTimeout(timer);
       clearTimeout(grace);
@@ -404,11 +432,18 @@ function jobExists(id) {
 // own fence (installScheduledJobFence), so nothing is killed then.
 // Returns whether a process was told to stop.
 export function stopJobRun(job, { kill = killProcessTree } = {}) {
-  if (job?.last_status !== "running" || !Number.isSafeInteger(job.child_pid)) return false;
+  if (!Number.isSafeInteger(job?.child_pid)) return false;
+  const stopping = stoppingChildren.get(job.id);
+  if (stopping ? stopping.pid !== job.child_pid : job.last_status !== "running") return false;
   if (!schedulerStatus().running || !processAlive(job.child_pid, job.child_started)) return false;
   Promise.resolve(kill(job.child_pid)).then((stopped) => {
     // The tree kill failed (taskkill missing or refused): stop the run itself.
-    if (!stopped) { try { process.kill(job.child_pid, "SIGKILL"); } catch { /* already gone */ } }
+    if (!stopped) {
+      try {
+        if (stopping) stopping.kill("SIGKILL");
+        else process.kill(job.child_pid, "SIGKILL");
+      } catch { /* already gone */ }
+    }
   }).catch(() => {});
   return true;
 }
@@ -463,6 +498,9 @@ function markStarted(job, now) {
   updateJobs((jobs) => jobs.map((entry) => {
     if (entry.id !== job.id) return entry;
     if (!entry.enabled || entry.next_run_at !== job.next_run_at || Date.parse(entry.next_run_at) > now) return entry;
+    // A previous run may have timed out without leaving yet, including
+    // under another scheduler. Leave its next slot intact until it exits.
+    if (stoppingChildren.has(job.id) || processAlive(entry.child_pid, entry.child_started)) return entry;
     // A new run starts clean: an earlier run's error note no longer applies.
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
     // this once and stays paused. The slot's Run now and network-wait marks
@@ -475,7 +513,7 @@ function markStarted(job, now) {
     catch (error) { unreadable = true; return unreadableSchedule(entry, error); }
     claimed = true;
     // A bot with no further slot stays active and waits to be run again.
-    return { ...rest, last_run_at: new Date(now).toISOString(), last_status: "running",
+    return { ...withoutChild(rest), last_run_at: new Date(now).toISOString(), last_status: "running",
       next_run_at: next, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
   }));
   if (unreadable) recordDiagnostic("scheduled_job_schedule_unreadable", { job: job.id, phase: "scheduler" });
@@ -496,8 +534,10 @@ function markWaitingForNetwork(job) {
 
 // kept: bounded fields a direct job's kind keeps on the job (keptFields).
 function markFinished(job, result, kept = {}) {
+  const stopping = stoppingChildren.get(job.id);
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id
-    ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
+    ? { ...(stopping && entry.child_pid === stopping.pid ? entry : withoutChild(entry)),
+      last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
       ...kept } : entry));
 }
 
