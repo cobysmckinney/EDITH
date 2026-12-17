@@ -16,6 +16,7 @@ import { accountSummary } from "./token-store.js";
 // An access token this close to expiry is renewed before use.
 const RENEW_MARGIN_MS = 5 * 60_000;
 const MAX_SIGN_IN_URL_CHARS = 2_000;
+const CHANGING_SIGN_IN = "The Microsoft 365 sign-in was being updated by another Wingman process. Nothing is wrong with it; try again.";
 export const SIGN_IN_METHODS = ["browser", "device_code"];
 
 // The public sign-in summary stays the same through silent renewals. An
@@ -53,6 +54,19 @@ export function createGraphSession({
   let saving = Promise.resolve();
   let writing = false;
 
+  // Reading a protected record can take a while. A sign-out or replacement
+  // during that read supersedes even a successfully decrypted record.
+  async function readCurrentSignIn() {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const version = store.version();
+      let loaded = null;
+      let failure = "";
+      try { loaded = version ? await store.load() : null; } catch (error) { failure = error.message; }
+      if (version === store.version()) return { version, loaded, failure };
+    }
+    return { version: -1, loaded: null, failure: CHANGING_SIGN_IN };
+  }
+
   // Picks up a sign-in, renewal or sign-out made by another Wingman process.
   // While this process is writing the store, the change on disk is its own.
   // A read that failed (the PowerShell or keyring call can time out once) is
@@ -60,18 +74,16 @@ export function createGraphSession({
   function sync() {
     if (!store.persistent || writing || store.version() === loadedVersion) return Promise.resolve();
     syncing ??= (async () => {
-      const version = store.version();
       const held = record;
-      let loaded = null;
-      let failure = "";
-      try { loaded = version ? await store.load() : null; } catch (error) { failure = error.message; }
+      const { version, loaded, failure } = await readCurrentSignIn();
       // A sign-in made here while the store was being read is newer than what was read.
       if (record !== held) return;
       record = loaded;
       problem = failure;
       access = null;
       renewedAt = 0;
-      if (failure) unreadVersion = version; else loadedVersion = version;
+      unreadVersion = failure ? version : -1;
+      loadedVersion = failure ? -1 : version;
     })().finally(() => { syncing = null; });
     return syncing;
   }
@@ -123,7 +135,7 @@ export function createGraphSession({
     checkedTenants.add(key);
     const from = cloudNamed(current.cloud);
     const actual = await tenantsOtherCloud(from, current.tenant);
-    if (!actual || record !== current) return current;
+    if (!actual || !stillCurrent(current)) return current;
     const next = { ...current, cloud: actual.name, scope: rescope(current.scope, from, actual) };
     checkedTenants.add(`${next.cloud}|${next.tenant}`);
     record = next;
@@ -134,21 +146,28 @@ export function createGraphSession({
     return next;
   }
 
-  // One renewal against `current`. An answer for a record that was replaced
-  // meanwhile is dropped: it belongs to the old record.
+  // No other caller need have noticed a sign-out or replacement yet. Drop
+  // that answer and let accessToken pick up the new state after the renewal.
+  function stillCurrent(current) {
+    return record === current && (!store.persistent || writing || store.version() === loadedVersion);
+  }
+
+  // One renewal against `current`.
   async function renew(current) {
     current = await inTenantsCloud(current);
+    if (!stillCurrent(current)) return;
     let tokens;
     try {
       tokens = await refreshTokens({ cloud: cloudNamed(current.cloud), tenant: current.tenant, clientId: current.client_id,
         refreshToken: current.refresh_token, scope: current.scope }, { fetch, now });
     } catch (error) {
-      if (!(error instanceof GraphAuthError) || !error.interactionRequired || record !== current) throw error;
+      if (!stillCurrent(current)) return;
+      if (!(error instanceof GraphAuthError) || !error.interactionRequired) throw error;
       access = null;
       problem = `Microsoft needs ${current.account?.username || "the user"} to sign in again (${error.code}): ${error.message}`;
       throw new SignInRequired(problem, { expired: true });
     }
-    if (record !== current) return;
+    if (!stillCurrent(current)) return;
     access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
     renewedAt = now();
     // Microsoft replaces the refresh token on use; keep the newest one.
@@ -198,12 +217,13 @@ export function createGraphSession({
       // token request's own timeout, not by any one caller's cancellation.
       renewing ??= renewCurrent().finally(() => { renewing = null; });
       await renewing;
+      await sync();
       requireSignIn();
       checkAccount();
     }
     // The record changed again during the second renewal. The sign-in is still
     // there, so this is not a reason to send the user through a new one.
-    if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another Wingman process. Nothing is wrong with it; try again.");
+    if (!access) throw new Error(CHANGING_SIGN_IN);
     return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions,
       account: { username: record.account?.username ?? "", objectId: record.account?.object_id ?? "" } };
   }

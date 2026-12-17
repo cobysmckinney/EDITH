@@ -805,13 +805,14 @@ test("moving a saved sign-in to its tenant's cloud never brings back one another
     return identity.fetch(url, init);
   };
   const { session } = sessionWith({ identity, store, fetch });
-  const pending = session.accessToken().catch(() => {});
+  const pending = session.accessToken();
   await discovering;
   store.replace(null);
   signedOut();
-  await pending;
+  await assert.rejects(pending, SignInRequired);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(store.saved, null, "the sign-in the user removed stays removed");
+  assert.equal(identity.requests.filter(({ form }) => form.grant_type === "refresh_token").length, 0);
   await assert.rejects(session.accessToken(), SignInRequired);
 });
 
@@ -1006,6 +1007,38 @@ test("a sign-in made, renewed or removed by another Wingman process is picked up
   assert.equal(second.session.status().renewedAt, 0);
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
   assert.equal(second.session.status().renewedAt, 0);
+});
+
+test("a sign-out during a slow read of the saved sign-in cannot renew the removed account", async () => {
+  const store = fakeStore();
+  await sessionWith({ store }).session.signIn({ cloud: "Global" });
+  const load = store.load;
+  store.load = async () => {
+    const previous = await load();
+    store.replace(null);
+    return previous;
+  };
+  const { session, identity } = sessionWith({ store });
+  await assert.rejects(session.accessToken(), error => error instanceof SignInRequired && !error.expired);
+  assert.equal(identity.requests.length, 0, "a sign-out ended the pending read");
+  assert.equal(session.status().signedIn, false);
+});
+
+test("one caller sees a concurrent sign-out even without a second caller checking the store", async () => {
+  for (const expired of [false, true]) {
+    const store = fakeStore();
+    const identity = fakeIdentity();
+    const { session } = sessionWith({ identity, store, fetch: async (url, init) => {
+      const response = await identity.fetch(url, init);
+      if (new URLSearchParams(init.body).get("grant_type") === "refresh_token") store.replace(null);
+      return response;
+    } });
+    await session.signIn({ cloud: "Global" });
+    if (expired) identity.state.refreshError = { error: "invalid_grant", error_description: "Expired" };
+    assert.equal((await session.refresh()).state, "signed_out");
+    assert.equal(session.status().renewedAt, 0);
+    assert.equal(store.saved, null);
+  }
 });
 
 test("a renewal finishing after another process signed out does not save the sign-in back (#380)", async () => {
