@@ -295,6 +295,10 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
+    // The user can switch to Plan while the tool is being checked. Recheck
+    // only the mode, since a child's full admission also spends a tool call.
+    const modeRefusal = ctx.admitInMode(tool, turn);
+    if (modeRefusal) return modeRefusal;
     // A feature assessment may mark one call as running elevated (change_*
     // through the chat's elevated session): same badge and no Always allow.
     const elevated = definition?.elevated === true || assessment?.elevated === true;
@@ -356,6 +360,8 @@ export function installToolDispatch(ctx) {
       const approved = await confirmSerially(request, { ...context, ...always, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
       checkTurn(turn);
+      const changedMode = ctx.admitInMode(tool, turn);
+      if (changedMode) return changedMode;
       if (approved === "always" && offer?.rule) {
         try {
           // The desktop runs chats in its main process: the save waits for
@@ -380,6 +386,8 @@ export function installToolDispatch(ctx) {
     const result = await awaitWithSignal(Promise.resolve().then(() => {
       checkTurn(turn);
       if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
+      const planned = ctx.admitInMode(tool, turn);
+      if (planned) return planned;
       // Features recheck what their claim bound before approval.
       const featureRefusal = checkFeatureCall(ctx.featureStates, tool, featureClaims.get(tool),
         hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));

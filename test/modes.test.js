@@ -91,6 +91,29 @@ test("a plan that is not approved keeps the chat in plan mode and the model wait
   agent.quit();
 });
 
+test("switching to Plan while an approval is open prevents the pending change", async (t) => {
+  const awaiting = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const ui = mockUi({ approve: () => { awaiting.resolve(); return answer.promise; } });
+  let round = 0, latest;
+  const { agent } = await agentWith(async (messages) => {
+    latest = messages;
+    return round++ === 0 ? calls(["make_directory", { path: "pending-change" }]) : final();
+  }, ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Create the directory");
+  await awaiting.promise;
+  agent.setApprovalMode("plan");
+  answer.resolve(true);
+  await running;
+  assert.equal(agent.approvalMode, "plan");
+  assert.equal(existsSync(join(workspace, "pending-change")), false);
+  const result = results(latest).at(-1);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /plan mode is read-only/);
+});
+
 test("auto runs changes without asking even with CONFIRM_TOOLS=1; ask asks even without it", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   let count = 0;
