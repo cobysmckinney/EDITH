@@ -232,7 +232,7 @@ for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
   });
 }
 
-for (const command of ["/task new", "/learn how to file reports", "/author-skill file-reports", "/tools test", "/stop", "/continue", "Go on"]) {
+for (const command of ["/task new", "/learn how to file reports", "/author-skill file-reports", "/tools test", "/stop", "/continue", "Go on", "Failed continuation"]) {
   test(`an unread follow-up to a paused task stays with that task after ${command}`, async (t) => {
     config("RECOVERY_ENABLED=1\n");
     const entered = deferred(), release = deferred(), followUps = [];
@@ -252,13 +252,20 @@ for (const command of ["/task new", "/learn how to file reports", "/author-skill
     await run;
     assert.equal(agent.sessionSnapshot().openTask.outcome, "Paused");
     if (command === "/stop") await agent.submit("/mode ask"); // cancels the timer, but the task is still paused
+    // Fail while preparing the linked turn, just before it takes ownership
+    // of the saved follow-up. The desktop still returns the text on finish.
+    if (command === "Failed continuation") {
+      const follow = ui.follow;
+      ui.follow = () => { ui.follow = follow; throw new Error("fixture: failed to prepare turn"); };
+    }
     await agent.submit(command);
     const linked = command === "/continue" || command === "Go on";
     assert.deepEqual(followUps, [
       { status: "queued", text: "Read the appendix" },
       { status: linked ? "applied" : "cancelled", text: "Read the appendix" },
     ]);
-    if (command === "/task new" || command === "/tools test" || command === "/stop") {
+    if (command === "Failed continuation") assert.equal(agent.sessionSnapshot().openTask.outcome, "Needs attention");
+    if (command === "/task new" || command === "/tools test" || command === "/stop" || command === "Failed continuation") {
       assert.equal(sessions.loadSession(agent.recoveryId).taskUpdate.status, "cancelled");
       await agent.submit("Completely separate work");
     }

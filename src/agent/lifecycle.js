@@ -64,9 +64,12 @@ export function installLifecycle(ctx) {
 
   // Once the composer gets the text back, a linked turn must not read the
   // same update from recovery. A paused task has no operation until it resumes.
-  function cancelUnreadFollowUp() {
+  function cancelUnreadFollowUp(linkedTaskId) {
     const update = ctx.latestTaskUpdate;
-    if (update?.status !== "received" || (ctx.operation && !ctx.operation.pendingUpdate)) return false;
+    if (update?.status !== "received") return false;
+    // A linked request can fail before it copies the saved update into
+    // pendingUpdate. Only that same task may hand the saved text back.
+    if (ctx.operation && !ctx.operation.pendingUpdate && (!linkedTaskId || linkedTaskId !== update.taskId)) return false;
     ctx.latestTaskUpdate = { ...update, status: "cancelled" };
     if (ctx.operation) ctx.operation.pendingUpdate = null;
     ctx.followUp("cancelled", update.text);
