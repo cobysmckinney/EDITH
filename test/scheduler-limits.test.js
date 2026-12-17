@@ -163,6 +163,28 @@ test("a run due while offline waits, keeps its slot, and starts once when the ne
   assert.ok(recorded.includes("scheduled_job_network_back"));
 });
 
+test("stopping during a provider check leaves the due run for the next scheduler", async () => {
+  for (const online of [true, false]) {
+    const job = dueJob();
+    const checking = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const runs = [];
+    const loop = scheduler.startScheduler({
+      networkReady() { checking.resolve(); return answer.promise; },
+      runJob: async (entry) => { runs.push(entry.id); return { outcome: "Finished" }; },
+    });
+    const tick = loop.tick();
+    await checking.promise;
+    loop.stop({ endRun: true });
+    answer.resolve(online);
+    await tick;
+    assert.equal(await loop.idle(), true);
+    assert.deepEqual(runs, []);
+    assert.deepEqual(schedule.findJob(job.id), job);
+    schedule.removeJob(job.id);
+  }
+});
+
 test("the network is checked once per round of due runs, not once per run", async () => {
   dueJob("First"); dueJob("Second"); dueJob("Third");
   const { network, runs, loop, tick } = fakeScheduler();

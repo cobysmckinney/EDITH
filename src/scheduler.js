@@ -727,6 +727,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     if (!networkReady || isDirectJob(job) || isRunNow(job)) return true;
     networkCheck ??= Promise.resolve().then(() => networkReady()).then((ready) => ready !== false, () => true);
     const ready = await networkCheck;
+    if (stopped) return false;
     const key = `${job.id} ${job.next_run_at}`;
     const since = waitingForNetwork.get(key);
     if (ready || (since !== undefined && now() - since >= networkWaitMs)) {
@@ -771,7 +772,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       for (const key of waitingForNetwork.keys()) if (!slots.has(key)) waitingForNetwork.delete(key);
       for (const job of due) {
         if (stopped) break;
-        if (!await networkAllows(job)) continue;
+        if (!await networkAllows(job) || stopped) continue;
         await runIsolated(job);
         networkCheck = null;
       }
