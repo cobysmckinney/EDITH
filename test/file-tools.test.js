@@ -27,7 +27,7 @@ const { atomicWriteFile } = await import("../src/file-writes.js");
 const constants = await import("../src/constants.js");
 const { editFileTool, readFileTool, TOOL_REGISTRY, READ_MAX_CHARS } = await import("../src/tools.js");
 const { boundToolResult } = await import("../src/tool-results.js");
-const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, makeDirectoryTool, SEARCH_WORK_BUDGET_MS } = await import("../src/file-tools.js");
+const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, copyPathTool, makeDirectoryTool, SEARCH_WORK_BUDGET_MS } = await import("../src/file-tools.js");
 const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChain } = await import("../src/paths.js");
 const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/search-worker.js");
 const { runInWorkspace } = await import("../src/workspace.js");
@@ -836,6 +836,57 @@ for (const failed of [false, true]) {
     assert.deepEqual(readdirSync(destination), ["unrelated.txt"]);
     assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
   });
+}
+
+for (const move of [false, true]) {
+  const cases = ["release", "cancel", "destination"];
+  if (move) cases.push("source", "synchronous");
+  for (const during of cases) {
+    test(`folder ${move ? "move" : "copy"} rechecks paths after a busy rename: ${during}`, async (t) => {
+      const root = folder("busy-folder");
+      const source = join(root, "source"), destination = join(root, "destination");
+      mkdirSync(source);
+      writeFileSync(join(source, "draft.txt"), "original");
+      const stop = new AbortController();
+      let attempts = 0;
+      const rename = fs.renameSync;
+      const restore = mockFs(t, "renameSync", (from, to) => {
+        if (from === source) throw Object.assign(new Error("another volume"), { code: "EXDEV" });
+        if (to === destination && ++attempts === 1) {
+          if (during === "cancel") queueMicrotask(() => stop.abort());
+          if (during === "destination") mkdirSync(destination);
+          if (during === "source") writeFileSync(join(source, "later.txt"), "new");
+          throw Object.assign(new Error("scan in progress"), { code: move ? "EPERM" : "EBUSY" });
+        }
+        return rename(from, to);
+      });
+      let result;
+      try {
+        const tool = move ? movePathTool : copyPathTool;
+        const pending = tool({ source, destination }, during === "synchronous" ? {} : { signal: stop.signal });
+        if (during === "synchronous") assert.equal(pending.action, "moved");
+        result = await pending;
+      } finally { restore(); }
+      assert.deepEqual(readdirSync(root).filter(name => name.startsWith(".copy-")), []);
+      if (during === "cancel" || during === "destination") {
+        assert.match(result.error ?? "", during === "cancel" ? /cancelled/i : /already exists/i);
+        assert.equal(attempts, 1);
+        assert.equal(readFileSync(join(source, "draft.txt"), "utf8"), "original");
+        if (during === "destination") assert.deepEqual(readdirSync(destination), []);
+        else assert.equal(existsSync(destination), false);
+        return;
+      }
+      assert.equal(attempts, 2);
+      assert.equal(readFileSync(join(destination, "draft.txt"), "utf8"), "original");
+      if (during === "source") {
+        assert.match(result.error ?? "", /source changed.*not removed/i);
+        assert.equal(readFileSync(join(source, "later.txt"), "utf8"), "new");
+      } else {
+        assert.equal(result.action, move ? "moved" : "copied");
+        assert.equal(existsSync(source), !move);
+      }
+    });
+  }
 }
 
 test("a cross-volume move works when cp refuses every existing destination, including folders", (t) => {

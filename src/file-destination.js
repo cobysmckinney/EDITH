@@ -49,24 +49,32 @@ export function replaceableFile(path, { protectionOf, isKind, extension, refuse 
 const BUSY_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 const RETRY_MS = [50, 100, 200, 400, 800, 1000];
 
-// Synchronous file-tool callers use the same retry window. Agent requests
-// use the cancellable version below, so a busy file never stalls the UI.
-export function writeFileBytesSync(target, bytes, previous) {
-  return retryWhileBusy(() => atomicWriteFile(target, bytes, previous), previous ? RETRY_MS : []);
+// File and folder publication can briefly encounter a Windows indexer.
+// Retry the entire check and rename, so the next attempt still refuses a
+// conflicting destination. The action itself is synchronous. Agent
+// requests can stop during the wait.
+export function retryBusyFileSync(action) {
+  return retryWhileBusy(action, RETRY_MS);
 }
 
-// A Windows indexer can hold a recently created document open for a second
-// or two. Leave no temporary file during the wait. Each new attempt checks
-// the original revision, and a cancellation stops the wait immediately.
-export async function writeDocumentBytes(target, bytes, previous, signal) {
+export async function retryBusyFile(action, signal, delays = RETRY_MS) {
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
-    try { return atomicWriteFile(target, bytes, previous); }
+    try { return action(); }
     catch (error) {
-      if (!previous || !BUSY_CODES.has(error.code) || attempt >= RETRY_MS.length) throw error;
-      await delay(RETRY_MS[attempt], undefined, { signal });
+      if (!BUSY_CODES.has(error.code) || attempt >= delays.length) throw error;
+      await delay(delays[attempt], undefined, { signal });
     }
   }
+}
+
+export function writeFileBytesSync(target, bytes, previous) {
+  const write = () => atomicWriteFile(target, bytes, previous);
+  return previous ? retryBusyFileSync(write) : write();
+}
+
+export function writeDocumentBytes(target, bytes, previous, signal) {
+  return retryBusyFile(() => atomicWriteFile(target, bytes, previous), signal, previous ? RETRY_MS : []);
 }
 
 // What to tell the model when writing a built file failed. `busy` is the

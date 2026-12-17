@@ -7,6 +7,7 @@ import { copyFile, cp, link, mkdtemp, readdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
+import { retryBusyFile, retryBusyFileSync } from "./file-destination.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
@@ -517,7 +518,7 @@ export function deletePathTool(args = {}) {
   }
 }
 
-export function movePathTool(args = {}) {
+export function movePathTool(args = {}, { signal } = {}) {
   const source = resolveAbsPath(args.source || "");
   const destination = resolveAbsPath(args.destination || "");
 
@@ -526,6 +527,7 @@ export function movePathTool(args = {}) {
   }
   const protection = describeDestructivePath(source) || describeDestructivePath(destination);
   if (protection) return { source, destination, error: protection };
+  if (signal?.aborted) return { source, destination, error: "Move cancelled. Nothing was moved." };
 
   try {
     // lstat: a link whose target is gone is still an entry, to move or to find in the way.
@@ -537,8 +539,7 @@ export function movePathTool(args = {}) {
       renameSync(source, destination);
     } catch (err) {
       if (err.code !== "EXDEV") throw err;
-      copyThenRemove(source, destination);
-      return { source, destination, action: "moved", note: "Moved across volumes by copying and then deleting the source." };
+      return copyThenRemove(source, destination, signal);
     }
     return { source, destination, action: "moved" };
   } catch (err) {
@@ -573,9 +574,28 @@ function publishFolder(staging, destination, mode) {
 // Links keep their targets as written (verbatimSymlinks): fs.cp would
 // otherwise point a relative link into the source, which is then deleted.
 const COPY_TREE_OPTIONS = Object.freeze({ recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
-function copyThenRemove(source, destination) {
+const COPY_CLEANUP = { maxRetries: 4, retryDelay: 50 };
+
+function finishMove(source, destination, unchanged) {
+  if (!unchanged) {
+    return { source, destination, error: `Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.` };
+  }
+  try { removeTreeSync(source); }
+  catch (err) { return { source, destination, error: `Copied to ${destination} but could not finish removing the source: ${err.message}` }; }
+  return { source, destination, action: "moved", note: "Moved across volumes by copying and then deleting the source." };
+}
+
+function copyThenRemove(source, destination, signal) {
   const before = moveSourceRevision(source);
-  let staging, after;
+  let staging;
+  const failed = (err) => {
+    const reason = signal?.aborted ? "Move cancelled." : `Cross-volume move failed while copying: ${err.message}`;
+    if (staging) {
+      try { removeTreeSync(staging, COPY_CLEANUP); }
+      catch { return { source, destination, error: `${reason} The source was not changed. A partial copy may remain at ${staging}.` }; }
+    }
+    return { source, destination, error: `${reason} The source was not changed.` };
+  };
   try {
     const stats = lstatSync(source);
     if (stats.isSymbolicLink()) {
@@ -593,22 +613,20 @@ function copyThenRemove(source, destination) {
     } else {
       throw new Error("Only files, folders and links can be moved across volumes.");
     }
-    try { after = moveSourceRevision(source); } catch { /* the source might no longer be readable */ }
-    if (staging) publishFolder(staging, destination, stats.mode);
-  } catch (err) {
-    if (staging) {
-      try { removeTreeSync(staging); }
-      catch { throw new Error(`Cross-volume move failed. The source is unchanged, and a partial copy may remain at ${staging}: ${err.message}`); }
-    }
-    throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
-  }
-  // The source may have been edited or gained files while it was being
-  // copied. Keep both locations if we cannot establish it is unchanged.
-  if (after !== before) {
-    throw new Error(`Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.`);
-  }
-  try { removeTreeSync(source); }
-  catch (err) { throw new Error(`Copied to ${destination} but could not finish removing the source: ${err.message}`); }
+    // The source can change while copying or waiting on a lock. Check
+    // again before each rename. Never retry the source removal itself.
+    const publish = () => {
+      let unchanged = false;
+      try { unchanged = moveSourceRevision(source) === before; } catch { /* keep both copies */ }
+      if (staging) publishFolder(staging, destination, stats.mode);
+      // Finish in the same turn as the check, without an await between
+      // publication and removal. Removal failures are returned as results.
+      return finishMove(source, destination, unchanged);
+    };
+    if (!staging) return publish();
+    if (signal) return retryBusyFile(publish, signal).catch(failed);
+    return retryBusyFileSync(publish);
+  } catch (err) { return failed(err); }
 }
 
 // --- Copying -------------------------------------------------------------------
@@ -664,11 +682,12 @@ async function copyTree(source, destination, { isPrivate, signal }) {
     for (const name of await readdir(source)) await cp(join(source, name), join(staging, name), options);
     // The filter never runs for an empty folder or after the last entry.
     if (signal?.aborted) throw new Error("Copy cancelled.");
-    publishFolder(staging, destination, 0o777 & ~process.umask());
+    await retryBusyFile(() => publishFolder(staging, destination, 0o777 & ~process.umask()), signal);
   } catch (err) {
-    try { await removeTree(staging); }
-    catch { throw new Error(`${err.message} A partial copy may remain at ${staging}.`); }
-    throw new Error(`${err.message} Nothing was copied.`);
+    const reason = signal?.aborted ? "Copy cancelled." : err.message;
+    try { await removeTree(staging, COPY_CLEANUP); }
+    catch { throw new Error(`${reason} A partial copy may remain at ${staging}.`); }
+    throw new Error(`${reason} Nothing was copied.`);
   }
 }
 
