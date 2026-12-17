@@ -12,6 +12,7 @@ const FOLDED = new Map([
   ["‘", "'"], ["’", "'"], ["‛", "'"], ["′", "'"],
   ["“", "\""], ["”", "\""], ["„", "\""], ["″", "\""],
   ["‐", "-"], ["‑", "-"], ["‒", "-"], ["–", "-"], ["—", "-"], ["―", "-"], ["−", "-"],
+  ["ς", "σ"], // The word-final form of sigma has the same uppercase letter.
   ["­", ""],
 ]);
 const SPACE = /\s/;
@@ -41,8 +42,9 @@ export function foldText(text) {
     const char = String.fromCodePoint(text.codePointAt(at));
     if (SPACE.test(char)) space(at);
     else {
-      inSpace = false;
       const replaced = FOLDED.get(char) ?? char.toLowerCase();
+      // A dropped soft hyphen doesn't separate two runs of whitespace.
+      if (replaced) inSpace = false;
       for (let index = 0; index < replaced.length; index++) map.push(at);
       folded += replaced;
     }
@@ -55,7 +57,7 @@ export function searchQuery(value) {
   if (typeof value !== "string" || !value.trim() || value.length > MAX_QUERY_CHARS) {
     throw new Error(`query must be 1 to ${MAX_QUERY_CHARS} characters of text.`);
   }
-  const folded = foldText(value.trim()).text;
+  const folded = foldText(value.trim()).text.trimEnd();
   if (!folded) throw new Error("query must contain text to find.");
   // The longest run of ASCII letters or digits: an item whose lower-cased
   // text lacks it cannot match, which skips folding most of a long document.
@@ -111,8 +113,11 @@ function occurrences(text, query) {
 }
 
 function snippet(text, { start, end }) {
-  const from = Math.max(0, start - SNIPPET_CONTEXT);
-  const to = Math.min(text.length, end + SNIPPET_CONTEXT);
+  let from = Math.max(0, start - SNIPPET_CONTEXT);
+  let to = Math.min(text.length, end + SNIPPET_CONTEXT);
+  // Include both halves of a surrogate pair straddling either edge.
+  if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
+  if (to < text.length && (text.charCodeAt(to - 1) & 0xfc00) === 0xd800) to++;
   return `${from > 0 ? "…" : ""}${text.slice(from, to).replace(/\s+/g, " ").trim()}${to < text.length ? "…" : ""}`;
 }
 
