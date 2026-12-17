@@ -432,6 +432,11 @@ test("page zoom: steps from the panel and the page's keys, not Wingman's text", 
     key({ key: "r", shift: true });
     key({ key: "r" });
     assert.deepEqual(contents.reloads, ["fresh", "reload"]);
+    // AltGr can be reported as Control+Alt by a Windows keyboard.
+    assert.equal(key({ key: "r", alt: true }), false);
+    assert.equal(key({ key: "w", alt: true }), false);
+    assert.equal(contents.isDestroyed(), false);
+    assert.deepEqual(contents.reloads, ["fresh", "reload"]);
     browser.user.reloadFresh(id);
     assert.equal(contents.reloads.at(-1), "fresh");
   } finally { browser.dispose(); }
@@ -475,6 +480,12 @@ test("Back and Forward list the tab's pages in a native menu; choosing one goes 
     // On the first page there is nothing to go back to: the start is blank.
     contents.navigationHistory.goToIndex(1);
     assert.equal(tabView(browser, id).canGoBack, false, "Back does not lead to the blank start");
+    browser.user.back(id);
+    contents.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", key: "ArrowLeft", alt: true });
+    assert.equal(contents.active, 1);
+    const back = await browser.run("back", { tab: id }, {});
+    assert.equal(back.not_executed, true);
+    assert.equal(contents.active, 1);
     // A title with "&" is not a Windows menu accelerator.
     contents.entries[2].title = "Q&A";
     browser.user.historyMenu(id, "forward");

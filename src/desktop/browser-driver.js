@@ -21,6 +21,13 @@ import { tableResult } from "../browser/page-table.js";
 import { pageOutline, withFrameLines, createRefSpans } from "../browser/outline.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
+// The initial blank page is an implementation detail of a new tab.
+export function canGoBack(history) {
+  if (!history.canGoBack()) return false;
+  try { return history.getActiveIndex() !== 1 || history.getEntryAtIndex(0)?.url !== "about:blank"; }
+  catch { return false; }
+}
+
 const COMMAND_TIMEOUT_MS = 10_000;
 // The whole setup of a tab's connection (connect).
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -950,7 +957,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // back, forward or reload, then the same report as navigate.
   async function travel(direction, signal) {
     const history = webContents.navigationHistory;
-    if (direction === "back" && !history.canGoBack()) throw new PageRefusal("There is no earlier page in this tab.");
+    if (direction === "back" && !canGoBack(history)) throw new PageRefusal("There is no earlier page in this tab.");
     if (direction === "forward" && !history.canGoForward()) throw new PageRefusal("There is no later page in this tab.");
     const before = location();
     dispatched = true;

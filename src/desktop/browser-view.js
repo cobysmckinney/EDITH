@@ -29,7 +29,7 @@
 import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from "electron";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { createPageDriver, PageRefusal } from "./browser-driver.js";
+import { canGoBack, createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
@@ -79,8 +79,6 @@ const AGENT_GESTURE_MS = 5_000;
 const FIRST_LOAD_HOLD_MS = 3_000;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const safeCall = (work) => { try { return work(); } catch { return ""; } };
-// Whether the one page before a tab's is the blank page it was opened with.
-const backIsBlankStart = (history) => safeCall(() => history.getActiveIndex()) === 1 && safeCall(() => history.getEntryAtIndex(0)?.url) === BLANK;
 // A page's title or address as one row of a native menu: short, and with
 // "&" doubled (a single one would underline the next letter on Windows).
 const menuLabel = (text) => {
@@ -254,7 +252,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
       // Not back to the blank page every tab starts on: there is nothing there.
-      canGoBack: history.canGoBack() && !backIsBlankStart(history), canGoForward: history.canGoForward(),
+      canGoBack: canGoBack(history), canGoForward: history.canGoForward(),
       // Who opened it (Wingman's count toward its limit), and whether its
       // page was unloaded to save memory (it loads again when shown).
       byAgent: tab.owner === "agent", unloaded: false,
@@ -787,14 +785,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function shortcut(tab, input) {
     if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
     const command = input.control || input.meta;
+    // Leave AltGr and other Control+Alt combinations to the page.
+    if (command && input.alt) return false;
     const key = String(input.key).toLowerCase();
     // Shift reloads without the cache, as in other browsers.
     if ((command && key === "r") || key === "f5") { reloadTab(tab, { fresh: input.shift }); return true; }
     // Ctrl+= / Ctrl+- / Ctrl+0 zoom the page, not Wingman's text.
-    const zoom = !command || input.alt ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
+    const zoom = !command ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
     if (zoom) { zoomTab(tab, zoom); return true; }
-    if (input.alt && key === "arrowleft") { tab.view.webContents.navigationHistory.goBack(); return true; }
-    if (input.alt && key === "arrowright") { tab.view.webContents.navigationHistory.goForward(); return true; }
+    const history = tab.view.webContents.navigationHistory;
+    if (input.alt && key === "arrowleft") { if (canGoBack(history)) history.goBack(); return true; }
+    if (input.alt && key === "arrowright") { if (history.canGoForward()) history.goForward(); return true; }
     if (command && key === "l") {
       // The address bar is in the app's own page: give it the keyboard first.
       if (mainUsable()) mainWindow.webContents.focus();
@@ -1000,14 +1001,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
     const live = (work) => () => { if (!contents.isDestroyed()) work(); };
-    const template = pageMenuTemplate(params, { canGoBack: history.canGoBack(), canGoForward: history.canGoForward() }, {
+    const template = pageMenuTemplate(params, { canGoBack: canGoBack(history), canGoForward: history.canGoForward() }, {
       openInNewTab: (url) => { try { user.open(url); } catch { /* the tab limit: nothing opens */ } },
       search: (text) => { try { user.open(text); } catch { /* the tab limit */ } },
       copyText: (text) => clipboard.writeText(text),
       copyImage: live(() => contents.copyImageAt(Math.round(params.x), Math.round(params.y))),
       replaceMisspelling: (word) => { if (!contents.isDestroyed()) contents.replaceMisspelling(word); },
       cut: live(() => contents.cut()), copy: live(() => contents.copy()), paste: live(() => contents.paste()), selectAll: live(() => contents.selectAll()),
-      back: live(() => { if (history.canGoBack()) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
+      back: live(() => { if (canGoBack(history)) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
       reload: live(() => contents.reload()),
     });
     if (template.length) Menu.buildFromTemplate(template).popup({ window: mainWindow });
@@ -1042,7 +1043,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (displayed(tab)) tab.view.webContents.focus();
       return url;
     },
-    back: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
+    back: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (canGoBack(history)) history.goBack(); return true; },
     forward: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
     // Reloads the page, or tries again the address that failed to load.
     reload: (id) => { reloadTab(userTab(id)); return true; },
