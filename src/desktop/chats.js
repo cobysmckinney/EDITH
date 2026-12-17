@@ -17,7 +17,7 @@ import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-ha
 import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
-import { discardStagedAttachments } from "../attachments.js";
+import { discardStagedAttachments, stageAttachmentsFromPaths } from "../attachments.js";
 import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
@@ -573,6 +573,16 @@ export function createChatManager(options) {
   function whenStarted(chatId) {
     const chat = get(chatId);
     return configured && (!chat.agent.ready || chat.starting) ? startWhenNeeded(chat) : Promise.resolve();
+  }
+
+  // A native picker can outlive the chat that opened it. Only copy the
+  // selection if that chat can still own it, and only if every file fits.
+  async function pickAttachments(chatId, choose) {
+    const chat = get(chatId);
+    if (quitting) return [];
+    const { canceled, filePaths } = await choose();
+    if (canceled || quitting || chat.closing || chats.get(chatId) !== chat) return [];
+    return stageAttachmentsFromPaths(chat.staged, filePaths);
   }
 
   // Runs input in a chat. Validation errors throw at once; the returned
@@ -1260,6 +1270,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
+    pickAttachments,
     list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,

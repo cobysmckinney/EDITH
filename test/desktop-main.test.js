@@ -576,6 +576,35 @@ function sourceFiles(count, label) {
   });
 }
 
+test("the file picker refuses an oversized selection before copying and ignores a closed chat", async () => {
+  const { manager, first } = await started(setup().listPath);
+  const files = sourceFiles(MAX_ATTACHMENTS + 1, "picked");
+  const copies = storedCopies();
+  await assert.rejects(manager.pickAttachments(first, async () => ({ filePaths: files })), /At most 10 attachments per message/);
+  assert.equal(storedCopies(), copies);
+  assert.equal(manager.get(first).staged.size, 0);
+  const cancelled = await manager.pickAttachments(first, async () => ({ canceled: true, filePaths: files }));
+  assert.deepEqual(cancelled, []);
+
+  const other = manager.create().id;
+  const picker = Promise.withResolvers();
+  const pending = manager.pickAttachments(other, () => picker.promise);
+  await manager.close(other);
+  picker.resolve({ filePaths: files.slice(0, 1) });
+  assert.deepEqual(await pending, []);
+  assert.equal(storedCopies(), copies);
+
+  const added = await manager.pickAttachments(first, async () => ({ filePaths: files.slice(0, MAX_ATTACHMENTS) }));
+  assert.deepEqual(added.map(file => file.id), [...manager.get(first).staged.keys()]);
+  assert.equal(storedCopies(), copies + MAX_ATTACHMENTS);
+  const last = Promise.withResolvers();
+  const closing = manager.pickAttachments(first, () => last.promise);
+  await manager.quitAll({ timeoutMs: 500 });
+  last.resolve({ filePaths: files.slice(0, 1) });
+  assert.deepEqual(await closing, []);
+  assert.equal(storedCopies(), copies);
+});
+
 test("files attached together are staged together or not at all (#32)", () => {
   const staged = new Map();
   const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));

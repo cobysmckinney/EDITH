@@ -643,14 +643,14 @@ function installAttachmentHandlers() {
   // Several files are staged together or not at all (src/attachments.js): a
   // call that fails leaves nothing staged that the renderer was not told of.
   handle('chats:attach-dialog', async chatId => {
-    const chat = chats.get(chatId);
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
-    if (canceled) return [];
-    return stageAttachmentsFromPaths(chat.staged, filePaths.slice(0, MAX_ATTACHMENTS)).map(stagedView);
+    const files = await chats.pickAttachments(chatId, () => dialog.showOpenDialog(window,
+      { title: 'Attach files', properties: ['openFile', 'multiSelections'] }));
+    return files.map(stagedView);
   });
   handle('chats:attach-paths', (chatId, paths) => {
     const chat = chats.get(chatId);
-    if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENTS || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
+    if (Array.isArray(paths) && paths.length > MAX_ATTACHMENTS) throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.`);
+    if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
       throw new Error('Invalid attachment request.');
     }
     return stageAttachmentsFromPaths(chat.staged, paths).map(stagedView);
