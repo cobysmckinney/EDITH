@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportData, importData, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { exportData, exportForDesktop, importData, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
 import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
 import { createVisitStore } from "../src/browser/visits.js";
 
@@ -85,6 +85,26 @@ test("an export holds the allowlist without keys, and never reads connections.js
   assert.equal(manifest.keys_included, false);
   assert.ok(manifest.not_moved.some((line) => /Microsoft 365/.test(line)) && manifest.not_moved.some((line) => /API keys/.test(line)));
   assert.deepEqual(result.removedKeys.sort(), ["Model providers: Work", "Settings: API_KEY", "Settings: SEARCH_API_KEY"]);
+});
+
+test("a damaged provider file is a skipped category in both export modes and both interfaces", () => {
+  for (const withKeys of [false, true]) {
+    const home = fresh("broken-providers");
+    write(join(home, ".edith", "providers.json"), '{"providers":[{"apiKey":"private-fixture');
+    write(join(home, ".edith", "memory", "one.md"), "A note");
+    const skipped = "Model providers: not exported (the file could not be read)";
+    const view = exportForDesktop(fresh("desktop-skipped"), withKeys, { home });
+    assert.ok(view.notMoved.includes(skipped));
+    assert.equal(view.removedKeys, 0);
+    assert.deepEqual(view.categories.map((entry) => entry.label), ["Memories"]);
+    assert.equal(existsSync(join(view.folder, DATA_FOLDER, "providers.json")), false);
+    const lines = [], folder = fresh("terminal-skipped");
+    const args = withKeys ? [folder, "--with-keys"] : [folder];
+    assert.equal(runTransfer("export", args, { home, write: (line) => lines.push(line) }), 0);
+    assert.ok(readExport(folder).manifest.not_moved.includes(skipped));
+    assert.ok(lines.join("\n").includes(`Not in the export:\n  ${skipped}`));
+    assert.doesNotMatch(lines.join("\n") + allText(folder), /private-fixture|API keys are included/);
+  }
 });
 
 test("--with-keys keeps the keys, and an export refuses a folder that is not empty", () => {
@@ -192,7 +212,7 @@ test("a manifest cannot name paths of its own, and import refuses while Wingman 
 });
 
 test("the desktop views: an export into a new dated folder, and an import preview with its command", async () => {
-  const { exportForDesktop, importPreviewForDesktop } = await import("../src/data-transfer.js");
+  const { importPreviewForDesktop } = await import("../src/data-transfer.js");
   const parent = fresh("parent");
   const now = new Date("2026-11-27T10:00:00Z");
   const first = exportForDesktop(parent, false, { home: machineA(), now });

@@ -21,7 +21,7 @@
     "src/desktop/renderer/Composer.jsx": "0691dc8f8869a0e3f460d30a42e37555244799974c80eb08b7104e4cea7de77a",
     "src/desktop/renderer/ConnectionsSettings.jsx": "18312a070d421bca9a37193e45fb989d2d7886abe2dae2886f2bf70f4e787684",
     "src/desktop/renderer/CustomToolsSettings.jsx": "4a2d3ccbbedd757de16aad569ec842aa5576b9a0c376fbf1d96a591a0484990e",
-    "src/desktop/renderer/DataTransferSettings.jsx": "e2181810a091ae532585d6392d3a764fa43d99a224d35a2f03b95efa7494cfb8",
+    "src/desktop/renderer/DataTransferSettings.jsx": "f92868d8b514461bdc12c6a040eec81b8cb4ad86a83dce393666743dbc9d0eff",
     "src/desktop/renderer/Dialogs.jsx": "3afa3a5c07b218537fc5c3c48d699ff42fb6d9bdb3ec4284667619a3b28c76aa",
     "src/desktop/renderer/Dictation.jsx": "05cd358d2012f6214faceaaa1dfbb11e2a080f7fba285e496dae3fb53d307544",
     "src/desktop/renderer/ErrorBoundary.jsx": "e6c2d77a75ed3496434e56092f99b9dd88014789b04876378764e08492858ad5",
@@ -134,7 +134,7 @@
   },
   "outputs": {
     "assets/index.css": "619ee71e7b32b53dcf9f029c7b42709746dc907e2b8fc1c10344af5d58d9630e",
-    "assets/index.js": "54ec2e9d2f383e10ee4c40e15149b203209f9d7ce5627617df26548c0942c962",
+    "assets/index.js": "729f408a2938ed8e92b2a9e98217d70b0305bf2b5bac8086a037eda61aadceff",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }

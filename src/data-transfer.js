@@ -228,14 +228,14 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
     } else if (category.keys && !withKeys) {
       let stripped;
       // A file that cannot be read cannot have its keys removed: it stays here.
-      try { stripped = category.keys(readFileSync(from, "utf8")); } catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      try { stripped = category.keys(readFileSync(from, "utf8")); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       const { text, removed } = stripped;
       writeFileSync(to, text, { mode: 0o600 });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
     } else if (category.withKeys) {
       let text;
       try { text = category.withKeys(readFileSync(from, "utf8"), keyStore({ directory: join(source, "keys") })); }
-      catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       writeFileSync(to, text, { mode: 0o600 });
     } else copyTree(from, to);
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
@@ -401,7 +401,7 @@ export function runTransfer(mode, args = [], options = {}) {
       const withKeys = args.includes("--with-keys");
       const { folder: written, manifest, removedKeys } = exportData(folder, { home, withKeys });
       write([`Exported to ${written}:`, ...manifest.categories.map((entry) => `  ${CATEGORIES.find((category) => category.id === entry.id).label}  (${entry.files} ${entry.files === 1 ? "file" : "files"}, ${formatSize(entry.bytes)})`),
-        "", withKeys ? "API keys are included, in plain text. Keep this folder private and delete it once imported."
+        "", withKeys ? "Any API keys in this export are in plain text. Keep this folder private and delete it once imported."
           : `API keys were left out${removedKeys.length ? ` (${removedKeys.join(", ")})` : ""}. Add --with-keys to include them.`,
         "", "Not in the export:", ...manifest.not_moved.map((line) => `  ${line}`)].join("\n"));
       return 0;

@@ -30,7 +30,7 @@
     "src/desktop/renderer/Composer.jsx": "0691dc8f8869a0e3f460d30a42e37555244799974c80eb08b7104e4cea7de77a",
     "src/desktop/renderer/ConnectionsSettings.jsx": "18312a070d421bca9a37193e45fb989d2d7886abe2dae2886f2bf70f4e787684",
     "src/desktop/renderer/CustomToolsSettings.jsx": "4a2d3ccbbedd757de16aad569ec842aa5576b9a0c376fbf1d96a591a0484990e",
-    "src/desktop/renderer/DataTransferSettings.jsx": "e2181810a091ae532585d6392d3a764fa43d99a224d35a2f03b95efa7494cfb8",
+    "src/desktop/renderer/DataTransferSettings.jsx": "f92868d8b514461bdc12c6a040eec81b8cb4ad86a83dce393666743dbc9d0eff",
     "src/desktop/renderer/Dialogs.jsx": "3afa3a5c07b218537fc5c3c48d699ff42fb6d9bdb3ec4284667619a3b28c76aa",
     "src/desktop/renderer/Dictation.jsx": "05cd358d2012f6214faceaaa1dfbb11e2a080f7fba285e496dae3fb53d307544",
     "src/desktop/renderer/ErrorBoundary.jsx": "e6c2d77a75ed3496434e56092f99b9dd88014789b04876378764e08492858ad5",
@@ -140,8 +140,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-BkpZGA1P.js": "45407d2e57e8aabacb8f3c2a3dc1bfa1fc4dd69849dea97e08ad3c027ecc7ff5",
+    "assets/index-33onPzDO.js": "63676583b914b2fc0488fa451bb8ef2ca3db9a4a0cd6af855e912e18675e3231",
     "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "index.html": "486bdbdfab0b534785b80293322447751e957c31e781af2539a9b1c0d9691697"
+    "index.html": "5bc1e72375acef1fddaef1c6f190c5d9139af44f475beaa3e73a627eec1155d3"
   }
 }

@@ -28,7 +28,9 @@ export function DataTransferSettings({ onError }) {
     {exported && <div className="transfer-result" role="status">
       <p><strong>Exported to</strong> <code>{exported.folder}</code></p>
       <ul>{exported.categories.map(category => <li key={category.label}>{category.label} ({category.files} {category.files === 1 ? 'file' : 'files'})</li>)}</ul>
-      <p className="settings-empty">{exported.keysIncluded ? 'API keys are included, in plain text.' : 'API keys were left out.'} Not in the export: {exported.notMoved.join('; ')}.</p>
+      <p className="settings-empty">{exported.keysIncluded ? 'Any API keys in this export are in plain text. Keep the folder private.' : 'API keys were left out.'}</p>
+      <p><strong>Left out of this export</strong></p>
+      <ul>{exported.notMoved.map(item => <li key={item}>{item}</li>)}</ul>
     </div>}
     {preview && <div className="transfer-result">
       <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${displayVersion(preview.edith)}`}</p>
