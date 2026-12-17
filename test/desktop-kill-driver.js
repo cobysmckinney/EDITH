@@ -12,6 +12,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { useDesktopFixture } from '../scripts/desktop-fixture.js';
 
 const phase = process.argv.find(arg => arg.startsWith('--phase='))?.slice('--phase='.length);
 const fixture = process.env.WINGMAN_KILL_FIXTURE;
@@ -22,7 +23,7 @@ async function drive() {
   if (!fixture || !['work', 'check', 'clean'].includes(phase)) throw new Error('Run this through test/desktop-kill-smoke.js.');
   os.homedir = () => fixture;
   syncBuiltinESMExports();
-  app.setPath('userData', join(fixture, 'electron'));
+  useDesktopFixture(app, fixture);
   const root = fileURLToPath(new URL('../', import.meta.url));
   const dataDir = join(fixture, '.edith');
   const { launchRelease } = await import('../src/update/boot-guard.js');

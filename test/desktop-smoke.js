@@ -12,6 +12,7 @@ import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { removeTreeSync } from '../src/core/remove-tree.js';
+import { useDesktopFixture } from '../scripts/desktop-fixture.js';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -305,14 +306,12 @@ const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
+const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
+  (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
-// Children, including scheduled runs, resolve their own home from the environment.
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-// A data folder chosen for this computer would replace the fixture's.
-delete process.env.WINGMAN_HOME;
-app.setPath('userData', join(fixture, 'electron'));
+useDesktopFixture(app, fixture);
 const server = createServer((request, response) => {
   let body = '';
   request.on('data', chunk => { body += chunk; });
@@ -534,8 +533,6 @@ try {
     await js(`document.getElementById('nav-${id}').click()`);
     await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
-  const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
-    (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
     if (!screenshotDirectory) return;
     // Let the last update paint before capturing.
@@ -1295,8 +1292,6 @@ try {
 
     // A whole form in one call and one approval; the outline with an
     // action's result; a table with its links; the downloads a click started.
-    mkdirSync(join(fixture, 'Downloads'));
-    app.setPath('downloads', join(fixture, 'Downloads'));
     const profile = await edith('open', { url: `${site}/site/fill`, snapshot: true });
     assert.match(profile.page?.content ?? '', /\[e\d+\] main\n/, `open returns the outline when asked: ${JSON.stringify(profile).slice(0, 300)}`);
     const refIn = (content, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(content)?.[1];
