@@ -1388,14 +1388,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // (or the time limit, the tab closing, the window closing, or a Stop).
   // Resolves null when the tab was not taken over, { paused_ms, note } when
   // it was handed back, or { refused } with a result for Wingman.
-  async function whileTakenOver(tab, signal) {
+  async function whileTakenOver(tab, signal, holdDeadline) {
     const takeOver = tab.takenOver;
     if (!takeOver) return null;
     const started = Date.now();
+    const release = holdDeadline?.();
     takeOver.waiting++;
-    publish();
     let waiter, timer, onAbort;
     try {
+      publish();
       const [outcome, note] = await new Promise((resolve, reject) => {
         waiter = (value, text) => resolve([value, text]);
         takeOver.waiters.add(waiter);
@@ -1413,6 +1414,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       signal?.removeEventListener("abort", onAbort);
       takeOver.waiters.delete(waiter);
       takeOver.waiting--;
+      release?.();
       if (!disposed) publish();
     }
   }
@@ -1426,10 +1428,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // One operation at a time per tab, in the order asked. acts: the operation
   // can change the page, so what the page opens meanwhile is Wingman's doing.
   // While the user has the tab taken over, the operation waits for them.
-  function inTab(tab, signal, work, { acts = false } = {}) {
+  function inTab(tab, signal, work, { acts = false, holdDeadline } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
-      const paused = await whileTakenOver(tab, signal);
+      const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
       tab.agentRunning++;
       if (acts) tab.acting++;
@@ -1516,7 +1518,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // assigned by the host, never taken from the call's arguments; with
   // neither, the caller has the tabs of no chat. unattended: nobody is
   // watching the caller.
-  async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
+  async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false, holdDeadline } = {}) {
     if (disposed) return notExecuted("Wingman's browser is closed.");
     const scope = scopeKey({ run, chat });
     // tabs: all the chat's tabs; opened_by_wingman: those max_tabs limits.
@@ -1539,7 +1541,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // when it is the chat they are looking at.
       if (inView(tab)) send({ type: "browser-show", tab: tab.id, requested: false });
       let result;
-      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true }); }
+      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true, holdDeadline }); }
       catch (error) {
         // Cancelled or failed while loading: no result names the tab, so it does not stay (#578).
         if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
@@ -1554,9 +1556,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab" || operation === "show") {
-      const paused = await whileTakenOver(tab, signal);
+      const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
-      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended }), paused);
+      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended, holdDeadline }), paused);
     }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
@@ -1580,7 +1582,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
       : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
     let result;
-    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" }); }
+    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating", holdDeadline }); }
     finally { endActivity(tab, operation); }
     markAgent(tab);
     const opened = agentTabs(scope).filter((other) => !known.has(other.id)).map(describeTab);
