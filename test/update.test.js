@@ -10,7 +10,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
-import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
+import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, hashFile, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionEntry, channelCommit, homeTag, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
@@ -213,6 +213,38 @@ test("a download that does not match the signed checksum is discarded", async (t
   const retrieve = async (_url, onChunk) => { onChunk(Buffer.from("tampered bytes")); };
   await assert.rejects(downloadRelease(manifest, join(directory, "r.zip"), { baseUrl: "https://x/", retrieve }), /did not match its signed checksum/);
   assert.equal(existsSync(join(directory, "r.zip")) || existsSync(join(directory, "r.zip.part")), false);
+});
+
+test("a download cancelled at the last chunk cannot replace the earlier file", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "wingman-update-cancel-"));
+  t.after(() => removeTree(directory));
+  const target = join(directory, "r.zip");
+  const bytes = Buffer.from("valid new copy");
+  const { manifest } = release(bytes);
+  for (const direct of [true, false]) {
+    writeFileSync(target, "previous");
+    const controller = new AbortController();
+    const options = direct
+      ? { downloadFile: async (_url, part) => { writeFileSync(part, bytes); controller.abort(new Error("cancelled")); } }
+      : { retrieve: async (_url, onChunk) => { onChunk(bytes); controller.abort(new Error("cancelled")); } };
+    await assert.rejects(downloadRelease(manifest, target, { ...options, signal: controller.signal }), /cancelled/);
+    assert.equal(readFileSync(target, "utf8"), "previous");
+    assert.deepEqual(readdirSync(directory), ["r.zip"]);
+  }
+});
+
+test("cancelling a file hash closes the file before reporting the cancellation", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "wingman-hash-cancel-"));
+  t.after(() => removeTree(directory));
+  const file = join(directory, "pending.zip");
+  writeFileSync(file, "file to verify");
+  const controller = new AbortController();
+  const hashing = hashFile(file, { signal: controller.signal });
+  controller.abort(new Error("Cancelled during verification"));
+  await assert.rejects(hashing, error => error === controller.signal.reason);
+  unlinkSync(file);
+  assert.deepEqual(readdirSync(directory), []);
+  await assert.rejects(hashFile(file), error => error.code === "ENOENT");
 });
 
 test("staging downloads only changed files, reuses dependencies and prepares the runtime", async (t) => {

@@ -72,6 +72,31 @@ test("downloading the model verifies every file, reports progress and marks it i
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("cancellation before a model download leaves an installed model alone", async t => {
+  const directory = temporaryFolder("wingman-cancel-model-", t);
+  const { manifest, downloads, requests } = fakeModel();
+  const options = { directory, downloads, baseUrl: "https://example.test/m/" };
+  await downloadModel(manifest, options);
+  requests.length = 0;
+  await assert.rejects(downloadModel(manifest, { ...options, signal: AbortSignal.abort() }), { name: "AbortError" });
+  assert.ok(modelInstalled(manifest, directory));
+  assert.deepEqual(requests, []);
+});
+
+test("cancelling after the final model file was verified leaves files for a retry without marking it installed", async t => {
+  const directory = temporaryFolder("wingman-final-model-", t);
+  const { manifest, downloads, requests, served } = fakeModel();
+  for (const [file, contents] of Object.entries(served)) writeFileSync(join(directory, file), contents);
+  const controller = new AbortController();
+  const options = { directory, downloads, baseUrl: "https://example.test/m/" };
+  await assert.rejects(downloadModel(manifest, { ...options, signal: controller.signal,
+    onProgress: ({ received, total }) => { if (received === total) controller.abort(); } }), { name: "AbortError" });
+  assert.equal(modelInstalled(manifest, directory), false);
+  await downloadModel(manifest, options);
+  assert.ok(modelInstalled(manifest, directory));
+  assert.deepEqual(requests, []);
+});
+
 test("a tampered model file is deleted and nothing is marked installed; a retry fetches only what is missing", async () => {
   const directory = temp();
   try {
