@@ -282,17 +282,18 @@ test("dictated words go where the cursor is, spaced from the words around them",
   assert.deepEqual(insertDictation("Hi", undefined, undefined, "there"), { text: "Hi there", caret: 8 });
 });
 
+function substituteAudioGlobal(t, name, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, { value, configurable: true });
+  t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else delete globalThis[name]; });
+}
+
 test("cancelling microphone startup stops a late stream or a pending worklet immediately", async t => {
   const permission = Promise.withResolvers(), worklet = Promise.withResolvers(), loading = Promise.withResolvers();
   let stopped = 0, closed = 0;
   const stream = { getTracks: () => [{ stop() { stopped++; } }] };
-  const substitute = (name, value) => {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value, configurable: true });
-    t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else delete globalThis[name]; });
-  };
-  substitute("navigator", { mediaDevices: { getUserMedia: () => permission.promise } });
-  substitute("AudioContext", class {
+  substituteAudioGlobal(t, "navigator", { mediaDevices: { getUserMedia: () => permission.promise } });
+  substituteAudioGlobal(t, "AudioContext", class {
     audioWorklet = { addModule() { loading.resolve(); return worklet.promise; } };
     async close() { closed++; }
   });
@@ -311,6 +312,42 @@ test("cancelling microphone startup stops a late stream or a pending worklet imm
   await assert.rejects(starting, { name: "AbortError" });
   assert.deepEqual([stopped, closed], [2, 1], "each resource was released once");
 });
+
+for (const ending of ["reply", "closed port", "timeout", "cancel"]) {
+  test(`stopping a recording releases the microphone exactly once after a worklet ${ending}`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let stopped = 0, closed = 0, flushes = 0, samples = 0;
+    const stream = { getTracks: () => [{ stop() { stopped++; } }] };
+    const port = { postMessage(message) {
+      assert.equal(message, "flush");
+      flushes++;
+      if (ending === "closed port") throw new Error("disconnected");
+    } };
+    substituteAudioGlobal(t, "navigator", { mediaDevices: { getUserMedia: async () => stream } });
+    substituteAudioGlobal(t, "AudioContext", class {
+      audioWorklet = { async addModule() {} };
+      createMediaStreamSource() { return { connect: node => node }; }
+      async close() { closed++; }
+    });
+    substituteAudioGlobal(t, "AudioWorkletNode", class { port = port; connect() {} });
+    const recorder = await startRecording({ maxSeconds: 10, onAudio: chunk => { samples += chunk.length; } });
+    const send = flushed => port.onmessage?.({ data: { samples: new Float32Array(10), level: 0.1, flushed } });
+    send(false);
+    const first = recorder.stop();
+    const second = recorder.stop();
+    if (ending === "reply") send(true);
+    if (ending === "timeout") t.mock.timers.tick(1000);
+    if (ending === "cancel") recorder.cancel();
+    await Promise.all([first, second]);
+    assert.equal(first, second, "both callers wait for the same final chunk");
+    assert.deepEqual([stopped, closed, flushes], [1, 1, 1]);
+    recorder.cancel();
+    send(true);
+    t.mock.timers.tick(2000);
+    assert.equal(samples, ending === "reply" ? 20 : 10);
+    assert.deepEqual([stopped, closed], [1, 1]);
+  });
+}
 
 test("recorded chunks are joined and cut at the length limit", () => {
   const chunks = [new Float32Array([1, 2]), new Float32Array([3, 4, 5]), new Float32Array([6])];
@@ -371,6 +408,27 @@ function liveDictation(options = {}) {
   });
   return { stream, calls, shown, errors, pauses: () => pauses };
 }
+
+test("repeated finish waits for the same final transcription", async () => {
+  const { stream, calls } = liveDictation();
+  stream.push(tone(1.5));
+  const first = stream.finish();
+  const second = stream.finish();
+  assert.equal(first, second);
+  assert.equal(await first, "said 1.5");
+  assert.equal(calls.filter(call => !call.draft).length, 1);
+});
+
+test("cancelling before a queued dictation request starts discards the audio", async () => {
+  const { stream, calls, shown } = liveDictation();
+  stream.push(tone(1.5));
+  const pending = stream.finish();
+  stream.cancel();
+  assert.equal(await pending, "");
+  await tick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(shown, []);
+});
 
 test("live dictation shows drafts while the user speaks and the final text of each utterance after a pause", async () => {
   const { stream, calls, shown } = liveDictation();

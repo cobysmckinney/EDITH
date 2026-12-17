@@ -59,7 +59,7 @@ async function openMicrophone(deviceId, signal) {
 // Starts recording. onAudio(samples) for each chunk; onLevel(loudness) with
 // each chunk's RMS; onLimit() once maxSeconds is reached (the caller then
 // stops). Resolves { stop(): Promise (after the last chunk was delivered),
-// cancel(), microphone (its name), fellBack }.
+// cancel(), fellBack }.
 export async function startRecording({ deviceId = null, maxSeconds, signal, onAudio = () => {}, onLevel = () => {}, onLimit = () => {} }) {
   const maxSamples = Math.round(maxSeconds * DICTATION_SAMPLE_RATE);
   const { stream, fellBack } = await openMicrophone(deviceId, signal);
@@ -79,7 +79,16 @@ export async function startRecording({ deviceId = null, maxSeconds, signal, onAu
     signal?.throwIfAborted();
     const source = context.createMediaStreamSource(stream);
     const capture = new AudioWorkletNode(context, 'edith-pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
-    let recorded = 0, ended = false, live = true, finish = null;
+    const stopped = Promise.withResolvers();
+    let recorded = 0, live = true, timer = null;
+    const finish = () => {
+      if (!live) return;
+      live = false;
+      clearTimeout(timer);
+      capture.port.onmessage = null;
+      release();
+      stopped.resolve();
+    };
     capture.port.onmessage = ({ data }) => {
       if (!live) return;
       const room = maxSamples - recorded;
@@ -90,24 +99,22 @@ export async function startRecording({ deviceId = null, maxSeconds, signal, onAu
         onLevel(data.level);
         if (recorded >= maxSamples) onLimit();
       }
-      if (data.flushed) finish?.();
+      if (data.flushed) finish();
     };
     // The node's output is silence; connecting it keeps the graph running.
     source.connect(capture).connect(context.destination);
     return {
       fellBack,
       stop() {
-        if (ended) return Promise.resolve();
-        ended = true;
-        return new Promise(resolve => {
-          let done = false;
-          finish = () => { if (done) return; done = true; live = false; release(); resolve(); };
-          capture.port.postMessage('flush');
-          // A suspended audio thread never answers; keep what arrived.
-          setTimeout(finish, 1000);
-        });
+        if (live && timer === null) {
+          // A suspended audio thread never answers and a disconnected port
+          // can throw. In either case release the mic and keep what arrived.
+          timer = setTimeout(finish, 1000);
+          try { capture.port.postMessage('flush'); } catch { finish(); }
+        }
+        return stopped.promise;
       },
-      cancel() { ended = true; live = false; release(); finish?.(); },
+      cancel: finish,
     };
   } catch (error) {
     release();

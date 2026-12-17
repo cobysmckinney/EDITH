@@ -71,8 +71,8 @@
     "src/desktop/renderer/copy-markdown.js": "05e37becd45aa5e271378ed01ce1374cc94b4c8091b8798f10792f3cb73bb177",
     "src/desktop/renderer/date-format.js": "0d65d8520b340099782717df3309ec75212b08b7c0db7b6e1e8f2c9da68eb17f",
     "src/desktop/renderer/dictation-prefs.js": "9a5e700785a5228e8d27be9872444f723c3410470a09848db9de5ba69b50d218",
-    "src/desktop/renderer/dictation-recorder.js": "b8385209271a739ebb0746250c340cb9509991e22b2a17f63dd2993485e16d75",
-    "src/desktop/renderer/dictation-stream.js": "e28a683c78f7a69d1ff5c112ad2691399f6f40fb5d5fc615659f598c05e7e7e8",
+    "src/desktop/renderer/dictation-recorder.js": "3c04315fbacceabdfbae984a52ce8cdd7f1883e0570ec50be25b0c20bdb4b6fb",
+    "src/desktop/renderer/dictation-stream.js": "d5913b893536a0ba541939087652b7445b7004469e9d03a20b80bbf05eec92f7",
     "src/desktop/renderer/dictation-text.js": "870dca54479d6072fd76fdfbef89f63d154594eba77a5a8247b40d784f68cb61",
     "src/desktop/renderer/error-report.js": "9aa51f3ec73ccc672260675a32b9d7d975b39dd24073398c37d467a55c492373",
     "src/desktop/renderer/first-run-view.js": "18b2035c8906890ea84de5083e6ca4be1491a84fb16ed50587f124ee0ad69615",
@@ -133,7 +133,7 @@
   },
   "outputs": {
     "assets/index.css": "619ee71e7b32b53dcf9f029c7b42709746dc907e2b8fc1c10344af5d58d9630e",
-    "assets/index.js": "10249a502bf6ecd86fab724f53b8a77bf53401633bd33b6ce1590824f4726e03",
+    "assets/index.js": "734d8501e572822bad4499cbb89e5cf2ed80dbf76d7934eb98818e005a9962c3",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }
