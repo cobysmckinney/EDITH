@@ -3,21 +3,16 @@
 // given; writes follow edit_file's protection and no-overwrite rules, and
 // the approval shows the destination and an outline. (Microsoft Office is
 // not part of these tests: they prove what Wingman's readers see.)
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, linkSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, linkSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-write-document-")));
-const originalCwd = process.cwd();
-const home = join(fixture, "home");
-const workspace = join(home, "workspace");
-mkdirSync(workspace, { recursive: true });
-const originalEnv = { ...process.env };
-Object.assign(process.env, { HOME: home, USERPROFILE: home, API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" });
-process.chdir(workspace);
-after(() => { process.chdir(originalCwd); process.env = originalEnv; rmSync(fixture, { recursive: true, force: true }); });
+const { workspace, quitAfter } = fixtureHome("write-document", {
+  workspace: true,
+  env: { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" },
+});
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
@@ -386,7 +381,7 @@ async function saveInChat(args, decision) {
   const ui = mockUi();
   const approvals = [];
   ui.confirmTool = async (tool) => { approvals.push(formatToolApproval(tool)); return decision; };
-  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  const agent = quitAfter(createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] }));
   await agent.start();
   await agent.submit("Save the review as a Word document.");
   await agent.quit();
