@@ -13,6 +13,7 @@ import { createDictationStream, createSpeechGate, joinChunks } from "../src/desk
 import { cleanDictation, removeFillers } from "../src/desktop/renderer/dictation-text.js";
 import { DEFAULT_DICTATION_PREFS, chooseMicrophone, listMicrophones, normalizeDictationPrefs, readDictationPrefs, writeDictationPrefs } from "../src/desktop/renderer/dictation-prefs.js";
 import { diagnosticEvents } from "../src/diagnostics.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const temp = () => mkdtempSync(join(tmpdir(), "edith-dictation-"));
@@ -119,6 +120,32 @@ test("a crashed dictation process fails its request and the next one starts a fr
   } finally { transcriber.dispose(); }
 });
 
+test("a broken worker channel leaves no pending timer or process and dictation can restart", async t => {
+  const timers = new Set();
+  let attempts = 0, killed = 0;
+  const transcriber = createTranscriber({
+    paths: {},
+    setTimer(fn) { timers.add(fn); return fn; }, clearTimer(fn) { timers.delete(fn); },
+    fork() {
+      const broken = ++attempts <= 2;
+      let reply;
+      return {
+        onMessage(handler) { reply = handler; }, onExit() {}, kill() { killed++; },
+        send(message) {
+          if (broken) throw new Error("worker channel closed");
+          reply({ id: message.id, text: "ready" });
+        },
+      };
+    },
+  });
+  t.after(() => transcriber.dispose());
+  assert.throws(() => transcriber.prepare());
+  assert.equal(transcriber.running, false);
+  await assert.rejects(transcriber.transcribe(recording()));
+  assert.deepEqual([transcriber.running, transcriber.busy, timers.size, killed], [false, false, 0, 2]);
+  assert.equal(await transcriber.transcribe(recording()), "ready");
+});
+
 test("the dictation process is ended after it has been idle", async () => {
   const timers = [];
   const killed = [];
@@ -171,6 +198,24 @@ test("a cancelled download goes back to idle without an error", async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual([controller.view().phase, controller.view().error], ["idle", ""]);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("a closed desktop cannot restart a dictation download or worker from a late request", async t => {
+  const directory = temporaryFolder("wingman-dictation-close-", t);
+  const { manifest, downloads } = fakeModel();
+  let started = 0, stopped = 0;
+  const controller = createDictationController({ manifest, directory, downloads, supported: true,
+    transcriberFor: () => ({ prepare() { started++; }, dispose() { stopped++; } }) });
+  await downloadModel(manifest, { directory, downloads });
+  assert.equal(controller.prepare(), true);
+  controller.dispose();
+  controller.dispose();
+  assert.equal(controller.prepare(), false);
+  assert.equal(controller.installed(), false, "no microphone permission after close");
+  await assert.rejects(controller.transcribe(recording()), /closing/);
+  assert.throws(() => controller.download(), /closing/);
+  assert.deepEqual([started, stopped], [1, 1]);
+  assert.equal(modelInstalled(manifest, directory), true, "the downloaded model stays installed");
 });
 
 test("dictation is offered only where sherpa-onnx's package for this platform is installed", () => {

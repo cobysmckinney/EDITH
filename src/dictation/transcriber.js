@@ -39,7 +39,10 @@ export function forkNodeWorker({ env = process.env } = {}) {
   return {
     send: message => child.send(message),
     onMessage: handler => child.on("message", handler),
-    onExit: handler => child.on("exit", code => handler(code)),
+    onExit: handler => {
+      child.once("error", () => handler(null));
+      child.once("exit", code => handler(code));
+    },
     kill: () => child.kill(),
   };
 }
@@ -77,7 +80,16 @@ export function createTranscriber({ paths, fork = forkNodeWorker, idleMs = IDLE_
     const current = worker;
     worker = null;
     for (const id of [...pending.keys()]) settle(id, { error: "Dictation was stopped." });
-    current?.kill();
+    try { current?.kill(); } catch { /* the worker has already gone */ }
+  }
+  function send(message) {
+    try { worker.send(message); }
+    catch (error) {
+      // The channel can close before its exit event. Reject every pending
+      // decode and clear its timeout so it cannot kill a replacement worker.
+      stop();
+      throw error;
+    }
   }
 
   return {
@@ -86,7 +98,7 @@ export function createTranscriber({ paths, fork = forkNodeWorker, idleMs = IDLE_
       if (pending.size) return;
       stopIdleTimer();
       worker ??= start();
-      worker.send({ type: "load", paths, sampleRate: SAMPLE_RATE, threads });
+      send({ type: "load", paths, sampleRate: SAMPLE_RATE, threads });
       idleTimer = setTimer(stop, idleMs + MAX_SECONDS * 1000);
     },
     async transcribe(samples) {
@@ -101,7 +113,7 @@ export function createTranscriber({ paths, fork = forkNodeWorker, idleMs = IDLE_
           stop();
         }, LOAD_ALLOWANCE_MS + seconds * PER_AUDIO_SECOND_MS);
         pending.set(id, { resolve, reject, timer });
-        worker.send({ id, type: "transcribe", samples, paths, sampleRate: SAMPLE_RATE, threads });
+        send({ id, type: "transcribe", samples, paths, sampleRate: SAMPLE_RATE, threads });
       });
     },
     get running() { return worker !== null; },

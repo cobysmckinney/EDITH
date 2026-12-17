@@ -38,9 +38,9 @@ export function workerEnvironment({ env = process.env, platform = process.platfo
 export function createDictationController({ manifest = readModelManifest(), directory = modelDirectory(manifest), downloads = updateDownloads(),
   fork, supported = dictationSupported(), download = downloadModel, remove = removeModel, transcriberFor = createTranscriber } = {}) {
   let state = { phase: 'idle', progress: null, error: '' };
-  let controller = null, transcriber = null, transcribing = 0;
+  let controller = null, transcriber = null, transcribing = 0, disposed = false;
   const set = changes => { state = { ...state, ...changes }; };
-  const installed = () => supported && modelInstalled(manifest, directory);
+  const installed = () => !disposed && supported && modelInstalled(manifest, directory);
 
   function view() {
     return {
@@ -52,6 +52,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
 
   // Resolves at once; the download continues and view() reports it.
   function startDownload() {
+    if (disposed) throw new Error('Wingman is closing.');
     if (!supported) throw new Error('Dictation is not available on this computer.');
     if (state.phase === 'downloading' || installed()) return view();
     controller = new AbortController();
@@ -75,6 +76,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
   }
 
   function removeInstalled() {
+    if (disposed) throw new Error('Wingman is closing.');
     if (state.phase === 'downloading') throw new Error('Cancel the download first.');
     if (transcribing) throw new Error('Wait for the current dictation to finish.');
     transcriber?.dispose();
@@ -97,6 +99,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
   // keep only its length and timing, and nothing for a draft: the preview of
   // an utterance still being spoken, decoded again when it ends.
   async function transcribe(samples, { draft = false } = {}) {
+    if (disposed) throw new Error('Wingman is closing.');
     if (!installed()) throw new Error('Download the dictation model first (Settings, General).');
     transcriber ??= transcriberFor({ paths: modelPaths(manifest, directory), fork });
     const started = Date.now();
@@ -114,7 +117,13 @@ export function createDictationController({ manifest = readModelManifest(), dire
 
   return {
     view, download: startDownload, cancel: cancelDownload, remove: removeInstalled, prepare, transcribe, installed,
-    dispose() { controller?.abort(); transcriber?.dispose(); transcriber = null; },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      controller?.abort();
+      transcriber?.dispose();
+      transcriber = null;
+    },
   };
 }
 

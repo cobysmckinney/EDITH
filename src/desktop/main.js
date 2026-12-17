@@ -303,6 +303,7 @@ app.on('child-process-gone', (_event, details) => {
 // and that event is what writes the event-log lines and usage replies still
 // waiting to be written together. They are written here first.
 function exitApp(code = 0) {
+  dictation?.dispose();
   closeLaunchRecord();
   flushEventLog();
   flushLedger();
@@ -1601,6 +1602,8 @@ app.whenReady().then(async () => {
     // icon and the background scheduler's place go now (#914).
     const trayClosed = closeTray();
     updates.dispose();
+    // The composer is going away, even if chats continue in this process.
+    dictation.dispose();
     if (outcome === 'background') { continueInBackground({ relaunching }); return; }
     // Restart to update starts the new release only once this one has let go
     // of what the two would share: its chats, the scheduler lock, the
