@@ -20,7 +20,10 @@ export const USAGE_PERIODS = Object.freeze({
   "30d": { label: "Last 30 days", unit: "day", count: 30 },
   "90d": { label: "Last 90 days", unit: "day", count: 90 },
 });
-const EMPTY = { requests: 0, input: 0, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true };
+// estimated: the requests whose tokens Wingman estimated because the
+// provider reports none (Envision). Releases up to 6.4 do not keep it in a
+// bucket they add to, so a total may count fewer estimated requests.
+const EMPTY = { requests: 0, input: 0, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, estimated: 0 };
 
 // Providers report the same numbers under different names.
 export function normalizeUsage(usage) {
@@ -32,6 +35,7 @@ export function normalizeUsage(usage) {
   return {
     input,
     output,
+    ...(usage.estimated === true ? { estimated: true } : {}),
     cached: number(usage.prompt_tokens_details?.cached_tokens, usage.cache_read_input_tokens, usage.input_tokens_details?.cached_tokens),
     reasoning: number(usage.completion_tokens_details?.reasoning_tokens, usage.output_tokens_details?.reasoning_tokens),
   };
@@ -61,6 +65,7 @@ function add(total, usage, cost) {
     reasoning: total.reasoning + usage.reasoning,
     cost: total.cost + (cost ?? 0),
     priced: total.priced && cost !== null,
+    estimated: count(total.estimated) + (usage.estimated ? 1 : 0),
   };
 }
 
@@ -72,7 +77,10 @@ export function formatTokens(count) {
 
 export function formatUsage(total) {
   if (!total?.requests) return "";
-  const parts = [`${formatTokens(total.input + total.output)} tokens`];
+  // Estimated counts are marked: "~" when some are, "(estimated)" when all are.
+  const estimated = count(total.estimated);
+  const all = estimated >= total.requests;
+  const parts = [`${estimated ? "~" : ""}${formatTokens(total.input + total.output)} tokens${all && estimated ? " (estimated)" : ""}`];
   if (total.cached) parts.push(`${Math.round((total.cached / Math.max(1, total.input)) * 100)}% cached`);
   if (total.priced && total.cost > 0) parts.push(`$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`);
   return parts.join(" · ");
@@ -236,7 +244,7 @@ function sumBuckets(entries) {
     requests: total.requests + count(entry.requests), input: total.input + count(entry.input),
     cached: total.cached + count(entry.cached), output: total.output + count(entry.output),
     reasoning: total.reasoning + count(entry.reasoning), cost: total.cost + count(entry.cost),
-    priced: total.priced && entry.priced !== false,
+    priced: total.priced && entry.priced !== false, estimated: total.estimated + count(entry.estimated),
   }), { ...EMPTY });
 }
 
@@ -290,7 +298,8 @@ export function createUsageTracker({ ledger = true } = {}) {
       const cost = estimateCost(usage, prices);
       session = add(session, usage, cost);
       turn = add(turn, usage, cost);
-      if (requestChars && usage.input > 100) {
+      // Estimated tokens come from the characters themselves: never a measure of them.
+      if (requestChars && usage.input > 100 && !usage.estimated) {
         const ratio = Math.min(8, Math.max(2, requestChars / usage.input));
         charsPerToken = charsPerToken ? charsPerToken * 0.7 + ratio * 0.3 : ratio;
       }

@@ -10,14 +10,14 @@ import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profi
 import { readSubagentSettings, applySubagentSettings } from "../subagents/settings.js";
 import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
-  normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
+  normalizeConfigValue, normalizeModelId, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
-import { apiDialect, checkEnvisionToken, envisionModel } from "../envision.js";
+import { apiDialect, checkEnvisionToken } from "../envision.js";
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomTools, customToolLoadWarnings, customToolDefinitions } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
-import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
+import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage, offeredEnvisionModel } from "../providers.js";
 import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
 import { MARK_DONE_NAME, markDoneOffered } from "./mark-done.js";
@@ -166,8 +166,8 @@ export function installSettings(ctx) {
     if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
     const provider = findProvider(providerId);
     if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, AI model.`);
-    const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
-    if (provider.dialect === "envision") envisionModel(chosen);
+    const chosen = normalizeModelId(String(model ?? "").trim(), provider.dialect);
+    if (provider.dialect === "envision") offeredEnvisionModel(provider, chosen);
     if (!chosen) throw new Error("Choose a model.");
     ctx.selection = { providerId: provider.id, model: chosen };
     ctx.toolMode = providerToolMode(provider);
@@ -210,7 +210,7 @@ export function installSettings(ctx) {
     const normalized =
       key === "TOOL_MODE"
         ? normalizeToolMode(value)
-        : normalizeConfigValue(key, value);
+        : key === "MODEL" ? normalizeModelId(value, process.env.API_DIALECT) : normalizeConfigValue(key, value);
 
     saveConfig({ [key]: normalized });
     process.env[key] = normalized;

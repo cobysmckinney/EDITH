@@ -1,12 +1,14 @@
 // Foundry Ontology v2 Logic query. Only this pinned operation can receive
 // an Envision token. The caller owns the deadline, routing and retry budget.
 import crypto from "node:crypto";
-import { ENVISION_MODELS, ENVISION_TOKEN_LIMIT, ENVISION_TIMEOUT_SECONDS } from "./provider-presets.js";
+import { ENVISION_MESSAGE_BYTES, ENVISION_TOKEN_LIMIT, ENVISION_TIMEOUT_SECONDS, isEnvisionModelName } from "./provider-presets.js";
 import { classifyRequestFailure } from "./request-failure.js";
 
-const TEXT_BYTES = 256 * 1024;
 const BODY_BYTES = 512 * 1024;
 const RESPONSE_BYTES = 1024 * 1024;
+const REPLY_BYTES = 256 * 1024;
+const MAX_MESSAGES = 128;
+const FORMAT = "agent-smith-chat/1";
 
 // Pin the entire address, including its version, without shipping the
 // deployment URL or ontology identifier. A pasted URL never selects a new
@@ -32,8 +34,12 @@ export function envisionTimeout(seconds = ENVISION_TIMEOUT_SECONDS) {
   return Number(seconds);
 }
 
+// A well-formed name. Which names a provider offers is its catalog's
+// (src/providers.js); the query itself rejects one it does not serve.
 export function envisionModel(model) {
-  if (!ENVISION_MODELS.includes(model)) throw new Error("Choose GPT-5.6 Sol or Gemini 4 Argon for Envision.");
+  if (!isEnvisionModelName(model)) {
+    throw new Error("Enter an Envision model name: up to 64 letters and digits, with single spaces, periods, hyphens, underscores or parentheses.");
+  }
   return model;
 }
 
@@ -54,26 +60,119 @@ function plainText(content) {
   }).join("\n");
 }
 
-export function envisionBody(messages, modelChoice) {
-  envisionModel(modelChoice);
-  if (!Array.isArray(messages) || !messages.length || messages.length > 128) {
-    throw new Error("Envision takes 1 to 128 messages. Shorten the conversation.");
-  }
-  let bytes = 0;
-  const history = Array.from(messages, (message) => {
+// Roles and text only: tool calls travel as text through Wingman's bridge.
+function textHistory(messages) {
+  if (!Array.isArray(messages) || !messages.length) throw new Error("Envision takes at least one message.");
+  return Array.from(messages, (message) => {
     const role = message?.role;
     if (!["system", "user", "assistant", "tool"].includes(role) || message.tool_calls || message.function_call) {
       throw new Error("Envision requires text messages and the text bridge for tools.");
     }
-    const content = plainText(message.content);
-    bytes += Buffer.byteLength(content);
-    if (bytes > TEXT_BYTES) throw new Error("Envision message text exceeds 256 KiB. Shorten the conversation.");
-    return { role, content };
+    return { role, content: plainText(message.content) };
   });
-  const userMessage = JSON.stringify({ format: "agent-smith-chat/1", messages: history });
-  const body = JSON.stringify({ parameters: { userMessage, modelChoice } });
-  if (Buffer.byteLength(body) > BODY_BYTES) throw new Error("Envision's encoded request exceeds 512 KiB. Shorten the conversation.");
-  return body;
+}
+
+const userMessageOf = (history) => JSON.stringify({ format: FORMAT, messages: history });
+const bodyOf = (userMessage, modelChoice) => JSON.stringify({ parameters: { userMessage, modelChoice } });
+
+// What one message adds to userMessage (inner) and to the request body
+// (outer), where userMessage is a JSON string with its quotes and
+// backslashes escaped again. UTF-8 bytes; a comma joins it to the previous.
+function sized(message) {
+  const json = JSON.stringify(message);
+  return { message, inner: Buffer.byteLength(json), outer: Buffer.byteLength(JSON.stringify(json)) - 2 };
+}
+
+function measure(entries, base) {
+  const commas = Math.max(0, entries.length - 1);
+  return entries.reduce((total, entry) => ({ inner: total.inner + entry.inner, outer: total.outer + entry.outer }),
+    { inner: base.inner + commas, outer: base.outer + commas });
+}
+
+// Bytes over the limits (0 when the entries fit), or Infinity for too many messages.
+function excessBytes(entries, base) {
+  if (entries.length > MAX_MESSAGES) return Infinity;
+  const { inner, outer } = measure(entries, base);
+  return Math.max(0, inner - ENVISION_MESSAGE_BYTES, outer - BODY_BYTES);
+}
+
+const omittedNote = (count) => sized({ role: "system",
+  content: `${count} earlier message${count === 1 ? " was" : "s were"} left out to fit Envision's 256 KiB request limit.` });
+
+// The text with whole characters cut from its middle and a marker in their
+// place, at least `bytes` UTF-8 bytes shorter once encoded.
+function shortenText(content, bytes) {
+  const characters = Array.from(content);
+  const remove = Math.min(characters.length, bytes + 160);
+  const head = Math.ceil((characters.length - remove) / 2);
+  return characters.slice(0, head).join("") +
+    `\n[… ${remove.toLocaleString("en-US")} characters left out to fit Envision's 256 KiB request limit …]\n` +
+    characters.slice(head + remove).join("");
+}
+
+// Fits the conversation within the query's limits: 128 messages, a 256 KiB
+// userMessage and a 512 KiB body. Wingman's request budget
+// (src/context-window.js) keeps requests well inside them, so this is the
+// last step before sending. Leading system messages and the final message
+// stay. The oldest messages between them go first, so the kept turns start
+// with a user message, and a note says how many went. Only if that is not
+// enough is the middle of the longest message cut, the final one last.
+function fitHistory(history, modelChoice) {
+  const base = { inner: Buffer.byteLength(userMessageOf([])), outer: Buffer.byteLength(bodyOf(userMessageOf([]), modelChoice)) };
+  const entries = history.map(sized);
+  if (!excessBytes(entries, base)) return { history, dropped: 0, shortened: 0 };
+  const firstTurn = entries.findIndex((entry) => entry.message.role !== "system");
+  const lead = firstTurn < 0 ? entries.length - 1 : firstTurn;
+  const head = entries.slice(0, lead);
+  const tail = entries.slice(lead);
+  let dropped = 0;
+  const kept = () => [...head, ...(dropped ? [omittedNote(dropped)] : []), ...tail];
+  while (tail.length > 1 && excessBytes(kept(), base)) {
+    do { tail.shift(); dropped++; } while (tail.length > 1 && tail[0].message.role !== "user");
+  }
+  let shortened = 0;
+  // Too many leading system messages cannot be fixed by shortening.
+  for (let excess = excessBytes(kept(), base); excess && excess !== Infinity && shortened < 8; excess = excessBytes(kept(), base)) {
+    const final = tail.at(-1);
+    const earlier = [...head, ...tail.slice(0, -1)].filter((entry) => entry.message.content.length > excess + 1024);
+    const target = earlier.length ? earlier.reduce((best, entry) => (entry.inner > best.inner ? entry : best)) : final;
+    if (target.message.content.length <= 1024) break;
+    const list = head.includes(target) ? head : tail;
+    list[list.indexOf(target)] = sized({ ...target.message, content: shortenText(target.message.content, excess) });
+    shortened++;
+  }
+  if (excessBytes(kept(), base)) throw new Error("This request cannot be shortened to fit Envision's 256 KiB limit. Start a new chat.");
+  return { history: kept().map((entry) => entry.message), dropped, shortened };
+}
+
+// The request as sent: { body, dropped, shortened, requestChars }. dropped
+// and shortened count the messages fitHistory left out or cut; requestChars
+// is the text the model reads, for the usage estimate.
+export function envisionRequest(messages, modelChoice) {
+  envisionModel(modelChoice);
+  const { history, dropped, shortened } = fitHistory(textHistory(messages), modelChoice);
+  const userMessage = userMessageOf(history);
+  const body = bodyOf(userMessage, modelChoice);
+  // The measured sizes add up exactly; this guards the arithmetic.
+  if (Buffer.byteLength(userMessage) > ENVISION_MESSAGE_BYTES || Buffer.byteLength(body) > BODY_BYTES) {
+    throw new Error("Envision's encoded request exceeds its size limit. Shorten the conversation.");
+  }
+  const requestChars = history.reduce((total, { content }) => total + content.length + MESSAGE_OVERHEAD_CHARS, 0);
+  return { body, dropped, shortened, requestChars };
+}
+
+export function envisionBody(messages, modelChoice) {
+  return envisionRequest(messages, modelChoice).body;
+}
+
+// Envision reports no token usage. Wingman estimates it from the text at
+// about four characters a token and marks it estimated, so it never
+// calibrates the request budget (src/usage.js).
+const CHARS_PER_TOKEN = 4;
+const MESSAGE_OVERHEAD_CHARS = 16;
+export function estimatedUsage(requestChars, replyText) {
+  return { prompt_tokens: Math.max(1, Math.ceil(requestChars / CHARS_PER_TOKEN)),
+    completion_tokens: Math.max(1, Math.ceil(replyText.length / CHARS_PER_TOKEN)), estimated: true };
 }
 
 // Never retain a Foundry error body, status text or arbitrary headers. They
@@ -122,7 +221,7 @@ async function replyText(response) {
     if (!Object.hasOwn(parsed, "value")) throw invalidReply();
     value = parsed.value;
   } catch { throw invalidReply(); }
-  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > TEXT_BYTES) throw invalidReply();
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > REPLY_BYTES) throw invalidReply();
   return value;
 }
 
@@ -132,7 +231,7 @@ const TRANSIENT = new Set(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN
 export async function executeEnvision(target, messages, signal) {
   if (apiDialect(target.apiUrl, target.dialect) !== "envision") throw new Error("Choose the Envision service.");
   checkEnvisionToken(target.apiKey);
-  const body = envisionBody(messages, target.model);
+  const { body, dropped, shortened, requestChars } = envisionRequest(messages, target.model);
   signal.throwIfAborted();
   try {
     const response = await fetch(target.apiUrl, {
@@ -145,7 +244,7 @@ export async function executeEnvision(target, messages, signal) {
     }
     const text = await replyText(response);
     signal.throwIfAborted();
-    return { response, text };
+    return { response, text, dropped, shortened, usage: estimatedUsage(requestChars, text) };
   } catch (error) {
     signal.throwIfAborted();
     if (error.failureKind) throw error;

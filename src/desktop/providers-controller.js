@@ -22,16 +22,18 @@ import { fetchAvailableModels } from "../api.js";
 import { checkProviderFields } from "../provider-check.js";
 import { saveConfigAsync as saveConfigFile } from "../config.js";
 import { ENVISION_TOKEN_LIMIT } from "../provider-presets.js";
-import { envisionModel } from "../envision.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
 // contextTokens: the chosen model's context window ('' clears it);
 // profile: the model profile chosen for it ('' for the detected one);
 // instructionRole: the connection check's finding, "user" when the
-// provider refuses system messages ('' when it takes them; #791).
-const PROVIDER_FIELDS = new Set(["id", "name", "kind", "dialect", "timeoutSeconds", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole"]);
+// provider refuses system messages ('' when it takes them; #791);
+// envisionModels: the model names added to an Envision provider, one per line.
+const PROVIDER_FIELDS = new Set(["id", "name", "kind", "dialect", "timeoutSeconds", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole", "envisionModels"]);
 // Fields a save takes that a connection check does not.
-const SAVE_ONLY_FIELDS = new Set(["toolMode", "contextTokens", "profile", "instructionRole"]);
+const SAVE_ONLY_FIELDS = new Set(["toolMode", "contextTokens", "profile", "instructionRole", "envisionModels"]);
+// How long a passed connection check vouches for an Envision model name.
+const VERIFIED_MS = 15 * 60_000;
 
 function validateFields(fields, checking = false) {
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Invalid provider.");
@@ -82,6 +84,31 @@ export function createProvidersController({ chats, store = providerStore, listMo
     throw new Error(`A chat is working with ${name}. Finish or stop its task before changing or deleting this provider.`);
   }
 
+  // Envision model names that answered a connection check here, by query
+  // address: name -> when. Adding one to a provider needs that answer.
+  const verified = new Map();
+  const verifiedKey = (apiUrl, model) => `${String(apiUrl ?? "").trim()}\n${model}`;
+  function noteVerified(fields, result) {
+    if (fields.dialect !== "envision" || !result || result.error || result.auth !== "ok" || !fields.model) return;
+    verified.set(verifiedKey(fields.apiUrl, fields.model.trim()), Date.now());
+  }
+
+  // Each Envision model name a save adds must answer a query: one checked
+  // recently is taken, any other is checked now. Names already saved stay.
+  async function verifyAddedModels(fields) {
+    if (fields.dialect !== "envision" || typeof fields.envisionModels !== "string") return;
+    const saved = fields.id ? store.findProvider(fields.id) : null;
+    const known = new Set(saved?.dialect === "envision" ? saved.catalog : []);
+    for (const name of store.parseEnvisionModels(fields.envisionModels)) {
+      const at = verified.get(verifiedKey(fields.apiUrl, name));
+      if (known.has(name) || (at && Date.now() - at < VERIFIED_MS)) continue;
+      const { toolMode, contextTokens, profile, instructionRole, envisionModels, ...connection } = fields;
+      const result = await checkFields({ ...connection, model: name });
+      if (result.error || result.auth !== "ok") throw new Error(`${name} was not added: ${result.error || result.message}`);
+      noteVerified({ ...connection, model: name }, result);
+    }
+  }
+
   async function save(fields) {
     validateFields(fields);
     if (fields.id) checkProviderId(fields.id);
@@ -95,6 +122,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
         throw new Error("Choose a model when changing the active provider’s connection type.");
       }
     }
+    await verifyAddedModels(fields);
     const saved = await store.saveProviderAsync(fields);
     // Edits to the provider in use (endpoint, key, tool mode) apply at once.
     if (saved.id === active && env.MODEL) {
@@ -125,7 +153,10 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // A listed catalog is kept so load balancing knows which providers serve a model.
   async function models(id) {
     checkProviderId(id);
-    const listed = await listProviderModels(store.findProvider(id));
+    const provider = store.findProvider(id);
+    // The query lists no models: an Envision provider offers its catalog.
+    if (provider.dialect === "envision") return [...provider.catalog];
+    const listed = await listProviderModels(provider);
     await store.setProviderCatalogAsync(id, listed);
     return listed;
   }
@@ -139,7 +170,11 @@ export function createProvidersController({ chats, store = providerStore, listMo
     if (fields.id) checkProviderId(fields.id);
     providerCheck?.abort(new DOMException("A newer connection check started.", "AbortError"));
     const controller = providerCheck = new AbortController();
-    try { return await checkFields(fields, { signal: controller.signal }); }
+    try {
+      const result = await checkFields(fields, { signal: controller.signal });
+      noteVerified(fields, result);
+      return result;
+    }
     finally { if (providerCheck === controller) providerCheck = null; }
   }
 
@@ -172,7 +207,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     if (global) assertIdle({ requireReady: false });
     const saved = store.findProvider(id);
     if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, AI model.`);
-    if (saved.dialect === "envision") envisionModel(model.trim());
+    if (saved.dialect === "envision") store.offeredEnvisionModel(saved, model.trim());
     if (global) {
       const chosen = await store.activateProviderAsync(id, model.trim());
       settingsChat().agent.useProvider(chosen);

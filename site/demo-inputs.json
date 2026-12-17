@@ -43,9 +43,9 @@
     "src/desktop/renderer/Markdown.jsx": "976c6c20fbf99a7a18fbaaa2d5b70f81837cd86f3b4876944fc307dd1b1ccf40",
     "src/desktop/renderer/MemoryPage.jsx": "cb28d6673fd71d15a708ef123d32065f12d3be1ec7f67164ddae0c4224d4f58b",
     "src/desktop/renderer/Message.jsx": "4e39445d633caa4ce34fe14dd87e67a0bfa737b3b253be290ec119be7c5b4187",
-    "src/desktop/renderer/ModelPicker.jsx": "88f710a3b97fffec07a3c529768c5b0779e99a1c0e3f5fb9793b269e48ecf57c",
+    "src/desktop/renderer/ModelPicker.jsx": "912595c3fff9979ad68dfb7e9e500e610c64ba221dd339f2760655a3b34eba08",
     "src/desktop/renderer/PanelHead.jsx": "a148d8483daba0e137586170e26e23473f062f9d27e54fec5b6b4c75fb99194a",
-    "src/desktop/renderer/ProvidersSettings.jsx": "058640b4d13b56dbf19df8e36c6ddc2a0593542ba9eceb28d1b39c5033547787",
+    "src/desktop/renderer/ProvidersSettings.jsx": "651acc365cb5f6a218675cf56fc630f5899436b0f08779cf6e63dcd2275b5799",
     "src/desktop/renderer/RemoteDesktopPanel.jsx": "6eb8acf6dbbaaa7150116f55c59c9ececafb3d53b337cdb22bbd6b64d9f83b37",
     "src/desktop/renderer/ScheduleParts.jsx": "80808763a7655f61dcd6c4898e7f84e0bc7c23902e23a95ff1f16f97991f7477",
     "src/desktop/renderer/ScriptsPage.jsx": "ec261d8a35642fcbbd39827eff6075b30cc532f810c700aaf650635bd35cec22",
@@ -62,7 +62,7 @@
     "src/desktop/renderer/UpdateBars.jsx": "96d60165502282e220a9eb0df9dbad7c7afdad215c6ddd50e0fc850d855b945c",
     "src/desktop/renderer/UpdateLine.jsx": "18318ffab64bf07df531667fd67ea8cf64fc6b77827f9d1ce1e176ed1dfe35ec",
     "src/desktop/renderer/UpdatesSettings.jsx": "6a2b1a60d41089dd4741a6292eabb222bdef6d23341d3c43bda40bc2894e79b2",
-    "src/desktop/renderer/UsageSettings.jsx": "c26fa85ec87badee41bb150d9739cddb37b47af01fefd8d7aa2f426600b24d4e",
+    "src/desktop/renderer/UsageSettings.jsx": "e82f13b9c8aeeb9440daa3d785e51cb970ae1a650b91d5326deb56b675cf517a",
     "src/desktop/renderer/Welcome.jsx": "d9f4e26d7b60556683fe7505632fcdd16bf5f50c68bd44dec8362a1099949c37",
     "src/desktop/renderer/activity-view.js": "e7e9cb12400b7d8ba43c5481ae500654be5cb0306476d195fc32073130c5fea5",
     "src/desktop/renderer/announce-view.js": "623e84f9257d0e4d2e6bac397d5b7ca4bf91964361167644c1920f037aadbd40",
@@ -121,12 +121,12 @@
     "src/desktop/renderer/workspace-view.js": "d958804a9f8f6ef21513ee11a5e6b0d22362ee005e42a88142cca96357318030",
     "src/desktop/shortcuts.js": "ae12280af229eace7b39fc6593ecacd891881caa09e7bfb82c5ffafa3d3ab1fd",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
-    "src/desktop/style.css": "e9114620e181109c647ab1340b40516991c110685b50918dee2aa924491f9cc8",
+    "src/desktop/style.css": "dfc7a832284fcfe766dad1f0122106263dbbd2f6162f1db5a19b7ed4dcafb57d",
     "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
     "src/message-input.js": "03fede8bf7431c7199a899d1a8085b16e233fa6d7929d0b59bf9c13dc67914b0",
     "src/model-profiles.js": "c19c64c1d7f5eb56df0b28f75ea8e5b68698071e3b12a11b5a9a97af6aff30f9",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
-    "src/provider-presets.js": "0dde34576f6e47129b28c1c06d6b8cb498fbcb2f25f059d2852f5f9204a746e1",
+    "src/provider-presets.js": "12c44b7a9910910a0e6b65f43fc4db81a3c40323330f87300ca4a278f90f7254",
     "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
     "src/ui-roles.js": "e82a4541c301f4ccf6573fd9a5ef25ac4ffd457bd81e6f81c07860f16c6fedd0",
     "src/unreadable-sessions.js": "61cfd1c77bf5771de8468b7d4e8b7320af0dbf81d75775ff38d07ef850248d99",
@@ -140,8 +140,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-CnLXbd6s.js": "780254c2a6013146484e2166276f66fa877161fbcd59fba280784a88e4f43910",
-    "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "index.html": "a6b9239542f16846d1ca7287b4f84e699b133fc7791bb5d5b571cfa046fb2bc2"
+    "assets/index-BFNvPUsx.css": "1d019353f18a7f86ef1145f5b91feb2f9d65c55148dd3a144deb24a83927054b",
+    "assets/index-keWwHk1f.js": "14d6339d82d7c8de61dd847fc419de785b4b12222e9028dcfcd00c51fde8554e",
+    "index.html": "5e1eb57c4453419598cc994b52dd87e99ec0f6388ad2d4b24dec29d0c95b361e"
   }
 }

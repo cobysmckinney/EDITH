@@ -26,13 +26,25 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 
 ## Envision
 
-Choose **Envision** under Service. Paste the complete HTTPS query URL including its version. Wingman verifies its SHA-256 fingerprint before sending the token. Paste the token, select **GPT-5.6 Sol** or **Gemini 4 Argon**, then use **Check connection**. The check sends “Reply with OK” once and validates the response. The model list is built in, so seeing a model in the picker does not establish access.
+Choose **Envision** under Service. Paste the complete HTTPS query URL including its version. Wingman verifies its SHA-256 fingerprint before sending the token. Paste the token, select **GPT-5.6 Sol** or **Gemini 4 Argon**, then use **Check connection**. The check sends “Reply with OK” once and validates the response.
+
+### Models
+
+The query has no model listing, and the token is never sent anywhere but the verified query address, so Wingman does not ask Foundry which models exist. Every Envision provider offers the two built-in models. To use another model the query serves, type its exact name under **Model** in the provider editor and choose **Add model**: Wingman sends “Reply with OK” with that name and adds it only if the query answers. Saving checks again any added name that was not checked in the last 15 minutes. A name is up to 64 letters and digits, with single spaces, periods, hyphens, underscores or parentheses between them; up to 16 can be added per provider. **Remove** takes an added name out of the provider and the model picker. The picker and `/models` list a provider's built-in and added models, and the picker shows each Envision provider's limits.
 
 **Test capabilities** in the provider editor sends up to three fixed prompts. It tests whether the model follows a system instruction over a conflicting user request, then asks for a text bridge call and supplies a fictional file listing. It never reads your files or runs the requested tool. One probe cannot establish consistent instruction priority, so Wingman always keeps the bridge instructions with the current request.
 
 The query timeout defaults to 90 seconds. Set it to 1–300 seconds per provider. A shorter global request timeout still applies to chats. Envision returns one complete text reply and reports no token usage. It accepts no images, sampling settings, reasoning effort or output cap. If a request includes an image, remove it or switch providers.
 
-Wingman sends a single HTTPS POST to the verified query address. It sends the conversation as `agent-smith-chat/1` text in `userMessage` and the selected name in `modelChoice`. The limit is 128 messages, 256 KiB of text and 512 KiB after JSON encoding, including Wingman's instructions and tool results. For a long chat, shorten the context or start a new chat.
+### Request size
+
+Wingman sends a single HTTPS POST to the verified query address. It sends the conversation as `agent-smith-chat/1` JSON in `userMessage` and the selected name in `modelChoice`. The query refuses a `userMessage` over 256 KiB, counted in UTF-8 bytes after JSON encoding and including Wingman's instructions and tool results. Escaped quotes and line breaks count twice, and accented or non-Latin characters two to four times.
+
+So that long chats keep working, an Envision chat's request budget is 196,608 characters (three quarters of 256 KiB) whatever the model's context window, unless a smaller window is saved for the model. Wingman compacts the conversation to that budget the way it does for any provider, and `/context` shows it. If a request is still too large when it is sent (for example, text that is mostly non-Latin characters), Wingman leaves out the oldest messages between its instructions and the latest message, with a note to the model saying how many. If that is not enough, it cuts the middle of the longest message. The chat's activity says what was left out; the saved conversation is unchanged. A request also stays within 128 messages and a 512 KiB body.
+
+### Usage
+
+Envision reports no token counts, so Wingman estimates them at about four characters a token, from the text it sent and the reply. Estimates appear with a `~` beside a reply and are counted in Settings, Usage, which says how many requests in the period were estimated. They count toward the PRICE_* cost estimates, but never calibrate the request budget.
 
 A 401 means the token was rejected. For a 403, check access to the query. A 404 can mean the ontology, query or pinned version is unavailable. A 400 means Foundry rejected the request parameters. Wingman discards error bodies and never follows redirects. Only transient network failures, 429 and 5xx responses can trigger a retry.
 

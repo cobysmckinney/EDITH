@@ -97,6 +97,14 @@ export function normalizeConfigValue(key, value) {
   return value.replace(/\/+$/, "");
 }
 
+// A model ID for a provider of this dialect: an Envision name may have
+// spaces (envisionModel), any other ID may not.
+export function normalizeModelId(value, dialect = "openai") {
+  if (dialect !== "envision") return normalizeConfigValue("MODEL", value);
+  if (typeof value !== "string" || !value.trim()) throw new Error("MODEL cannot be empty.");
+  return envisionModel(value.trim());
+}
+
 // The config file through the store layer (src/core/store.js). Its value is
 // the file's text, which must parse: a file that does not (cut short, garbage,
 // a line that is not KEY=value) is set aside as config.unreadable-<time> and
@@ -537,7 +545,9 @@ export async function loadConfig(ui) {
     const existing = process.env[key]?.trim() || saved[key] || "";
 
     if (existing) {
-      config[key] = normalizeConfigValue(key, existing);
+      // API_URL comes before MODEL, so an Envision model's name is known as one.
+      config[key] = key === "MODEL" && kind === "api" && isEnvisionAddress(config.API_URL)
+        ? normalizeModelId(existing, "envision") : normalizeConfigValue(key, existing);
       continue;
     }
 

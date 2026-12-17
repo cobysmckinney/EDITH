@@ -28,7 +28,8 @@ export function installContextReport(ctx) {
   }
 
   function recordPromptTokens(turn, recorded) {
-    if (turn.depth === 0 && !turn.modelName && recorded?.input) stats().promptTokens = recorded.input;
+    // An estimate (src/envision.js) is not a measured prompt size.
+    if (turn.depth === 0 && !turn.modelName && recorded?.input && !recorded.estimated) stats().promptTokens = recorded.input;
   }
 
   function noteCompaction() { stats().compactions++; }

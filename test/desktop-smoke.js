@@ -1554,6 +1554,7 @@ try {
     assert.equal(await js("document.querySelector('#settings-providers input[type=number]').value"), '90');
     assert.equal(await js("!!document.querySelector('#settings-providers option[value=native]')"), false);
     assert.equal(await js("document.querySelector('#settings-providers').innerText.includes('Test capabilities')"), true);
+    assert.equal(await js("[...document.querySelectorAll('#settings-providers button')].some(button => button.textContent === 'Add model')"), true, 'Envision models can be added');
     await js("document.getElementById('place-back').click()");
     await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');

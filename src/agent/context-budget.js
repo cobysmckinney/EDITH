@@ -12,7 +12,7 @@
 // adoptStatedLimit(error) saves a limit the server stated when it refused a
 // request as too long (used by the loop, src/agent/turn-loop.js).
 import { readTunables } from "../config.js";
-import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS } from "../context-window.js";
+import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS, ENVISION_REQUEST_CHARS } from "../context-window.js";
 import { planProfile, requestPlan } from "../load-balancer.js";
 import { readProviders, configuredWindow, endpointProvider, providerWindow, setProviderWindow } from "../providers.js";
 import { providerLabel, refusesInstructionRole } from "../request-failure.js";
@@ -37,6 +37,13 @@ export function adoptStatedLimit(error) {
   } catch { return error; }
   error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; Wingman now uses it. Send the message again.`;
   return error;
+}
+
+// Envision's per-request size limit, when the request may go there.
+function requestLimitOf(target) {
+  const envision = target.endpoints.length ? target.endpoints.some((endpoint) => endpoint?.dialect === "envision")
+    : target.kind === "api" && process.env.API_DIALECT === "envision";
+  return envision ? ENVISION_REQUEST_CHARS : null;
 }
 
 export function installContextBudget(ctx) {
@@ -66,7 +73,7 @@ export function installContextBudget(ctx) {
     try { plan = requestPlan(process.env, readProviders, selection); } catch { /* the budget falls back to its default */ }
     const kind = plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api");
     const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
-      : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
+      : [{ dialect: process.env.API_DIALECT, apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
     return { kind, endpoints, state: plan?.state ?? null };
   }
 
@@ -112,6 +119,7 @@ export function installContextBudget(ctx) {
       detected: ctx.contextWindows?.known(target.endpoints) ?? null,
       charsPerToken: usage.charsPerToken,
       runtime: target.kind,
+      requestLimit: requestLimitOf(target),
     });
     tunables.maxContextChars = budget.chars;
     tunables.contextBudget = budget;

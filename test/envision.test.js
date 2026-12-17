@@ -16,7 +16,9 @@ process.env.HOME = process.env.USERPROFILE = home;
 process.env.WINGMAN_HOME = join(home, "data");
 for (const key of ["MODEL_RUNTIME", "API_DIALECT", "API_KEY", "API_URL", "MODEL", "TOOL_MODE"]) delete process.env[key];
 const { executeLlmCall, fetchAvailableModels, fetchModelListing } = await import("../src/api.js");
-const { envisionBody, checkEnvisionToken, envisionTimeout } = await import("../src/envision.js");
+const { envisionBody, envisionRequest, checkEnvisionToken, envisionTimeout } = await import("../src/envision.js");
+const { resolveContextBudget, describeContextBudget, ENVISION_REQUEST_CHARS } = await import("../src/context-window.js");
+const { createUsageTracker, formatUsage, recordLedger, usageReport, flushLedger } = await import("../src/usage.js");
 const { checkProviderFields } = await import("../src/provider-check.js");
 const { createProvidersController } = await import("../src/desktop/providers-controller.js");
 const { validSelection } = await import("../src/desktop/chats/chat-list-store.js");
@@ -68,24 +70,68 @@ test("fixed query, local model choices, exact wire format and one validated outp
   assert.deepEqual(await fetchModelListing(ENVISION_URL, token), []);
   assert.equal(count, 0);
   const seen = [];
+  const usage = [];
   const result = await executeLlmCall(history, (text) => seen.push(text), null, { endpoint, retries: 0, mode: "native",
-    tools: [{}], tuning: { temperature: 1, topP: 1, reasoningEffort: "high", maxTokens: 42 }, onUsage: assert.fail });
+    tools: [{}], tuning: { temperature: 1, topP: 1, reasoningEffort: "high", maxTokens: 42 }, onUsage: (value) => usage.push(value), onNotice: assert.fail });
   assert.equal(count, 1);
   assert.deepEqual(seen, ["complete"]);
-  assert.deepEqual(result, { message: { role: "assistant", content: "complete" }, finishReason: "stop", text: "complete" });
+  // Envision reports no usage: the estimate is about four characters a token, marked as one.
+  const estimate = { prompt_tokens: Math.ceil((12 + 5 + 2 + 3 + 4 * 16) / 4), completion_tokens: 2, estimated: true };
+  assert.deepEqual(usage, [estimate]);
+  assert.deepEqual(result, { message: { role: "assistant", content: "complete" }, finishReason: "stop", text: "complete", usage: estimate });
 });
 
-test("request limits count UTF-8 bytes and double escaping, including exact boundaries", () => {
-  const encode = (content) => envisionBody([{ role: "user", content }], endpoint.model);
-  const limit = "é".repeat(128 * 1024);
-  assert.doesNotThrow(() => encode(limit));
-  assert.throws(() => encode(limit + "a"), /256 KiB/);
-  const padding = 512 * 1024 - Buffer.byteLength(encode("")) - 4 * 120000;
-  const escaped = '"'.repeat(120000) + "a".repeat(padding);
-  assert.equal(Buffer.byteLength(encode(escaped)), 512 * 1024);
-  assert.throws(() => encode(escaped + "a"), /512 KiB/);
+// userMessage as sent, and its size in UTF-8 bytes.
+const sent = (body) => {
+  const { userMessage } = JSON.parse(body).parameters;
+  return { userMessage, bytes: Buffer.byteLength(userMessage), history: JSON.parse(userMessage).messages };
+};
+const KIB_256 = 256 * 1024;
+
+test("userMessage stays within 256 KiB of UTF-8 JSON: exact boundary, escaping and multi-byte text", () => {
+  const encode = (content) => envisionRequest([{ role: "user", content }], endpoint.model);
+  const room = KIB_256 - sent(encode("").body).bytes;
+  // Two-byte characters at exactly the limit go unchanged.
+  const exact = "é".repeat(Math.floor(room / 2)) + "a".repeat(room % 2);
+  const fitting = encode(exact);
+  assert.equal(sent(fitting.body).bytes, KIB_256);
+  assert.deepEqual([fitting.dropped, fitting.shortened], [0, 0]);
+  assert.equal(sent(fitting.body).history[0].content, exact);
+  // Escaped quotes and line breaks count as the two bytes they take.
+  for (const over of [exact + "a", '"'.repeat(room / 2 + 1), "\n".repeat(room / 2 + 1), "𝛼".repeat(room / 4 + 1)]) {
+    const request = encode(over);
+    const { bytes, history } = sent(request.body);
+    assert.ok(bytes <= KIB_256, `${bytes} bytes`);
+    assert.equal(request.shortened, 1);
+    assert.match(history[0].content, /characters left out to fit Envision's 256 KiB request limit/);
+    assert.ok(Buffer.byteLength(request.body) <= 512 * 1024);
+  }
+  assert.equal(envisionBody([{ role: "user", content: "Hi" }], endpoint.model), encode("Hi").body);
+});
+
+test("an oversized conversation drops its oldest turns first and keeps instructions and the latest message", () => {
+  const big = (label) => label + ":" + "x".repeat(70 * 1024);
+  const history = [{ role: "system", content: "rules" }, { role: "user", content: big("u1") }, { role: "assistant", content: big("a1") },
+    { role: "tool", content: big("t1") }, { role: "user", content: big("u2") }, { role: "assistant", content: "a2" }, { role: "user", content: "latest" }];
+  const request = envisionRequest(history, endpoint.model);
+  const { bytes, history: kept } = sent(request.body);
+  assert.ok(bytes <= KIB_256);
+  assert.equal(request.shortened, 0);
+  assert.equal(request.dropped, 3);
+  assert.deepEqual(kept.map(({ role }) => role), ["system", "system", "user", "assistant", "user"]);
+  assert.equal(kept[0].content, "rules");
+  assert.match(kept[1].content, /^3 earlier messages were left out/);
+  assert.match(kept[2].content, /^u2:/);
+  assert.equal(kept.at(-1).content, "latest");
+  // Too many messages: the oldest go, never the instructions or the last.
+  const many = [{ role: "system", content: "rules" }, ...Array(140).fill(messages[0]), { role: "user", content: "last" }];
+  const trimmed = sent(envisionBody(many, endpoint.model)).history;
+  assert.equal(trimmed.length, 128);
+  assert.deepEqual([trimmed[0].content, trimmed.at(-1).content], ["rules", "last"]);
+  assert.match(trimmed[1].content, /^15 earlier messages/);
   assert.doesNotThrow(() => envisionBody(Array(128).fill(messages[0]), endpoint.model));
-  for (const list of [[], Array(129).fill(messages[0])]) assert.throws(() => envisionBody(list, endpoint.model), /128/);
+  assert.throws(() => envisionBody([], endpoint.model), /at least one/);
+  const encode = (content) => envisionBody([{ role: "user", content }], endpoint.model);
   for (const role of ["developer", "function", "unknown"]) assert.throws(() => envisionBody([{ role, content: "" }], endpoint.model));
   const image = { type: "image_url", image_url: { url: "data:image/png;base64,fixture" } };
   for (const parts of [[image], [{ type: "text", text: "caption" }, image]]) assert.throws(() => encode(parts), /text only/);
@@ -98,7 +144,7 @@ test("bad token, model, URL, version or dialect cannot dispatch a request", asyn
   globalThis.fetch = async () => { calls++; return answer(); };
   for (const apiKey of ["", "Bearer abc", "foo bar", "abc\r\n", "a=b", "a".repeat(32769)]) await assert.rejects(call({ endpoint: { ...endpoint, apiKey } }), /token/);
   assert.doesNotThrow(() => checkEnvisionToken("a".repeat(32768)));
-  for (const fields of [{ model: "other" }, { dialect: undefined }, { dialect: "bogus" }, { apiUrl: "https://other.invalid" },
+  for (const fields of [{ model: "two  spaces" }, { model: "line\nbreak" }, { model: " padded" }, { model: "x".repeat(65) }, { model: "" }, { dialect: undefined }, { dialect: "bogus" }, { apiUrl: "https://other.invalid" },
     { apiUrl: ENVISION_URL.replace("2.3.0", "2.3.1") }]) await assert.rejects(call({ endpoint: { ...endpoint, ...fields } }));
   assert.equal(calls, 0);
   assert.equal(envisionTimeout(), 90);
@@ -291,4 +337,91 @@ test("Wingman's bridge accepts a complete call and sends the tool result as text
       undefined, null, { endpoint, retries: 0 }) });
   assert.equal(probe.ok, true);
   assert.equal(count, 2);
+});
+
+test("an added model is saved only after a query with it answers, and can be chosen and removed", async () => {
+  const chats = { afterSettingsChange() {}, providersInUse: () => ({ ids: new Set() }), assertNoneWorking() {}, configured: true,
+    settingsChat: () => ({ agent: { useProvider() {} } }) };
+  const controller = createProvidersController({ chats });
+  const asked = [];
+  const refused = new Set(["Not Served"]);
+  globalThis.fetch = async (_, { body }) => {
+    const { modelChoice } = JSON.parse(body).parameters;
+    asked.push(modelChoice);
+    return refused.has(modelChoice) ? new Response("", { status: 400 }) : answer();
+  };
+  const { toolMode, ...fields } = endpoint;
+  // A check that passed vouches for the name: saving sends no second query.
+  assert.equal((await controller.check({ ...fields, model: "Claude 9 Nova" })).auth, "ok");
+  let view = await controller.save({ ...fields, name: "Added", model: "Claude 9 Nova", envisionModels: "Claude 9 Nova" });
+  assert.deepEqual(asked, ["Claude 9 Nova"]);
+  let saved = view.providers.find((provider) => provider.name === "Added");
+  assert.deepEqual(saved.addedModels, ["Claude 9 Nova"]);
+  assert.deepEqual(saved.models, ["Claude 9 Nova", ...ENVISION_MODELS]);
+  assert.deepEqual(await controller.models(saved.id), [...ENVISION_MODELS, "Claude 9 Nova"]);
+  assert.equal(store.matchModel(store.findProvider(saved.id), "Claude 9 Nova"), "Claude 9 Nova");
+  assert.deepEqual(validSelection({ providerId: saved.id, model: "Claude 9 Nova" }), { providerId: saved.id, model: "Claude 9 Nova" });
+  assert.equal(store.activateProvider(saved.id, "Claude 9 Nova").model, "Claude 9 Nova");
+  assert.equal(store.providerConfigValues(store.activateProvider(saved.id, "Claude 9 Nova")).MODEL, "Claude 9 Nova");
+  // An unchecked name is checked on save; one the query refuses is not added.
+  await assert.rejects(controller.save({ ...fields, id: saved.id, apiKey: "", envisionModels: "Claude 9 Nova\nNot Served" }), /Not Served was not added/);
+  assert.deepEqual(asked, ["Claude 9 Nova", "Not Served"]);
+  await controller.save({ ...fields, id: saved.id, apiKey: "", envisionModels: "Claude 9 Nova\nGemini 5 (preview)" });
+  assert.deepEqual(asked, ["Claude 9 Nova", "Not Served", "Gemini 5 (preview)"]);
+  assert.deepEqual(store.addedEnvisionModels(store.findProvider(saved.id)), ["Claude 9 Nova", "Gemini 5 (preview)"]);
+  for (const names of ["two  spaces", "bad\tname", "x".repeat(65)]) await assert.rejects(controller.save({ ...fields, id: saved.id, apiKey: "", envisionModels: names }), /model name/);
+  // Removing a name takes it out of the picker; a name not offered cannot be chosen.
+  view = await controller.save({ ...fields, id: saved.id, apiKey: "", model: ENVISION_MODELS[0], envisionModels: "" });
+  saved = view.providers.find((provider) => provider.id === saved.id);
+  assert.deepEqual(saved.addedModels, []);
+  assert.ok(!saved.models.includes("Claude 9 Nova"));
+  assert.throws(() => store.activateProvider(saved.id, "Claude 9 Nova"), /does not offer/);
+  await assert.rejects(controller.save({ ...fields, id: saved.id, apiKey: "", model: "Claude 9 Nova" }), /Add Claude 9 Nova/);
+  assert.equal(asked.length, 3);
+});
+
+test("an Envision request budget never exceeds what fits in 256 KiB, whatever the window", () => {
+  assert.equal(ENVISION_REQUEST_CHARS, 196_608);
+  const tunables = { maxTokens: null };
+  // An unknown window is taken as the request limit rather than 32,000 tokens.
+  const unknown = resolveContextBudget(tunables, { requestLimit: ENVISION_REQUEST_CHARS });
+  assert.deepEqual(unknown, { chars: ENVISION_REQUEST_CHARS, tokens: null, source: "request-limit" });
+  assert.match(describeContextBudget(unknown, "GPT-5.6 Sol"), /196,608 characters per request for GPT-5\.6 Sol \(Envision takes at most 256 KiB per request\)/);
+  // A large saved window gives way to it; a smaller one is kept.
+  assert.equal(resolveContextBudget(tunables, { configured: 400_000, requestLimit: ENVISION_REQUEST_CHARS }).source, "request-limit");
+  const small = resolveContextBudget(tunables, { configured: 20_000, requestLimit: ENVISION_REQUEST_CHARS });
+  assert.equal(small.source, "model");
+  assert.ok(small.chars < ENVISION_REQUEST_CHARS);
+  // Other providers are unaffected.
+  assert.equal(resolveContextBudget(tunables, { configured: 400_000 }).source, "model");
+});
+
+test("estimated usage is recorded and labelled but never calibrates the request budget", () => {
+  const usage = createUsageTracker({ ledger: false });
+  const recorded = usage.record({ prompt_tokens: 1000, completion_tokens: 50, estimated: true }, { requestChars: 4000, model: ENVISION_MODELS[0] });
+  assert.equal(recorded.estimated, true);
+  assert.equal(usage.charsPerToken, null);
+  assert.equal(formatUsage(usage.session), "~1.1k tokens (estimated)");
+  usage.record({ prompt_tokens: 1000, completion_tokens: 50 }, { requestChars: 4000 });
+  assert.equal(usage.charsPerToken, 4);
+  assert.equal(formatUsage(usage.session), "~2.1k tokens");
+  const path = join(home, "usage-estimated.json");
+  recordLedger({ input: 1000, output: 50, cached: 0, reasoning: 0, estimated: true }, null, { model: ENVISION_MODELS[0], path });
+  recordLedger({ input: 10, output: 5, cached: 0, reasoning: 0, estimated: false }, null, { model: "gpt-x", path });
+  flushLedger(path);
+  const report = usageReport("24h", { path });
+  assert.deepEqual([report.totals.requests, report.totals.estimated, report.totals.input], [2, 1, 1010]);
+  assert.deepEqual(report.models.map(({ model }) => model), [ENVISION_MODELS[0], "gpt-x"]);
+});
+
+test("a request that still exceeds the limit after the budget is fitted and the chat is told", async () => {
+  const notices = [];
+  let size = 0;
+  globalThis.fetch = async (_, { body }) => { size = sent(body).bytes; return answer(); };
+  const history = [{ role: "system", content: "rules" }, { role: "user", content: "é".repeat(200_000) }, { role: "assistant", content: "ok" }, { role: "user", content: "next" }];
+  const result = await call({ retries: 0, onNotice: (text) => notices.push(text) }, undefined, undefined);
+  assert.equal(result.text, "OK");
+  await executeLlmCall(history, undefined, null, { endpoint, retries: 0, onNotice: (text) => notices.push(text) });
+  assert.ok(size <= KIB_256);
+  assert.deepEqual(notices, ["To stay within Envision's 256 KiB request limit, Wingman left out 2 earlier messages in this request. The saved conversation is unchanged."]);
 });
