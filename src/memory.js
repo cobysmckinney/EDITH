@@ -319,6 +319,7 @@ function memoryDeletion(name, expectedRevision) {
       }
     }
     try { memoryStore(memory.name).remove(); } finally { invalidateMemoryCache(); }
+    termCache.delete(memory.name);
     const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
     result = { ...memory, reactivated };
     // The file is gone. Return undefined so the store leaves it empty.
@@ -342,17 +343,15 @@ const hasScope = (context) => Boolean(context.project || context.application);
 
 // A query without a project or application searches every scope (results
 // carry their scope); with one, only that scope and unscoped memories.
-// Word terms of a memory's head (name, description) and body, cached by
-// name and version so repeated searches do not re-tokenize every file.
+// Keep one set of search terms per name. A hand edit can leave both the
+// updated header and the length alone, so compare the actual indexed text.
 const termCache = new Map();
-function memoryTerms(memory) {
-  const key = `${memory.name}\u0000${memory.updated}\u0000${memory.description}\u0000${memory.content.length}`;
-  let terms = termCache.get(key);
-  if (!terms) {
-    if (termCache.size > 2 * MAX_MEMORIES) termCache.clear();
-    terms = { head: new Set(tokenize(`${memory.name.replace(/-/g, " ")} ${memory.description}`)), body: tokenize(memory.content) };
-    termCache.set(key, terms);
-  }
+function memoryTerms({ name, description, content }) {
+  const cached = termCache.get(name);
+  if (cached && cached.description === description && cached.content === content) return cached.terms;
+  if (termCache.size >= 2 * MAX_MEMORIES) termCache.clear();
+  const terms = { head: new Set(tokenize(`${name.replace(/-/g, " ")} ${description}`)), body: tokenize(content) };
+  termCache.set(name, { description, content, terms });
   return terms;
 }
 

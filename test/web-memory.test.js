@@ -502,11 +502,15 @@ test("memory search notices a replacement with the same size and modification ti
   const when = 1_600_000_000;
   fs.utimesSync(path, when, when);
   assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Blue");
+  const matches = query => memorySearchTool({ query }).memories.some(memory => memory.name === fields.name);
+  assert.equal(matches("blue"), true);
   const temporary = `${path}.incoming`;
   writeFileSync(temporary, readFileSync(path, "utf8").replace("Blue", "Gold"));
   fs.utimesSync(temporary, when, when);
   fs.renameSync(temporary, path);
   assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Gold");
+  assert.equal(matches("gold"), true);
+  assert.equal(matches("blue"), false);
   memoryDeleteTool({ name: fields.name });
 });
 
