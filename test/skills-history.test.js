@@ -57,6 +57,33 @@ test("updates after an undo take new version numbers, so the undone version stay
   assert.deepEqual(skillHistory("demo").map((entry) => entry.version), [5, 4, 3, 2, 1]);
 });
 
+test("undo leaves a hand-written skill alone until Wingman actually changes it", () => {
+  for (const extension of ["md", "txt"]) {
+    const name = "written-" + extension;
+    const path = join(SKILLS_DIR, name + "." + extension);
+    const original = "# My steps\n\nKeep the originals.\n";
+    writeFileSync(path, original);
+    assert.throws(() => undoSkillChange(name), /nothing to undo/i);
+    assert.equal(readFileSync(path, "utf8"), original);
+    assert.equal(existsSync(join(HISTORY_DIR, name)), false);
+    update("1. another way", name);
+    assert.equal(undoSkillChange(name, 2).version, 1);
+    assert.equal(readSkillFile(name).raw, original);
+    assert.throws(() => undoSkillChange(name), /nothing to undo/i);
+    assert.equal(readSkillFile(name).raw, original);
+  }
+});
+
+test("a missing predecessor does not turn undo into removing the current skill", () => {
+  create("1. original");
+  update("1. keep this");
+  const current = readSkillFile("demo");
+  rmSync(join(HISTORY_DIR, "demo", "1.md"));
+  assert.throws(() => undoSkillChange("demo", 2), /version 1.*not in history/i);
+  assert.equal(readSkillFile("demo").raw, current.raw);
+  assert.deepEqual(historyVersions("demo"), []);
+});
+
 test("undo goes back to the version a change replaced, not to the number below it", () => {
   create("1. first");
   update("1. second");

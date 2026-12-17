@@ -157,11 +157,15 @@ const replacedVersion = (meta, version) => meta?.previous ?? version - 1;
 export function undoSkillChange(name, version) {
   const current = readSkillFile(name);
   if (!current) throw new Error(`No skill named ${name}.`);
-  const currentVersion = current.meta?.version ?? 1;
+  if (!current.meta) throw new Error(`Wingman has not changed ${name}. There is nothing to undo.`);
+  const currentVersion = current.meta.version;
   if (Number.isInteger(version) && version !== currentVersion) throw new Error(`${name} changed since then (now version ${currentVersion}). Use its history instead.`);
-  keepInHistory(name, currentVersion, current.raw);
   const previousVersion = replacedVersion(current.meta, currentVersion);
-  if (previousVersion >= 1 && existsSync(historyPath(name, previousVersion))) {
+  if (previousVersion >= 1 && !existsSync(historyPath(name, previousVersion))) {
+    throw new Error(`Version ${previousVersion} of ${name} is not in history. The current skill was kept.`);
+  }
+  keepInHistory(name, currentVersion, current.raw);
+  if (previousVersion >= 1) {
     const previous = parseLearnedSkill(readFileSync(historyPath(name, previousVersion), "utf8"));
     // Usage statistics are facts about the skill's use, not about its text.
     const text = previous.meta ? formatLearnedSkill({ ...previous.meta, ...statsOf(current.meta) }, previous.body) : previous.body;
