@@ -477,15 +477,14 @@ export function deletePathTool(args = {}) {
   }
   const protection = describeDestructivePath(target);
   if (protection) return { path: target, error: protection };
-  if (deleteApprovalChanged(args, target)) {
-    return { path: target, error: "The file or folder changed or could not be checked during approval. Review it again. Nothing was deleted.", not_executed: true };
-  }
-
   let stats;
   try {
     stats = lstatSync(target);
   } catch (err) {
-    return { path: target, exists: false, error: err.message };
+    return { path: target, ...(err.code === "ENOENT" ? { exists: false } : {}), error: err.message };
+  }
+  if (deleteApprovalChanged(args, target)) {
+    return { path: target, error: "The file or folder changed or could not be checked during approval. Review it again. Nothing was deleted.", not_executed: true };
   }
 
   if (stats.isDirectory()) {

@@ -369,6 +369,21 @@ test("the edit_file and delete_path definitions supply these details through app
   assert.equal(definition("delete_path").approvalDetail, deleteApprovalDetail);
 });
 
+for (const when of ["before", "during"]) {
+  test(`delete reports that the file was gone ${when} approval`, async () => {
+    writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+    const path = join(workspace, `gone-${when}.txt`);
+    if (when === "during") writeFileSync(path, "before");
+    const { result, ui } = await runTool("delete_path", { path }, () => {
+      if (when === "during") rmSync(path);
+      return true;
+    });
+    assert.equal(ui.approvals.length, 1);
+    assert.equal(result.exists, false);
+    assert.match(result.error, /ENOENT/);
+  });
+}
+
 for (const change of ["edited file", "new file", "nested change", "replacement folder"]) {
   test(`a delete approval does not cover a later ${change}`, async () => {
     writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
