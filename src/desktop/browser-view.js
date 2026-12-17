@@ -221,7 +221,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // the panel's own message about it in view, with a way to try again.
   function place(tab) {
     if (tab.view.webContents.isDestroyed()) return;
-    const target = displayed(tab) && !tab.loadError ? mainWindow : holderWindow();
+    const target = displayed(tab) && !tab.loadError && !tab.crashed ? mainWindow : holderWindow();
     if (tab.host !== target) {
       if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
       target.contentView.addChildView(tab.view);
@@ -627,7 +627,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (details.url !== BLANK) tab.opening = false;
       dropCertificateRequests(tab);
       tab.link = null;
-      if (tab.loadError) { tab.loadError = null; place(tab); publishSoon(); }
+      tab.lastStatus = 0;
+      if (tab.loadError || tab.crashed) {
+        tab.loadError = null;
+        tab.crashed = false;
+        place(tab);
+        publishSoon();
+      }
     });
     // The link under the pointer or keyboard focus, for the line under the
     // page. Wingman's own pointer moves fire it too, while its action runs.
@@ -655,6 +661,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === LOAD_ABORTED) return;
       tab.opening = false;
+      tab.crashed = false;
+      tab.lastStatus = 0;
       tab.loadError = { error: String(description || `error ${code}`).slice(0, 80), url: isWebUrl(url) ? url.slice(0, 4_096) : "" };
       place(tab);
       publish();
@@ -671,8 +679,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("did-navigate-in-page", publishSoon);
     contents.on("page-title-updated", () => { retitled(tab); publishSoon(); });
     contents.on("render-process-gone", (_event, details) => {
-      if (details.reason === "clean-exit") return;
+      if (details.reason === "clean-exit" || disposed || tab.unloaded || tab.view !== viewInstance) return;
       tab.crashed = true;
+      tab.opening = false;
+      tab.loadStage = null;
+      tab.lastStatus = 0;
+      dropCertificateRequests(tab);
+      place(tab);
       recordDiagnostic("browser_tab_gone", { kind: String(details.reason).slice(0, 40) });
       publish();
     });

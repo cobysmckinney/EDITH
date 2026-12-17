@@ -442,6 +442,38 @@ test("page zoom: steps from the panel and the page's keys, not Wingman's text", 
   } finally { browser.dispose(); }
 });
 
+test("a crashed page uncovers the panel and a failed retry replaces the crash notice", { skip }, async () => {
+  const browser = manager("browser-crash");
+  const window = new StandInWindow();
+  const visible = new Set();
+  window.contentView = { addChildView: view => visible.add(view), removeChildView: view => visible.delete(view) };
+  browser.attachWindow(window);
+  try {
+    browser.user.setBounds({ x: 0, y: 0, width: 500, height: 300 });
+    const url = "https://contoso.example/crash";
+    const id = browser.user.open(url);
+    await settle(); await settle();
+    const contents = contentsOf(url);
+    assert.equal(visible.size, 1);
+    contents.emit("did-navigate", {}, url, 500);
+    contents.emit("render-process-gone", {}, { reason: "crashed" });
+    assert.equal(tabView(browser, id).crashed, true);
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: false, url });
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: true, url });
+    assert.equal(visible.size, 1);
+    contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", url, true);
+    assert.equal(tabView(browser, id).crashed, false);
+    assert.equal(tabView(browser, id).failed.error, "ERR_NAME_NOT_RESOLVED");
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: true, url });
+    contents.emit("did-navigate", {}, url, 200);
+    assert.equal(visible.size, 1);
+    assert.equal(tabView(browser, id).failed, null);
+  } finally { browser.dispose(); }
+});
+
 test("the loading line moves in stages: started, answered, the page's document, done", { skip }, async () => {
   const browser = manager("browser-stages");
   try {
