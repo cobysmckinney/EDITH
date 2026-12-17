@@ -112,7 +112,7 @@ const withThousands = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 function formatSection(value, section) {
   const literal = [];
   // Quoted text, escaped characters and currency markers ([$€-407]) are
-  // literal; colors and conditions are dropped.
+  // literal. Ignore color markers.
   let pattern = section.replace(/"([^"]*)"|\\(.)|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|_.|\*./g, (_match, quoted, escaped, currency) => {
     const text = quoted ?? escaped ?? currency;
     if (text === undefined) return "";
@@ -154,6 +154,9 @@ export function formatNumber(value, code = "General", { date1904 = false } = {})
   if (typeof value !== "number" || !Number.isFinite(value)) return String(value ?? "");
   if (!code || code === "General" || code === "@" || code.length > MAX_FORMAT_CODE_CHARS) return formatGeneral(value);
   try {
+    // A condition chooses sections by comparison, not by sign. Using the
+    // wrong section can reverse a label or scale the value by a million.
+    if (code.includes("[") && /\[\s*[<>=]/.test(code.replace(/"[^"]*"|\\./g, ""))) return formatGeneral(value);
     if (isDateFormat(code)) return formatDate(value, code.split(";")[0], date1904);
     if (/E[+-]|\?\/|#\/|\/\d/.test(bareCode(code))) return formatGeneral(value);
     const sections = code.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);

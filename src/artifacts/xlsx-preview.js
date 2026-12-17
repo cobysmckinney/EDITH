@@ -123,11 +123,12 @@ function cellView(cell, styles, shared) {
 
 function sheetOf(xml, styles, shared, check) {
   const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
-  let row = null, cell = null, capture = null, rowNumber = 0, phonetic = 0;
+  let row = null, cell = null, capture = null, rowNumber = 0, phonetic = 0, rowsDone = false;
   try {
     parseXml(xml, {
       open(tag) {
         const name = tag.local, attribute = (key) => tag.attributes[key]?.value;
+        if (rowsDone && name !== "mergeCell") return;
         if (name === "col") {
           const width = Number(attribute("width"));
           // Columns are numbered from 1; a range the file states outside the preview is skipped, not walked.
@@ -143,10 +144,18 @@ function sheetOf(xml, styles, shared, check) {
           sheet.frozenRows = Math.min(integer(attribute("ySplit")), 20);
         } else if (name === "mergeCell") {
           const [from, to] = String(attribute("ref") ?? "").split(":").map(parseReference);
-          if (from && to && sheet.merges.length < 5_000) sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
+          if (from && to && from.row <= MAX_PREVIEW_ROWS && from.column <= MAX_PREVIEW_COLUMNS && sheet.merges.length < 5_000) {
+            sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
+          }
         } else if (name === "row") {
           rowNumber = integer(attribute("r"), rowNumber + 1);
-          if (rowNumber > MAX_PREVIEW_ROWS) { sheet.truncated = true; throw new Stop(); }
+          if (rowNumber > MAX_PREVIEW_ROWS || sheet.rows.length >= MAX_PREVIEW_ROWS) {
+            sheet.truncated = true;
+            // Merges for visible headings are declared after all the rows.
+            if (!xml.includes("mergeCell")) throw new Stop();
+            rowsDone = true;
+            return;
+          }
           row = { index: rowNumber, cells: [], next: 1 };
         } else if (name === "c" && row) {
           const reference = parseReference(attribute("r"));
@@ -162,6 +171,7 @@ function sheetOf(xml, styles, shared, check) {
         if (cell[key].length < MAX_CELL_CHARS) cell[key] += value;
       },
       close(tag) {
+        if (rowsDone) return;
         const name = tag.local;
         if (name === "rPh") phonetic--;
         // An inline string's _xHHHH_ escapes, one <t> at a time.

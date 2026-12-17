@@ -126,6 +126,17 @@ test("number formats show a value as Excel would", () => {
   assert.equal(isDateFormat("\"day\" 0"), false, "letters in quoted text are not date parts");
 });
 
+test("conditional formats keep the signed number instead of applying the wrong label or scale", () => {
+  const scaled = '[>=1000000]$#,##0.0,,"M";[>=1000]$#,##0.0,"K";$#,##0';
+  const labelled = '[Red][<0]"Loss "$#,##0;"Gain "$#,##0';
+  for (const code of [scaled, labelled, '[=0]"None";yyyy-mm-dd', '[<>10]0.00;0%']) {
+    for (const value of [500, -5000, 0, 1200000]) assert.equal(formatNumber(value, code), String(value));
+  }
+  assert.equal(formatNumber(0.25, '"[>=0] "0%'), "[>=0] 25%");
+  assert.equal(formatNumber(0.25, '\\[>=\\]0%'), "[>=]25%");
+  assert.equal(formatNumber(-2, '0;[Red](0)'), "(2)");
+});
+
 test("a long or repetitive number format costs little and still reads as before (#385)", () => {
   const started = Date.now();
   for (let cell = 0; cell < 200; cell++) {
@@ -314,6 +325,24 @@ test("hidden tabs do not crowd visible sheets out of the workbook preview", asyn
   const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
   assert.deepEqual(book.sheets.map(sheet => sheet.name), ["Sales", "Notes"]);
   assert.deepEqual(book.warnings, []);
+});
+
+test("a large sheet still shows the merged headings declared after the last preview row", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const part = "xl/worksheets/sheet1.xml";
+  const sheet = (await zip.file(part).async("string"))
+    .replace("</sheetData>", '<row r="2001"><c r="A2001"><v>8888</v></c></row></sheetData>')
+    .replace('<mergeCell ref="A5:B6"/>', '<mergeCell ref="A2001:B2002"/><mergeCell ref="A1:B1"/>')
+    .replace('mergeCells count="1"', 'mergeCells count="2"');
+  zip.file(part, sheet, { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  const [sales] = book.sheets;
+  assert.equal(sales.truncated, true);
+  assert.equal(sales.lastRow, 4);
+  assert.deepEqual(sales.merges, [{ row: 1, column: 1, lastRow: 1, lastColumn: 2 }]);
+  const html = renderWorkbookHtml(book);
+  assert.match(html, /<td [^>]*colspan="2"[^>]*>Region<\/td>/);
+  assert.doesNotMatch(html, />8888<|>Q1</);
 });
 
 test("inline phonetic annotations stay out of cell text and missing results stay unknown", async () => {
