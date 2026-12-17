@@ -167,6 +167,10 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     setPhase('idle');
   }, []);
 
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type === 'dictation-stop') discard();
+  }), [discard]);
+
   // A chat switch or closed composer ends the recording without using it.
   useEffect(() => {
     mounted.current = true;

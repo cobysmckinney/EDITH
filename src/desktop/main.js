@@ -1340,6 +1340,9 @@ function scheduledWorkExists() {
 function enterTray({ explain = false } = {}) {
   inTray = true;
   hostCheck?.reset();
+  // Hiding the window leaves the composer mounted. End live dictation as
+  // closing it would, without interrupting a requested model download.
+  if (explain) sendEvent({ type: 'dictation-stop' });
   if (window && !window.isDestroyed()) window.hide();
   app.dock?.hide();
   trayIcon?.show();
@@ -1454,7 +1457,8 @@ app.whenReady().then(async () => {
     else if (action === 'quit') quitGracefully();
   });
   // Only the microphone, for dictation; every other permission is refused.
-  const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
+  const permissions = microphonePermissions({ contents: () => window?.webContents, page,
+    allowed: () => !inTray && !closing && Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
   window.webContents.session.setPermissionCheckHandler(permissions.check);
   window.webContents.on('did-start-loading', () => remoteDesktop.reset());

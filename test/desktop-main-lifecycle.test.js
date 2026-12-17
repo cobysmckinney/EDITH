@@ -106,6 +106,8 @@ test("dictation ends on a forced exit and before background work or a restart, b
   const stop = closeWindowSource.indexOf("dictation.dispose();");
   assert.ok(stop > closeWindowSource.indexOf("closing = true;") && stop < closeWindowSource.indexOf("continueInBackground("));
   assert.match(mainSource, /function exitApp\(code = 0\) \{\s+dictation\?\.dispose\(\);/);
+  assert.match(mainSource, /sendEvent\(\{ type: 'dictation-stop' \}\);\s+if \(window && !window\.isDestroyed\(\)\) window\.hide\(\);/);
+  assert.match(mainSource, /allowed: \(\) => !inTray && !closing && Boolean\(dictation\?\.installed\(\)\)/);
 });
 
 test("Restart to update starts the new window after this one's chats, scheduler lock, tray place and browser are let go (#914)", () => {

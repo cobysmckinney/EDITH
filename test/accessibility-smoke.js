@@ -241,10 +241,13 @@ async function checkDictation() {
   await until(`${mic}.stops === 2 && ${input}.value === ''`, 'changing chats releases the microphone');
   await select(chat);
   await until(ready, 'partial words were never saved over the original draft');
+  await speak();
+  await js("window.a11yDemo.deliver({ type: 'dictation-stop' })");
+  await until(`${mic}.stops === 3 && ${ready}`, 'closing to the tray releases the microphone and cancels the preview');
   await js(`${mic}.words = Promise.withResolvers(); ${mic}.words.resolve('Ana')`);
   await speak();
   await js(`${button}.click()`);
-  await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 3`, 'finished dictation keeps the final words');
+  await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 4`, 'finished dictation keeps the final words');
   await js(`${mic}.restore()`);
   await select(previous);
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');

@@ -768,6 +768,8 @@ batched per chat). Events without `chatId` are global.
   after the chat closes and after a restart. See Telling the user for the taskbar
   flash and notifications.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
+- `dictation-stop` is sent when the user closes the window to the tray.
+  The composer releases the microphone and discards unfinished dictation.
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
   debug packs; the fields are those of the per-chat `activity` event).
 - `update-status` `{ view }`: the `UpdateView` changed (a check started or
@@ -839,9 +841,10 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 While the window is not in front (unfocused, minimized or hidden) or gone
 (chats finishing in the background), `src/desktop/attention.js` flashes the
 taskbar entry and raises one OS notification per chat per run when a chat
-starts waiting for an approval or answer, or its task ends. A notification
-carries the chat's title and how the task ended (`Finished.`, `Stopped: it
-needs your answer...`), never reply or prompt text. Clicking it brings the
+starts waiting for an approval, answer, browser hand-off or certificate
+choice, or its task ends. A notification carries the chat's title and the
+kind of help needed or how the task ended. It omits replies, prompt text,
+web addresses and certificate details. Clicking it brings the
 window forward on that chat (`show-chat`); with no window it opens Wingman
 again. Nothing fires while the window is focused; focusing it resets what was
 already told. Bots' unattended runs never reach it (the scheduler notifies

@@ -11,7 +11,7 @@
     "site/demo/index.html": "4748ed3f47909913835857393fe64298b1ca7edc2c2df203c85edb81c701a57c",
     "site/demo/install.js": "9469917d1073287fcf3f10809f77dc63159bed26f1547f039579deb4e101f5d7",
     "site/demo/main.jsx": "9ebbe36b4d7ecbf3806bd9f51f87e8b7c3e878b893af974c003bf8f8b84ae77b",
-    "site/demo/recorded.json": "87c1ceca24b9436f2c58a5defbc5b87c072292ba8dee7361d22cd4ebc2a13d51",
+    "site/demo/recorded.json": "4f626abefe5c9a638f73e7624145691c803c7a272ea0042fe8f0e7eac945d586",
     "site/demo/scenarios.js": "1584248823b9cb8f322c5f52c16bae66cbd4fd1f5eec1de9c377236e0fe3ce05",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
@@ -32,7 +32,7 @@
     "src/desktop/renderer/CustomToolsSettings.jsx": "4a2d3ccbbedd757de16aad569ec842aa5576b9a0c376fbf1d96a591a0484990e",
     "src/desktop/renderer/DataTransferSettings.jsx": "e2181810a091ae532585d6392d3a764fa43d99a224d35a2f03b95efa7494cfb8",
     "src/desktop/renderer/Dialogs.jsx": "3afa3a5c07b218537fc5c3c48d699ff42fb6d9bdb3ec4284667619a3b28c76aa",
-    "src/desktop/renderer/Dictation.jsx": "53d2a8c211405f9d5fb908943e9360b54efb3a317b1bd778dbea93247867e0a1",
+    "src/desktop/renderer/Dictation.jsx": "05cd358d2012f6214faceaaa1dfbb11e2a080f7fba285e496dae3fb53d307544",
     "src/desktop/renderer/ErrorBoundary.jsx": "e6c2d77a75ed3496434e56092f99b9dd88014789b04876378764e08492858ad5",
     "src/desktop/renderer/FirstRun.jsx": "229aa803bd2a988a2c60824018a8ebe256e495a3d38971b0ef1a2495035ae149",
     "src/desktop/renderer/HelpPage.jsx": "fb77a9f40d5ed0afd5894140e8a9e42ddff13ff2299c4a4cb524c2e20db6a3f9",
@@ -140,7 +140,7 @@
   },
   "outputs": {
     "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "assets/index-j0DiRUSV.js": "b3a7761e5ab07ca7a49bd4fd73032f45b15dcf2e2617adc3d52c4f06b3a9d3ec",
-    "index.html": "70eaff351df559b959e69ee631ce741b32d63171fc87cf52a1c02377a22f0359"
+    "assets/index-D7qdGcCo.js": "2d4f13892b68c6e5484fb26ece48f99a77550bb099b6322af30213bee2a10202",
+    "index.html": "9a44e8e996df7d54e0950ac44acbd8bb48b1ae77a717a7f9257fc0f3fc5279fa"
   }
 }
