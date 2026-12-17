@@ -14,11 +14,28 @@
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { resolve, win32 } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isMainThread } from "node:worker_threads";
+import { removeTreeSync } from "../../src/core/remove-tree.js";
 
 export const GUARD = Symbol.for("wingman.machineGuard");
+
+// A test's temporary install folder alone does not isolate the user's data.
+// The launcher and updater, for example, also keep records in the home
+// folder. Give each test process its own default before it imports src/.
+// Workers and ordinary child processes inherit the test's chosen home.
+function isolateTestHome() {
+  if (!isMainThread || !(process.argv[1]?.endsWith(".test.js") || process.execArgv.includes("--test"))) return;
+  const home = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "wingman-test-home-")));
+  process.once("exit", () => removeTreeSync(home, { maxRetries: 5, retryDelay: 100 }));
+  if (process.platform === "win32") fs.mkdirSync(join(home, "AppData", "Local"), { recursive: true });
+  delete process.env.WINGMAN_HOME;
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+}
 
 // This computer's folders, read once before any test changes the
 // environment: the standard ones on the drive Windows runs from, and what
@@ -131,6 +148,7 @@ function guardSpawn(name) {
 
 export function installMachineGuard() {
   if (globalThis[GUARD]) return;
+  isolateTestHome();
   for (const base of CHANGES) {
     for (const name of [base, `${base}Sync`]) guardFunction(fs, name);
     guardFunction(fs.promises, base);

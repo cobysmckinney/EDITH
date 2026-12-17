@@ -1,3 +1,5 @@
+// Also isolate the launcher and update records when run outside the lanes.
+import "./helpers/machine-guard.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

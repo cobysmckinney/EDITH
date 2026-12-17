@@ -9,8 +9,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { refuseElevationUnderTests } from "../src/test-elevation-guard.js";
 
@@ -19,6 +19,21 @@ const windowsOnly = { skip: process.platform !== "win32" && "Program Files is Wi
 // Loaded by the lane runner; a file run on its own loads it here, so the
 // checks below never depend on it having been loaded.
 const guard = await import("./helpers/machine-guard.js");
+
+test("a test without its own fixture and the processes it starts use a temporary home", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { realpathSync } = await import("node:fs");
+  const { CONFIG_DIR } = await import("../src/constants.js");
+  const home = homedir();
+  assert.equal(dirname(home), realpathSync.native(tmpdir()));
+  assert.match(basename(home), /^wingman-test-home-/);
+  assert.equal(process.env.HOME, home);
+  assert.equal(process.env.USERPROFILE, home);
+  assert.equal(process.env.WINGMAN_HOME, undefined);
+  assert.equal(dirname(CONFIG_DIR), home, "the guard ran before paths were resolved");
+  const child = spawnSync(process.execPath, ["-p", "require('node:os').homedir()"], { encoding: "utf8" });
+  assert.equal(child.stdout.trim(), home);
+});
 
 test("the code refuses to ask for an administrator under Node's test runner", () => {
   assert.ok(process.env.NODE_TEST_CONTEXT, "node --test runs this file");

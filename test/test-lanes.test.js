@@ -57,7 +57,7 @@ import test, { after } from "node:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 const { fixtureHome } = await import(${JSON.stringify(helper)});
-const before = { home: process.env.HOME, cwd: process.cwd(), extra: process.env.EDITH_HARNESS_PROBE };
+const before = { home: process.env.HOME, data: process.env.WINGMAN_HOME, cwd: process.cwd(), extra: process.env.EDITH_HARNESS_PROBE };
 const fixture = fixtureHome("harness-probe", { workspace: true, env: { EDITH_HARNESS_PROBE: "set" } });
 const events = [];
 fixture.quitAfter({ quit: async () => { events.push("agent quit, folder " + existsSync(fixture.root)); } });
@@ -65,14 +65,15 @@ fixture.teardown(() => events.push("first teardown"));
 fixture.teardown(() => events.push("second teardown"));
 test("inside", () => {
   if (process.env.HOME !== fixture.home || process.env.USERPROFILE !== fixture.home || homedir() !== fixture.home) throw new Error("HOME is not the fixture");
+  if (process.env.WINGMAN_HOME) throw new Error("inherited data folder");
   if (process.cwd() !== fixture.workspace || process.env.EDITH_HARNESS_PROBE !== "set") throw new Error("not in the workspace");
 });
 after(() => writeFileSync(${JSON.stringify(record)}, JSON.stringify({ events, root: fixture.root, gone: !existsSync(fixture.root),
-  restored: process.env.HOME === before.home && process.cwd() === before.cwd && process.env.EDITH_HARNESS_PROBE === before.extra })));
+  restored: process.env.HOME === before.home && process.env.WINGMAN_HOME === before.data && process.cwd() === before.cwd && process.env.EDITH_HARNESS_PROBE === before.extra })));
 `);
   // A runner of its own: without NODE_TEST_CONTEXT, which tells a child of
   // this runner to report to it instead.
-  const env = { ...process.env };
+  const env = { ...process.env, WINGMAN_HOME: join(scratch, "outside") };
   delete env.EDITH_HARNESS_PROBE;
   delete env.NODE_TEST_CONTEXT;
   const run = spawnSync(process.execPath, ["--test", file], { cwd: scratch, encoding: "utf8", env });
