@@ -495,6 +495,30 @@ test("charts are drawn from their values for every kind", () => {
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "pie", series: [{ name: "zero", values: [0, 0, 0], color: null, pointColors: [] }] }));
 });
 
+test("stacked charts keep negative values below zero and the axis covers the full range", () => {
+  const series = (values) => ({ name: "Sales", values });
+  const chart = { kind: "bar", categories: ["Q1"], stacked: true, series: [series([-3]), series([2]), series([-6])] };
+  for (const horizontal of [false, true]) {
+    const svg = chartSvg({ ...chart, horizontal });
+    const bars = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+      .map((match) => match.slice(1).map(Number));
+    assert.equal(bars.length, 3);
+    const [[x1, y1, w1, h1], [x2, y2, w2, h2], [x3, y3, w3, h3]] = bars;
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, a + " near " + b);
+    assert.ok(bars.every(([, , width, height]) => width > 0 && height > 0));
+    if (horizontal) { near(x1 + w1, x2); near(x3 + w3, x1); near(w3, 2 * w1); }
+    else { near(y2 + h2, y1); near(y1 + h1, y3); near(h3, 2 * h1); }
+    assert.match(svg, />-10<\/text>/);
+  }
+  const peak = chartSvg({ ...chart, stacked: false, series: [series([8.1])] });
+  assert.match(peak, />10<\/text>/, "round the upper tick up to cover the highest value");
+  for (const values of [[Number.MIN_VALUE], [-1e308, 1e308]]) {
+    const extreme = chartSvg({ kind: "bar", categories: values.map(String), series: [series(values)] });
+    assert.doesNotMatch(extreme, /NaN|Infinity|undefined/);
+    assert.doesNotMatch(extreme, /height="0"/);
+  }
+});
+
 test("a chart can store categories and values directly in the slide deck", () => {
   const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>' +
     '<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>North &amp; East</c:v></c:pt>' +

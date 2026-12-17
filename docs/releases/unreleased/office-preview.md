@@ -4,3 +4,5 @@ the preview shows the plain signed number so the label or units cannot
 misrepresent it.
 PowerPoint previews and outlines now include charts whose labels and
 values are stored directly in the presentation.
+Charts show negative stacked values below zero and extend the value
+axis to cover the whole range.
