@@ -107,11 +107,21 @@ async function namesWithoutTitles(screen) {
   }
 }
 
+// Zoom changes innerWidth before the renderer handles resize. Give the
+// responsive controls a frame to update before measuring or tabbing.
+async function zoomTo(factor) {
+  await js(`window.a11yResized = false;
+    window.addEventListener('resize', () => {
+      requestAnimationFrame(() => { window.a11yResized = true; });
+    }, { once: true }); true`);
+  window.webContents.setZoomFactor(factor);
+  await until('window.a11yResized', `the viewport resizes at ${factor * 100}% zoom`);
+}
+
 // Reflow at 200%: the page does not scroll sideways.
 async function reflow(screen) {
-  window.webContents.setZoomFactor(2);
+  await zoomTo(2);
   try {
-    await pause(300);
     const overflow = await js(`(() => {
       const root = document.documentElement;
       if (root.scrollWidth <= root.clientWidth + 1) return '';
@@ -121,8 +131,7 @@ async function reflow(screen) {
     })()`);
     if (overflow) failures.push(`${screen}: scrolls sideways at 200% zoom: ${overflow}`);
   } finally {
-    window.webContents.setZoomFactor(1);
-    await pause(150);
+    await zoomTo(1);
   }
 }
 
@@ -197,6 +206,19 @@ async function send(text) {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
 }
 const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
+
+// After the zoom check the panel may have the whole workspace. Its
+// keyboard route back to the chat is then Chat instead of Close.
+async function closeDesktopPanel() {
+  await until(`(() => {
+    const button = document.querySelector('#rdp-panel #panel-close, #rdp-panel #panel-chat');
+    if (!button) return false;
+    button.focus();
+    return document.activeElement === button;
+  })()`, 'focus the Remote Desktop panel’s Close or Chat button');
+  await press(' ', 32);
+  await until("!document.getElementById('rdp-panel')", 'the Remote Desktop panel closes');
+}
 
 async function newChat() {
   await js("document.getElementById('new-chat').click()");
@@ -290,8 +312,10 @@ async function run() {
   // Offline: the demo's own files only.
   demoSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(`${origin}/`) && !details.url.startsWith('data:') && !details.url.startsWith('devtools:') }));
   demoSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // The hidden test window needs the same resize events and frames as a
+  // visible one, including when the zoom returns to 100%.
   window = new BrowserWindow({ show: false, width: 1280, height: 860, backgroundColor: '#000000',
-    webPreferences: { session: demoSession, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
+    webPreferences: { session: demoSession, backgroundThrottling: false, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
   window.webContents.debugger.attach('1.3');
   await window.loadURL(`${origin}/index.html`);
   // Reduced motion, which the app supports: nothing is part way through a
@@ -379,20 +403,18 @@ async function run() {
   await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
   await js("document.getElementById('desktop-overlay').remove()");
   await until(visible, 'closing the overlay reveals the desktop');
-  await js("document.getElementById('panel-close').focus()");
-  await press(' ', 32);
+  await closeDesktopPanel();
   await until("!!document.querySelector('.rdp-hidden') && window.a11yDemo.surface?.bounds === null", 'the active session remains visible while hidden');
   // Settings is the last sidebar button before the workspace banners.
   await check('Hidden Remote Desktop', { from: 'settings', required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
   await js("document.querySelector('.rdp-hidden button').click()");
   await until(visible, 'reopening the same remote desktop');
   await showDesktop('ended');
-  // The native surface can disappear before the sign-in form and panel
-  // controls have returned after reflow. Wait for both before closing.
-  await until("window.a11yDemo.surface?.bounds === null && !!document.getElementById('rdp-connect') && !!document.getElementById('panel-close')",
+  // The native surface can disappear before the sign-in form returns.
+  await until("window.a11yDemo.surface?.bounds === null && !!document.getElementById('rdp-connect')",
     'disconnect returns to the Remote Desktop sign-in form');
-  await js(`document.getElementById('panel-close').click();
-    window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
+  await closeDesktopPanel();
+  await js(`window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
       disableRemoteDesktop: true, disableCustomTools: true, disableScheduledRuns: true };
     window.a11yDemo.deliver({ type: 'schedule-changed' })`);
   await until("!!document.querySelector('.managed-notice summary') && !document.getElementById('rdp-toggle')", 'the administrator policy takes effect');
