@@ -10,7 +10,7 @@ const phases = {
   confirming: 'Waiting for confirmation',
   starting: 'Starting Remote Desktop…',
   ready: 'Preparing the display…',
-  connecting: 'Choose your CAC in Windows Security',
+  connecting: 'Connecting… Choose your CAC when Windows Security opens.',
   connected: 'Connected · Signing in',
   'signed-in': 'Signed in',
 };
@@ -35,24 +35,39 @@ export function HiddenDesktop({ chatId, view, onShow, onError }) {
   </section>;
 }
 
-function Desktop({ chatId, view, onError }) {
+function Display({ chatId, view }) {
   const stage = useRef(null);
-  const active = !['confirming', 'starting'].includes(view.phase);
-  const covered = useStage(stage, active, box => api.rdp.setBounds(chatId, view.id, box));
+  // Queue the initial rectangle while the native helper loads. A refresh
+  // remounts only this measurement, never the authenticated session.
+  const [small, setSmall] = useState(false);
+  const covered = useStage(stage, view.phase !== 'confirming', box => {
+    setSmall(!box);
+    return api.rdp.setBounds(chatId, view.id, box);
+  });
+  return <>
+    <div className="browser-stage rdp-stage">
+      <div ref={stage} className="rdp-screen">
+        <p className="browser-stage-note">{covered ? 'Desktop hidden while a menu or dialog is open.' : phases[view.phase]}</p>
+      </div>
+    </div>
+    <p className="rdp-foot">{small && !covered ? 'Enlarge the window or expand the panel to show the desktop.' :
+      'You control this desktop. Hiding it keeps the connection open. Switching chats disconnects it.'}</p>
+  </>;
+}
+
+function Desktop({ chatId, view, onError }) {
+  const [revision, setRevision] = useState(0);
   return <>
     <div className="rdp-bar">
       <div>
         <strong>{view.address} · {view.port}</strong>
         <span role="status">{phases[view.phase]}</span>
       </div>
+      {['connected', 'signed-in'].includes(view.phase) && <button type="button" className="outline-button small-button"
+        onClick={() => setRevision(value => value + 1)}>Refresh display</button>}
       <Disconnect chatId={chatId} view={view} onError={onError} />
     </div>
-    <div className="browser-stage rdp-stage">
-      <div ref={stage} className="rdp-screen">
-        <p className="browser-stage-note">{covered ? 'Desktop hidden while a menu or dialog is open.' : phases[view.phase]}</p>
-      </div>
-    </div>
-    <p className="rdp-foot">You control this desktop. Hiding it keeps the connection open. Switching chats disconnects it.</p>
+    <Display key={revision} chatId={chatId} view={view} />
   </>;
 }
 

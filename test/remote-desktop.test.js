@@ -112,6 +112,24 @@ test('only current native session events and bounds are accepted, with no free t
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 
+test('the first panel bounds can precede ready and setup is bounded separately from sign-in', async () => {
+  const { manager, children } = fixture(undefined, 40);
+  await manager.connect('a', 'pc', 3389);
+  const id = manager.state('a').id;
+  const box = { x: 12, y: 40, width: 480, height: 300 };
+  assert.equal(manager.bounds('a', id, box, 1), true);
+  const [child] = children;
+  assert.equal(child.stdin.read().toString(), '12 40 480 300\n');
+  child.stdout.write('ready\npreparing\n');
+  await once(child.stdin, 'finish');
+  assert.equal(manager.state('a').phase, 'failed');
+  await manager.connect('a', 'pc', 3389);
+  children[1].stdout.write('ready\npreparing\nconnecting\n');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(manager.state('a').phase, 'connecting');
+  manager.reset();
+});
+
 test('a broken or unresponsive helper fails closed without reporting its output', async () => {
   const { manager, children, events } = fixture(undefined, 15);
   await manager.connect('a', 'pc', 3389);

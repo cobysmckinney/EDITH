@@ -1640,7 +1640,13 @@ try {
       const closed = once(control, 'close');
       const lines = createInterface({ input: control.stdout })[Symbol.asyncIterator]();
       assert.equal((await lines.next()).value, 'ready');
-      for (const [message, reply] of [['100 100 480 300', 'positioned'], ['hide', 'hidden'], ['100 100 320 200', 'positioned']]) {
+      // Start hidden, then negotiate once. A refresh, resize or restore
+      // must keep the same remote display, even at a new local size.
+      for (const [message, reply] of [
+        ['hide', 'hidden'], ['100 100 480 300', 'positioned 1024 640'],
+        ['100 100 480 300', 'redrawn 1024 640'], ['hide', 'hidden'],
+        ['100 100 1120 700', 'redrawn 1024 640'],
+      ]) {
         control.stdin.write(message + '\n');
         assert.equal((await lines.next()).value, reply);
       }
@@ -1672,6 +1678,10 @@ try {
     await fill('#input', 'An unsent draft');
     simulate('signed-in');
     await until("!!document.querySelector('#rdp-panel .rdp-work button')");
+    await js(`document.querySelector('.rdp-screen').dataset.beforeRefresh = 'yes';
+      Array.from(document.querySelectorAll('.rdp-bar button')).find(button => button.textContent === 'Refresh display').click()`);
+    await until("!!document.querySelector('.rdp-screen:not([data-before-refresh])')");
+    assert.equal(await js("document.querySelector('.rdp-bar [role=status]').textContent"), 'Signed in');
     assert.match(await js("document.querySelector('#rdp-panel .rdp-work').textContent"), /WinRM.*read-only.*production/);
     await shotAcross('remote-desktop-session');
     await js("document.querySelector('#rdp-panel .rdp-work button').click()");
