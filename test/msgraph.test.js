@@ -941,6 +941,55 @@ test("a temporary failure reaching Microsoft is not treated as signed out", asyn
   await assert.rejects(offline.signIn({ method: "device_code" }), /Could not reach Microsoft sign-in \(ENOTFOUND\)/);
 });
 
+test("a late Microsoft reply cannot undo cancellation or sign-out", async () => {
+  for (const action of ["cancel", "sign out"]) {
+    const controller = new AbortController();
+    const identity = fakeIdentity();
+    const discovery = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const { session, store } = sessionWith({ identity, fetch: async (url, init) => {
+      const response = await identity.fetch(url, init);
+      if (String(url).endsWith("/openid-configuration")) {
+        discovery.resolve();
+        await resume.promise;
+      }
+      return response;
+    } });
+    await session.signIn({ cloud: "Global" });
+    const pending = session.signIn({ cloud: "USGov", signal: controller.signal });
+    await discovery.promise;
+    if (action === "cancel") controller.abort(new Error("Cancelled"));
+    else await session.signOut();
+    resume.resolve();
+    await assert.rejects(pending, /cancel/i);
+    assert.equal(store.saves, 1);
+    assert.equal(session.status().account?.cloud, action === "cancel" ? "Global" : undefined);
+  }
+});
+
+test("a new sign-in waits for a pending sign-out to clear the old account", async () => {
+  const { session, store } = sessionWith();
+  await session.signIn({ cloud: "Global" });
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const clear = store.clear;
+  store.clear = async () => {
+    started.resolve();
+    await resume.promise;
+    return clear();
+  };
+  const signingOut = session.signOut();
+  await started.promise;
+  const next = session.signIn({ cloud: "USGov" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.saves, 1);
+  resume.resolve();
+  await signingOut;
+  await next;
+  assert.equal(store.saved.cloud, "USGov");
+  assert.equal(session.status().signedIn, true);
+});
+
 test("a sign-in made, renewed or removed by another Wingman process is picked up", async () => {
   const store = fakeStore();
   const first = sessionWith({ store });
@@ -954,7 +1003,9 @@ test("a sign-in made, renewed or removed by another Wingman process is picked up
   await first.session.signOut();
   assert.equal(store.saved, null);
   assert.equal(second.session.status().signedIn, false);
+  assert.equal(second.session.status().renewedAt, 0);
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
+  assert.equal(second.session.status().renewedAt, 0);
 });
 
 test("a renewal finishing after another process signed out does not save the sign-in back (#380)", async () => {

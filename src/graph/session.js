@@ -48,7 +48,8 @@ export function createGraphSession({
   let problem = "";         // why the saved sign-in stopped working
   let syncing = null;
   let renewing = null;
-  let signingIn = false;
+  let signInController = null;
+  let signingOut = null;
   let saving = Promise.resolve();
   let writing = false;
 
@@ -69,6 +70,7 @@ export function createGraphSession({
       record = loaded;
       problem = failure;
       access = null;
+      renewedAt = 0;
       if (failure) unreadVersion = version; else loadedVersion = version;
     })().finally(() => { syncing = null; });
     return syncing;
@@ -96,7 +98,7 @@ export function createGraphSession({
     const version = store.persistent && !writing ? store.version() : loadedVersion;
     const stale = version !== loadedVersion && version !== unreadVersion;
     const account = stale ? store.readAccount() : accountSummary(record);
-    return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn, renewedAt };
+    return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn: Boolean(signInController), renewedAt: stale ? 0 : renewedAt };
   }
 
   // GCC High (USGov) and DoD (USGovDoD) share one sign-in host, so signing in
@@ -182,6 +184,7 @@ export function createGraphSession({
   // needed. `account` says who is signed in, so a path under /users/{id} can
   // be told from the user's own data.
   async function accessToken({ force = false, expectedAccount } = {}) {
+    if (signingOut) await signingOut;
     await sync();
     requireSignIn();
     const checkAccount = () => {
@@ -259,10 +262,13 @@ export function createGraphSession({
   // { method: "device_code", userCode, verificationUri } to show the user.
   async function signIn({ cloud: cloudName, tenant, permissions = [], grantedOnly = false, method = "browser", signal, announce = () => {} } = {}) {
     if (!SIGN_IN_METHODS.includes(method)) throw new Error(`method must be one of: ${SIGN_IN_METHODS.join(", ")}.`);
-    if (signingIn) throw new Error("A Microsoft 365 sign-in is already waiting to be finished. Finish or cancel it first.");
-    signingIn = true;
+    if (signInController) throw new Error("A Microsoft 365 sign-in is already waiting to be finished. Finish or cancel it first.");
+    signInController = new AbortController();
     try {
+      signal = signal ? AbortSignal.any([signal, signInController.signal]) : signInController.signal;
+      if (signingOut) await signingOut;
       await sync();
+      signal.throwIfAborted();
       const settings = defaults();
       const cloud = cloudNamed(cloudName ?? settings.cloud ?? record?.cloud);
       const asked = normalizePermissions(permissions);
@@ -280,6 +286,8 @@ export function createGraphSession({
       }
       const tenantId = signedIn.account?.tenant_id || request.tenant;
       const { tokens, cloud: used, scope } = await inTenantsCloudAtSignIn(signedIn, { ...request, tenant: tenantId }, signal);
+      // Discovery or the token exchange can finish even after cancellation.
+      signal.throwIfAborted();
       checkedTenants.add(`${used.name}|${tenantId}`);
       const next = {
         version: 1, cloud: used.name, tenant: tenantId, client_id: request.clientId, scope,
@@ -295,13 +303,20 @@ export function createGraphSession({
       loadedVersion = store.version();
       let saveError = "";
       try { await save(next); } catch (error) { saveError = error.message; }
+      signInController.signal.throwIfAborted();
       return { account: accountSummary(next), saved: store.persistent && !saveError, saveError };
-    } finally { signingIn = false; }
+    } finally { signInController = null; }
   }
 
   // Forgets the sign-in on this computer. Microsoft's own session and the
   // consent given to the app are not touched.
-  async function signOut() {
+  function signOut() {
+    signInController?.abort(new Error("The Microsoft 365 sign-in was cancelled by sign-out."));
+    signingOut ??= clearSignIn().finally(() => { signingOut = null; });
+    return signingOut;
+  }
+
+  async function clearSignIn() {
     await sync();
     const { account } = status();
     record = null;
