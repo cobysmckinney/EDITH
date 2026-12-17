@@ -172,6 +172,14 @@ function containsLink(path) {
 // it points to.
 const holdsData = (path) => listFiles(path).length > 0 || containsLink(path);
 
+// Config stores have a recovery copy next to the main file. Keep the
+// destination's pair together when replacing a category. A record (such
+// as browser history) never creates or owns a file ending in .bak.
+const CONFIG_STORES = new Set(["schedule", "approvals", "hosts", "bookmarks", "config", "providers", "preferences"]);
+function localPaths(category) {
+  return CONFIG_STORES.has(category.id) ? [category.path, `${category.path}.bak`] : [category.path];
+}
+
 function copyTree(from, to) {
   // A source disappearing after the preview is a failed copy. Import
   // must roll back instead of reporting a category it never copied.
@@ -305,7 +313,8 @@ function planImport(folder, home, now, values) {
       unusable.push(`${category.label}: not imported (${reason}).`);
       continue;
     }
-    categories.push({ id: category.id, label: category.label, path: category.path, conflict: holdsData(join(target, category.path)) });
+    const conflict = localPaths(category).some((path) => holdsData(join(target, path)));
+    categories.push({ id: category.id, label: category.label, path: category.path, conflict });
   }
   return { ...exported, categories, unusable };
 }
@@ -357,10 +366,12 @@ function undoImport(target, backup, copied, movedAside) {
     // moved aside first), so removing it removes only what the import wrote.
     for (const category of copied) {
       removeTreeSync(join(target, category.path));
-      // A store write keeps a copy beside a config file; the store makes it again from the file.
-      if (CATEGORIES.find((entry) => entry.id === category.id)?.restore) rmSync(join(target, `${category.path}.bak`), { force: true });
+      // Only a config store restored through its writer made a new .bak.
+      if (CONFIG_STORES.has(category.id) && CATEGORIES.find((entry) => entry.id === category.id)?.restore) {
+        rmSync(join(target, `${category.path}.bak`), { force: true });
+      }
     }
-    for (const category of [...movedAside].reverse()) renameSync(join(backup, category.path), join(target, category.path));
+    for (const path of [...movedAside].reverse()) renameSync(join(backup, path), join(target, path));
     if (backup) removeTreeSync(backup);
     return true;
   } catch { return false; }
@@ -385,10 +396,12 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   const backup = conflicts.length ? newImportBackup(target, now) : null;
   const movedAside = [], copied = [];
   try {
-    for (const category of conflicts) {
-      mkdirSync(dirname(join(backup, category.path)), { recursive: true, mode: 0o700 });
-      renameSync(join(target, category.path), join(backup, category.path));
-      movedAside.push(category);
+    for (const path of conflicts.flatMap(localPaths)) {
+      const from = join(target, path);
+      if (!lstatSync(from, { throwIfNoEntry: false })) continue;
+      mkdirSync(dirname(join(backup, path)), { recursive: true, mode: 0o700 });
+      renameSync(from, join(backup, path));
+      movedAside.push(path);
     }
     for (const category of categories) {
       copied.push(category);

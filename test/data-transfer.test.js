@@ -354,6 +354,43 @@ test("an export may go to a folder whose name merely starts with .edith", () => 
 });
 
 // #572: a copy that fails partway is undone, or the error says where the backup is.
+test("a replacement import moves a setting and its recovery copy together", () => {
+  const home = fresh("existing-recovery");
+  const local = join(home, ".edith");
+  const { folder } = exportData(fresh("replace-recovery"), { home: machineA() });
+  write(join(local, "providers.json"), '{"providers":[]}');
+  write(join(local, "providers.json.bak"), "earlier providers");
+  write(join(local, "desktop-preferences.json.bak"), "only surviving settings");
+  const preview = previewImport(folder, { home });
+  assert.equal(preview.categories.find((entry) => entry.id === "preferences").conflict, true);
+  const { backup } = importData(folder, { home, replace: true });
+  assert.equal(readFileSync(join(backup, "providers.json.bak"), "utf8"), "earlier providers");
+  assert.equal(readFileSync(join(backup, "desktop-preferences.json.bak"), "utf8"), "only surviving settings");
+  assert.equal(existsSync(join(local, "providers.json.bak")), false, "no stale provider list can be restored here");
+  assert.equal(JSON.parse(readFileSync(join(local, "desktop-preferences.json.bak"), "utf8")).autoDoneDays, 3);
+});
+
+test("rollback restores preferences and keeps the correct backup of every store", (t) => {
+  const { folder } = exportData(fresh("rollback-recovery"), { home: machineA() });
+  const home = fresh("rollback-recovery"), local = join(home, ".edith");
+  const settings = join(local, "desktop-preferences.json");
+  write(settings, '{"autoDoneDays":14}');
+  write(settings + ".bak", '{"autoDoneDays":7}');
+  const untouched = join(local, "browser-visits.json.bak");
+  write(untouched, "not a copy made by this import");
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(local, "browser-visits.json")) throw new Error("disk full");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, { home, replace: true }), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(settings, "utf8"), '{"autoDoneDays":14}');
+  assert.equal(readFileSync(settings + ".bak", "utf8"), '{"autoDoneDays":7}');
+  assert.equal(readFileSync(untouched, "utf8"), "not a copy made by this import");
+});
+
 test("an import that fails partway puts the data back as it was", () => {
   const { folder } = exportData(join(base, "export-fail"), { home: machineA(), version: "5.4.0" });
   const home = fresh("fail");
