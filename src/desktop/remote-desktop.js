@@ -13,8 +13,11 @@ const source = fileURLToPath(new URL('./RemoteDesktop.cs', import.meta.url));
 const hostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 export function targetOf(address, port) {
-  const dns = typeof address === 'string' && address.length <= 253 &&
-    !/^[0-9.]+$/.test(address) && address.split('.').every(label => hostname.test(label));
+  const labels = typeof address === 'string' && address.length <= 253 ? address.split('.') : [];
+  // The inventory can hold a fully qualified name ending in a dot. Keep
+  // that dot for confirmation and for the Windows client's DNS lookup.
+  if (labels.length > 2 && labels.at(-1) === '') labels.pop();
+  const dns = labels.length > 0 && !/^[0-9.]+$/.test(address) && labels.every(label => hostname.test(label));
   if (typeof address !== 'string' || address.includes('%') || (!dns && !isIP(address)) ||
       !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Enter a computer name or IP address and a port from 1 to 65535.');
@@ -129,7 +132,8 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
     if (signal?.aborted) return 'cancelled';
     if (current && !current.finished) {
       const view = state(chatId);
-      return view?.address === address && view.port === port && view.phase === 'signed-in' ? 'signed-in' : 'busy';
+      return view?.phase === 'signed-in' && view.port === port && typeof address === 'string'
+        && view.address.toLowerCase() === address.toLowerCase() ? 'signed-in' : 'busy';
     }
     const session = begin(chatId, address, port);
     const stop = () => {
