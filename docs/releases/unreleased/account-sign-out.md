@@ -5,3 +5,4 @@ An account check that finishes after you switch accounts or sign out
 no longer shows a stale error or expiry notification.
 Wingman also rechecks for sign-out in another window before using a
 saved or renewed sign-in.
+Cancelling while Wingman saves a new sign-in keeps the previous account.

@@ -376,6 +376,11 @@ test("macOS and Linux keep the Microsoft 365 sign-in in the keyring across resta
   const restarted = createTokenStore({ directory, platform: "linux", backend });
   assert.deepEqual(await restarted.load(), record);
   assert.equal(restarted.readAccount().username, "ada@contoso.example");
+  const controller = new AbortController();
+  const pending = store.save({ ...record, tenant: "different" }, { signal: controller.signal });
+  controller.abort(new Error("cancelled while waiting for the lock"));
+  await assert.rejects(pending, /cancelled/);
+  assert.deepEqual(await restarted.load(), record);
   assert.equal(await restarted.clear(), true);
   assert.equal(backend.secrets.size, 0);
   assert.equal(await restarted.load(), null);

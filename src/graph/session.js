@@ -88,17 +88,19 @@ export function createGraphSession({
     return syncing;
   }
 
-  // Saves are serialized; a record replaced or signed out meanwhile is skipped.
+  // Saves are serialized. A new sign-in stays pending until saved, while a
+  // renewal of a record replaced or signed out meanwhile is skipped.
   // `renewal` saves only over the store this process last loaded or wrote:
   // another process may have signed out or saved its own renewal since, and
   // a renewal must never bring back a sign-in the user removed. The store
   // checks that and writes under one lock (null: it wrote nothing).
-  function save(target, { renewal = false } = {}) {
+  function save(target, { renewal = false, signal } = {}) {
     const run = saving.then(async () => {
-      if (record !== target || !store.persistent) return;
+      signal?.throwIfAborted();
+      if ((renewal && record !== target) || !store.persistent) return;
       writing = true;
       try {
-        const written = await store.save(target, renewal ? { over: loadedVersion } : {});
+        const written = await store.save(target, renewal ? { over: loadedVersion } : { signal });
         if (written !== null) loadedVersion = written;
       } finally { writing = false; }
     });
@@ -308,22 +310,29 @@ export function createGraphSession({
       const { tokens, cloud: used, scope } = await inTenantsCloudAtSignIn(signedIn, { ...request, tenant: tenantId }, signal);
       // Discovery or the token exchange can finish even after cancellation.
       signal.throwIfAborted();
-      checkedTenants.add(`${used.name}|${tenantId}`);
       const next = {
         version: 1, cloud: used.name, tenant: tenantId, client_id: request.clientId, scope,
         permissions: grantedPermissions(tokens.scope),
         account: { username: tokens.account?.username ?? "", name: tokens.account?.name ?? "", object_id: tokens.account?.object_id ?? "" },
         refresh_token: tokens.refreshToken, signed_in_at: new Date(now()).toISOString(),
       };
+      // Until the store commits the sign-in, cancellation keeps the old
+      // account. A storage failure still allows a process-only sign-in.
+      const before = store.version();
+      let saveError = "";
+      try { await save(next, { signal }); }
+      catch (error) {
+        signal.throwIfAborted();
+        saveError = error.message;
+        loadedVersion = before;
+      }
+      signInController.signal.throwIfAborted();
+      checkedTenants.add(`${used.name}|${tenantId}`);
       record = next;
       access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
       renewedAt = now();
       problem = "";
-      // This sign-in replaces whatever the store holds, so it stays in use when saving it fails.
-      loadedVersion = store.version();
-      let saveError = "";
-      try { await save(next); } catch (error) { saveError = error.message; }
-      signInController.signal.throwIfAborted();
+      unreadVersion = -1;
       return { account: accountSummary(next), saved: store.persistent && !saveError, saveError };
     } finally { signInController = null; }
   }

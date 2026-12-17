@@ -1265,6 +1265,28 @@ test("a renewal still being sealed when another process signs out or in writes n
   assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
 });
 
+test("cancelling while Windows seals a sign-in leaves the earlier account in memory and on disk", async () => {
+  const { directory, renewing: store, other } = twoProcesses("cancel-sign-in");
+  const { session } = sessionWith({ store });
+  await session.signIn({ cloud: "Global" });
+  const controller = new AbortController();
+  const save = store.save;
+  let during;
+  store.save = (next, options) => {
+    const pending = save(next, options);
+    during = session.status().account.cloud;
+    controller.abort(new Error("Sign-in cancelled"));
+    return pending;
+  };
+  await assert.rejects(session.signIn({ cloud: "USGov", signal: controller.signal }), /cancelled/);
+  assert.equal(during, "Global");
+  assert.equal(session.status().account.cloud, "Global");
+  assert.equal((await session.accessToken()).token, "access-1");
+  assert.equal((await other.load()).cloud, "Global");
+  assert.equal(other.readAccount().cloud, "Global");
+  assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
+});
+
 test("a session's renewal does not bring back a sign-in removed while it was being saved (#905)", async () => {
   const { slow, renewing, other } = twoProcesses("race-session");
   const { session, clock } = sessionWith({ store: renewing });
