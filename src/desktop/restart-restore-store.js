@@ -59,7 +59,11 @@ export function takeRestartRestore({ path = RESTART_RESTORE_PATH, now = Date.now
 // Why Restart (or Try again) waits: chats that are working, or waiting for
 // the user, would go on in this process beside the new release, which could
 // not open the window's storage or the browser's sign-ins they hold (#998).
-export function restartWaitsMessage(count) {
+export function restartWaitsMessage(count, scheduled = false) {
+  if (scheduled) return count
+    ? "Chats and a scheduled run are still working. Restart once they finish."
+    : "A scheduled task or bot is still working. Restart once it finishes.";
+  if (!count) return null;
   const chats = count === 1 ? "A chat is" : `${count} chats are`;
   return `${chats} still working. Restart once ${count === 1 ? "it finishes" : "they finish"}, or stop ${count === 1 ? "it" : "them"} first.`;
 }

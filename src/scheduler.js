@@ -673,6 +673,9 @@ export async function sendRunNotification(args) {
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
   networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree, policy = machinePolicy() } = {}) {
   let running = false;
+  // A window may restart during an idle check, but not between claiming
+  // a due slot and finishing its report.
+  let runInFlight = false;
   let acquiring = false;
   let stopped = false;
   // The process of the run in progress, and whether stop({ endRun }) ended it.
@@ -831,12 +834,13 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 
   // One bad job must not stop the others or leave itself marked running.
   async function runIsolated(job) {
+    runInFlight = true;
     try { await runDue(job); }
     catch (error) {
       recordDiagnostic("scheduled_job_error", { job: typeof job?.id === "string" ? job.id : undefined, phase: "scheduler", error });
       try { if (!unfinished.has(job.id)) markFailed(job); }
       catch (markError) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error: markError }); }
-    }
+    } finally { runInFlight = false; }
   }
 
   const safeTick = () => tick().catch((error) => recordDiagnostic("scheduler_tick_failed", { phase: "scheduler", error }));
@@ -879,6 +883,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       });
     },
     get running() { return running; },
+    get runInFlight() { return runInFlight; },
   };
 }
 

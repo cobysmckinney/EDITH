@@ -342,10 +342,13 @@ test('a plain stop() leaves the run in progress alone and releases the lock when
     killRun: async (pid) => { killed.push(pid); return true; } });
   const ticking = loop.tick();
   await spawnedOnce;
+  assert.equal(loop.runInFlight, true);
   loop.stop();
   assert.equal(await loop.idle({ timeoutMs: 20 }), false, 'still running');
+  assert.equal(loop.runInFlight, true);
   endRun();
   await ticking;
+  assert.equal(loop.runInFlight, false);
   assert.deepEqual(killed, []);
   assert.equal(schedule.findJob('keep-run').last_status, 'Finished');
   assert.equal(scheduler.schedulerStatus().running, false);

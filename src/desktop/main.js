@@ -711,8 +711,11 @@ function installSettingsHandlers() {
 // Starts the active release in a new window, then closes this one (see the
 // close handler). What the window handed over is written first, for the next
 // window (#998).
-function restartIntoUpdate() {
+function restartIntoUpdate(scheduler) {
   relaunchRequested = true;
+  // The update is ready and the restart accepted. Don't let a pending
+  // schedule check start a run while we save the window's draft.
+  scheduler.stop();
   const restore = restoreForNextWindow;
   const close = () => { if (window && !window.isDestroyed()) window.close(); };
   if (!restore) { close(); return; }
@@ -724,9 +727,9 @@ function restartIntoUpdate() {
 // then could not open the window's storage or the browser's sign-ins this
 // one holds (#998): the restart waits for the user to let it finish or stop it.
 // restore: what the next window brings back ({ chatId, text } or null).
-function restartFromWindow(restore, start) {
-  const working = chats.runningTasks().length;
-  if (working) throw new Error(restartWaitsMessage(working));
+function restartFromWindow(scheduler, restore, start) {
+  const wait = restartWaitsMessage(chats.runningTasks().length, scheduler.runInFlight);
+  if (wait) throw new Error(wait);
   restoreForNextWindow = restore;
   try { return start(); } finally { restoreForNextWindow = null; }
 }
@@ -752,10 +755,10 @@ function startNewWindow() {
 
 // Settings, Updates: background checks and downloads, the release channel,
 // and restarting into a downloaded release.
-function installUpdateHandlers() {
+function installUpdateHandlers(scheduler) {
   // curl.exe on Windows; without it, Chromium's network stack (certificates, proxy).
   const downloads = updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
-  updates = createUpdateController({ restart: restartIntoUpdate, downloads,
+  updates = createUpdateController({ restart: () => restartIntoUpdate(scheduler), downloads,
     onChange: view => sendEvent({ type: 'update-status', view }),
     prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, downloads }),
     pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths),
@@ -764,9 +767,9 @@ function installUpdateHandlers() {
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
-  handle('update-restart', restore => restartFromWindow(restore, () => updates.restart()));
+  handle('update-restart', restore => restartFromWindow(scheduler, restore, () => updates.restart()));
   // The active release did not start (src/update/boot-guard.js): start it again, or close the notice.
-  handle('update-retry', restore => restartFromWindow(restore, () => updates.retryRelease()));
+  handle('update-retry', restore => restartFromWindow(scheduler, restore, () => updates.retryRelease()));
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
   // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
@@ -1520,7 +1523,7 @@ app.whenReady().then(async () => {
   installAttachmentHandlers();
   installSessionHandlers();
   installSettingsHandlers();
-  installUpdateHandlers();
+  installUpdateHandlers(scheduler);
   installConnectionHandlers();
   installDataHandlers();
   installBrowserHandlers();

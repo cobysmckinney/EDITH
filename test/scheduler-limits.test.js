@@ -175,6 +175,8 @@ test("stopping during a provider check leaves the due run for the next scheduler
     });
     const tick = loop.tick();
     await checking.promise;
+    assert.equal(loop.running, true);
+    assert.equal(loop.runInFlight, false, "a provider check alone does not delay an update restart");
     loop.stop({ endRun: true });
     answer.resolve(online);
     await tick;
