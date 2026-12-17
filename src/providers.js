@@ -10,7 +10,8 @@ import { defineStore } from "./core/store.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
 import { keyStore } from "./key-store.js";
-import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
+import { apiDialect, checkEnvisionToken, envisionModel, envisionTimeout } from "./envision.js";
+import { DEFAULT_TOOL_MODE, sameAddress, ENVISION_MODELS } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
 import { claudeCodeStatus, CLAUDE_CODE_SETUP_URL } from "./model-runtimes/claude-code.js";
@@ -64,7 +65,7 @@ export { validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS };
 function cleanWindows(windows) {
   if (!isRecord(windows)) return {};
   const entries = Object.entries(windows)
-    .filter(([model, tokens]) => model.length > 0 && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) && Number.isInteger(validWindowTokens(tokens)))
+    .filter(([model, tokens]) => model.length > 0 && model.length <= 200 && (ENVISION_MODELS.includes(model) || !/[\s\x00-\x1f\x7f]/.test(model)) && Number.isInteger(validWindowTokens(tokens)))
     .map(([model, tokens]) => [model, validWindowTokens(tokens)])
     .slice(-MAX_WINDOWS);
   return Object.fromEntries(entries);
@@ -110,6 +111,18 @@ function instructionRoleField(role) {
   return role === "user" ? { instructionRole: "user" } : {};
 }
 
+// The dialect is explicit. An older provider with no dialect is OpenAI-compatible.
+// The query supplies neither a model catalog nor a native tool interface.
+function apiFields(entry, apiUrl, models, catalog) {
+  const dialect = apiDialect(apiUrl, entry.dialect);
+  if (dialect === "envision") {
+    return { dialect, timeoutSeconds: envisionTimeout(entry.timeoutSeconds), toolMode: "bridge",
+      models: cleanModels([...models.filter((id) => ENVISION_MODELS.includes(id)), ...ENVISION_MODELS]), catalog: [...ENVISION_MODELS] };
+  }
+  return { ...(entry.dialect ? { dialect } : {}), toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE),
+    models: cleanModels(models), catalog: cleanCatalog(catalog), ...chosenProfile(entry.profile, "api"), ...instructionRoleField(entry.instructionRole) };
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
@@ -121,9 +134,7 @@ function validProvider(entry) {
     return {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
-      toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...chosenProfile(entry.profile, kind),
-      ...instructionRoleField(entry.instructionRole), ...disabledFields(entry),
+      ...apiFields(entry, apiUrl, Array.isArray(entry.models) ? entry.models : [], entry.catalog), windows: cleanWindows(entry.windows), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -132,7 +143,7 @@ function validProvider(entry) {
 function providerFromConfig(config) {
   if (config.MODEL_RUNTIME && config.MODEL_RUNTIME !== 'api') return validProvider({ id: 'default', kind: config.MODEL_RUNTIME, models: config.MODEL ? [config.MODEL] : [] });
   if (!config.API_URL) return null;
-  return validProvider({ id: "default", name: hostName(config.API_URL), apiUrl: config.API_URL, apiKey: config.API_KEY ?? "",
+  return validProvider({ id: "default", name: hostName(config.API_URL), dialect: config.API_DIALECT, apiUrl: config.API_URL, apiKey: config.API_KEY ?? "",
     toolMode: config.TOOL_MODE ?? DEFAULT_TOOL_MODE, models: config.MODEL ? [config.MODEL] : [] });
 }
 
@@ -298,6 +309,7 @@ function replaceProvider(state, updated) {
 
 // This provider's own ID for the model, or null when it does not list it.
 export function matchModel(provider, model) {
+  if (provider.dialect === "envision") return ENVISION_MODELS.includes(model) ? model : null;
   const offered = [...provider.models, ...(provider.catalog ?? [])];
   if (offered.includes(model)) return model;
   const key = modelKey(model);
@@ -320,12 +332,18 @@ export function balanceRoutes(state, { model, toolMode, kind = "api", now = Date
   const routes = [];
   for (const provider of [active, ...state.providers.filter((entry) => entry !== active)]) {
     if (isProviderDisabled(provider, now) || (provider.kind ?? "api") !== "api" || !provider.apiKey) continue;
+    if ((provider.dialect ?? "openai") !== (active.dialect ?? "openai")) continue;
+    if (provider.dialect === "envision" && !ENVISION_MODELS.includes(model)) continue;
     if (provider !== active && provider.toolMode !== toolMode) continue;
     const id = provider === active ? model : matchModel(provider, model);
-    if (id) routes.push({ id: provider.id, name: provider.name, apiUrl: provider.apiUrl, apiKey: provider.apiKey, model: id });
+    if (id) routes.push({ ...providerTransport(provider), id: provider.id, name: provider.name, apiUrl: provider.apiUrl, apiKey: provider.apiKey, model: id });
   }
   if (activeOff) return routes;
   return routes.length > 1 ? routes : [];
+}
+
+export function providerTransport(provider) {
+  return provider?.dialect === "envision" ? { dialect: "envision", timeoutSeconds: provider.timeoutSeconds } : {};
 }
 
 // What a UI may see: everything except the keys and full model catalogs.
@@ -369,23 +387,30 @@ function editedProvider(fields, state) {
   if (!existing && state.providers.length >= MAX_PROVIDERS) throw new Error(`At most ${MAX_PROVIDERS} providers can be saved.`);
   const kind = runtimeKind(fields.kind ?? existing?.kind ?? 'api');
   let apiUrl = '', apiKey = '';
+  const dialect = kind === 'api' ? fields.dialect ?? existing?.dialect : undefined;
   if (kind === 'api') {
-    apiUrl = normalizeConfigValue("API_URL", String(fields.apiUrl ?? "").trim());
+    const address = String(fields.apiUrl ?? "").trim();
+    apiDialect(address, dialect);
+    apiUrl = normalizeConfigValue("API_URL", address);
     const entered = typeof fields.apiKey === 'string' ? fields.apiKey.trim() : '';
     const kept = existing && sameEndpoint(existing.apiUrl, apiUrl) ? existing.apiKey : '';
     apiKey = entered ? normalizeConfigValue('API_KEY', entered) : kept;
+    if (dialect === "envision") {
+      checkEnvisionToken(apiKey);
+      if (fields.model !== undefined) envisionModel(fields.model.trim());
+    }
     if (!apiKey) throw new Error(existing?.apiKey ? keyNeededMessage(apiUrl) : "Enter an API key. For a local server that needs none, enter any placeholder.");
   }
+  const recent = existing?.kind === kind && (existing.dialect ?? "openai") === (dialect ?? "openai") ? existing.models : [];
+  const models = fields.model ? [fields.model, ...recent] : recent;
+  const settings = kind === "api" ? apiFields({
+    dialect, timeoutSeconds: fields.timeoutSeconds ?? existing?.timeoutSeconds, toolMode: fields.toolMode ?? existing?.toolMode,
+    ...editedProfile(fields, existing, kind), ...editedInstructionRole(fields, existing, kind, apiUrl),
+  }, apiUrl, models, existing?.apiUrl === apiUrl ? existing.catalog : []) : { models: cleanModels(models), catalog: [], toolMode: "bridge" };
   return {
     id: existing?.id ?? `p-${randomUUID().slice(0, 8)}`, kind,
     name: cleanName(fields.name || (kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : ''), apiUrl), apiUrl, apiKey,
-    toolMode: kind === 'api' ? normalizeToolMode(fields.toolMode ?? existing?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge',
-    models: cleanModels([...(fields.model ? [fields.model] : []), ...(existing?.kind === kind ? existing.models : [])]),
-    // A catalog belongs to one endpoint; a changed endpoint lists models again.
-    catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
-    windows: editedWindows(fields, existing, kind, apiUrl),
-    ...editedProfile(fields, existing, kind),
-    ...editedInstructionRole(fields, existing, kind, apiUrl),
+    ...settings, windows: editedWindows(fields, existing, kind, apiUrl),
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
@@ -495,6 +520,7 @@ function providerActivation(id, model) {
     apply: (state) => {
       const provider = findProvider(id, state);
       chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+      if (provider.dialect === "envision") envisionModel(chosen);
       if (!chosen) throw new Error("Choose a model.");
       updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
       return { ...replaceProvider(state, updated), active: id };
@@ -510,6 +536,10 @@ export function updateActiveProvider(changes, path = PROVIDERS_PATH, id = null) 
     const target = id ?? state.active;
     if (!target) return null;
     const provider = findProvider(target, state);
+    if (provider.dialect === "envision") {
+      if (changes.model) envisionModel(changes.model);
+      if (changes.toolMode && normalizeToolMode(changes.toolMode) !== "bridge") throw new Error("Envision uses the text bridge.");
+    }
     return replaceProvider(state, { ...provider,
       ...(changes.toolMode && (provider.kind ?? "api") === "api" ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
       ...(changes.model ? { models: cleanModels([changes.model, ...provider.models]) } : {}) });
@@ -518,10 +548,16 @@ export function updateActiveProvider(changes, path = PROVIDERS_PATH, id = null) 
 
 // The config values (~/.edith/config) that make a provider and model the
 // default: what new chats, the terminal and scheduled runs use.
-export function providerConfigValues({ kind = "api", apiUrl, apiKey, model, toolMode }) {
+export function providerConfigValues({ kind = "api", apiUrl, apiKey, model, toolMode, dialect }) {
   runtimeKind(kind);
+  const transport = kind === "api" ? apiDialect(apiUrl, dialect) : "openai";
+  if (transport === "envision") {
+    envisionModel(model);
+    checkEnvisionToken(apiKey);
+    toolMode = "bridge";
+  }
   return {
-    MODEL_RUNTIME: kind,
+    MODEL_RUNTIME: kind, API_DIALECT: transport,
     ...(kind === "api" ? { API_URL: normalizeConfigValue("API_URL", apiUrl), API_KEY: normalizeConfigValue("API_KEY", apiKey) } : { API_URL: "", API_KEY: "" }),
     MODEL: normalizeConfigValue("MODEL", model), TOOL_MODE: kind === "api" ? normalizeToolMode(toolMode) : "bridge",
   };
@@ -529,11 +565,11 @@ export function providerConfigValues({ kind = "api", apiUrl, apiKey, model, tool
 
 // The tool mode requests to a provider use (local sign-ins: the text bridge).
 export function providerToolMode(provider) {
-  return (provider?.kind ?? "api") === "api" ? normalizeToolMode(provider?.toolMode ?? "bridge") : "bridge";
+  return provider?.dialect !== "envision" && (provider?.kind ?? "api") === "api" ? normalizeToolMode(provider?.toolMode ?? "bridge") : "bridge";
 }
 
 // Remembers the models a provider listed, for matching when balancing.
-const withCatalog = (models) => (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider;
+const withCatalog = (models) => (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: provider.dialect === "envision" ? [...ENVISION_MODELS] : cleanCatalog(models) } : provider;
 
 export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
   return updateProvider(id, withCatalog(models), path);

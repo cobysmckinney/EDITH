@@ -66,13 +66,13 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
 
   // Another service starts from nothing, so a key is never sent where it was not typed for.
-  const chooseService = id => { setValues({ ...BLANK_CONNECTION, service: id }); setCheck(null); setModels(null); setError(''); };
+  const chooseService = id => { checks.current++; setValues({ ...BLANK_CONNECTION, service: id, model: findPreset(id)?.models?.[0] ?? '' }); setCheck(null); setModels(null); setError(''); };
   // The address or key changed: what an earlier check found no longer applies.
-  const changeConnection = (key, value) => { setValues(previous => ({ ...previous, [key]: value })); setCheck(null); setModels(null); };
+  const changeConnection = (key, value) => { checks.current++; setValues(previous => ({ ...previous, [key]: value })); setCheck(null); setModels(null); };
 
   // Lists the models (and, with a model, tries a tool call). The newest
   // check wins. Returns its result, or null.
-  const runCheck = async (model = '') => {
+  const runCheck = async (model = preset?.models ? values.model : '') => {
     const number = ++checks.current;
     const missing = missingForCheck(values);
     if (missing) { setCheck({ error: missing }); return null; }
@@ -133,6 +133,9 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       {hasResource(preset) && <Field label="Resource name" hint={`The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
         <input id="first-run-resource" value={values.resource} onChange={event => changeConnection('resource', event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false} />
       </Field>}
+      {service.id === 'envision' && <Field label="Envision query URL" hint="Paste the full HTTPS address, including the version. Wingman checks it before sending the token.">
+        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} autoComplete="off" spellCheck={false} />
+      </Field>}
       {service.id === OTHER_PRESET && <Field label="Server address" hint="Its OpenAI-compatible base address. Most end in /v1.">
         <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" autoComplete="off" spellCheck={false} />
       </Field>}
@@ -145,10 +148,16 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       <CheckResult check={check} />
     </div>
     <div className="field first-run-model"><label htmlFor="first-run-model">Model</label>
+      {preset?.models ? <>
+        <select id="first-run-model" value={values.model} onChange={event => changeConnection('model', event.target.value)}>
+          {preset.models.map(model => <option key={model}>{model}</option>)}
+        </select>
+        <small>Text only. Tools use the text bridge. Test sends “Reply with OK” to this model.</small>
+      </> : <>
       <input id="first-run-model" value={values.model} onChange={event => setValues(previous => ({ ...previous, model: event.target.value }))}
         placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
       {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-      <small>{models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small>
+      <small>{models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="first-run-actions">

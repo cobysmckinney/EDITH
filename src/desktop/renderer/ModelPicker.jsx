@@ -15,7 +15,7 @@ function modelsFor(provider, loaded, query) {
 function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) {
   const models = modelsFor(provider, loaded, query);
   const typed = query.trim();
-  const offerTyped = typed && !/\s/.test(typed) && !models.includes(typed);
+  const offerTyped = provider.dialect !== 'envision' && typed && !/\s/.test(typed) && !models.includes(typed);
   return <section className="model-group" aria-label={provider.name}>
     <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span>
       {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; Wingman uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
@@ -32,7 +32,7 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
       {!models.length && !offerTyped && <p className="model-empty">{query ? 'No model matches.' : 'No models used yet.'}</p>}
     </div>
     {loaded === 'loading' ? <p className="model-empty"><span className="spinner" /> Loading models…</p>
-      : !Array.isArray(loaded) && <button type="button" className="text-button small-button" onClick={() => onLoad(provider.id)}>Show all models</button>}
+      : provider.dialect !== 'envision' && !Array.isArray(loaded) && <button type="button" className="text-button small-button" onClick={() => onLoad(provider.id)}>Show all models</button>}
   </section>;
 }
 
@@ -100,7 +100,7 @@ export function ModelPicker({ view, selection, routing, busy, unknownWindow = nu
         <button type="button" className="outline-button small-button" onClick={() => { setOpen(false); (onSetWindow ?? onManage)(); }}>Set context window</button>
       </div>}
       <p className="model-balance-note">For this chat only; other chats keep theirs. New chats start with your latest choice.
-        {view.balance?.enabled ? ' Load balancing is on: the model is shared across every provider that lists it.' : ''}</p>
+        {view.balance?.enabled ? ' Load balancing is on: the model is shared across compatible providers that list it.' : ''}</p>
       <div className="model-groups">
         {view.providers.map(provider => <ProviderModels key={provider.id} provider={provider} current={current} loaded={loaded[provider.id]}
           query={query} onChoose={choose} onLoad={load} />)}

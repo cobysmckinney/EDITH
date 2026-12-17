@@ -1,7 +1,7 @@
 // The services the provider editor offers by name, so a provider can be added
 // by choosing one and pasting a key instead of typing a base URL. Pure data
 // and lookups: the desktop renderer and the main process both import it.
-//   apiUrl:    the OpenAI-compatible base URL (without /chat/completions);
+//   apiUrl:    blank for a locally supplied query, otherwise the OpenAI-compatible base URL (without /chat/completions);
 //              {resource} in it stands for the name of the user's own
 //              resource (Azure), which the form asks for;
 //   toolMode:  the tool mode to start with until a connection check says
@@ -18,6 +18,10 @@ export const DEFAULT_TOOL_MODE = "bridge";
 // What a keyless local server is sent as its key: the SDK requires one.
 export const PLACEHOLDER_KEY = "not-needed";
 
+export const ENVISION_MODELS = Object.freeze(["GPT-5.6 Sol", "Gemini 4 Argon"]);
+export const ENVISION_TOKEN_LIMIT = 32_768;
+export const ENVISION_TIMEOUT_SECONDS = 90;
+
 export const PROVIDER_PRESETS = Object.freeze([
   Object.freeze({ id: "openai", name: "OpenAI", apiUrl: "https://api.openai.com/v1", toolMode: "native", keyless: false,
     keyHint: "Create a key at platform.openai.com, under API keys." }),
@@ -31,6 +35,8 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "In the Azure Government portal (portal.azure.us), open the Azure OpenAI resource, Keys and Endpoint. The model ID is your deployment's name." }),
   Object.freeze({ id: "anthropic", name: "Anthropic", apiUrl: "https://api.anthropic.com/v1", toolMode: "native", keyless: false,
     keyHint: "Create a key in the Claude Console (platform.claude.com), under API keys. Reached through its OpenAI-compatible endpoint." }),
+  Object.freeze({ id: "envision", name: "Envision", apiUrl: "", dialect: "envision", models: ENVISION_MODELS,
+    toolMode: "bridge", keyless: false, keyHint: "Enter your Envision query URL and bearer token. Leave out the Bearer prefix." }),
   Object.freeze({ id: "ollama", name: "Ollama", apiUrl: "http://localhost:11434/v1", toolMode: "bridge", keyless: true,
     keyHint: "Runs on this computer and needs no key. Start Ollama and pull a model first." }),
   Object.freeze({ id: "lmstudio", name: "LM Studio", apiUrl: "http://localhost:1234/v1", toolMode: "bridge", keyless: true,
@@ -50,6 +56,7 @@ export function findPreset(id) {
 export function sameAddress(a, b) {
   try {
     const left = new URL(a), right = new URL(b);
+    if (left.search || right.search) return a === b;
     return left.origin === right.origin && left.pathname.replace(/\/+$/, "") === right.pathname.replace(/\/+$/, "");
   } catch { return false; }
 }

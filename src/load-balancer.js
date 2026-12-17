@@ -12,7 +12,7 @@
 //     slow to start, and keeps whichever starts first.
 // The single retry loop in api.js walks this order; there is no second budget.
 import { executeLlmCall } from "./api.js";
-import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode, endpointProvider } from "./providers.js";
+import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode, providerTransport, endpointProvider } from "./providers.js";
 import { normalizeToolMode } from "./config.js";
 import { nextDayStart, unstatedLimitEnd, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -201,7 +201,7 @@ function defaultProvider(state, env) {
 function selectedEndpoint(state, selection) {
   const provider = selection && state?.providers.find((entry) => entry.id === selection.providerId);
   if (!provider) return null;
-  return { id: provider.id, name: provider.name, kind: provider.kind ?? "api", apiUrl: provider.apiUrl, apiKey: provider.apiKey,
+  return { ...providerTransport(provider), id: provider.id, name: provider.name, kind: provider.kind ?? "api", apiUrl: provider.apiUrl, apiKey: provider.apiKey,
     model: selection.model, toolMode: providerToolMode(provider) };
 }
 
@@ -220,7 +220,9 @@ export function requestPlan(env = process.env, read = readProviders, selection =
   const endpoint = selectedEndpoint(state, selection);
   const view = endpoint ? { ...state, active: endpoint.id } : state;
   const model = endpoint?.model ?? env.MODEL;
-  const routes = balanceRoutes(view, endpoint
+  const active = view.providers.find((provider) => provider.id === view.active);
+  const dialect = endpoint ? endpoint.dialect : env.API_DIALECT;
+  const routes = (active?.dialect ?? "openai") !== (dialect ?? "openai") ? [] : balanceRoutes(view, endpoint
     ? { model, toolMode: endpoint.toolMode, kind: endpoint.kind }
     : { model, toolMode: normalizeToolMode(env.TOOL_MODE || "bridge"), kind: env.MODEL_RUNTIME || "api" });
   // Without routes the request goes to its own endpoint: the chat's provider or the default one.
@@ -247,7 +249,7 @@ export function planProfile(plan, env = process.env, { toolMode, promptCaching =
   if (standIn) return routeProfile(plan, standIn, env, { toolMode, promptCaching, refusesInstructions });
   const kind = plan?.endpoint?.kind ?? (env.MODEL_RUNTIME || "api");
   const own = (plan?.provider?.kind ?? "api") === kind;
-  const endpoint = { kind, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
+  const endpoint = { kind, dialect: plan?.endpoint ? plan.endpoint.dialect : env.API_DIALECT, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
     profile: own ? plan?.provider?.profile ?? null : null,
     instructionRole: refusesInstructions || (own && plan?.provider?.instructionRole === "user") ? "user" : null };
   return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
@@ -265,7 +267,7 @@ function standInRoute(plan) {
 // instruction role.
 function routeProfile(plan, route, env, { toolMode, promptCaching, refusesInstructions }) {
   const provider = plan.state?.providers?.find((entry) => entry.id === route.id) ?? null;
-  const endpoint = { kind: "api", apiUrl: route.apiUrl ?? "", model: route.model ?? plan.model ?? env.MODEL ?? "",
+  const endpoint = { kind: "api", dialect: route.dialect, apiUrl: route.apiUrl ?? "", model: route.model ?? plan.model ?? env.MODEL ?? "",
     profile: provider?.profile ?? null,
     instructionRole: refusesInstructions || provider?.instructionRole === "user" ? "user" : null };
   return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
@@ -350,7 +352,11 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     limited.push({ name, until: saved ?? stated });
   };
   const routed = plan.routes.length ? { routes: plan.routes, balancer } : {};
-  const endpoint = plan.endpoint ? { endpoint: plan.endpoint, mode: rest.mode ?? plan.endpoint.toolMode } : {};
+  const selected = plan.endpoint ?? (env.API_DIALECT === "envision" ? {
+    kind: "api", dialect: env.API_DIALECT, apiUrl: env.API_URL, apiKey: env.API_KEY, model: env.MODEL,
+    timeoutSeconds: plan.provider?.timeoutSeconds, toolMode: "bridge",
+  } : null);
+  const endpoint = selected ? { endpoint: selected, mode: rest.mode ?? selected.toolMode } : {};
   try {
     return await executeLlmCall(messages, onText, signal, { ...rest, ...endpoint, ...routed, onUsageLimit });
   } catch (error) {

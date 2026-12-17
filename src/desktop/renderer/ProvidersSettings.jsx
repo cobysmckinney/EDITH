@@ -1,21 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { ENVISION_TIMEOUT_SECONDS, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
 const api = window.wingman;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
-const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
+const BLANK = { timeoutSeconds: String(ENVISION_TIMEOUT_SECONDS), kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
 function initialValues(provider) {
   if (!provider) return BLANK;
   const model = provider.models[0] ?? '';
-  const service = (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET;
+  const service = (provider.kind ?? 'api') === 'api' ? provider.dialect === 'envision' ? 'envision' : presetForUrl(provider.apiUrl) : OTHER_PRESET;
   return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
-    apiKey: '', model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
+    apiKey: '', timeoutSeconds: String(provider.timeoutSeconds ?? ENVISION_TIMEOUT_SECONDS), model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
 }
 
 function windowOf(provider, model) {
@@ -63,22 +63,25 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const [modeChosen, setModeChosen] = useState(false);
   const checks = useRef(0);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
+  const envision = preset?.dialect === 'envision';
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
   // Address, key or service changed: what an earlier check found no longer applies.
-  const changeConnection = (key, value) => { change(key, value); setCheck(null); setModels(null); };
+  const changeConnection = (key, value) => { checks.current++; change(key, value); setCheck(null); setModels(null); };
   // An Azure resource's name is part of its address.
   const changeResource = resource => {
     setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
     setCheck(null); setModels(null);
   };
   const chooseService = service => {
+    checks.current++;
     const next = findPreset(service);
     setValues(previous => ({ ...previous, service, apiUrl: next ? presetAddress(next, previous.resource) : previous.service === OTHER_PRESET ? previous.apiUrl : '',
-      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: '', contextTokens: '' }));
+      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: next?.models?.[0] ?? '', apiKey: '', profile: '', contextTokens: '' }));
     setCheck(null); setModels(null); setModeChosen(false);
   };
   const chooseKind = kind => {
-    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
+    checks.current++;
+    setValues(previous => ({ ...previous, kind, model: kind === 'api' ? findPreset(previous.service)?.models?.[0] ?? '' : '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
     setCheck(null); setModels(null); setModeChosen(false);
   };
   // A keyless local server is sent a placeholder; a saved key is kept by
@@ -87,17 +90,20 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const connectionFields = model => {
     const fields = { kind: values.kind, name: values.name || preset?.name || '', model: model ?? '' };
     if (values.kind === 'api') Object.assign(fields, { apiUrl: values.apiUrl, apiKey: keyToSend() });
+    if (envision) Object.assign(fields, { dialect: preset.dialect, timeoutSeconds: values.timeoutSeconds });
     if (provider) fields.id = provider.id;
     return fields;
   };
   // Lists the models (and, with a model, tries a native tool call). The
   // newest check wins; an older one's answer is dropped. Returns the result,
   // or null when it failed or a newer check replaced it.
-  const runCheck = async (model = values.model.trim()) => {
+  const runCheck = async (model = values.model.trim(), capabilities = false) => {
     const number = ++checks.current;
-    setCheck({ running: model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
+    setCheck({ running: capabilities ? 'Testing system instructions and a simulated tool exchange…' : !envision && model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
     try {
-      const result = await api.checkProvider(connectionFields(model));
+      const fields = connectionFields(model);
+      if (capabilities) fields.probe = 'capabilities';
+      const result = await api.checkProvider(fields);
       if (number !== checks.current) return null;
       setCheck({ ...result, model });
       if (result.models.length) setModels(result.models);
@@ -127,10 +133,10 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
         checked = await runCheck(values.model.trim());
         toolMode = checked?.toolMode ?? toolMode;
       }
-      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode, model: values.model.trim() };
+      const fields = { ...connectionFields(values.model.trim()), toolMode };
+      if (values.kind === 'api') fields.dialect = preset?.dialect ?? 'openai';
       if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
       if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
-      if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
       const view = await api.saveProvider(fields);
       const saved = provider ? view.providers.find(entry => entry.id === provider.id) : view.providers.at(-1);
@@ -163,6 +169,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
         <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
       {values.kind === 'api' && <>
+      {envision && <div className="wide"><Field label="Envision query URL" hint="Paste the complete HTTPS address, including the version. Wingman verifies the address before sending your token.">
+        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} autoComplete="off" spellCheck={false} required />
+      </Field></div>}
       {!preset && <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions. Most end in /v1.">
         <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" required />
       </Field></div>}
@@ -170,38 +179,50 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
         <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
           pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,62}[A-Za-z0-9]" title="2 to 64 letters, digits and hyphens, starting and ending with a letter or digit." required />
       </Field></div>}
-      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
+      <div className="wide"><Field label={envision ? 'Bearer token' : 'API key'} hint={envision ? 'Check connection sends “Reply with OK”. Test capabilities sends up to three prompts with a simulated file listing. It reads no files.' : preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
         <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
-          placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
+          placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>
       </>}
       <div className="wide check-row">
         <button type="button" className="outline-button" disabled={checking} onClick={() => runCheck()}>{checking ? 'Checking…' : 'Check connection'}</button>
+        {envision && <button type="button" className="outline-button" disabled={checking}
+          onClick={() => runCheck(values.model, true)}>Test capabilities</button>}
         <CheckResult check={check} />
       </div>
       <div className="field wide"><label htmlFor="provider-model">Model</label>
+        {envision ? <>
+          <select id="provider-model" value={values.model} onChange={event => {
+            const model = event.target.value;
+            changeConnection('model', model);
+            change('contextTokens', windowOf(provider, model));
+          }}>{preset.models.map(model => <option key={model}>{model}</option>)}</select>
+          <small>Text only. Replies arrive all at once. Tools use the text bridge. Sampling settings and output limits do not apply.</small>
+        </> : <>
         <div className="model-row">
           <input id="provider-model" value={values.model} onChange={event => { change('model', event.target.value); change('contextTokens', windowOf(provider, event.target.value)); }}
             placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" />
         </div>
         {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-        <small>{models ? 'Choose a model; Wingman then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small>
+        <small>{models ? 'Choose a model; Wingman then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small></>}
       </div>
       {values.kind === 'api' && <>
-      <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
+      {envision ? <Field label="Query timeout (seconds)" hint="Allow 1 to 300 seconds for a complete reply. A shorter global request timeout still applies.">
+        <input type="number" min="1" max="300" required value={values.timeoutSeconds} onChange={event => changeConnection('timeoutSeconds', event.target.value)} />
+      </Field> : <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
         <select value={values.toolMode} onChange={event => { change('toolMode', event.target.value); setModeChosen(true); }}>
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
-      </Field>
+      </Field>}
       <Field label="Context window" hint="Tokens this model takes. Blank: what the server reports, else 32,000 assumed.">
         <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
       </Field>
-      <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
+      {!envision && <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
         <select id="provider-profile" value={values.profile} onChange={event => change('profile', event.target.value)}>
           <option value="">Detected: {profiles.detectedLabel}</option>
           {profiles.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
         </select>
-      </Field>
+      </Field>}
       </>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
@@ -237,7 +258,7 @@ function BalancingSettings({ view, onChanged, onError }) {
   if (apiProviders.length < 2) return null;
   return <div className="balance-settings">
     <Toggle id="provider-balance" label="Load balance across providers" checked={view.balance?.enabled === true}
-      description="Each new request goes to the next provider that serves the chosen model; a failing or rate-limited provider is skipped. Providers must use the same tool mode."
+      description="Each new request goes to the next provider that serves the chosen model; a failing or rate-limited provider is skipped. Providers must use the same API dialect and tool mode."
       onChange={enabled => run(() => api.setBalancing(enabled))} />
     {view.balance?.enabled && <div className="balance-status">
       <p>{balanceSummary(view)}</p>
@@ -278,7 +299,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.kind === 'claude' && view.claudeCode && !view.claudeCode.installed && <span className="tag tag-rose" title={view.claudeCode.problem}>Claude Code not installed</span>}
               {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
-            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
+            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.dialect === 'envision' ? `Envision · ${provider.timeoutSeconds}s timeout` : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
             {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"

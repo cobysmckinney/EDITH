@@ -1,3 +1,4 @@
+import { isEnvisionAddress, apiDialect, checkEnvisionToken, envisionModel } from "./envision.js";
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
   readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
@@ -10,7 +11,7 @@ import {
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
 import { keyStore, keySavedNote } from "./key-store.js";
-import { sameAddress } from "./provider-presets.js";
+import { sameAddress, ENVISION_MODELS } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
 import { fitGuidance } from "./guidance-budget.js";
 import { retryWhileBusy } from "./store-file.js";
@@ -66,11 +67,11 @@ export function normalizeConfigValue(key, value) {
 
   if (key === "MODEL_RUNTIME") return runtimeKind(value);
 
-  if (key === "MODEL" && /\s|[\x00-\x1f\x7f]/.test(value)) {
+  if (key === "MODEL" && !ENVISION_MODELS.includes(value) && /\s|[\x00-\x1f\x7f]/.test(value)) {
     throw new Error("MODEL must be a model ID without spaces or control characters.");
   }
 
-  if (key !== "API_URL") {
+  if (key !== "API_URL" || isEnvisionAddress(value)) {
     return value;
   }
 
@@ -522,6 +523,10 @@ export async function loadConfig(ui) {
 
   const kind = runtimeKind(process.env.MODEL_RUNTIME || saved.MODEL_RUNTIME || 'api');
   config.MODEL_RUNTIME = kind;
+  if (kind === "api" && !process.env.API_KEY?.trim() && saved.API_KEY && saved.API_URL && process.env.API_URL &&
+      !sameAddress(saved.API_URL, process.env.API_URL) && [saved.API_URL, process.env.API_URL].some(isEnvisionAddress)) {
+    throw new Error("The configured address changed. Enter the API key for the selected service.");
+  }
   const prompts = kind !== 'api' ? { MODEL: 'Model' } : {
     API_KEY: `API key (masked here; ${keySavedNote()})`,
     API_URL: "API base URL (without /chat/completions)",
@@ -541,7 +546,12 @@ export async function loadConfig(ui) {
     entered[key] = value;
   }
 
-  config.TOOL_MODE = kind !== 'api' ? 'bridge' : normalizeToolMode(
+  config.API_DIALECT = kind === "api" ? apiDialect(config.API_URL, process.env.API_DIALECT || saved.API_DIALECT) : "openai";
+  if (config.API_DIALECT === "envision") {
+    checkEnvisionToken(config.API_KEY);
+    envisionModel(config.MODEL);
+  }
+  config.TOOL_MODE = kind !== 'api' || config.API_DIALECT === "envision" ? 'bridge' : normalizeToolMode(
     process.env.TOOL_MODE?.trim() || saved.TOOL_MODE || "bridge"
   );
 

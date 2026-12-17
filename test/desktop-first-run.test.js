@@ -26,6 +26,8 @@ test("a preset needs only its key; Azure its resource; another server its addres
   assert.equal(missingForCheck(connection({ service: "azure", apiKey: "k" })), "Enter the resource name.");
   assert.equal(missingForCheck(connection({ service: "azure", apiKey: "k", resource: "bad name" })), "Enter the resource name.");
   assert.equal(connectionAddress(connection({ service: "azure", resource: "Contoso-AI" })), "https://contoso-ai.openai.azure.com/openai/v1");
+  assert.match(missingForCheck(connection({ service: "envision", apiKey: "k" })), /query URL/);
+  assert.equal(connectionAddress(connection({ service: "envision", apiUrl: " https://fixture.invalid/query?version=1 " })), "https://fixture.invalid/query?version=1");
   assert.equal(missingForCheck(connection({ service: "other", apiKey: "k" })), "Enter the server address.");
   assert.equal(missingForCheck(connection({ service: "other", apiKey: "k", apiUrl: " https://models.example/v1 " })), "");
   assert.equal(missingForCheck(connection({ service: "ollama" })), "", "a local server needs no key");
@@ -38,7 +40,7 @@ test("the check sends only what a check takes; the save adds what the check foun
   assert.deepEqual(checkFields(values), { kind: "api", name: "OpenAI", model: "", apiUrl: "https://api.openai.com/v1", apiKey: "sk-1" });
   assert.deepEqual(checkFields(values, " gpt-x "), { kind: "api", name: "OpenAI", model: "gpt-x", apiUrl: "https://api.openai.com/v1", apiKey: "sk-1" });
   assert.deepEqual(saveFields(values, { toolMode: "bridge", instructionRole: "user" }),
-    { kind: "api", name: "OpenAI", model: "gpt-x", apiUrl: "https://api.openai.com/v1", apiKey: "sk-1", toolMode: "bridge", instructionRole: "user" });
+    { kind: "api", name: "OpenAI", model: "gpt-x", apiUrl: "https://api.openai.com/v1", apiKey: "sk-1", dialect: "openai", toolMode: "bridge", instructionRole: "user" });
   assert.deepEqual(saveFields(values, { toolMode: "native", instructionRole: "" }).instructionRole, "", "a provider that takes system messages says so");
   assert.equal("instructionRole" in saveFields(values, null), false, "nothing found, nothing saved");
   assert.equal(saveFields(values, null).toolMode, "native", "the preset's tool mode until a check says otherwise");

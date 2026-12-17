@@ -1,5 +1,6 @@
 // First-run setup: choose a model runtime, then ask for whatever connection
 // values are not already configured, and save them.
+import { isEnvisionAddress, checkEnvisionToken, envisionModel } from "../envision.js";
 import { runtimeKind } from "../model-runtimes/common.js";
 import { CONFIG_PATH } from "../constants.js";
 import { readSavedConfig, saveConfig, normalizeToolMode, normalizeConfigValue, promptConfigValue } from "../config.js";
@@ -25,6 +26,12 @@ async function askApiUrl(ui, defaultUrl) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
       { title: "Wingman Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
     const preset = findPreset(answer.toLowerCase());
+    if (preset?.dialect === "envision") {
+      const url = (await ui.ask("Complete Envision query URL including version", false)).trim();
+      if (isEnvisionAddress(url)) return url;
+      ui.message("SETUP", "Enter the complete approved Envision query URL, including its version.");
+      continue;
+    }
     try { return normalizeConfigValue("API_URL", hasResource(preset) ? await askResourceAddress(ui, preset) : preset?.apiUrl ?? answer); }
     catch (error) { ui.message("SETUP", error.message); }
   }
@@ -43,10 +50,10 @@ async function askResourceAddress(ui, preset) {
 // The tool mode: a configured one is kept; otherwise the connection check
 // decides (native when a native tool call gets through), else the default.
 async function chooseToolMode(ui, config, configured, check) {
-  if (configured) return normalizeToolMode(configured);
-  ui.setState("Checking the connection and tool calls", true);
+  if (configured) return config.API_DIALECT === "envision" ? "bridge" : normalizeToolMode(configured);
+  ui.setState(config.API_DIALECT === "envision" ? "Checking the Envision connection" : "Checking the connection and tool calls", true);
   try {
-    const result = await check({ kind: "api", apiUrl: config.API_URL, apiKey: config.API_KEY, model: config.MODEL });
+    const result = await check({ kind: "api", dialect: config.API_DIALECT, apiUrl: config.API_URL, apiKey: config.API_KEY, model: config.MODEL });
     ui.message("SETUP", result.message);
     if (result.toolMode) return result.toolMode;
   } catch (error) {
@@ -71,10 +78,10 @@ async function pickRuntimeKind(ui, saved) {
 }
 
 // Offers the listed models when the endpoint can list them; "" otherwise.
-async function pickListedModel(ui, { state, notice, url = "", key = "", timeoutMs, kind }) {
+async function pickListedModel(ui, { state, notice, url = "", key = "", timeoutMs, kind, dialect }) {
   ui.setState(state, true);
   try {
-    const models = await fetchAvailableModels(null, url, key, timeoutMs, kind);
+    const models = await fetchAvailableModels(null, url, key, timeoutMs, kind, dialect);
     if (models && models.length > 0) return await ui.pickModel(models, models.length) || "";
   } catch (error) {
     ui.activity(notice(error), "warning");
@@ -103,25 +110,31 @@ async function setupApiRuntime(ui, saved, { check }) {
   const configuredUrl = process.env.API_URL?.trim() || saved.API_URL || "";
   const defaultUrl = configuredUrl || DEFAULT_API_URL;
   config.API_URL = await askApiUrl(ui, defaultUrl);
+  const preset = findPreset(isEnvisionAddress(config.API_URL) ? "envision" : presetForUrl(config.API_URL));
+  config.API_DIALECT = preset?.dialect ?? "openai";
   process.env.API_URL = config.API_URL;
 
   // A key that is already configured was entered for the configured address.
   // It is used again only for that address; another one asks for its key.
   const keyKept = !configuredUrl || sameEndpoint(configuredUrl, config.API_URL);
+  const savedKey = !saved.API_URL || sameEndpoint(saved.API_URL, config.API_URL) ? saved.API_KEY : "";
   if (!keyKept && (process.env.API_KEY?.trim() || saved.API_KEY)) {
     ui.message("SETUP", "This address differs from the configured one, so it needs its own API key. The configured key is not sent to it.");
   }
   const environmentKey = keyKept ? process.env.API_KEY?.trim() || "" : "";
-  const keyless = findPreset(presetForUrl(config.API_URL))?.keyless === true;
-  config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY",
+  const keyless = preset?.keyless === true;
+  if (preset?.dialect) ui.message("SETUP", preset.keyHint);
+  config.API_KEY = environmentKey || (keyKept && savedKey) || await promptConfigValue(ui, "API_KEY",
     keyless ? "API key (this local server needs none: press Enter)" : `API key (masked here; ${keySavedNote()})`, {
       secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
+  if (config.API_DIALECT === "envision") checkEnvisionToken(config.API_KEY);
   process.env.API_KEY = config.API_KEY;
 
   let model = process.env.MODEL?.trim() || saved.MODEL || "";
+  if (preset?.models && !preset.models.includes(model)) model = "";
   if (!model) {
-    model = await pickListedModel(ui, { state: "Fetching models for setup", notice: (error) => `Model listing: ${explainRequestFailure(error, { apiUrl: config.API_URL, apiKey: config.API_KEY })}`,
+    model = await pickListedModel(ui, { dialect: config.API_DIALECT, state: "Fetching models for setup", notice: (error) => `Model listing: ${explainRequestFailure(error, { apiUrl: config.API_URL, apiKey: config.API_KEY })}`,
       url: config.API_URL, key: config.API_KEY, timeoutMs: 8000, kind: "api" });
   }
   if (!model) {
@@ -129,6 +142,7 @@ async function setupApiRuntime(ui, saved, { check }) {
       askOptions: { title: "Wingman Setup (3/3)", initial: saved.MODEL || "" }, emptyMessage: "Model cannot be empty.",
     });
   }
+  if (config.API_DIALECT === "envision") envisionModel(model);
   config.MODEL = model;
   process.env.MODEL = model;
 

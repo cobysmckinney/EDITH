@@ -384,7 +384,7 @@ writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/verify.ps1'
 writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.stringify({ from: 'before', to: 'after', at: '2026-09-21T10:05:00.000Z', count: 1,
   targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
 // These are fixture settings, never inherited live credentials.
-for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
+for (const key of ['API_DIALECT', 'API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 let lastWait = '';
 const timeout = setTimeout(() => { console.error(`Desktop smoke test timed out${lastWait ? ` waiting for: ${lastWait}` : ''}`); app.exit(1); }, 180000);
 let result = 1;
@@ -1527,6 +1527,13 @@ try {
     assert.equal(await js("document.querySelector('.first-run-service[aria-pressed=true]')?.dataset.service"), 'openai');
     assert.equal(await js("!!document.getElementById('first-run-url')"), false, 'a preset needs no address');
     assert.equal(await js("!!document.getElementById('first-run-key')"), true, 'a preset asks for its key');
+    // Envision offers a fixed model list even before a key or any request.
+    await js("document.querySelector('.first-run-service[data-service=envision]').click()");
+    await until("!!document.querySelector('select#first-run-model')");
+    assert.equal(await js("document.getElementById('first-run-url').value"), '', 'the deployment address is supplied locally');
+    assert.deepEqual(await js("Array.from(document.querySelector('#first-run-model').options, option => option.value)"), ['GPT-5.6 Sol', 'Gemini 4 Argon']);
+    await js("document.querySelector('.first-run-service[data-service=openai]').click()");
+    await until("!!document.querySelector('input#first-run-model')");
     // "I don't have a key" says what to ask for, with Copy.
     await js("document.getElementById('first-run-no-key').click()");
     await screen('no-key');
@@ -1541,6 +1548,12 @@ try {
     await js("document.getElementById('first-run-settings').click()");
     await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
     assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
+    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("!!document.querySelector('select#provider-model')");
+    assert.equal(await js("document.querySelector('#settings-providers input[type=url]').value"), '');
+    assert.equal(await js("document.querySelector('#settings-providers input[type=number]').value"), '90');
+    assert.equal(await js("!!document.querySelector('#settings-providers option[value=native]')"), false);
+    assert.equal(await js("document.querySelector('#settings-providers').innerText.includes('Test capabilities')"), true);
     await js("document.getElementById('place-back').click()");
     await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');

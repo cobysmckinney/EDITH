@@ -12,6 +12,7 @@ import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
+import { apiDialect, checkEnvisionToken, envisionModel } from "../envision.js";
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomTools, customToolLoadWarnings, customToolDefinitions } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
@@ -166,6 +167,7 @@ export function installSettings(ctx) {
     const provider = findProvider(providerId);
     if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, AI model.`);
     const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+    if (provider.dialect === "envision") envisionModel(chosen);
     if (!chosen) throw new Error("Choose a model.");
     ctx.selection = { providerId: provider.id, model: chosen };
     ctx.toolMode = providerToolMode(provider);
@@ -186,7 +188,8 @@ export function installSettings(ctx) {
     assertNoOtherWork();
     const url = normalizeConfigValue("API_URL", apiUrl);
     if (!apiKey && endpointNeedsKey(url)) throw new Error(keyNeededMessage(url));
-    const values = { API_URL: url, ...(apiKey ? { API_KEY: normalizeConfigValue("API_KEY", apiKey) } : {}) };
+    const dialect = apiDialect(url, url === process.env.API_URL ? process.env.API_DIALECT : "openai");
+    const values = { API_DIALECT: dialect, API_URL: url, ...(apiKey ? { API_KEY: normalizeConfigValue("API_KEY", apiKey) } : {}) };
     saveConfig(values);
     Object.assign(process.env, values);
     publishMeta();
@@ -197,6 +200,10 @@ export function installSettings(ctx) {
 
   function updateConfigValue(key, value) {
     assertNoOtherWork();
+    if (process.env.API_DIALECT === "envision") {
+      if (key === "API_KEY") checkEnvisionToken(value);
+      if (key === "TOOL_MODE" && normalizeToolMode(value) !== "bridge") throw new Error("Envision uses the text bridge.");
+    }
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
       throw new Error('Local sign-in providers use Wingman’s text bridge.');
     }
@@ -270,10 +277,10 @@ export function installSettings(ctx) {
 
   // Switches endpoint, key, model and tool mode together (a saved provider).
   // The config file is updated too, since scheduled runs read it.
-  function useProvider({ name, apiUrl, apiKey, model, toolMode: mode, kind = 'api' }) {
+  function useProvider({ name, apiUrl, apiKey, model, toolMode: mode, kind = 'api', dialect }) {
     if (ctx.operation) throw new Error("Finish or stop the current task first.");
     assertNoOtherWork();
-    const values = providerConfigValues({ kind, apiUrl, apiKey, model, toolMode: mode });
+    const values = providerConfigValues({ kind, dialect, apiUrl, apiKey, model, toolMode: mode });
     saveConfig(values);
     Object.assign(process.env, values);
     ctx.toolMode = values.TOOL_MODE;

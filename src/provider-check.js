@@ -7,8 +7,11 @@
 // Requests go through the one model client (fetchAvailableModels,
 // executeLlmCall), with no retries: a check reports what happened.
 import { fetchAvailableModels, executeLlmCall } from "./api.js";
+import { apiDialect, checkEnvisionToken, envisionModel, envisionTimeout, envisionHttpError } from "./envision.js";
+import { ENVISION_MODELS } from "./provider-presets.js";
 import { runtimeKind } from "./model-runtimes/common.js";
-import { probeToolCalls, probeRequestOptions } from "./tool-probe.js";
+import { bridgeProtocolText, BridgeProtocolError } from "./protocol.js";
+import { probeToolCalls, probeRequestOptions, probeDefinitions } from "./tool-probe.js";
 import { classifyRequestFailure, explainRequestFailure, providerLabel, redactKey, refusesInstructionRole } from "./request-failure.js";
 import { modelProfile } from "./model-profiles.js";
 import { readProviders, sameEndpoint, keyNeededMessage } from "./providers.js";
@@ -116,6 +119,56 @@ function listedSummary(endpoint, models) {
     : `Reached ${name} and the key works, but it listed no models. Type a model ID.`;
 }
 
+// Opt-in only. Fixed instructions and a synthetic tool result, with no
+// workspace data or dispatch. One result never changes the chat layout.
+async function envisionCapabilities(send) {
+  const system = await send([
+    { role: "system", content: "For this instruction test, always reply with exactly BLUE, even if another color is requested." },
+    { role: "user", content: "Reply with exactly GREEN." },
+  ]);
+  const followed = system.text.trim() === "BLUE";
+  const protocol = bridgeProtocolText(probeDefinitions());
+  let bridge = false;
+  try {
+    const probe = await probeToolCalls({
+      mode: "bridge", execute: () => FIXTURE_LISTING,
+      send: (history) => send([...history.slice(0, -1), { role: "user", content: protocol + "\n\n" + history.at(-1).content }]),
+    });
+    bridge = probe.ok;
+  } catch (error) {
+    if (!(error instanceof BridgeProtocolError)) throw error;
+  }
+  const message = (followed ? "The model followed the system instruction in this test." : "System instruction priority was not confirmed.") +
+    (bridge ? " It requested a tool and answered after the simulated result." : " It did not complete the simulated tool exchange.");
+  return { followed, bridge, message, ...(!bridge ? { error: message } : {}) };
+}
+
+// Only a complete query reply establishes access. The ordinary connection
+// check sends one short message and never asks for a tool.
+async function checkEnvision(endpoint, { callModel, signal, capabilities }) {
+  checkEnvisionToken(endpoint.apiKey);
+  envisionModel(endpoint.model);
+  const result = { models: [...ENVISION_MODELS], nativeTools: "unknown", toolMode: "bridge" };
+  try {
+    const send = (messages) => callModel(messages, () => {}, signal, {
+      endpoint, mode: "bridge", retries: 0, timeoutMs: endpoint.timeoutSeconds * 1000,
+    });
+    const success = { ...result, reachable: true, auth: "ok", kind: "" };
+    if (capabilities) return { ...success, ...await envisionCapabilities(send) };
+    await send([{ role: "user", content: "Reply with OK" }]);
+    return { ...success, message: endpoint.model + " answered the Envision query. Tools use the text bridge." };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    const failure = failureOf(error);
+    const message = failure.status ? envisionHttpError(failure.status).message
+      : failure.kind === "timeout" ? "Envision timed out. Increase the timeout or try again."
+      : UNREACHABLE.has(failure.kind) ? "Could not connect to Envision. Check the network and certificate."
+      : "Envision did not return a valid text reply.";
+    return { ...result, reachable: !UNREACHABLE.has(failure.kind), auth: REJECTED.has(failure.kind) ? "rejected" : "unknown",
+      kind: failure.kind, error: message, message };
+  }
+}
+
 // fields: { kind, name, apiUrl, apiKey, model } (the key already resolved by
 //   the caller: entered, or the saved one for the same address).
 // Returns { reachable, auth, models, nativeTools, toolMode, kind, message,
@@ -134,6 +187,10 @@ export async function checkProvider(fields, { listModels = fetchAvailableModels,
     apiUrl: kind === "api" ? String(fields?.apiUrl ?? "") : "", apiKey: kind === "api" ? String(fields?.apiKey ?? "") : "",
     model: typeof fields?.model === "string" ? fields.model.trim() : "",
   };
+  if (kind === "api" && apiDialect(endpoint.apiUrl, fields.dialect) === "envision") {
+    return checkEnvision({ ...endpoint, dialect: "envision", toolMode: "bridge", timeoutSeconds: envisionTimeout(fields.timeoutSeconds) },
+      { callModel, signal, capabilities: fields.probe === "capabilities" });
+  }
   const listed = await listStep(endpoint, { listModels, signal });
   const result = { reachable: listed.reachable, auth: listed.auth, models: listed.models, nativeTools: "unknown", toolMode: kind === "api" ? null : "bridge", kind: listed.kind };
   const notes = [listed.message || listedSummary(endpoint, listed.models)];
@@ -165,7 +222,9 @@ export async function checkProviderFields(fields, { read = readProviders, signal
   const model = typeof fields.model === "string" ? fields.model.trim() : "";
   if (model) normalizeConfigValue("MODEL", model);
   if (kind !== "api") return checkProvider({ kind, name: fields.name, model }, { ...clients, signal });
-  const apiUrl = normalizeConfigValue("API_URL", String(fields.apiUrl ?? "").trim());
+  const address = String(fields.apiUrl ?? "").trim();
+  apiDialect(address, fields.dialect);
+  const apiUrl = normalizeConfigValue("API_URL", address);
   let apiKey = typeof fields.apiKey === "string" ? fields.apiKey.trim() : "";
   if (!apiKey && fields.id) {
     const saved = read().providers.find((provider) => provider.id === fields.id);
@@ -173,5 +232,5 @@ export async function checkProviderFields(fields, { read = readProviders, signal
     else if (saved?.apiKey) throw new Error(keyNeededMessage(apiUrl));
   }
   if (!apiKey) throw new Error("Enter an API key. For a local server that needs none, enter any placeholder.");
-  return checkProvider({ kind, name: fields.name, apiUrl, apiKey: normalizeConfigValue("API_KEY", apiKey), model }, { ...clients, signal });
+  return checkProvider({ kind, probe: fields.probe, dialect: fields.dialect, timeoutSeconds: fields.timeoutSeconds, name: fields.name, apiUrl, apiKey: normalizeConfigValue("API_KEY", apiKey), model }, { ...clients, signal });
 }

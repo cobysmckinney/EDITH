@@ -1,3 +1,5 @@
+import { isEnvisionAddress, apiDialect, executeEnvision, envisionModel, envisionTimeout } from "./envision.js";
+import { ENVISION_MODELS } from "./provider-presets.js";
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind, TURN_TAIL } from "./model-runtimes/common.js";
@@ -350,7 +352,7 @@ function requestTargets(options) {
   const routes = Array.isArray(options.routes) ? options.routes : [];
   if (routes.length && options.balancer) return options.balancer.order(routes, options.affinity);
   if (options.endpoint) return [options.endpoint];
-  return [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: process.env.MODEL }];
+  return [{ dialect: process.env.API_DIALECT, apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: process.env.MODEL }];
 }
 
 // A usage limit is reported (options.onUsageLimit switches the provider off)
@@ -368,7 +370,7 @@ function providerLabel(target) {
 }
 
 function isRetryableNetworkError(error) {
-  return isSdkError(error, "APIConnectionError") && !isSdkError(error, "APIConnectionTimeoutError");
+  return error.transient === true || (isSdkError(error, "APIConnectionError") && !isSdkError(error, "APIConnectionTimeoutError"));
 }
 
 // Where a request goes when no endpoint is configured.
@@ -460,7 +462,7 @@ export function buildCompletionRequest(messages, mode, options = {}) {
 // Ends an opened response that is no longer needed.
 function closeResponse(handle) {
   handle.deadline.cancel();
-  handle.stream.controller.abort();
+  handle.stream?.controller.abort();
   if (!handle.response.bodyUsed) handle.response.body?.cancel().catch(() => {});
   handle.deadline.dispose();
   handle.release();
@@ -511,7 +513,7 @@ function failureKind(error) {
   if (error.usageLimit || isProviderSpecificStatus(error.status)) return "provider";
   if (error.status === 429) return "rateLimit";
   if (error.status) return isRetryableStatus(error.status) ? "server" : null;
-  return error instanceof OpenAI.APIConnectionError || error.name === "TimeoutError" ? "network" : null;
+  return error.transient || isSdkError(error, "APIConnectionError") || error.name === "TimeoutError" ? "network" : null;
 }
 
 export async function executeLlmCall(messages, onText = () => {}, signal, options = {}) {
@@ -541,7 +543,6 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, endpoint, options) : error;
     } finally { deadline.dispose(); }
   }
-  await loadModelSdk();
   const maxRetries = Number.isInteger(options.retries) && options.retries >= 0
     ? options.retries
     : DEFAULT_REQUEST_RETRIES;
@@ -561,6 +562,12 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   // Balanced requests go to the provider expected to answer soonest and move
   // to another on a failure, within the same retry budget.
   const targets = requestTargets(options);
+  const dialect = apiDialect(targets[0].apiUrl, targets[0].dialect);
+  if (targets.some((target) => apiDialect(target.apiUrl, target.dialect) !== dialect)) throw new Error("Cannot mix API dialects.");
+  const envision = dialect === "envision";
+  if (!envision) await loadModelSdk();
+  // Keep target credentials off errors that may leave the model client.
+  const failedTargets = new WeakMap();
   const balancer = routed ? options.balancer : null;
   const balanced = targets.length > 1;
   const clients = new Map();
@@ -574,11 +581,19 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   // fails counts too.
   function open(target) {
     const silence = onSilence && ((ms) => onSilence(ms === null ? null : { provider: providerLabel(target), seconds: Math.round(ms / 1000) }));
-    const deadline = streamDeadline(signal, timeoutMs, undefined, { gapMs: STREAM_GAP_TIMEOUT_MS, onSilence: silence });
+    const limit = envision ? Math.min(timeoutMs, envisionTimeout(target.timeoutSeconds) * 1000) : timeoutMs;
+    const deadline = streamDeadline(signal, limit, undefined, { gapMs: STREAM_GAP_TIMEOUT_MS, onSilence: silence });
     const release = balancer?.begin(target) ?? (() => {});
     const started = Date.now();
     const promise = (async () => {
       try {
+        if (envision) {
+          const { response, text } = await executeEnvision(target, messages, deadline.signal);
+          const reply = finishReply({ role: "assistant", content: text }, "stop");
+          deadline.touch(true);
+          balancer?.responded(target, Date.now() - started, response.headers);
+          return { target, reply, response, deadline, release };
+        }
         const { data: stream, response } = await clientFor(target).chat.completions.create(
           buildCompletionRequest(messages, mode, { ...options, model: target.model, apiUrl: target.apiUrl }),
           { signal: deadline.signal, headers: { Accept: "text/event-stream, application/json" } },
@@ -588,12 +603,13 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       } catch (error) {
         deadline.dispose();
         release();
-        if (deadline.cancelled || signal?.aborted) throw Object.assign(error, { target, cancelled: true });
+        if (deadline.cancelled || signal?.aborted) throw deadline.signal.reason;
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
         if (!emitted && isUsageLimitError(failure)) usageLimitReached(failure, target, options);
         const kind = failureKind(failure);
         if (kind) balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind });
-        throw Object.assign(failure, { target });
+        failedTargets.set(failure, target);
+        throw failure;
       }
     })();
     return { promise, cancel: () => deadline.cancel() };
@@ -604,6 +620,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   // whichever starts first.
   async function openHedged(target, tried) {
     const first = open(target);
+    // A blocking query is silent until generation finishes. A slow start
+    // would otherwise duplicate normal Envision queries on a second token.
+    if (envision) return first.promise;
     const alternate = balanced && balancer ? targets.find((other) => other !== target && !tried.has(other) && balancer.isAvailable(other)) : null;
     if (!alternate) return first.promise;
     let timer;
@@ -636,12 +655,13 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const format = detectResponseFormat(contentType);
       // Some compatible gateways return JSON even when stream:true is sent.
       // withResponse exposes the same response without a second model request.
-      const reply = format === "json"
+      const reply = handle.reply ?? (format === "json"
         ? readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
         : format === "sse"
           ? await readChatStream(touchEach(stream, deadline.touch), textSink, reasoningSink, onUsage)
-          : null;
+          : null);
       deadline.signal.throwIfAborted();
+      if (handle.reply) textSink(reply.text);
       if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
       if (!routed) return reply;
       balancer.succeeded(handle.target, options.affinity);
@@ -650,15 +670,16 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (signal?.aborted) throw signal.reason;
       if (handle?.deadline.signal.aborted && !handle.deadline.cancelled) throw handle.deadline.signal.reason;
       if (error.name === "TimeoutError") throw error;
-      const failed = error.target ?? handle?.target ?? target;
+      const failed = failedTargets.get(error) ?? handle?.target ?? target;
       // A failure after the response opened was not recorded by open().
       const lateKind = handle ? failureKind(error) : null;
       if (lateKind) balancer?.failed(failed, { kind: lateKind });
       // A usage limit will not clear soon: never retried on the same provider.
       const limited = !emitted && error.usageLimit === true;
-      const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));
+      const transientStatus = envision ? error.status === 429 || (error.status >= 500 && error.status <= 599) : isRetryableStatus(error.status);
+      const retryable = !limited && (transientStatus || isRetryableNetworkError(error));
       const untried = targets.some((other) => !tried.has(other));
-      const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
+      const movable = !envision && balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
       if ((!retryable && !movable) || emitted || (attempt >= maxRetries && !(limited && movable))) {
         throw limited ? Object.assign(apiError(error, mode, failed, { usageLimit: true }), { usageLimit: true }) : apiError(error, mode, failed);
       }
@@ -675,7 +696,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       continue;
     } finally {
       if (handle) {
-        handle.stream.controller.abort();
+        handle.stream?.controller.abort();
         // Cancelling an aborted body rejects with AbortError, which must not
         // replace the error that ended the request.
         if (!handle.response.bodyUsed) await handle.response.body?.cancel().catch(() => {});
@@ -689,9 +710,13 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
 // kind defaults to the configured runtime; explicit endpoint arguments
 // (setup, provider tests) pass kind 'api' or the runtime being set up.
 export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL, apiKey = process.env.API_KEY, timeoutMs = 15000,
-  kind = process.env.MODEL_RUNTIME || 'api') {
+  kind = process.env.MODEL_RUNTIME || 'api', dialect = apiUrl === process.env.API_URL ? process.env.API_DIALECT : undefined) {
   kind = runtimeKind(kind);
   if (kind !== 'api') return localModels(kind, requestSignal(signal, timeoutMs));
+  if (apiDialect(apiUrl, dialect) === "envision") {
+    signal?.throwIfAborted();
+    return [...ENVISION_MODELS];
+  }
   const combinedSignal = requestSignal(signal, timeoutMs);
   try {
     await loadModelSdk();
@@ -718,6 +743,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
 // (context windows: src/context-window.js). Short timeout: this only refines
 // the request budget and must not hold up a request for long.
 export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000) {
+  if (isEnvisionAddress(apiUrl)) { signal?.throwIfAborted(); return []; }
   await loadModelSdk();
   const client = createClient(apiUrl, apiKey, timeoutMs);
   const page = await client.models.list({ signal: requestSignal(signal, timeoutMs) });
@@ -726,7 +752,8 @@ export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000
 
 export function changeModel(modelId) {
   const model = normalizeConfigValue("MODEL", modelId.trim());
-  if (!model || /[\s\x00-\x1f\x7f]/.test(model)) {
+  if (process.env.API_DIALECT === "envision") envisionModel(model);
+  else if (!model || /[\s\x00-\x1f\x7f]/.test(model)) {
     throw new Error("Usage: /model <model-id> (no spaces or control characters).");
   }
 

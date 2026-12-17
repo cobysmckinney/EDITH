@@ -50,9 +50,10 @@ Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `ED
 | Key | Default | Values |
 | --- | --- | --- |
 | MODEL_RUNTIME | api | one of api, codex, claude |
+| API_DIALECT | openai | one of openai, envision |
 | API_URL | none | an http:// or https:// address |
 | API_KEY | none | text |
-| MODEL | none | a model ID without spaces |
+| MODEL | none | a model ID without spaces or a preset Envision model name |
 | TOOL_MODE | bridge | one of bridge, native |
 | TEMPERATURE | none | a number from 0 to 2 |
 | TOP_P | none | a number from 0 to 1 |
@@ -105,9 +106,15 @@ api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on 
 
 *Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, AI model (Connection)*
 
+### API_DIALECT
+
+OpenAI-compatible by default. The Envision preset uses a fixed Foundry query, two model choices and the text bridge.
+
+*Default: openai · Values: one of openai, envision · Overridden by the environment variable API_DIALECT · Changed in: Settings, AI model (Service)*
+
 ### API_URL
 
-Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment.
+Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment. The Envision preset instead uses its exact versioned query URL.
 
 *Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, AI model*
 
@@ -123,7 +130,7 @@ A saved key is only sent to the address it was saved for: change API_URL and Win
 
 The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here.
 
-*Default: none · Values: a model ID without spaces · Overridden by the environment variable MODEL · Changed in: the chat's model picker*
+*Default: none · Values: a model ID without spaces or a preset Envision model name · Overridden by the environment variable MODEL · Changed in: the chat's model picker*
 
 ### TOOL_MODE
 

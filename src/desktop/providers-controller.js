@@ -21,15 +21,28 @@ import * as providerStore from "../providers.js";
 import { fetchAvailableModels } from "../api.js";
 import { checkProviderFields } from "../provider-check.js";
 import { saveConfigAsync as saveConfigFile } from "../config.js";
+import { ENVISION_TOKEN_LIMIT } from "../provider-presets.js";
+import { envisionModel } from "../envision.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
 // contextTokens: the chosen model's context window ('' clears it);
 // profile: the model profile chosen for it ('' for the detected one);
 // instructionRole: the connection check's finding, "user" when the
 // provider refuses system messages ('' when it takes them; #791).
-const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole"]);
+const PROVIDER_FIELDS = new Set(["id", "name", "kind", "dialect", "timeoutSeconds", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile", "instructionRole"]);
 // Fields a save takes that a connection check does not.
 const SAVE_ONLY_FIELDS = new Set(["toolMode", "contextTokens", "profile", "instructionRole"]);
+
+function validateFields(fields, checking = false) {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Invalid provider.");
+  for (const [key, value] of Object.entries(fields)) {
+    if (checking && key === "probe" && value === "capabilities" && fields.kind === "api" && fields.dialect === "envision") continue;
+    const max = key === "apiKey" && fields.dialect === "envision" ? ENVISION_TOKEN_LIMIT : 4096;
+    if (!PROVIDER_FIELDS.has(key) || (checking && SAVE_ONLY_FIELDS.has(key)) || typeof value !== "string" || value.length > max) {
+      throw new Error("Invalid provider.");
+    }
+  }
+}
 
 const checkProviderId = (id) => {
   if (typeof id !== "string" || !PROVIDER_ID_PATTERN.test(id)) throw new Error("Invalid provider.");
@@ -70,14 +83,15 @@ export function createProvidersController({ chats, store = providerStore, listMo
   }
 
   async function save(fields) {
-    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key)) ||
-        Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
+    validateFields(fields);
     if (fields.id) checkProviderId(fields.id);
     const { active } = store.providersView();
     if (fields.id) assertNotInUse(fields.id);
     if (fields.id === active) {
       assertIdle({ requireReady: false });
-      if (fields.kind && fields.kind !== (store.findProvider(active).kind || "api") && !fields.model?.trim()) {
+      const previous = store.findProvider(active);
+      if (!fields.model?.trim() && ((fields.kind && fields.kind !== (previous.kind || "api")) ||
+          (fields.dialect && fields.dialect !== (previous.dialect ?? "openai")))) {
         throw new Error("Choose a model when changing the active provider’s connection type.");
       }
     }
@@ -107,7 +121,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   async function enable(id) { checkProviderId(id); await store.enableProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
 
   const listProviderModels = async (provider) =>
-    (await listModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? "api")).filter((value) => typeof value === "string" && value.length <= 200).slice(0, 500);
+    (await listModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? "api", provider.dialect)).filter((value) => typeof value === "string" && value.length <= 200).slice(0, 500);
   // A listed catalog is kept so load balancing knows which providers serve a model.
   async function models(id) {
     checkProviderId(id);
@@ -121,8 +135,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // (src/provider-check.js). The key stays here; a newer check ends an older one.
   let providerCheck = null;
   async function check(fields) {
-    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || SAVE_ONLY_FIELDS.has(key)) ||
-        Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
+    validateFields(fields, true);
     if (fields.id) checkProviderId(fields.id);
     providerCheck?.abort(new DOMException("A newer connection check started.", "AbortError"));
     const controller = providerCheck = new AbortController();
@@ -159,6 +172,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     if (global) assertIdle({ requireReady: false });
     const saved = store.findProvider(id);
     if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, AI model.`);
+    if (saved.dialect === "envision") envisionModel(model.trim());
     if (global) {
       const chosen = await store.activateProviderAsync(id, model.trim());
       settingsChat().agent.useProvider(chosen);
