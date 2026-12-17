@@ -88,9 +88,9 @@ export function installModes(ctx) {
     const wanted = String(mode ?? "").trim().toLowerCase();
     if (!APPROVAL_MODES.includes(wanted)) return `Unknown mode ${JSON.stringify(mode)}. Use ask, auto or plan.`;
     ctx.approvalMode = wanted;
-    // A running turn saves its mode at the next checkpoint. An idle chat
-    // can close without another turn or a rewrite of its recovery record.
-    if (!ctx.operation && ctx.conversation.length) ctx.checkpoint(readTunables().tunables);
+    // A task turn saves its mode at the next checkpoint. An idle chat or
+    // a maintenance command can close without another recovery write.
+    if (!ctx.operation?.turn && ctx.conversation.length) ctx.checkpoint(readTunables().tunables);
     publishMeta();
     ui.activity(`Approval mode: ${modeName(wanted)} (${wanted})`);
     return "";

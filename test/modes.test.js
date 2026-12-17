@@ -155,6 +155,29 @@ for (const recovery of [true, false]) {
   });
 }
 
+test("changing mode during a tool check also changes the saved conversation", async (t) => {
+  const { loadSession } = await import("../src/sessions.js");
+  writeFileSync(CONFIG_PATH, `${baseConfig}RECOVERY_ENABLED=1\n`);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let round = 0;
+  const { agent } = await agentWith(async () => {
+    if (round++ === 0) return final();
+    entered.resolve();
+    await release.promise;
+    return final();
+  });
+  t.after(() => agent.quit());
+  agent.setApprovalMode("auto");
+  await agent.submit("Summarize");
+  const running = agent.submit("/tools test");
+  await entered.promise;
+  agent.setApprovalMode("ask");
+  release.resolve();
+  await running;
+  const saved = agent.persistConversation({ unsavedOnly: true });
+  assert.equal(loadSession(saved).approvalMode, "ask");
+});
+
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
   let count = 0;
   const api = async (messages) => {
