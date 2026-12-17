@@ -50,6 +50,12 @@ export function createGraphConnection({
   let checking = null;
   let timers = null;
 
+  function resetChecks() {
+    checking = null;
+    lastCheck = null;
+    expiryNotified = false;
+  }
+
   // One notification per expiry, whoever notices it first.
   function noteExpired() {
     if (expiryNotified) return;
@@ -62,8 +68,7 @@ export function createGraphConnection({
     const method = options.method ?? "browser";
     try {
       const outcome = await session.signIn(options);
-      expiryNotified = false;
-      lastCheck = null;
+      resetChecks();
       recordDiagnostic("graph_auth", { action: "sign_in", kind: method, source, outcome: "ok" });
       return outcome;
     } catch (error) {
@@ -74,23 +79,27 @@ export function createGraphConnection({
 
   async function signOut(source = "tool") {
     const outcome = await session.signOut();
-    expiryNotified = false;
-    lastCheck = null;
+    resetChecks();
     recordDiagnostic("graph_auth", { action: "sign_out", source, outcome: outcome.signedOut ? "ok" : "none" });
     return outcome;
   }
 
   // Renews the sign-in now. Concurrent callers share one attempt.
   function refresh(source = "timer") {
-    checking ??= (async () => {
+    if (checking) return checking;
+    const attempt = (async () => {
       const outcome = await session.refresh();
+      // A sign-in or sign-out ended this check's relevance. Its caller
+      // still gets the answer, but only the current check updates Settings.
+      if (checking !== attempt) return outcome;
       lastCheck = { at: now(), state: outcome.state, message: outcome.message ?? "" };
       if (outcome.state === "expired") noteExpired();
       if (outcome.state === "ok") expiryNotified = false;
       // Nothing to say every few hours about a connection nobody set up.
       if (outcome.state !== "signed_out") recordDiagnostic("graph_auth", { action: "refresh", source, outcome: outcome.state });
       return outcome;
-    })().finally(() => { checking = null; });
+    })().finally(() => { if (checking === attempt) checking = null; });
+    checking = attempt;
     return checking;
   }
 

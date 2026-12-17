@@ -2470,6 +2470,34 @@ test("refresh renews now and reports what it found, without throwing", async () 
   assert.equal(session.status().renewedAt, 0);
 });
 
+test("a late refresh cannot report on a replacement sign-in or hide its own refresh", async () => {
+  for (const action of ["signIn", "signOut"]) {
+    const session = fakeUiSession();
+    const oldCheck = Promise.withResolvers();
+    const nextCheck = Promise.withResolvers();
+    const notices = [];
+    let requests = 0;
+    session.refresh = () => ++requests === 1 ? oldCheck.promise : nextCheck.promise;
+    const connection = createGraphConnection({ session, notify: notice => notices.push(notice) });
+    const previous = connection.refresh();
+    if (action === "signIn") await connection.signIn({ announce: () => {} });
+    else await connection.signOut();
+    assert.equal(connection.refreshing, false);
+    const current = connection.refresh();
+    assert.equal(requests, 2);
+    oldCheck.resolve({ state: "expired", message: "Old sign-in" });
+    await previous;
+    assert.equal(connection.lastCheck, null);
+    assert.deepEqual(notices, []);
+    assert.equal(connection.refreshing, true, "the old request cannot clear the current one");
+    assert.equal(connection.refresh(), current);
+    nextCheck.resolve({ state: action === "signIn" ? "ok" : "signed_out" });
+    await current;
+    assert.equal(connection.refreshing, false);
+    assert.equal(connection.lastCheck.state, action === "signIn" ? "ok" : "signed_out");
+  }
+});
+
 test("the connection refreshes on a timer, shares one attempt, and notifies once when the sign-in expires", async () => {
   const session = fakeUiSession({ account: { username: "ada@contoso.example", name: "Ada", cloud: "USGov", tenant: "t", permissions: [], signed_in_at: "" } });
   const notices = [];
