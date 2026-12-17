@@ -3,7 +3,8 @@ import {
   rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
   chmodSync, utimesSync, constants as fsConstants,
 } from "node:fs";
-import { copyFile, cp, mkdtemp, readdir, unlink } from "node:fs/promises";
+import { copyFile, cp, link, mkdtemp, readdir, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { join, basename, dirname, relative } from "node:path";
@@ -612,6 +613,36 @@ function copyThenRemove(source, destination) {
 const PRIVATE_SOURCE = "Wingman private configuration is not exposed to the model.";
 const COPY_CANCELLED = "Copy cancelled. Nothing was copied.";
 
+// copyFile cannot be interrupted. If the request can be stopped, copy to a
+// separate name first. Unlinking the public path after cancellation could
+// delete a replacement that another program has already put there.
+async function copySingleFile(source, destination, signal) {
+  if (!signal) return copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+  const staging = `${copyPrefix(destination)}${randomUUID()}.tmp`;
+  await copyFile(source, staging, fsConstants.COPYFILE_EXCL);
+  let published = false;
+  try {
+    if (signal.aborted) throw new Error(COPY_CANCELLED);
+    try { await link(staging, destination); }
+    catch (error) {
+      if (error.code === "EEXIST") throw error;
+      // Some drives have no hard links. The exclusive copy still refuses
+      // any intervening file. Once publishing starts, keep the result.
+      if (signal.aborted) throw new Error(COPY_CANCELLED);
+      await copyFile(staging, destination, fsConstants.COPYFILE_EXCL);
+    }
+    published = true;
+  } finally {
+    try { await unlink(staging); }
+    catch (error) {
+      if (error.code !== "ENOENT") {
+        const status = published ? "The file was copied." : "The copy did not finish.";
+        throw new Error(`${status} A temporary copy may remain at ${staging}.`);
+      }
+    }
+  }
+}
+
 // A folder is copied entry by entry without blocking other chats. Each entry
 // is checked first: a private file anywhere in the tree (also one reached by a
 // link) stops the copy, and so does stopping the request.
@@ -658,16 +689,7 @@ export async function copyPathTool(args = {}, context = {}) {
     }
     const stats = statSync(source);
     if (!stats.isDirectory()) {
-      await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
-      // copyFile itself cannot be interrupted. Only a successful exclusive
-      // copy created the file we can remove on a late cancellation.
-      if (context.signal?.aborted) {
-        try { await unlink(destination); }
-        catch (error) {
-          if (error.code !== "ENOENT") return { source, destination, error: `Copy cancelled. The copy may remain at ${destination}.` };
-        }
-        return { source, destination, error: COPY_CANCELLED };
-      }
+      await copySingleFile(source, destination, context.signal);
       return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
     }
     if (holdsConfigDirectory(source)) {

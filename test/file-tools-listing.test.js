@@ -277,6 +277,65 @@ for (const cancel of [false, true]) {
   });
 }
 
+for (const cancel of [false, true]) {
+  test(`copy_path leaves a file written during a ${cancel ? "cancelled" : "completed"} copy alone`, async (t) => {
+    const root = folder("concurrent-file");
+    const source = join(root, "source"), destination = join(root, "destination");
+    writeFileSync(source, "original");
+    const stop = new AbortController();
+    const copy = promises.copyFile;
+    const mock = t.mock.method(promises, "copyFile", async (...args) => {
+      await copy(...args);
+      writeFileSync(destination, "replacement");
+      if (cancel) stop.abort();
+    });
+    syncBuiltinESMExports();
+    let result;
+    try { result = await copyPathTool({ source, destination }, { signal: stop.signal }); }
+    finally { mock.mock.restore(); syncBuiltinESMExports(); }
+    assert.match(result.error ?? "", cancel ? /cancelled/ : /EEXIST|already exists/i);
+    assert.equal(readFileSync(destination, "utf8"), "replacement");
+    assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+  });
+}
+
+for (const links of [true, false]) {
+  test(`a cancellable file copy succeeds ${links ? "with" : "without"} hard links`, async (t) => {
+    const root = folder("publish-file");
+    const source = join(root, "source"), destination = join(root, "destination");
+    writeFileSync(source, "original");
+    const mock = links ? null : t.mock.method(promises, "link", async () => {
+      throw Object.assign(new Error("links unavailable"), { code: "ENOTSUP" });
+    });
+    syncBuiltinESMExports();
+    let result;
+    try { result = await copyPathTool({ source, destination }, { signal: new AbortController().signal }); }
+    finally { mock?.mock.restore(); syncBuiltinESMExports(); }
+    assert.equal(result.action, "copied", JSON.stringify(result));
+    assert.equal(readFileSync(destination, "utf8"), "original");
+    writeFileSync(source, "changed");
+    assert.equal(readFileSync(destination, "utf8"), "original");
+    assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+  });
+}
+
+test("publishing a file without hard links still refuses a competing destination", async (t) => {
+  const root = folder("publish-collision");
+  const source = join(root, "source"), destination = join(root, "destination");
+  writeFileSync(source, "original");
+  const mock = t.mock.method(promises, "link", async () => {
+    writeFileSync(destination, "other writer");
+    throw Object.assign(new Error("links unavailable"), { code: "ENOTSUP" });
+  });
+  syncBuiltinESMExports();
+  let result;
+  try { result = await copyPathTool({ source, destination }, { signal: new AbortController().signal }); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.match(result.error ?? "", /EEXIST|already exists/i);
+  assert.equal(readFileSync(destination, "utf8"), "other writer");
+  assert.deepEqual(readdirSync(root).sort(), ["destination", "source"]);
+});
+
 test("stopping the request stops a folder copy and removes what it had copied", async () => {
   const root = folder("copy");
   const source = join(root, "many");
