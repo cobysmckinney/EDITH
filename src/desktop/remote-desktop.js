@@ -108,7 +108,13 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
         if (line === 'ready') {
           clearTimeout(session.timer);
           update(session, 'ready');
+        } else if (line === 'preparing') {
+          // The panel can stay hidden indefinitely. Bound ActiveX setup
+          // only once the first visible rectangle reaches the helper.
+          clearTimeout(session.timer);
+          session.timer = setTimeout(failed, timeout);
         } else if (['connecting', 'connected', 'signed-in'].includes(line)) {
+          clearTimeout(session.timer);
           update(session, line);
         } else if (/^ended -?\d{1,10}$/.test(line)) {
           finish(session, 'ended', Number(line.slice(6)));

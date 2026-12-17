@@ -39,12 +39,19 @@ public sealed class RemoteDesktop : AxHost {
     private void Configure(string server, int port) {
         object client = GetOcx();
         Set(client, "Server", server);
-        Set(client, "DesktopWidth", 1440);
-        Set(client, "DesktopHeight", 900);
+        // Negotiate once, at the first visible size. Keep the panel's 16:10
+        // ratio and a usable Windows workspace even in a narrow split.
+        int units = Math.Max(64, Math.Min(90, (Width + 15) / 16));
+        Set(client, "DesktopWidth", units * 16);
+        Set(client, "DesktopHeight", units * 10);
         Set(client, "ColorDepth", 32);
         object settings = Get(client, "AdvancedSettings9");
         Set(settings, "RDPPort", port);
         Set(settings, "SmartSizing", true);
+        Set(settings, "NetworkConnectionType", (uint)5); // WAN
+        Set(settings, "PerformanceFlags", 1 | 2 | 4); // Skip wallpaper, full-window dragging and menu animations.
+        Set(settings, "BitmapPersistence", 0);
+        Set(settings, "overallConnectionTimeout", 120);
         Set(settings, "AuthenticationLevel", 1);
         Set(settings, "EnableCredSspSupport", true);
         Set(settings, "NegotiateSecurityLayer", true);
@@ -68,16 +75,38 @@ public sealed class RemoteDesktop : AxHost {
             !Convert.ToBoolean(Get(settings, "EnableCredSspSupport")) ||
             Convert.ToInt32(Get(settings, "AuthenticationLevel")) != 1)
             throw new InvalidOperationException();
-        ComEventsHelper.Combine(client, EventId, 2, new Action(delegate { Console.WriteLine("connected"); }));
-        ComEventsHelper.Combine(client, EventId, 3, new Action(delegate { Console.WriteLine("signed-in"); }));
+        ComEventsHelper.Combine(client, EventId, 2, new Action(delegate { OnProgress("connected"); }));
+        ComEventsHelper.Combine(client, EventId, 3, new Action(delegate { OnProgress("signed-in"); }));
         ComEventsHelper.Combine(client, EventId, 4, new Action<int>(delegate(int reason) {
             Console.WriteLine("ended " + reason);
             BeginInvoke(new Action(Application.ExitThread));
         }));
     }
 
+    private void OnProgress(string phase) {
+        Console.WriteLine(phase);
+        // Leave the ActiveX callback before asking the control to paint.
+        BeginInvoke(new Action(delegate {
+            if (Visible) Refresh();
+        }));
+    }
+
+    private void CheckDisplay() {
+        object client = GetOcx();
+        object settings = Get(client, "AdvancedSettings9");
+        int width = Convert.ToInt32(Get(client, "DesktopWidth"));
+        int height = Convert.ToInt32(Get(client, "DesktopHeight"));
+        if (width < 1024 || width > 1440 || width * 10 != height * 16 ||
+            !Convert.ToBoolean(Get(settings, "SmartSizing")) ||
+            Convert.ToInt32(Get(settings, "overallConnectionTimeout")) != 120 ||
+            Convert.ToInt32(Get(settings, "PerformanceFlags")) != 7 ||
+            Convert.ToBoolean(Get(settings, "BitmapPersistence")))
+            throw new InvalidOperationException();
+    }
+
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr child);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr child, IntPtr after, int x, int y, int w, int h, uint flags);
 
     private sealed class Surface : Form {
@@ -108,12 +137,13 @@ public sealed class RemoteDesktop : AxHost {
             using (RemoteDesktop desktop = new RemoteDesktop()) {
                 desktop.Dock = DockStyle.Fill;
                 surface.Controls.Add(desktop);
-                surface.SetBounds(0, 0, 1, 1);
-                surface.Show();
                 if (hwnd == IntPtr.Zero || GetParent(surface.Handle) != hwnd) throw new InvalidOperationException();
-                surface.Hide();
-                surface.SetBounds(0, 0, 640, 400);
-                desktop.Configure(server, port);
+                if (fixture != null) {
+                    surface.SetBounds(0, 0, 640, 400);
+                    surface.Show();
+                    desktop.Configure(server, port);
+                    desktop.CheckDisplay();
+                }
                 Console.WriteLine("ready");
                 if (fixture != null) return;
                 bool started = false;
@@ -139,7 +169,7 @@ public sealed class RemoteDesktop : AxHost {
                         while (message != "stop" && input.TryDequeue(out newer)) message = newer;
                         if (message == "stop") {
                             timer.Stop();
-                            if (started) {
+                            if (started && !test) {
                                 // Disconnect may race a rejected or ended sign-in.
                                 try { desktop.Call("Disconnect"); }
                                 catch (TargetInvocationException) {}
@@ -154,17 +184,33 @@ public sealed class RemoteDesktop : AxHost {
                             return;
                         }
                         string[] box = message.Split(' ');
+                        int width = int.Parse(box[2]), height = int.Parse(box[3]);
+                        bool first = !started;
+                        if (first) {
+                            // ActiveX initialization can pump messages. Do not
+                            // re-enter setup on a second queued rectangle.
+                            timer.Stop();
+                            if (!test) Console.WriteLine("preparing");
+                        }
                         if (!SetWindowPos(surface.Handle, IntPtr.Zero, int.Parse(box[0]), int.Parse(box[1]),
-                            int.Parse(box[2]), int.Parse(box[3]), 0x10)) throw new InvalidOperationException();
+                            width, height, 0x10)) throw new InvalidOperationException();
+                        // Give ActiveX a visible, full-size surface for its first paint.
                         surface.Show();
+                        if (first) {
+                            desktop.Configure(server, port);
+                            started = true;
+                            timer.Start();
+                        }
+                        surface.Refresh();
                         if (test) {
-                            if (desktop.Width != int.Parse(box[2]) || desktop.Height != int.Parse(box[3]))
+                            if (desktop.Width != width || desktop.Height != height ||
+                                (IsWindowVisible(hwnd) && !IsWindowVisible(desktop.Handle)))
                                 throw new InvalidOperationException();
-                            Console.WriteLine("positioned");
+                            desktop.CheckDisplay();
+                            Console.WriteLine("positioned " + Get(desktop.GetOcx(), "DesktopWidth") + " " + Get(desktop.GetOcx(), "DesktopHeight"));
                             return;
                         }
-                        if (!started) {
-                            started = true;
+                        if (first) {
                             Console.WriteLine("connecting");
                             desktop.Call("Connect");
                         }

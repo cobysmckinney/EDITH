@@ -46,7 +46,7 @@
     "src/desktop/renderer/ModelPicker.jsx": "a84d73d4e21f75b43207d64a25024b2bf602c39a4098a6866acc7eda2a999250",
     "src/desktop/renderer/PanelHead.jsx": "a148d8483daba0e137586170e26e23473f062f9d27e54fec5b6b4c75fb99194a",
     "src/desktop/renderer/ProvidersSettings.jsx": "3e885bd17df5888a2c9ec415376d082a20191076cae7684cd7e7c576fdea36d8",
-    "src/desktop/renderer/RemoteDesktopPanel.jsx": "ae14341ada3527d4ba77d16e5b14b9ecf2517f617987ec2e0a0f0ab57f9c8649",
+    "src/desktop/renderer/RemoteDesktopPanel.jsx": "1221819ad669a225b619c2b1c2f506ec31b3c9b6e5692339f7d5350b71c17ee4",
     "src/desktop/renderer/ScheduleParts.jsx": "80808763a7655f61dcd6c4898e7f84e0bc7c23902e23a95ff1f16f97991f7477",
     "src/desktop/renderer/ScriptsPage.jsx": "ec261d8a35642fcbbd39827eff6075b30cc532f810c700aaf650635bd35cec22",
     "src/desktop/renderer/SectionPage.jsx": "5be1d0a8bd33972d2cf70c9d954afcacd5acb9a04ce6bcf311c47295e027783a",
@@ -139,8 +139,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-B5g2BbsW.js": "d09f550c6668e967fc458b9d4489af755b9ed98031f30226447a79b17e97cb59",
+    "assets/index-B0QexH-I.js": "1fdd70ca7ba250e39c826ecb45bc9b40058ddf3ca7870dca6f50b779cf67e542",
     "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "index.html": "57dc9da6c9fc11f971337dee532c233fe3dfbcb897a6129eb3d60ad6c6cdbe48"
+    "index.html": "27a29471287475a81c4cb04f5d90d1f4cdd0c915e610c03b3de160ebe31b38b9"
   }
 }
