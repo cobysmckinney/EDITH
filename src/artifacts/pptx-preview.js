@@ -250,8 +250,11 @@ const CHART_KINDS = { barChart: "bar", bar3DChart: "bar", lineChart: "line", lin
 // states past it (or past the cache's own ptCount) is skipped.
 const MAX_CHART_POINTS = 10_000;
 
-const cachedPoints = (holder) => {
-  const cache = descendants(holder, "strCache")[0] ?? descendants(holder, "numCache")[0] ?? descendants(holder, "multiLvlStrCache")[0];
+// A series can hold literal points or the cached values of a reference.
+// Both forms use the same point indexes and bounds.
+const chartPoints = (holder) => {
+  const cache = child(holder, "strLit") ?? child(holder, "numLit") ??
+    descendants(holder, "strCache")[0] ?? descendants(holder, "numCache")[0] ?? descendants(holder, "multiLvlStrCache")[0];
   const stated = child(cache, "ptCount")?.attrs.val;
   const limit = present(stated) ? Math.min(Math.max(integer(stated), 0), MAX_CHART_POINTS) : MAX_CHART_POINTS;
   const points = [];
@@ -270,13 +273,13 @@ export function chartOf(xml, look, check) {
   if (!plot) return null;
   const kind = CHART_KINDS[plot.name];
   const series = children(plot, "ser").slice(0, 24).map((item, index) => {
-    const values = cachedPoints(child(item, kind === "scatter" ? "yVal" : "val")).map((value) => (value === "" ? null : Number(value)));
+    const values = chartPoints(child(item, kind === "scatter" ? "yVal" : "val")).map((value) => (value.trim() === "" ? null : Number(value)));
     const properties = child(item, "spPr");
     const color = fillIn(properties, look);
     const stroke = colorIn(path(properties, "ln", "solidFill"), look);
     const points = new Map(children(item, "dPt").map((point) => [integer(path(point, "idx")?.attrs.val), fillIn(child(point, "spPr"), look)]));
     return { name: textOf(descendants(child(item, "tx"), "v")[0]) || `Series ${index + 1}`,
-      categories: cachedPoints(child(item, kind === "scatter" ? "xVal" : "cat")),
+      categories: chartPoints(child(item, kind === "scatter" ? "xVal" : "cat")),
       values: values.map((value) => (Number.isFinite(value) ? value : null)),
       color: (["line", "scatter"].includes(kind) ? stroke : null) ?? (color && color !== "none" ? color : null),
       pointColors: Array.from({ length: values.length }, (_unused, at) => { const fill = points.get(at); return fill && fill !== "none" ? fill : null; }) };

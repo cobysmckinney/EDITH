@@ -495,6 +495,23 @@ test("charts are drawn from their values for every kind", () => {
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "pie", series: [{ name: "zero", values: [0, 0, 0], color: null, pointColors: [] }] }));
 });
 
+test("a chart can store categories and values directly in the slide deck", () => {
+  const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>' +
+    '<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>North &amp; East</c:v></c:pt>' +
+    '<c:pt idx="2"><c:v>West</c:v></c:pt><c:pt idx="3"><c:v>Extra</c:v></c:pt></c:strLit></c:cat>' +
+    '<c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>-4</c:v></c:pt><c:pt idx="1"><c:v> </c:v></c:pt>' +
+    '<c:pt idx="2"><c:v>0</c:v></c:pt><c:pt idx="100000"><c:v>42</c:v></c:pt></c:numLit></c:val></c:ser>' +
+    '</c:barChart></c:plotArea></c:chart></c:chartSpace>';
+  const chart = chartOf(xml, {}, () => {});
+  assert.deepEqual(chart.categories, ["North & East", "", "West"]);
+  assert.deepEqual(chart.series[0].values, [-4, null, 0]);
+  const svg = chartSvg(chart);
+  assert.match(svg, /North &amp; East/);
+  assert.equal((svg.match(/<rect /g) ?? []).length, 2);
+  const outline = presentationOutline({ slides: [{ elements: [{ type: "chart", chart }] }] });
+  assert.match(outline.text, /Sales: -4, , 0/);
+});
+
 test("a chart's point indexes are read only within its cache and a fixed limit (#384)", () => {
   const chart = (categories, values) => `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>` +
     `<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strRef><c:strCache>${categories}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>${values}</c:numCache></c:numRef></c:val></c:ser>` +
