@@ -54,6 +54,7 @@ class StandInContents extends EventEmitter {
   isLoadingMainFrame() { return false; }
   getZoomFactor() { return this.zoomFactor; }
   setZoomFactor(factor) { this.zoomFactor = factor; }
+  setZoomLevel(level) { this.zoomLevel = level; }
   reload() {}
   reloadIgnoringCache() {}
   stop() {}
@@ -89,7 +90,10 @@ export async function standInBrowser() {
   globalThis.__wingmanBrowserStandIn = {
     app, BrowserWindow: StandInWindow, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }, shell: {}, Menu, clipboard: {},
     WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
-    session: { fromPath: () => standInSession },
+    session: {
+      fromPath: () => standInSession,
+      fromPartition: () => ({ ...standInSession, setProxy: async () => {}, protocol: { handle() {} } }),
+    },
   };
   const canStandIn = typeof module.registerHooks === "function";
   if (canStandIn) {

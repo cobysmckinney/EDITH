@@ -78,6 +78,7 @@ function artifactDocument(record) {
 export function createArtifactManager({ send = () => {}, lookup }) {
   const artifacts = createArtifactSession();
   let mainWindow = null, view = null, bounds = null, shown = null, published = null, disposed = false, lastLink = 0, attached = false;
+  let loadId = 0;
 
   function onLink(url) {
     // A page may ask once in a while, not in a loop.
@@ -93,14 +94,14 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     view = new WebContentsView({ webPreferences: artifactWebPreferences(artifacts.session, { plugins: true }) });
     attached = false;
     const contents = view.webContents;
-    lockPage(contents, onLink);
+    lockPage(contents, url => { if (view?.webContents === contents) onLink(url); });
     // Ctrl+wheel zooms the page, as in a browser.
     contents.on("zoom-changed", (_event, direction) => {
       const level = contents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5);
       contents.setZoomLevel(Math.max(ZOOM_LIMITS.min, Math.min(ZOOM_LIMITS.max, level)));
     });
     contents.on("render-process-gone", (_event, details) => {
-      if (details.reason === "clean-exit" || disposed) return;
+      if (details.reason === "clean-exit" || disposed || view?.webContents !== contents) return;
       recordDiagnostic("artifact_view_gone", { kind: String(details.reason).slice(0, 40) });
       send({ type: "artifact-view", state: { ...viewState(), problem: "The preview stopped working. Reload it to continue." } });
     });
@@ -127,9 +128,11 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     if (typeof id !== "string" || !ARTIFACT_ID.test(id)) throw new Error("Invalid artifact.");
     const record = lookup(chatId, id);
     if (!record) throw new Error("That artifact is no longer listed in this chat.");
+    const request = ++loadId;
     await artifacts.ready;
-    // Closed meanwhile: no view is made after dispose.
+    // The panel may already be closed or showing a different chat.
     if (disposed) throw new Error("Wingman is closing.");
+    if (request !== loadId) return viewState();
     const document = artifactDocument(record);
     const next = artifacts.publish(document, basename(record.path));
     const target = ensureView();
@@ -148,6 +151,22 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     return viewState();
   }
 
+  // End the page and its scripts. Background chats can still use the
+  // offline session to print PDFs after the main window has closed.
+  function closePreview() {
+    loadId++;
+    shown = null;
+    place();
+    published?.withdraw();
+    published = null;
+    const contents = view?.webContents;
+    view = null;
+    attached = false;
+    lastLink = 0;
+    try { if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
+    return true;
+  }
+
   // --- The user's side (the Artifacts panel, over IPC) -------------------------
 
   const user = {
@@ -156,14 +175,7 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     // Reads the shown artifact's file again.
     reload: () => (shown ? load(shown.chatId, shown.id) : null),
     // Nothing is shown any more (the panel closed).
-    clear() {
-      shown = null;
-      place();
-      published?.withdraw();
-      published = null;
-      if (view && !view.webContents.isDestroyed()) view.webContents.loadURL("about:blank").catch(() => {});
-      return true;
-    },
+    clear: closePreview,
     // Where the panel shows the page (in the main window's content area), or
     // null while the panel is closed or covered.
     setBounds(next) {
@@ -179,18 +191,22 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     // The artifact host (src/artifacts/host.js): HTML to PDF, offline.
     printPdf: (html, options, context = {}) => printHtmlToPdf(artifacts, html, options, context),
     attachWindow(window) {
+      if (mainWindow && mainWindow !== window) { bounds = null; closePreview(); }
       mainWindow = window;
-      if (!window) { place(); return; }
+      if (!window) return;
       for (const name of ["minimize", "restore", "hide", "show"]) window.on(name, place);
-      window.once("closed", () => { if (mainWindow === window) { mainWindow = null; attached = false; } });
+      window.once("closed", () => {
+        if (mainWindow !== window) return;
+        mainWindow = null;
+        bounds = null;
+        closePreview();
+      });
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      published?.withdraw();
+      closePreview();
       artifacts.dispose();
-      try { if (view && !view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
-      view = null;
     },
   };
 }
