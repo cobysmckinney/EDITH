@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 
@@ -484,6 +485,45 @@ test("saving guidance never replaces a file that appeared meanwhile or one with 
 });
 
 // --- Attachment names ------------------------------------------------------------
+
+test("a collision cannot replace an earlier attachment with a different file", (t) => {
+  const file = join(folder("collision"), "evidence.txt");
+  writeFileSync(file, "later");
+  const mock = t.mock.method(crypto, "randomUUID", () => "f00d1234-0000-4000-8000-000000000000");
+  syncBuiltinESMExports();
+  try {
+    const first = storeAttachmentFromBytes("evidence.txt", Buffer.from("existing"));
+    assert.throws(() => storeAttachmentFromPath(file), { code: "EEXIST" });
+    assert.throws(() => storeAttachmentFromBytes("evidence.txt", Buffer.from("later")), { code: "EEXIST" });
+    assert.equal(readFileSync(first.path, "utf8"), "existing");
+    assert.equal(readFileSync(file, "utf8"), "later");
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("a failed attachment removes only the new, incomplete copy", (t) => {
+  const file = join(folder("unfinished"), "unfinished.txt");
+  writeFileSync(file, "original");
+  const existing = storeAttachmentFromBytes("kept.txt", Buffer.from("kept"));
+  const copies = () => readdirSync(constants.ATTACHMENTS_DIR, { recursive: true }).filter(name => name.endsWith("-unfinished.txt"));
+  const write = fs.writeFileSync;
+  const restoreWrite = mockFs(t, "writeFileSync", (dest, data, options) => {
+    write(dest, data.subarray(0, 2), options);
+    throw new Error("no space left");
+  });
+  try { assert.throws(() => storeAttachmentFromBytes("unfinished.txt", Buffer.from("dropped")), /no space left/); }
+  finally { restoreWrite(); }
+  assert.deepEqual(copies(), []);
+  const stat = fs.statSync;
+  const restoreStat = mockFs(t, "statSync", (path, ...args) => {
+    if (String(path).endsWith("-unfinished.txt")) throw new Error("cannot inspect copy");
+    return stat(path, ...args);
+  });
+  try { assert.throws(() => storeAttachmentFromPath(file), /cannot inspect copy/); }
+  finally { restoreStat(); }
+  assert.deepEqual(copies(), []);
+  assert.equal(readFileSync(file, "utf8"), "original");
+  assert.equal(readFileSync(existing.path, "utf8"), "kept");
+});
 
 test("attachments keep names written in other scripts, so different files stay different", () => {
   const source = folder("attach");
