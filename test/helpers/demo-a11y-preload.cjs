@@ -25,6 +25,7 @@ function wrap(value) {
   };
   value.rdp.hosts = async () => [{ name: 'lab', address: 'lab.example.invalid', transport: 'winrm', production: true, read_only: true,
     connection: 'WinRM 5985 · current Windows identity', target: 'Remote Desktop target: lab' }];
+  value.rdp.connect = async () => { throw new Error('Disconnect the current remote desktop first.'); };
   value.rdp.setBounds = async (chatId, id, bounds) => {
     window.a11yDemo.surface = { chatId, id, bounds };
     return true;

@@ -82,8 +82,8 @@ function Connect({ chatId, hosts, view }) {
   const submit = event => {
     event.preventDefault();
     setError('');
-    api.rdp.connect(chatId, address.trim(), Number(port)).catch(() =>
-      setError('Check the computer name and port, then try again.'));
+    api.rdp.connect(chatId, address.trim(), Number(port)).catch(problem =>
+      setError(problem?.message || 'Check the computer name and port, then try again.'));
   };
   return <div className="rdp-setup">
     <form onSubmit={submit} onChange={() => setError('')}>

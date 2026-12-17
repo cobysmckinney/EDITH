@@ -274,6 +274,9 @@ async function run() {
   })()`);
   await until("!document.getElementById('rdp-connect').disabled", 'the selected computer');
   await check('Remote Desktop sign-in', { required: ['#rdp-panel select', '#rdp-address', '#rdp-port', '#rdp-connect'] });
+  await js("document.getElementById('rdp-connect').click()");
+  await until(`document.querySelector('#rdp-panel form [role="alert"]')?.textContent === 'Disconnect the current remote desktop first.'`,
+    'the connection refusal explains how to proceed');
   const chatId = await js("document.querySelector('.chat-item.selected').dataset.chatId");
   const showDesktop = phase => js(`window.a11yDemo.deliver(${JSON.stringify({ type: 'rdp-state', chatId,
     view: { id: 1, address: 'lab.example.invalid', port: 3389, phase } })})`);
