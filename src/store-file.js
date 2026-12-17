@@ -128,15 +128,16 @@ function createLockFile(lockPath) {
   }
 }
 
-// Why waiting for the lock should stop with this error, or null to go on. A
-// lock whose process has exited is removed here, for the next try.
-function lockObstacle(lockPath, refused, waiter) {
+// True after clearing an abandoned lock. Fail early on repeated refusals
+// unrelated to an existing writer.
+function clearAbandonedLock(lockPath, refused, waiter) {
   const held = readLockFile(lockPath);
-  if (held && held !== UNREADABLE && lockAbandoned(held, Date.now())) removeAbandonedLock(lockPath, held);
+  if (held && held !== UNREADABLE && lockAbandoned(held, Date.now())) return removeAbandonedLock(lockPath, held);
   // Refused several times in a row with no lock file there: the folder
   // cannot be written, and waiting will not change that.
   waiter.unexplained = !held && refused.code !== "EEXIST" ? waiter.unexplained + 1 : 0;
-  return waiter.unexplained > UNEXPLAINED_REFUSALS ? refused : null;
+  if (waiter.unexplained > UNEXPLAINED_REFUSALS) throw refused;
+  return false;
 }
 
 function newWaiter() {
@@ -153,8 +154,9 @@ function tryLock(lockPath, path, waitMs, waiter) {
   if (refused.code === "EEXIST") waiter.unexplained = 0;
   if (refused.code !== "EEXIST" || time - waiter.checked >= OWNER_CHECK_MS) {
     waiter.checked = time;
-    const obstacle = lockObstacle(lockPath, refused, waiter);
-    if (obstacle) throw obstacle;
+    // Reclaim a dead writer's lock immediately, even for a caller that
+    // cannot wait (waitMs = 0). A live writer can still win the race.
+    if (clearAbandonedLock(lockPath, refused, waiter) && !createLockFile(lockPath)) return true;
   }
   if (time - waiter.began >= waitMs) {
     throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });

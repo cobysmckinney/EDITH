@@ -668,6 +668,18 @@ function beforeNotebookLock(t, id, change) {
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
 }
 
+test("the first desktop edit after a crash reclaims an abandoned notebook Undo lock without a retry", async () => {
+  const { id } = bots.createBot({ name: "After a crash", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  const lock = join(BOTS_DIR, `${id}.previous.md.lock`);
+  writeFileSync(lock, "{");
+  const stale = new Date(Date.now() - 120_000);
+  utimesSync(lock, stale, stale);
+  assert.equal((await bots.writeNotebookAsync(id, "Next")).changed, true);
+  assert.equal(existsSync(lock), false);
+  assert.equal(bots.restorePreviousNotebook(id), "Original");
+});
+
 test("Undo rechecks the notice after waiting for the notebook lock", async (t) => {
   const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
   bots.writeNotebook(id, "Original");
