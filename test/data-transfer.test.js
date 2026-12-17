@@ -339,6 +339,21 @@ test("a linked category here is a conflict, and --replace moves the link aside, 
   assert.equal(readFileSync(join(home, ".edith", "skills", "invoice.md"), "utf8"), "# Send the invoice\n");
 });
 
+test("the manifest measures exported bytes and reports skipped links inside copied folders", () => {
+  const home = machineA();
+  const elsewhere = fresh("shared-skill");
+  write(join(elsewhere, "extra.md"), "outside the export");
+  fs.symlinkSync(elsewhere, join(home, ".edith", "skills", "shared"), "junction");
+  const { folder, manifest } = exportData(fresh("count-copies"), { home });
+  assert.ok(manifest.not_moved.some((line) => /Skills, with their history.*link/.test(line)));
+  assert.equal(manifest.categories.find((entry) => entry.id === "skills").files, 2);
+  assert.ok(!existsSync(join(folder, DATA_FOLDER, "skills", "shared")));
+  for (const entry of manifest.categories) {
+    const path = join(folder, DATA_FOLDER, entry.path);
+    if (fs.statSync(path).isFile()) assert.equal(entry.bytes, fs.statSync(path).size, entry.id);
+  }
+});
+
 test("an export says which categories it left out because they are links", () => {
   const home = machineA();
   const synced = fresh("synced-export");

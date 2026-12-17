@@ -147,32 +147,13 @@ const SKIPPED_FILE = /\.(lock|tmp)$/i;
 // accept it, so their portable copies and the import checks must too.
 const readText = (path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "");
 
-// Files under a path, for copying: [{ relative, size }]. Links are skipped:
-// an export never follows one out of ~/.edith.
-function listFiles(path, relative = "") {
-  let stats;
-  try { stats = lstatSync(path); } catch { return []; }
-  if (stats.isSymbolicLink()) return [];
-  if (stats.isFile()) return SKIPPED_FILE.test(path) ? [] : [{ relative, size: stats.size }];
-  if (!stats.isDirectory()) return [];
-  return readdirSync(path).sort().flatMap((name) => listFiles(join(path, name), relative ? join(relative, name) : name));
-}
-
-const isLink = (path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
-
-// A link anywhere in an entry, the entry itself included: export skips it,
-// and import must not write through it into the folder it points to.
-function containsLink(path) {
+// Anything inside a destination, including a link or a file the export
+// skips, would otherwise be removed along with a failed import.
+function holdsData(path) {
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (!stats) return false;
-  if (stats.isSymbolicLink()) return true;
-  return stats.isDirectory() && readdirSync(path).some((name) => containsLink(join(path, name)));
+  return !stats.isDirectory() || readdirSync(path).some((name) => holdsData(join(path, name)));
 }
-
-// Data here that an import would replace. A link counts even when it points
-// nowhere or to an empty folder: --replace moves the link aside, never what
-// it points to.
-const holdsData = (path) => listFiles(path).length > 0 || containsLink(path);
 
 // Config stores have a recovery copy next to the main file. Keep the
 // destination's pair together when replacing a category. A record (such
@@ -182,21 +163,24 @@ function localPaths(category) {
   return CONFIG_STORES.has(category.id) ? [category.path, `${category.path}.bak`] : [category.path];
 }
 
-function copyTree(from, to) {
-  // A source disappearing after the preview is a failed copy. Import
-  // must roll back instead of reporting a category it never copied.
-  const stats = lstatSync(from);
-  if (stats.isSymbolicLink()) return;
-  if (stats.isFile()) {
-    if (SKIPPED_FILE.test(from)) return;
-    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-    // EXCL: never write through an entry that is already there (a link).
-    copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
-    return;
+// Count the files we actually copy. With no destination this is the same
+// walk for an import preview. Never follow a link in either direction.
+function transferTree(source, destination = null) {
+  let files = 0, bytes = 0, links = 0;
+  function visit(from, to) {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) { links++; return; }
+    if (stats.isDirectory()) {
+      if (to) mkdirSync(to, { recursive: true, mode: 0o700 });
+      for (const name of readdirSync(from)) visit(join(from, name), to && join(to, name));
+    } else if (stats.isFile() && !SKIPPED_FILE.test(from)) {
+      if (to) copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
+      files++;
+      bytes += to ? lstatSync(to).size : stats.size;
+    }
   }
-  if (!stats.isDirectory()) return;
-  mkdirSync(to, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
+  visit(source, destination);
+  return { files, bytes, links };
 }
 
 // The data folder itself, never a link to it: after the move (#765)
@@ -268,9 +252,13 @@ function writeExport(source, payload, { withKeys, version, now }) {
   const included = [], removedKeys = [], leftOut = [];
   for (const category of CATEGORIES) {
     const from = join(source, category.path);
-    if (isLink(from)) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
-    const files = listFiles(from);
-    if (!files.length) continue;
+    const stats = lstatSync(from, { throwIfNoEntry: false });
+    if (!stats) continue;
+    if (stats.isSymbolicLink()) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
+    if (category.directory ? !stats.isDirectory() : !stats.isFile()) {
+      leftOut.push(`${category.label}: not exported (the item was not the expected type)`);
+      continue;
+    }
     const to = join(payload, category.path);
     if (category.portable) {
       let value;
@@ -289,8 +277,13 @@ function writeExport(source, payload, { withKeys, version, now }) {
       catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       if (result.unavailable && !leftOut.includes(KEYS_UNAVAILABLE)) leftOut.push(KEYS_UNAVAILABLE);
       writeFileSync(to, result.text, { mode: 0o600, flag: "wx" });
-    } else copyTree(from, to);
-    included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
+    } else {
+      const { files, bytes, links } = transferTree(from, to);
+      if (links) leftOut.push(`${category.label}: skipped ${links} ${links === 1 ? "link" : "links"} in the folder`);
+      if (files) included.push({ id: category.id, path: category.path, files, bytes });
+      continue;
+    }
+    included.push({ id: category.id, path: category.path, files: 1, bytes: lstatSync(to).size });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
     categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, AI model"])] };
@@ -320,16 +313,21 @@ export function readExport(folder) {
     createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: release ? release.slice(0, 40) : "" };
 }
 
-// A missing or incomplete category must never displace the local one.
+// A source can change between the preview and the copy. Check both.
 // Old manifests may not have file counts. No export contains links.
+function checkTransferred(exported, category, { files, links }) {
+  const expected = exported.manifest.categories.find((item) => item?.id === category.id)?.files;
+  if (links || !files || (Number.isSafeInteger(expected) && files < expected)) {
+    throw new Error(`The export is incomplete for ${category.label}.`);
+  }
+}
+
 function checkImportSource(exported, category, now, values) {
   const from = join(exported.folder, exported.contentFolder, category.path);
   const stats = lstatSync(from);
   if (category.directory) {
-    if (!stats.isDirectory() || containsLink(from)) throw new Error("Not a portable folder.");
-    const count = listFiles(from).length;
-    const expected = exported.manifest.categories.find((item) => item?.id === category.id)?.files;
-    if (!count || (Number.isSafeInteger(expected) && count < expected)) throw new Error("Incomplete folder.");
+    if (!stats.isDirectory()) throw new Error("Not a portable folder.");
+    checkTransferred(exported, category, transferTree(from));
   } else {
     if (!stats.isFile()) throw new Error("Not a file.");
     if (category.portable) {
@@ -451,7 +449,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
     for (const category of categories) {
       copied.push(category);
       if (values.has(category.id)) CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), join(target, category.path));
-      else copyTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path));
+      else checkTransferred(preview, category, transferTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path)));
     }
   } catch (error) {
     const undone = undoImport(target, backup, copied, movedAside);
