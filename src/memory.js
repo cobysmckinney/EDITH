@@ -145,7 +145,7 @@ export function listMemories() {
     // while that successor does; once it is deleted the memory is current again.
     const successor = retires(byName.get(memory.replaced_by), memory) ? memory.replaced_by : successorOf.get(memory.name);
     if (successor) { memory.status = 'replaced'; memory.replaced_by = successor; }
-    else if (memory.replaced_by && !byName.has(memory.replaced_by)) { memory.status = 'active'; memory.replaced_by = undefined; }
+    else if (memory.replaced_by) { memory.status = 'active'; memory.replaced_by = undefined; }
   }
   return memories;
 }
@@ -298,11 +298,15 @@ function memoryDeletion(name, expectedRevision) {
   let result;
   const change = text => {
     checkRevision(text, revision);
-    if (previous && successor) {
+    if (successor) {
       try {
         memoryStore(successor.name).update(current => {
           checkRevision(current, successorRevision);
-          return formatMemory({ ...successor, replaces: previous.name });
+          // Deleting the oldest link detaches its successor. Otherwise
+          // reusing the name would immediately retire a different memory.
+          // Keep the rest of the header and the body exactly as written.
+          return current.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, header =>
+            header.replace(/^replaces:[^\r\n]*(\r?\n)/gm, previous ? `replaces: ${previous.name}$1` : ""));
         }, { waitMs: 0 });
       } catch (error) {
         if (error.code === "ESTALE" || error.code === "ELOCKED") throw error;

@@ -433,6 +433,35 @@ test("every earlier link of a replacement chain stays retired, whatever the name
   assert.deepEqual(memoryDeleteTool({ name: "tz-berlin" }), { action: "memory_deleted", name: "tz-berlin" });
 });
 
+test("reusing a deleted memory's name does not let its old successor retire the new memory", () => {
+  const earlier = { name: "reuse-old", description: "Office hours", content: "Nine to five" };
+  const later = { name: "reuse-new", description: "Changed hours", content: "Eight to four", replaces: earlier.name };
+  assert.equal(memorySaveTool(earlier).action, "memory_created");
+  assert.equal(memorySaveTool(later).action, "memory_created");
+  const path = listMemories().find(memory => memory.name === later.name).path;
+  const customized = readFileSync(path, "utf8").replace("name:", "future_field: kept\nname:") + "replaces: in the body\n";
+  writeFileSync(path, customized);
+  assert.equal(memoryDeleteTool({ name: earlier.name }).action, "memory_deleted");
+  assert.equal(readFileSync(path, "utf8"), customized.replace("replaces: reuse-old\n", ""));
+  assert.equal(memorySaveTool({ ...earlier, content: "Use this name for a different office" }).action, "memory_created");
+  assert.deepEqual(statusOf("reuse-"), { "reuse-old": "active", "reuse-new": "active" });
+  assert.equal(memorySearchTool({ name: later.name }).memories[0].replaces, undefined);
+  assert.equal(memoryDeleteTool({ name: later.name }).reactivated, undefined);
+  memoryDeleteTool({ name: earlier.name });
+});
+
+test("a memory's saved status follows a successor only in the same scope", () => {
+  const previous = { name: "scope-previous", description: "Hours", content: "Open at nine" };
+  const next = { name: "scope-next", description: "Summer hours", content: "Open at eight" };
+  assert.equal(memorySaveTool(previous).action, "memory_created");
+  assert.equal(memorySaveTool({ ...next, replaces: previous.name }).action, "memory_created");
+  assert.equal(memorySaveTool({ ...previous, content: "Open at nine daily" }).action, "memory_updated");
+  assert.equal(memorySaveTool({ ...next, project: "another" }).action, "memory_updated");
+  assert.equal(memorySearchTool({ name: previous.name }).memories[0].status, "active");
+  memoryDeleteTool({ name: next.name });
+  memoryDeleteTool({ name: previous.name });
+});
+
 test("a retired memory that was edited since follows its successor the same way", () => {
   const address = { name: "home-address", description: "Home address", type: "user", content: "1 Old Street" };
   memorySaveTool(address);
