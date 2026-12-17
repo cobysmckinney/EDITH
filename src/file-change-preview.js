@@ -170,25 +170,35 @@ export function describeMeasure(total) {
 // identity and modification times so a replacement of the same size and a
 // change deep in a folder both invalidate the review. Never open file contents.
 const reviewedDeletes = new WeakMap();
-function inspectDelete(target, recursive, maxEntries) {
+function inspectTree(target, recursive, { maxEntries, budgetMs } = {}) {
   const hash = createHash("sha256");
+  let checked = true;
   const observe = (path, stats) => {
+    if (!stats) checked = false;
     hash.update(path).update("\0");
     hash.update(stats ? `${stats.dev}:${stats.ino}:${stats.mode}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}\0` : "?\0");
   };
   const root = lstatSync(target, { bigint: true });
   observe(target, root);
-  const total = recursive && root.isDirectory() ? measureTree(target, { observe, maxEntries }) : null;
+  const total = recursive && root.isDirectory() ? measureTree(target, { observe, maxEntries, budgetMs }) : null;
   // For a partial count compare the same prefix, even if the second walk is faster.
   const measured = total && !total.complete ? total.files + total.folders + total.links : undefined;
-  return { total, measured, digest: hash.digest("hex") };
+  return { total, measured, digest: hash.digest("hex"), checked };
+}
+
+// A move that falls back to copy and delete must check the whole source.
+// A bounded sample of a large folder could miss a later edit or arrival.
+export function moveSourceRevision(target) {
+  const { total, checked, digest } = inspectTree(target, true, { maxEntries: Infinity, budgetMs: Infinity });
+  if (!checked || total?.unreadable) throw new Error("Could not check every entry in the source folder.");
+  return digest;
 }
 
 export function deleteApprovalChanged(args, target) {
   if (!reviewedDeletes.has(args)) return false;
   const review = reviewedDeletes.get(args);
   if (!review) return true;
-  try { return inspectDelete(target, args.recursive === true, review.measured).digest !== review.digest; }
+  try { return inspectTree(target, args.recursive === true, { maxEntries: review.measured }).digest !== review.digest; }
   catch { return true; }
 }
 
@@ -200,7 +210,7 @@ export function deleteApprovalDetail(args = {}) {
   try {
     const target = resolveAbsPath(args.path);
     if (describeDestructivePath(target)) return null;
-    const review = inspectDelete(target, args.recursive === true);
+    const review = inspectTree(target, args.recursive === true);
     reviewedDeletes.set(args, review);
     const { total } = review;
     if (!total) return null;

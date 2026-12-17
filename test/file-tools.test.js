@@ -795,6 +795,29 @@ test("a failed cross-volume folder copy removes its own partial output and keeps
   assert.equal(readFileSync(join(source, "a.txt"), "utf8"), "original");
 });
 
+for (const change of ["single file", "nested file", "new entry"]) {
+  test(`a cross-volume move keeps both copies when a ${change} changes during the copy`, (t) => {
+    const root = folder("updated-during-move");
+    const source = join(root, "source"), destination = join(root, "destination");
+    const single = change === "single file";
+    const original = single ? source : join(source, "notes", "draft.txt");
+    if (!single) mkdirSync(join(source, "notes"), { recursive: true });
+    writeFileSync(original, "original");
+    const changed = change === "new entry" ? join(source, "notes", "later.txt") : original;
+    const operation = single ? "copyFileSync" : "cpSync", copy = fs[operation];
+    const restoreRename = mockFs(t, "renameSync", failing("EXDEV"));
+    const restoreCopy = mockFs(t, operation, (...args) => {
+      copy(...args);
+      writeFileSync(changed, "later changes");
+    });
+    let result;
+    try { result = movePathTool({ source, destination }); } finally { restoreCopy(); restoreRename(); }
+    assert.match(result.error ?? "", /source changed.*not removed/i, JSON.stringify(result));
+    assert.equal(readFileSync(changed, "utf8"), "later changes");
+    assert.equal(readFileSync(single ? destination : join(destination, "notes", "draft.txt"), "utf8"), "original");
+  });
+}
+
 test("moving a single file across volumes preserves the file and its modification time", (t) => {
   const root = folder("file-move");
   const source = join(root, "source"), destination = join(root, "destination");

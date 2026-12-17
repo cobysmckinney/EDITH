@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import { copyFile, cp, mkdir, readdir, unlink } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
-import { deleteApprovalChanged } from "./file-change-preview.js";
+import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
@@ -563,6 +563,7 @@ function isCaseOnlyRename(source, destination) {
 // otherwise point a relative link into the source, which is then deleted.
 const COPY_LINK_OPTIONS = Object.freeze({ verbatimSymlinks: true });
 function copyThenRemove(source, destination) {
+  const before = moveSourceRevision(source);
   let created = false;
   try {
     // Another writer may have claimed the name since rename failed. cpSync
@@ -588,6 +589,13 @@ function copyThenRemove(source, destination) {
       catch { throw new Error(`Cross-volume move failed. The source is unchanged, and a partial copy may remain at ${destination}: ${err.message}`); }
     }
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
+  }
+  // The source may have been edited or gained files while it was being
+  // copied. Keep both locations if we cannot establish it is unchanged.
+  let after;
+  try { after = moveSourceRevision(source); } catch { /* the source might no longer be readable */ }
+  if (after !== before) {
+    throw new Error(`Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.`);
   }
   try { removeTreeSync(source); }
   catch (err) { throw new Error(`Copied to ${destination} but could not finish removing the source: ${err.message}`); }
