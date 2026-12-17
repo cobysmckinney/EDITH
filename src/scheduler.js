@@ -676,6 +676,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     finally { runPid = null; }
     // Quit ended it (stop({ endRun })): recorded as interrupted, never retried.
     if (runEnded) { runEnded = false; result = { outcome: INTERRUPTED_STATUS, error: INTERRUPTED_NOTE }; }
+    const kept = await keptFields(job, result);
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
     if (!jobExists(job.id)) {
@@ -683,7 +684,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       onEvent({ type: "finished", job, removed: true, result: { outcome: REMOVED_OUTCOME } });
       return;
     }
-    finishJob(job, result, await keptFields(job, result));
+    finishJob(job, result, kept);
     if (ownerNotifies && notify && result.notice?.message) {
       try { await notify({ title: noticeTitle(job), message: String(result.notice.message).slice(0, 480), job: noticeJob(job), result }); } catch {}
     }
@@ -913,6 +914,8 @@ async function discardRunCheckpoint(id, job) {
 // Windows admin pack) fails with a clear error instead of reaching a model.
 export async function runDirectJobHere(job, { notify, kind, policy = machinePolicy() } = {}) {
   if (policy.disableScheduledRuns) return { outcome: "Blocked", error: SCHEDULE_BLOCKED };
+  // Direct checks can also be invoked on their own, without a schedule.
+  const scheduled = jobExists(job.id);
   const definition = kind ?? await directJobKind(job.kind);
   const label = typeof definition?.label === "string" ? definition.label : "Scheduled task";
   const started = new Date().toISOString();
@@ -925,6 +928,7 @@ export async function runDirectJobHere(job, { notify, kind, policy = machinePoli
   try {
     if (!definition) throw new Error(`tasks of kind ${job.kind} need a feature that is not available on this platform`);
     const { writeOutputFile } = await import("./output-files.js");
+    if (scheduled && !jobExists(job.id)) return removedRunResult(null);
     const result = await definition.run(job, { writeOutput: writeOutputFile });
     outcome = result.outcome;
     reply = String(result.reply ?? "");
@@ -935,6 +939,7 @@ export async function runDirectJobHere(job, { notify, kind, policy = machinePoli
     errors.push(error.message);
     message = `${label} could not run: ${error.message}`.slice(0, 480);
   }
+  if (scheduled && !jobExists(job.id)) return removedRunResult(null);
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId: null,
     evidence: definition?.evidence ?? "direct job (no model)" });
   recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: isSuccess(outcome), phase: "run-job" });
