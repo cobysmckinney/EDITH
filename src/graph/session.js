@@ -217,7 +217,10 @@ export function createGraphSession({
     if (force || !access || access.expiresAt - now() <= RENEW_MARGIN_MS) {
       // One renewal serves every caller waiting for it. It is bounded by the
       // token request's own timeout, not by any one caller's cancellation.
-      renewing ??= renewCurrent().finally(() => { renewing = null; });
+      if (!renewing) {
+        const attempt = renewCurrent().finally(() => { if (renewing === attempt) renewing = null; });
+        renewing = attempt;
+      }
       await renewing;
       await sync();
       requireSignIn();
@@ -328,6 +331,9 @@ export function createGraphSession({
       }
       signInController.signal.throwIfAborted();
       checkedTenants.add(`${used.name}|${tenantId}`);
+      // A forced renewal (for example after a 401) must check this sign-in
+      // even while a request against the previous account is finishing.
+      renewing = null;
       record = next;
       access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
       renewedAt = now();
@@ -348,6 +354,7 @@ export function createGraphSession({
   async function clearSignIn() {
     await sync();
     const { account } = status();
+    renewing = null;
     record = null;
     access = null;
     renewedAt = 0;

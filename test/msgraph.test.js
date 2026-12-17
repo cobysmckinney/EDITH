@@ -754,6 +754,41 @@ test("renewal: one request serves concurrent callers, and the replaced refresh t
   assert.equal((await session.accessToken({ force: true })).token, "access-3");
 });
 
+test("a forced renewal after a new sign-in never waits for or reuses the earlier account's request", async () => {
+  const identity = fakeIdentity();
+  const first = Promise.withResolvers(), second = Promise.withResolvers(), started = Promise.withResolvers();
+  const grants = [];
+  const fetch = async (url, init) => {
+    const response = await identity.fetch(url, init);
+    const form = new URLSearchParams(init?.body);
+    if (form.get("grant_type") === "refresh_token") {
+      grants.push(form.get("refresh_token"));
+      started.resolve();
+      await (grants.length === 1 ? first : second).promise;
+    }
+    return response;
+  };
+  const { session, clock } = sessionWith({ identity, fetch });
+  const original = await session.signIn({ cloud: "Global" });
+  const earlier = assert.rejects(session.accessToken({ force: true, expectedAccount: original.account }), /sign-in changed/);
+  await started.promise;
+  clock.now++;
+  const replacement = await session.signIn({ cloud: "Global" });
+  const next = () => session.accessToken({ force: true, expectedAccount: replacement.account });
+  const renewing = next();
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeEarlierFinished = grants.slice();
+  first.resolve();
+  await earlier;
+  const concurrent = next();
+  await new Promise(resolve => setImmediate(resolve));
+  second.resolve();
+  const answers = await Promise.all([renewing, concurrent]);
+  assert.deepEqual(beforeEarlierFinished, ["refresh-1", "refresh-3"]);
+  assert.deepEqual(grants, beforeEarlierFinished, "the old completion did not clear the new request");
+  assert.deepEqual(answers.map(answer => answer.token), ["access-4", "access-4"]);
+});
+
 test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async () => {
   const { session, identity, store } = sessionWith();
   identity.state.graphHost = "dod-graph.microsoft.us";

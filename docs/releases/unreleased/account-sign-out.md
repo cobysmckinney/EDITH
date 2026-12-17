@@ -1,8 +1,5 @@
-Cancelling a Microsoft 365 sign-in or signing out now stops a late reply
-from reconnecting the account. Settings also clears the last renewal time
-when you sign out in another Wingman window.
-An account check that finishes after you switch accounts or sign out
-no longer shows a stale error or expiry notification.
-Wingman also rechecks for sign-out in another window before using a
-saved or renewed sign-in.
-Cancelling while Wingman saves a new sign-in keeps the previous account.
+Cancelling a Microsoft 365 sign-in keeps the previous account, even while
+Wingman is saving the new one. Signing out in another window clears the
+last renewal time and stops a late reply from reconnecting that account.
+After you switch accounts, Wingman can check the new connection right away
+and ignores late errors and expiry notices from the old one.
