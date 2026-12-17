@@ -49,7 +49,8 @@ export function installRecovery(ctx) {
     return { kept: kept === true, ...(title ? { title, customTitle: true } : {}) };
   }
 
-  function restoreTaskState(saved = {}) {
+  function restoreTaskState(session) {
+    const saved = session ?? {};
     ctx.activeTaskEvidence = saved.taskEvidence ? createTaskEvidence(saved.taskEvidence.taskId, saved.taskEvidence) : null;
     // Per-task feature state (the batch ledger) is kept only for its task.
     restoreFeatureSessionFields(ctx.featureStates, saved, ctx.activeTaskEvidence?.taskId);
@@ -62,8 +63,9 @@ export function installRecovery(ctx) {
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups(saved.toolGroups ?? []);
-    // A resumed conversation gets its saved mode; /new keeps the chat's mode.
-    if ("approvalMode" in saved) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
+    // Sessions using the configured default omit approvalMode. Only /new
+    // (no session) keeps the previous chat's explicit choice.
+    if (session) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     // A note about a changed working folder belonged to the old conversation.
     ctx.directoryNote = "";
     ctx.conversationTitle = saved.customTitle === true && typeof saved.title === "string" ? saved.title : null;

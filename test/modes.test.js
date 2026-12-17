@@ -253,6 +253,25 @@ test("the mode is saved with the conversation and restored by /resume; /mode rep
   agent.quit();
 });
 
+test("resuming a default-mode conversation drops the other chat's mode, while /new keeps it", async (t) => {
+  writeFileSync(CONFIG_PATH, baseConfig + "CONFIRM_TOOLS=1\n");
+  const { listSessions, loadSession } = await import("../src/sessions.js");
+  const { agent } = await agentWith(async () => final());
+  t.after(() => agent.quit());
+  await agent.submit("Use the default approval mode");
+  await agent.submit("/save");
+  const saved = listSessions().find(entry => !entry.recovery && entry.conversationId === agent.sessionSnapshot().conversationId);
+  assert.equal(loadSession(saved.id).approvalMode, undefined);
+  for (const mode of ["auto", "plan"]) {
+    agent.setApprovalMode(mode);
+    await agent.submit("/new");
+    assert.equal(agent.approvalMode, mode);
+    await agent.submit("/resume " + saved.id);
+    assert.equal(agent.approvalMode, "ask");
+    assert.equal(agent.sessionSnapshot().approvalMode, null);
+  }
+});
+
 test("a superseded tool proposal cannot save a lasting Always allow rule", async (t) => {
   const { loadApprovalRules } = await import("../src/approvals.js");
   const before = loadApprovalRules().rules;
