@@ -230,7 +230,8 @@ export function App() {
   };
   const prepareRestart = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
-    return saveRestartRestore({ chatId, text: draftText(chatId) });
+    const text = draftText(chatId);
+    return saveRestartRestore({ chatId, text });
   }, []);
   const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
   useEffect(() => {

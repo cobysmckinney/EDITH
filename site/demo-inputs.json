@@ -19,7 +19,7 @@
     "src/desktop/markdown.js": "44e1c9737835980bd43bd4b7fdc59155a3ff50b39bcfd4601c1a0b253381dc47",
     "src/desktop/renderer/ActivityDrawer.jsx": "5fda289b47bc5594d9b6234e10bd9b9894fead1b06b8b99c25d8a27db6a1b9a7",
     "src/desktop/renderer/Announcer.jsx": "806e103db8a0ead515e29ef2d325e737fd34b37a438f150de2f6d01f9f2083e7",
-    "src/desktop/renderer/App.jsx": "08c7cc6d83ea96fc6a0db76a15623a00f575bf0275fcb41953fad803dc8fd38b",
+    "src/desktop/renderer/App.jsx": "1bfe7b8e471d2b542cc8149e8d02597f3a24d60c04064b8ae58963e60db0b58f",
     "src/desktop/renderer/ApprovalCard.jsx": "4dbf23f655d75a8b4facca7ad76eefeaa91546751c616d20bbea7414ef7c1f87",
     "src/desktop/renderer/ArtifactPanel.jsx": "81eec3892524d568d51bd006693aa3844494f5d88b18cefc85e3cb999f8fc0d6",
     "src/desktop/renderer/BotChat.jsx": "45150f7d3f0a3ec77e81895887aa98d501eef9e63e723c022129fa4d4bb4c0d4",
