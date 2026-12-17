@@ -56,7 +56,7 @@
     "src/desktop/renderer/SkillsPage.jsx": "fbc371fed18363ba2aa7334da5e888dfa71ca43ee6fe163d756b896aa80160d0",
     "src/desktop/renderer/Splash.jsx": "c937000511cfa65d6a15760209cc6fc42d825342318bbc5e49a5392230b0a442",
     "src/desktop/renderer/SubagentsSettings.jsx": "1860361391e12d31db37640976711004f01af788dca51a55307aa1f7876798c2",
-    "src/desktop/renderer/TaskRow.jsx": "1c0523e8a6045cca1895890d849ceb6855255f0045b12230b77d8f46d80d7af7",
+    "src/desktop/renderer/TaskRow.jsx": "206bb54230268a6f593671f8fe9c43bf37afabfeadb576fe18e1d8a3ba6abad8",
     "src/desktop/renderer/Tour.jsx": "2a260ca418473cdb1c3f5f8d260f171a20202cd02137563ef99846891ca7dbf6",
     "src/desktop/renderer/Turn.jsx": "0dcd5137fdcd790d14fbe124b1a212d0511c39633f899bcbd981fdcc2b329385",
     "src/desktop/renderer/UpdateBars.jsx": "96d60165502282e220a9eb0df9dbad7c7afdad215c6ddd50e0fc850d855b945c",
@@ -140,7 +140,7 @@
   },
   "outputs": {
     "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "assets/index-D7qdGcCo.js": "2d4f13892b68c6e5484fb26ece48f99a77550bb099b6322af30213bee2a10202",
-    "index.html": "9a44e8e996df7d54e0950ac44acbd8bb48b1ae77a717a7f9257fc0f3fc5279fa"
+    "assets/index-DsBU7zCz.js": "ca59e628de381d17a7cabb7d1e4c04bedf8777c23f65166d7e571b9d6e3ae8b1",
+    "index.html": "e9978c7e6f8afe992409be2ec8b250c5c4536722a1e5eef2c92449c984b296ea"
   }
 }

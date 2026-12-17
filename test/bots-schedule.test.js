@@ -136,6 +136,18 @@ test("Run now on a paused scheduled task runs it once and leaves it paused", asy
   assert.ok(schedule.setJobEnabled(task.id, true).next_run_at);
 });
 
+test("Run now cannot queue another copy of an active run, through the desktop or the shared schedule", async () => {
+  const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: "every 1h" });
+  schedule.updateJobs(jobs => jobs.map(job => ({ ...job, last_status: "running" })));
+  const before = schedule.readJobs();
+  await assert.rejects(data.jobActionFromDesktop(task.id, "run"), /Hourly is already running/);
+  assert.throws(() => schedule.queueJobRun(task.id), /Hourly is already running/);
+  await assert.rejects(bots.queueBotRunAsync(bot.id), /Watcher is already running/);
+  assert.throws(() => schedule.queueJobRun(bot.id), /Watcher is already running/);
+  assert.deepEqual(schedule.readJobs(), before, "the planned slots are unchanged");
+});
+
 test("Run now on an active task keeps its schedule, and pausing by hand cancels a queued run's pause mark", async () => {
   const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
   await data.jobActionFromDesktop(task.id, "run");

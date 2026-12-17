@@ -50,7 +50,8 @@ export function TaskRow({ job, focused, onAction, onOpenSession, onEdit }) {
         <ul className="bot-runs">{job.recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} onOpenSession={onOpenSession} />)}</ul></section>
       : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
     <div className="row-actions">
-      {!job.runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, 'run')}><Icon name="play" size={14} /> Run now</button>}
+      {!job.runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, 'run')} disabled={job.lastStatus === 'running'}>
+        <Icon name="play" size={14} /> Run now</button>}
       <button type="button" className="outline-button small-button" disabled={job.runsDisabled && !job.enabled} onClick={() => onAction(job.id, job.enabled ? 'pause' : 'resume')}>
         <Icon name={job.enabled ? 'pause' : 'play'} size={14} /> {job.enabled ? 'Pause' : 'Resume'}
       </button>

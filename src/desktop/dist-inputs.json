@@ -47,7 +47,7 @@
     "src/desktop/renderer/SkillsPage.jsx": "fbc371fed18363ba2aa7334da5e888dfa71ca43ee6fe163d756b896aa80160d0",
     "src/desktop/renderer/Splash.jsx": "c937000511cfa65d6a15760209cc6fc42d825342318bbc5e49a5392230b0a442",
     "src/desktop/renderer/SubagentsSettings.jsx": "1860361391e12d31db37640976711004f01af788dca51a55307aa1f7876798c2",
-    "src/desktop/renderer/TaskRow.jsx": "1c0523e8a6045cca1895890d849ceb6855255f0045b12230b77d8f46d80d7af7",
+    "src/desktop/renderer/TaskRow.jsx": "206bb54230268a6f593671f8fe9c43bf37afabfeadb576fe18e1d8a3ba6abad8",
     "src/desktop/renderer/Tour.jsx": "2a260ca418473cdb1c3f5f8d260f171a20202cd02137563ef99846891ca7dbf6",
     "src/desktop/renderer/Turn.jsx": "0dcd5137fdcd790d14fbe124b1a212d0511c39633f899bcbd981fdcc2b329385",
     "src/desktop/renderer/UpdateBars.jsx": "96d60165502282e220a9eb0df9dbad7c7afdad215c6ddd50e0fc850d855b945c",
@@ -133,7 +133,7 @@
   },
   "outputs": {
     "assets/index.css": "619ee71e7b32b53dcf9f029c7b42709746dc907e2b8fc1c10344af5d58d9630e",
-    "assets/index.js": "7f3bab290fb27c5ecc20d31fbe6601408da44868ed47b3fc00c6e74aff02b74f",
+    "assets/index.js": "10249a502bf6ecd86fab724f53b8a77bf53401633bd33b6ce1590824f4726e03",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }

@@ -539,6 +539,9 @@ function queueRunPlan(id, now) {
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
+    // Check under the schedule lock. The task may have started since the
+    // desktop showed its Run now button, or in another process.
+    if (job.last_status === "running") throw new Error(`${job.name} is already running.`);
     const slot = new Date(now).toISOString();
     found.job = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
     return found.job;

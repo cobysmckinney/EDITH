@@ -207,19 +207,14 @@ function botEdit(id, changes, now) {
 
 // Queues a run: the scheduler starts it on its next check (within a minute).
 export function queueBotRun(id, now = Date.now()) {
-  checkBotMayRun(id);
+  requireBot(id);
   // A paused bot runs this once and stays paused (queueJobRun).
   return queueJobRun(id, undefined, now);
 }
 
 export async function queueBotRunAsync(id, now = Date.now()) {
-  checkBotMayRun(id);
+  requireBot(id);
   return queueJobRunAsync(id, undefined, now);
-}
-
-function checkBotMayRun(id) {
-  const bot = requireBot(id);
-  if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
 }
 
 // Deletes the bot and everything it kept. A run it has in progress is stopped
