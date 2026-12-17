@@ -95,7 +95,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
   const lastPart = new Map();
   groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
-  return <div id="messages" aria-label="Messages">
+  return <div id="messages" role="group" aria-label="Messages">
     {groups.map((group, index) => {
       if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author}
         onRetry={index === groups.length - 1 ? onRetry : null} onHelp={onHelp} />;

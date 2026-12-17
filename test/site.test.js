@@ -18,6 +18,7 @@ import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powersh
 import { withoutPowerShell7ModulePaths } from "../src/windows-system.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
+import { assertRecordingPrivate } from "../site/demo/recording-privacy.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
 import { isReplyRole } from "../src/ui-roles.js";
 
@@ -920,6 +921,19 @@ test(`install.ps1 says in a few lines when the network refuses the download, and
 // --- The live demo ----------------------------------------------------------
 
 const recording = JSON.parse(readFileSync(new URL("../site/demo/recorded.json", import.meta.url), "utf8"));
+
+test("the demo rejects local paths in serialized JSON regardless of slash direction or case", () => {
+  const local = { home: "D:\\Profiles\\Pat", user: "fixture-login", temp: "D:\\Build Temp", fixture: "E:\\runs\\demo-123" };
+  const check = value => assertRecordingPrivate(JSON.stringify({ value }), local);
+  for (const value of [
+    "D:\\Profiles\\Pat\\inbox.txt", "d:/profiles/PAT/inbox.txt", "file:///D:/Build Temp/name",
+    "D:\\Build Temp\\folder", "E:/runs/demo-123/file", "C:/Users/AnotherPerson/Documents",
+    "C:\\Users\\Other\\Desktop", "C:/Users/Alexander", local.user, "site-fixture",
+  ]) {
+    assert.throws(() => check(value), error => /local details/.test(error.message) && !error.message.includes(value));
+  }
+  assert.doesNotThrow(() => check(["C:\\Users\\alex\\Documents", "C:/Users/alex/Downloads", "C:\\Users\\Public\\file"]));
+});
 
 test("the demo recording covers every scenario and holds no local details", () => {
   for (const scenario of SCENARIOS) {

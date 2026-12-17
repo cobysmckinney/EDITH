@@ -553,8 +553,12 @@ function changeRules(path, change) {
 
 // The same for the desktop's main process and a chat's agent there: waiting
 // for another process's lock never holds up the window (updateAsync).
-async function changeRulesAsync(path, change) {
-  return (await approvalsStore(path).updateAsync((current) => ({ ...current, rules: change(storedRules(current)) }))).rules;
+async function changeRulesAsync(path, change, stillValid = () => true) {
+  const saved = await approvalsStore(path).updateAsync((current) => {
+    if (!stillValid()) return undefined;
+    return { ...current, rules: change(storedRules(current)) };
+  });
+  return saved?.rules;
 }
 
 function addingRule(rule) {
@@ -574,9 +578,9 @@ export function addApprovalRule(rule, path = APPROVALS_PATH) {
   return rule;
 }
 
-export async function addApprovalRuleAsync(rule, path = APPROVALS_PATH) {
-  await changeRulesAsync(path, addingRule(rule));
-  return rule;
+export async function addApprovalRuleAsync(rule, path = APPROVALS_PATH, stillValid) {
+  const saved = await changeRulesAsync(path, addingRule(rule), stillValid);
+  return saved ? rule : null;
 }
 
 export function describeRule(rule) {

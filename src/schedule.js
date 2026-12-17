@@ -26,7 +26,7 @@ function parseValue(text, index) {
   if (text === "") throw new Error("Empty value in cron field.");
   const names = index === 4 ? DAY_NAMES : index === 3 ? MONTH_NAMES : null;
   const lower = text.toLowerCase();
-  const value = names && Object.hasOwn(names, lower) ? names[lower] : Number(text);
+  const value = names && Object.hasOwn(names, lower) ? names[lower] : /^\d+$/.test(text) ? Number(text) : NaN;
   const [min, max] = FIELD_RANGES[index];
   if (!Number.isInteger(value) || value < min || value > max) throw new Error(`"${text}" is out of range ${min}-${max}.`);
   return value;
@@ -37,9 +37,11 @@ function parseField(text, index) {
   const values = new Set();
   for (const part of text.split(",")) {
     if (!part) throw new Error(`Empty list item in "${text}".`);
-    const [range, stepText] = part.split("/");
+    const [range, stepText, extraStep] = part.split("/");
+    if (extraStep !== undefined || (stepText !== undefined && !/^\d+$/.test(stepText))) throw new Error(`Invalid step in "${part}".`);
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step in "${part}".`);
+    if (range.indexOf("-") !== range.lastIndexOf("-")) throw new Error(`Invalid range "${range}".`);
     let [start, end] = range === "*" ? [min, max] : range.includes("-")
       ? range.split("-").map((value) => parseValue(value, index)) : [parseValue(range, index), undefined];
     if (end === undefined) end = stepText === undefined ? start : max;
@@ -73,10 +75,11 @@ export function parseSchedule(text) {
   const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
   if (once) {
     const [year, month, day] = once[1].split("-").map(Number);
-    const date = new Date(year, month - 1, day, Number(once[2]), Number(once[3]));
-    // Date rolls out-of-range parts over (25:00 becomes 01:00 the next day);
-    // a one-off run must happen at the time that was written.
-    if (Number.isNaN(date.getTime()) || date.getMonth() !== month - 1 || date.getDate() !== day || Number(once[2]) > 23 || Number(once[3]) > 59) throw new Error("Invalid date.");
+    const hour = Number(once[2]), minute = Number(once[3]);
+    const date = new Date(year, month - 1, day, hour, minute);
+    // Date normalizes invalid dates and times skipped by a clock change.
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+        date.getHours() !== hour || date.getMinutes() !== minute) throw new Error("Invalid date. Choose a date and time that exist on your local clock.");
     return { kind: "once", at: date.getTime(), spec };
   }
   const fields = spec.split(" ");
@@ -183,8 +186,10 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
 function parseScheduleFile(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
-  return { ...data, jobs: data.jobs.filter((job) => job && typeof job.id === "string") };
+  return data;
 }
+
+const identifiedJob = (job) => job && typeof job.id === "string";
 
 const scheduleStores = new Map();
 function scheduleStore(path) {
@@ -201,8 +206,18 @@ function scheduleStore(path) {
 // antivirus) throws, so a read-modify-write never replaces the stored jobs
 // with an empty list.
 export function readJobs(path = SCHEDULE_PATH) {
-  try { return scheduleStore(path).read().jobs; }
+  try { return scheduleStore(path).read().jobs.filter(identifiedJob); }
   catch (error) { throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
+}
+
+// Before discarding a saved run, History needs positive evidence that the
+// job is gone. A fallback value or an incomplete job list cannot give it.
+export function jobIdsForPruning(path = SCHEDULE_PATH) {
+  try {
+    const { value, intact } = scheduleStore(path).check();
+    if (intact && value.jobs.every(identifiedJob)) return new Set(value.jobs.map((job) => job.id));
+  } catch { /* keep the runs until the schedule can be read */ }
+  return null;
 }
 
 // Read-modify-write in one step; `change` returns the new job list. The
@@ -229,8 +244,9 @@ export async function updateJobsAsync(change, path = SCHEDULE_PATH) {
 // The store change for updateJobs; result.jobs gets the new list.
 function jobsChange(change, result) {
   return (stored) => {
-    result.jobs = change(stored.jobs);
-    return sameJobs(stored.jobs, result.jobs) ? undefined : { ...stored, jobs: result.jobs };
+    const jobs = stored.jobs.filter(identifiedJob);
+    result.jobs = change(jobs);
+    return sameJobs(jobs, result.jobs) ? undefined : { ...stored, jobs: result.jobs };
   };
 }
 
@@ -402,10 +418,14 @@ export async function removeJobAsync(id, path = SCHEDULE_PATH) {
 
 // Whether the job is off because its one-off run is behind it: the scheduler
 // turned it off as that run started (markStarted in src/scheduler.js). A task
-// the user paused before its run has no last run.
-function oneOffRan(job) {
+// the user paused may have an earlier Run now or a run of a previous schedule.
+function oneOffRan(job, now) {
   if (job.enabled || !job.last_run_at) return false;
-  try { return parseSchedule(job.schedule).kind === "once"; } catch { return false; }
+  try {
+    const schedule = parseSchedule(job.schedule);
+    // The local time zone may have changed since the last run.
+    return schedule.kind === "once" && schedule.at <= now;
+  } catch { return false; }
 }
 
 // Changes a scheduled task in place: its id, run count and run history stay.
@@ -441,11 +461,10 @@ function updateJobPlan(id, changes, now) {
         next.schedule = parsed.spec;
         // A one-off that has had its run was turned off by the scheduler, not
         // paused by the user: a new schedule puts it back on (#675).
-        if (oneOffRan(job)) next.enabled = true;
+        if (oneOffRan(job, now)) next.enabled = true;
         // A queued run (Run now) is kept; otherwise the next run follows the
         // new schedule. A paused task stays paused.
-        const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-        if (!queued) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
+        if (!isRunNow(job)) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
       }
     }
     found.job = next;
@@ -482,13 +501,16 @@ function convertJobPlan(id, maxBots) {
   return { change, result: foundJob(found, id) };
 }
 
-// The slot a job waits for when it is turned on at `now`, or null when its
-// schedule has none. An interval keeps counting from the last run. A one-off
+// The slot a job waits for when it is turned on at `now`, or null for an
+// on-demand bot. An interval keeps counting from the last run. A one-off
 // whose time is still ahead runs at it whatever ran before: that run was an
 // earlier schedule's (the job was given this time since) or a Run now.
 export function resumeSlot(job, now = Date.now()) {
   if (!job.schedule) return null;
   const schedule = parseSchedule(job.schedule);
+  if (schedule.kind === "once" && schedule.at <= now) {
+    throw new Error("That time has passed. Choose a new time or use Run now.");
+  }
   const lastRun = schedule.kind !== "once" && job.last_run_at ? Date.parse(job.last_run_at) : null;
   return nextRunAfter(schedule, now, lastRun);
 }
@@ -505,8 +527,14 @@ function enabledPlan(id, enabled, now) {
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const next = enabled ? resumeSlot(job, now) : null;
     const { pause_after_run: _queuedRun, ...rest } = job;
+    // A second Resume must not postpone a due slot or cancel Run now.
+    // If this was a single run of a paused task, leave it on afterwards.
+    if (enabled && job.enabled && job.next_run_at) {
+      found.job = job.pause_after_run ? rest : job;
+      return found.job;
+    }
+    const next = enabled ? resumeSlot(job, now) : null;
     found.job = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found.job;
   });
@@ -533,6 +561,9 @@ function queueRunPlan(id, now) {
   const found = { job: null };
   const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
+    // Check under the schedule lock. The task may have started since the
+    // desktop showed its Run now button, or in another process.
+    if (job.last_status === "running") throw new Error(`${job.name} is already running.`);
     const slot = new Date(now).toISOString();
     found.job = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
     return found.job;

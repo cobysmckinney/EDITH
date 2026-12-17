@@ -12,6 +12,7 @@ import { effectLines, effectView, MAX_APPROVAL_LABEL } from '../../approval-word
 import { outcomeBadgeTone } from './outcome-tags.js';
 import { formatDate } from './date-format.js';
 import { boundedText } from './text-format.js';
+import { mergeAttachments } from './composer-input.js';
 
 const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -522,9 +523,14 @@ export function pendingRestore(chat) {
 // A message the window could not send, handed back to its chat's message
 // box after that box went away (the user switched chats). Like a released
 // follow-up it only fills an empty box: what was typed there since stays.
-export function unsentInput(store, chatId, text, nonce) {
-  if (!store.chats[chatId] || !text) return store;
-  return updateChat(store, chatId, (chat) => ({ ...chat, restoreInput: { text: String(text), nonce, ifEmpty: true } }));
+export function unsentInput(store, chatId, text, nonce, attachments = []) {
+  if (!store.chats[chatId] || (!text && !attachments.length)) return store;
+  return updateChat(store, chatId, chat => {
+    const pending = chat.restoreInput;
+    const files = mergeAttachments(pending?.attachments ?? [], attachments);
+    return { ...chat, restoreInput: { text: String(text || pending?.text || ''), nonce, ifEmpty: true,
+      ...(files.length ? { attachments: files } : {}) } };
+  });
 }
 
 // The message box was offered this hint: it is not offered again.

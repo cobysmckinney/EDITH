@@ -36,6 +36,7 @@ class StandInContents extends EventEmitter {
   }
   once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
   loadURL(url) { this.url = url; return this.slow.has(url) ? new Promise(() => {}) : Promise.resolve(); }
+  stop() {}
   setWindowOpenHandler(handler) { this.openHandler = handler; }
   setBackgroundThrottling() {}
   setAudioMuted(muted) { this.muted = muted; }
@@ -56,13 +57,22 @@ const sessionEvents = new EventEmitter();
 const standInSession = {
   getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
   setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), webRequest: { onBeforeRequest() {} },
+  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
+  webRequest: { onBeforeRequest() {} },
 };
 const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
 globalThis.__wingmanStandInElectron = {
   app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
+  WebContentsView: class {
+    constructor() {
+      this.webContents = new StandInContents();
+      created.push(this.webContents);
+      // Electron drops the view's reference when the page goes away.
+      this.webContents.once("destroyed", () => { this.webContents = undefined; });
+    }
+    setBounds() {}
+  },
   session: { fromPath: () => standInSession },
 };
 
@@ -98,6 +108,74 @@ async function later(ms, work) {
   try { return await work(); } finally { Date.now = realNow; }
 }
 
+test("closing a tab before its first document is ready cancels pending navigation", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-close") });
+  try {
+    const first = browser.user.open("https://early.example/");
+    browser.user.close(first);
+    const second = browser.user.open("");
+    const page = created.at(-1);
+    const finish = page.close.bind(page);
+    page.close = () => {}; // The tab closes before Chromium finishes destroying the page.
+    browser.user.navigate(second, "https://late.example/");
+    browser.user.close(second);
+    await settle(); await settle();
+    finish();
+    assert.equal(page.getURL(), "about:blank");
+    assert.equal(tabCount(browser), 0);
+  } finally { browser.dispose(); }
+});
+
+test("Reopen keeps a pending address even if the first attempt hits the loaded tab limit", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-reopen"), maxLoadedTabs: 1 });
+  try {
+    browser.user.close(browser.user.open("https://reopen.example/"));
+    const blank = browser.user.open("");
+    assert.throws(() => browser.user.reopen(), /Close a tab first/);
+    browser.user.close(blank);
+    assert.ok(browser.user.reopen());
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "https://reopen.example/");
+    assert.equal(browser.user.reopen(), null);
+  } finally { browser.dispose(); }
+});
+
+test("Stop cancels even a navigation still waiting for its first document", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-stop") });
+  try {
+    const tab = browser.user.open("https://stopped.example/");
+    browser.user.stop(tab);
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "about:blank");
+    assert.equal(browser.view().tabs[0].loading, false);
+    browser.user.navigate(tab, "https://later.example/");
+    await settle();
+    assert.equal(browser.view().tabs[0].url, "https://later.example/");
+  } finally { browser.dispose(); }
+});
+
+test("unloading a tab before its first document is ready keeps its address for the right chat", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-unload"), maxLoadedTabs: 1 });
+  try {
+    browser.showChat("chat-aaaaaaaaaaaa");
+    browser.user.open("https://early.example/");
+    const page = created.at(-1);
+    browser.showChat("chat-bbbbbbbbbbbb");
+    const other = browser.user.open("https://other.example/");
+    await settle(); await settle();
+    assert.equal(page.isDestroyed(), true);
+    assert.equal(downloadFrom(page, "late.csv").prevented, true);
+    browser.showChat("chat-aaaaaaaaaaaa");
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "https://early.example/");
+    browser.showChat("chat-bbbbbbbbbbbb");
+    await settle(); await settle();
+    browser.endChat("chat-aaaaaaaaaaaa");
+    assert.equal(browser.view().activeTabId, other);
+    assert.equal(browser.view().tabs[0].url, "https://other.example/");
+  } finally { browser.dispose(); }
+});
+
 test("a window a run's page opens long after its last action is still the run's (#515)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-515") });
   try {
@@ -128,8 +206,9 @@ test("a window a run's page opens long after its last action is still the run's 
 function downloadFrom(contents, name) {
   const item = Object.assign(new EventEmitter(), {
     getFilename: () => name, getTotalBytes: () => 10, getReceivedBytes: () => 10, setSavePath(path) { this.path = path; },
+    cancels: 0, cancel() { this.cancels++; this.emit("done", {}, "cancelled"); },
   });
-  sessionEvents.emit("will-download", {}, item, contents);
+  sessionEvents.emit("will-download", { preventDefault() { item.prevented = true; } }, item, contents);
   return item;
 }
 
@@ -155,6 +234,59 @@ test("only downloads from the operation's own tab, or a tab it opened, are its o
     const waited = await browser.run("wait_for", { tab: mine, download: true, timeout_ms: 300 }, {});
     assert.equal(waited.download.name, "statement.pdf");
     assert.ok(users);
+  } finally { browser.dispose(); }
+});
+
+test("wait_for download after a second action cannot return the first action's file", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "download-wait") });
+  const caller = { chat: "export" };
+  try {
+    const url = "https://export.example/";
+    const { tab } = await browser.run("open", { url }, caller);
+    const contents = contentsOf(url);
+    const wait = () => browser.run("wait_for", { tab, download: true, timeout_ms: 300 }, caller);
+    downloadFrom(contents, "first.csv").emit("done", {}, "completed");
+    assert.equal((await wait()).download.name, "first.csv");
+    await browser.run("press", { tab, key: "Enter" }, caller);
+    const pending = await wait();
+    assert.equal(pending.timed_out, true);
+    assert.equal(pending.download, undefined);
+    const second = downloadFrom(contents, "second.csv");
+    const progressing = await wait();
+    assert.equal(progressing.download.name, "second.csv");
+    assert.equal(progressing.satisfied, false);
+    second.emit("done", {}, "completed");
+    await browser.run("tabs", {}, caller);
+    assert.equal((await wait()).download.name, "second.csv");
+    assert.deepEqual((await browser.run("downloads", {}, caller)).downloads.map(item => item.name), ["second.csv", "first.csv"]);
+  } finally { browser.dispose(); }
+});
+
+test("closing a chat or ending a run stops only its unfinished downloads, including a late start", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "download-lifetime") });
+  try {
+    const start = async (label, caller) => {
+      const url = `https://${label}.example/file`;
+      await browser.run("open", { url }, caller);
+      return downloadFrom(contentsOf(url), `${label}.pdf`);
+    };
+    const finished = await start("ready", { chat: "a" });
+    finished.emit("done", {}, "completed");
+    const first = await start("first", { chat: "a" });
+    const second = await start("second", { chat: "b" });
+    const run = await start("run", { run: "work" });
+    const source = contentsOf("https://run.example/file");
+    browser.endRun("work");
+    assert.deepEqual([first.cancels, second.cancels, run.cancels], [0, 0, 1]);
+    const late = downloadFrom(source, "late.pdf");
+    assert.equal(late.prevented, true);
+    assert.equal(late.path, undefined);
+    browser.endChat("a", { closed: false });
+    assert.equal(first.cancels, 0, "Done chats can reopen");
+    browser.endChat("a");
+    assert.deepEqual([first.cancels, second.cancels, finished.cancels], [1, 0, 0]);
+    browser.endChat("b");
+    assert.equal(second.cancels, 1);
   } finally { browser.dispose(); }
 });
 
@@ -324,7 +456,9 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
 
 test("a chat out of view whose browser needs the user is listed as waiting, the panel stays, and only that chat in view can answer (#809)", { skip }, async () => {
   const events = [];
-  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event) });
+  const requests = [];
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event),
+    onHandoff: request => requests.push(request) });
   const lastState = () => events.findLast((event) => event.type === "browser-state")?.view;
   try {
     const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
@@ -337,6 +471,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     const handOff = browser.run("show", { tab: tabB, reason: "Sign in", wait: true }, b);
     await settle();
     assert.deepEqual(lastState().waiting, [{ chat: b.chat, kind: "handoff" }]);
+    assert.deepEqual(requests, [{ chatId: b.chat, kind: "handoff" }]);
     assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "the panel does not jump to chat B");
     assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [tabA], "the panel keeps chat A's tabs");
     // A certificate request in chat B: listed too (the hand-off comes first for that chat).
@@ -344,6 +479,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     let answered = null;
     app.emit("select-client-certificate", { preventDefault() {} }, portal, "https://portal-809.example/", [{ subjectName: "Card", issuerName: "CA" }], (chosen) => { answered = chosen ?? "none"; });
     assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
+    assert.deepEqual(requests[1], { chatId: b.chat, kind: "certificate" }, "no site, certificate or prompt details");
     // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
     assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
     assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);

@@ -58,7 +58,13 @@ export function planSkillEdit({ name, text, version = null }) {
 // Returns { action: "updated", name, version, previousVersion }.
 export function editSkill({ name, text, version = null, sessionId = "" }) {
   const plan = planSkillEdit({ name, text, version });
-  return saveLearnedSkill({ skill: { name, description: plan.description }, text: plan.text, sessionId, mode: "update" });
+  try {
+    return saveLearnedSkill({ skill: { name, description: plan.description }, text: plan.text, sessionId, mode: "update",
+      expected: { version: plan.version } });
+  } catch (error) {
+    if (error.code === "ESTALESKILL") throw new SkillEditError(error.message, ["stale"]);
+    throw error;
+  }
 }
 
 // The skill a queued suggestion would write, as editable text, with a diff

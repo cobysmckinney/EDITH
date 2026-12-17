@@ -10,6 +10,25 @@ const IMAGE_OPS = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject,
   OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat, OPS.paintInlineImageXObjectGroup,
   OPS.paintImageMaskXObjectRepeat, OPS.paintSolidColorImageMask]);
 
+// Count from the first visible character. Once the buffer is full, check
+// for more text without keeping the rest of a large decoded string.
+function pageText(items) {
+  let text = '', truncated = false;
+  for (const { str, hasEOL } of items) {
+    if (typeof str !== 'string') continue;
+    const value = text ? str : str.trimStart();
+    const room = MAX_TEXT_CHARS - text.length;
+    text += value.slice(0, room);
+    if (value.length > room && /\S/.test(value.slice(room))) {
+      truncated = true;
+      break;
+    }
+    if (text && hasEOL && text.length < MAX_TEXT_CHARS) text += '\n';
+  }
+  if (truncated && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
+  return { text: text.trimEnd(), truncated };
+}
+
 async function parse(bytes) {
   if (!Buffer.from(bytes.subarray(0, 8)).toString('latin1').startsWith('%PDF-')) throw new Error('Malformed PDF.');
   let task;
@@ -34,19 +53,8 @@ async function parse(bytes) {
         break;
       }
       textCount += content.items.length;
-      const parts = [];
-      let chars = 0;
-      for (const entry of content.items) {
-        if (typeof entry.str !== 'string') continue;
-        // Collect a little past the limit; the page is truncated below.
-        if (chars > MAX_TEXT_CHARS * 2) break;
-        chars += entry.str.length + (entry.hasEOL ? 1 : 0);
-        parts.push(entry.str);
-        if (entry.hasEOL) parts.push('\n');
-      }
-      let text = parts.join('').trim();
-      if (text.length > MAX_TEXT_CHARS) {
-        text = text.slice(0, MAX_TEXT_CHARS);
+      const { text, truncated } = pageText(content.items);
+      if (truncated) {
         warnings.push(`Page ${pageNumber} text truncated at ${MAX_TEXT_CHARS} characters; the rest of the page was omitted.`);
       }
       if (text) items.push({ page: pageNumber, text });

@@ -24,6 +24,8 @@ const stand = await standInBrowser();
 const { skip } = stand;
 const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
+const { setBrowserHost } = await import("../src/browser/host.js");
+const { browserTool } = await import("../src/features/browser.js");
 const { statusOf, canTakeOver, browserViewOf } = await import("../src/desktop/renderer/browser-panel-view.js");
 
 function manager(name, options = {}) {
@@ -149,6 +151,34 @@ test("the browser's state names the chats with a tab the user has taken over, un
     assert.deepEqual(parsed.paused, ["chat-aaaaaaaaaaaa"]);
     assert.deepEqual(browserViewOf({ tabs: [] }).paused, []);
   } finally { browser.dispose(); }
+});
+
+test("Take over holds the request clock only while waiting, including cancellation and close", { skip }, async () => {
+  const browser = manager("take-over-clock");
+  const controller = new AbortController();
+  let holds = 0;
+  const context = { chatId: chat.chat, signal: controller.signal, holdDeadline() { holds++; return () => { holds--; }; } };
+  setBrowserHost(browser);
+  try {
+    const { tab } = await browser.run("open", { url: "https://a.example/" }, chat);
+    for (const operation of ["snapshot", "close_tab"]) {
+      browser.user.takeOver(tab);
+      const work = browserTool({ operation, tab }, context);
+      await stand.settle();
+      assert.equal(holds, 1);
+      browser.user.handBack(tab);
+      await work;
+      assert.equal(holds, 0);
+    }
+    const other = await browser.run("open", { url: "https://b.example/" }, chat);
+    browser.user.takeOver(other.tab);
+    const work = browserTool({ operation: "snapshot", tab: other.tab }, context);
+    await stand.settle();
+    assert.equal(holds, 1);
+    controller.abort(new Error("Stopped"));
+    await assert.rejects(work, /Stopped/);
+    assert.equal(holds, 0);
+  } finally { setBrowserHost(null); browser.dispose(); }
 });
 
 test("a pause ends with a refusal when the time runs out, the tab closes or the window closes, and a Stop cancels it", { skip }, async () => {

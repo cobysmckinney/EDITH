@@ -134,8 +134,11 @@ function readAccountFile(path) {
 // `over`, when given, is the store version the write must replace: once
 // another process saved or removed the sign-in, nothing is written and the
 // result is null. Otherwise the version written.
-function saveLocked(path, version, over, write) {
+function saveLocked(path, version, { over, signal }, write) {
   return withStoreLockAsync(path, () => {
+    // The user can cancel while the record is being sealed or while
+    // another process holds the lock. Only the synchronous write commits it.
+    signal?.throwIfAborted();
     if (over !== undefined && version() !== over) return null;
     write();
     return version();
@@ -172,10 +175,11 @@ function keyringStore(directory, backend) {
       if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
       return record;
     },
-    async save(record, { over } = {}) {
+    async save(record, options = {}) {
+      options.signal?.throwIfAborted();
       const plain = JSON.stringify(record);
       if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
-      return saveLocked(stampPath, version, over, () => {
+      return saveLocked(stampPath, version, options, () => {
         try { backend.put([{ name: KEYRING_NAME, value: plain }]); }
         catch (error) { throw new Error(`The Microsoft 365 sign-in could not be saved: ${error.message}`); }
         writeAccountFile(accountPath, record);
@@ -229,7 +233,8 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       if (!record) throw new Error("The saved Microsoft 365 sign-in is not in a format this version understands.");
       return record;
     },
-    async save(record, { over } = {}) {
+    async save(record, options = {}) {
+      options.signal?.throwIfAborted();
       const plain = JSON.stringify(record);
       if (!validRecord(record) || plain.length > MAX_RECORD_CHARS) throw new Error("The Microsoft 365 sign-in record is not valid; nothing was saved.");
       mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -240,7 +245,7 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
         const input = asciiJson({ path: sealed, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
         const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
         if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
-        return await saveLocked(tokenPath, version, over, () => {
+        return await saveLocked(tokenPath, version, options, () => {
           renameWithRetry(sealed, tokenPath);
           writeAccountFile(accountPath, record);
         });

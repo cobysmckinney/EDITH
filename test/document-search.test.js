@@ -3,17 +3,16 @@
 // around.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { foldText, searchQuery, searchItems } from '../src/document-search.js';
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
-const root = mkdtempSync(join(tmpdir(), 'edith-document-search-'));
-test.after(() => rmSync(root, { recursive: true, force: true }));
+const root = temporaryFolder('wingman-document-search-');
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 const { extract_document: extract, read_document_excerpt: excerpt } = TOOL_REGISTRY;
 
@@ -119,6 +118,22 @@ test('folding maps every folded character back to the original text', () => {
   assert.equal(searchQuery('ΟΔΟΣ').probe, '', 'no ASCII probe for a Greek query');
   const greek = extract({ path: source('greek.txt', 'Η οδος είναι ΟΔΟΣ'), query: 'ΟΔΟΣ' });
   assert.equal(greek.total_matches, 1);
+  assert.equal(greek.matches[0].occurrences, 2, 'a final sigma matches its uppercase form');
+});
+
+test('an invisible soft hyphen does not split whitespace in a phrase or add a space to the query', () => {
+  const path = source('spaced.txt', 'One \u00ad  two\nOne two');
+  for (const query of ['one two', 'one \u00ad two', 'one two \u00ad']) {
+    assert.equal(extract({ path, query }).total_matches, 2, query);
+  }
+  assert.throws(() => searchQuery('\u00ad \u00ad'), /contain text/);
+});
+
+test('a search snippet keeps a whole character at both edges of its context', () => {
+  const text = 'start 😀' + 'a'.repeat(79) + 'needle' + 'b'.repeat(79) + '😀 end';
+  const match = extract({ path: source('context.txt', text), query: 'needle' }).matches[0];
+  assert.ok(match.snippet.isWellFormed());
+  assert.equal(match.snippet, '…' + text.slice(6, -4) + '…');
 });
 
 test('a word with a soft hyphen inside it is found by the whole word (#656)', () => {

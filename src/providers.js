@@ -142,7 +142,7 @@ function providerFromConfig(config) {
 // It is never read as "no providers" and then written over: the next change
 // would have replaced it with the one provider from the config file (#79).
 // The parser's own message quotes the file, which holds keys: it goes nowhere.
-function parseProviders(text) {
+export function parseProviders(text) {
   const stored = JSON.parse(text);
   if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) throw new Error("Not a provider list.");
   return stored;
@@ -153,13 +153,46 @@ const providersStore = (path) => defineStore({ name: "providers", path, parse: p
 // The file's provider entries: the ones this version shows, and the rest (an
 // entry it cannot read, such as a newer version's or a hand edit gone wrong,
 // and any past the limit), which every write puts back as they were.
-function storedEntries(stored) {
+function storedEntries(stored, resolvedIds = null) {
   const shown = [], kept = [];
-  for (const entry of stored?.providers ?? []) {
+  const entries = stored?.providers ?? [];
+  const ids = new Set(entries.map((entry) => entry?.id));
+  for (const entry of entries) {
     const provider = shown.length < MAX_PROVIDERS ? validProvider(entry) : null;
-    if (provider) shown.push(provider); else kept.push(entry);
+    if (!provider) { kept.push(entry); continue; }
+    // A copied entry in a hand-edited file can repeat an id. Keys and
+    // edits belong to one entry only. Keep the first (also the active
+    // selection) and give each copy a stable unused id until the next save.
+    if (shown.some((item) => item.id === provider.id)) {
+      for (let i = 2; ; i++) {
+        const suffix = `-${i}`;
+        const id = provider.id.slice(0, 40 - suffix.length) + suffix;
+        if (ids.has(id)) continue;
+        provider.id = id;
+        ids.add(id);
+        break;
+      }
+    }
+    resolvedIds?.set(entry, provider.id);
+    shown.push(provider);
   }
   return { shown, kept };
+}
+
+// Match each raw entry to the id Settings uses for its key. An export must
+// preserve unknown fields and never trigger key migration in the source.
+// Entries this version cannot show can keep a key of their own, but must
+// never borrow the key of another entry with the same id.
+export function providerKeyIds(stored) {
+  const ids = new Map();
+  const { kept } = storedEntries(stored, ids);
+  const taken = new Set(ids.values());
+  for (const entry of kept) {
+    if (typeof entry?.id !== "string" || taken.has(entry.id)) continue;
+    ids.set(entry, entry.id);
+    taken.add(entry.id);
+  }
+  return ids;
 }
 
 // Provider keys are kept in the protected store (src/key-store.js) under

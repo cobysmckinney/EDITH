@@ -48,10 +48,10 @@ async function until(condition, label = "condition") {
 
 let run = 0;
 // One "process": a chat manager with its own registry identity (pid).
-async function processWith(reply, { pid, alive, directory, listPath, tools = [], onRun, now }) {
+async function processWith(reply, { pid, alive, directory, listPath, tools = [], onRun, now, store = createChatListStore(listPath) }) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath), backgroundPollMs: 20, onRun, now,
+    createAgent, send: (event) => events.push(event), store, backgroundPollMs: 20, onRun, now,
     background: createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive }),
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
@@ -67,6 +67,62 @@ function setup() {
 }
 const summaryOf = (manager, id) => manager.list().chats.find((chat) => chat.id === id);
 const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
+
+async function backgroundResult({ active = false } = {}) {
+  const env = setup();
+  const store = createChatListStore(env.listPath);
+  const id = "chat-000000000041", other = "chat-000000000042";
+  store.save({ activeChatId: active ? id : other, chats: [{ id, sessionId: null }, { id: other }] });
+  const owner = createBackgroundRegistry({ ...env, pid: 1001, startedAt: Date.now() });
+  const { saveSession } = await import("../src/sessions.js");
+  const result = saveSession({ messages: [{ role: "user", content: "background result" }], model: "fixture", toolMode: "native" });
+  const publish = done => owner.publish([{ id, done, sessionId: done ? result.id : null }]);
+  const listed = () => store.load().chats.find(chat => chat.id === id).sessionId;
+  return { env, store, id, owner, result, publish, listed };
+}
+
+test("startup records a finished background chat before removing its owner's result", async (t) => {
+  const { env, result, publish, listed } = await backgroundResult();
+  publish(true);
+  env.live.delete(1001);
+  const fresh = await processWith(async () => final("ok"), { ...env, pid: 1002 });
+  t.after(() => fresh.manager.quitAll());
+  assert.equal(listed(), result.id);
+  assert.equal(existsSync(join(env.directory, "1001.json")), false);
+});
+
+test("an unsaved handoff survives until the open-chat list can be written", async (t) => {
+  const { env, store, result, publish, listed } = await backgroundResult();
+  publish(true);
+  env.live.delete(1001);
+  let blocked = true;
+  const flaky = { load: store.load, save(data) { if (blocked) throw new Error("disk full"); store.save(data); } };
+  const fresh = await processWith(async () => final("ok"), { ...env, pid: 1002, store: flaky });
+  t.after(() => fresh.manager.quitAll());
+  const file = join(env.directory, "1001.json");
+  assert.equal(existsSync(file), true);
+  blocked = false;
+  await until(() => !existsSync(file), "handoff retry");
+  assert.equal(listed(), result.id);
+});
+
+test("the list keeps the result while the new window is still resuming a background chat", async (t) => {
+  const { env, id, owner, result, publish, listed } = await backgroundResult({ active: true });
+  publish(false);
+  const fresh = await processWith(async () => final("ok"), { ...env, pid: 1002 });
+  const agent = fresh.manager.get(id).agent, submit = agent.submit, gate = deferred();
+  t.after(async () => { gate.resolve(); await fresh.manager.quitAll(); });
+  let restoring = false;
+  agent.submit = async (...args) => { restoring = true; await gate.promise; return submit(...args); };
+  publish(true);
+  await until(() => restoring, "new window to start resuming");
+  assert.equal(listed(), result.id);
+  assert.deepEqual(owner.takenChats(), [id]);
+  fresh.manager.create({ activate: false });
+  assert.equal(listed(), result.id, "a concurrent save must not forget the chat being restored");
+  gate.resolve();
+  await until(() => conversationText(fresh.manager, id).includes("background result"), "result to load");
+});
 
 test("closing the window keeps a working chat going; the next window opens it when it is done", async () => {
   const env = setup();

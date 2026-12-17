@@ -1,6 +1,8 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,16 +17,17 @@ const { CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { saveLearnedSkill, readSkillFile, undoSkillChange, restoreSkillVersion, skillHistory, historyVersions, archiveSkill,
   listArchivedSkills, restoreArchivedSkill, recordSkillUse, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { parseLearnedSkill, formatLearnedSkill } = await import("../src/learning/skill-file.js");
+const { editSkill } = await import("../src/learning/skill-edit.js");
 const { learningView, unarchiveFromDesktop } = await import("../src/desktop/learning-data.js");
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTreeSync(CONFIG_DIR);
   mkdirSync(SKILLS_DIR, { recursive: true });
 });
 after(() => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture);
 });
 
 const skill = (steps, name = "demo") => ({ name, description: "A demonstration procedure.", steps });
@@ -37,6 +40,61 @@ function keptTexts(name) {
   const active = readSkillFile(name);
   return [...texts, active?.raw ?? ""].join("\n=====\n");
 }
+
+// Another writer completes just before this process acquires the file lock.
+function beforeNextSave(t, change) {
+  const lock = join(SKILLS_DIR, "demo.md.lock");
+  const write = fs.writeFileSync;
+  let pending = true;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (pending && path === lock) { pending = false; change(); }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test("two overlapping skill saves keep both texts and allocate distinct versions", (t) => {
+  create("1. original");
+  beforeNextSave(t, () => update("1. from the other window"));
+  assert.equal(update("1. from here").version, 3);
+  assert.match(readSkillFile("demo").body, /from here/);
+  assert.match(historyText("demo", 2), /other window/);
+  assert.match(historyText("demo", 1), /original/);
+});
+
+test("an undo overtaken by an edit checks the notice's version again under the lock", (t) => {
+  create("1. original");
+  update("1. second");
+  beforeNextSave(t, () => update("1. newer edit"));
+  assert.throws(() => undoSkillChange("demo", 2), /changed since/);
+  assert.match(readSkillFile("demo").body, /newer edit/);
+  assert.match(historyText("demo", 2), /second/);
+});
+
+test("an edit checks its expected version again when the skill becomes writable", (t) => {
+  create("1. original");
+  beforeNextSave(t, () => update("1. saved in a second window"));
+  const text = readSkillFile("demo").body.replace("1. original", "1. Read the latest report.");
+  assert.throws(() => editSkill({ name: "demo", text, version: 1 }), (error) => error.reasons?.includes("stale"));
+  assert.equal(readSkillFile("demo").meta.version, 2);
+  assert.match(readSkillFile("demo").body, /second window/);
+});
+
+test("a failed conversion to Markdown leaves the original text file active", (t) => {
+  const original = join(SKILLS_DIR, "demo.txt");
+  writeFileSync(original, "Keep my procedure.");
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(SKILLS_DIR, "demo.md")) throw new Error("cannot write the replacement");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => update("1. revised"), /cannot write the replacement/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(original, "utf8"), "Keep my procedure.");
+  assert.equal(readSkillFile("demo").path, original);
+});
 
 // --- #41: version numbers after an undo ------------------------------------------------------
 
@@ -55,6 +113,33 @@ test("updates after an undo take new version numbers, so the undone version stay
   assert.match(historyText("demo", 3), /1\. third/, "the undone version is still there");
   for (const text of ["first", "second", "third", "fourth", "fifth"]) assert.match(keptTexts("demo"), new RegExp(`1\\. ${text}`));
   assert.deepEqual(skillHistory("demo").map((entry) => entry.version), [5, 4, 3, 2, 1]);
+});
+
+test("undo leaves a hand-written skill alone until Wingman actually changes it", () => {
+  for (const extension of ["md", "txt"]) {
+    const name = "written-" + extension;
+    const path = join(SKILLS_DIR, name + "." + extension);
+    const original = "# My steps\n\nKeep the originals.\n";
+    writeFileSync(path, original);
+    assert.throws(() => undoSkillChange(name), /nothing to undo/i);
+    assert.equal(readFileSync(path, "utf8"), original);
+    assert.equal(existsSync(join(HISTORY_DIR, name)), false);
+    update("1. another way", name);
+    assert.equal(undoSkillChange(name, 2).version, 1);
+    assert.equal(readSkillFile(name).raw, original);
+    assert.throws(() => undoSkillChange(name), /nothing to undo/i);
+    assert.equal(readSkillFile(name).raw, original);
+  }
+});
+
+test("a missing predecessor does not turn undo into removing the current skill", () => {
+  create("1. original");
+  update("1. keep this");
+  const current = readSkillFile("demo");
+  rmSync(join(HISTORY_DIR, "demo", "1.md"));
+  assert.throws(() => undoSkillChange("demo", 2), /version 1.*not in history/i);
+  assert.equal(readSkillFile("demo").raw, current.raw);
+  assert.deepEqual(historyVersions("demo"), []);
 });
 
 test("undo goes back to the version a change replaced, not to the number below it", () => {

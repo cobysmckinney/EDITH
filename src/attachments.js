@@ -1,7 +1,7 @@
 // Files the user attaches to a message. Each one is copied into
 // ~/.edith/attachments so the conversation keeps working after the original
 // moves, and so saved sessions can refer to it later.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { closeSync, constants, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -80,6 +80,7 @@ export function pruneAttachments(now = Date.now()) {
 
 function classify(path, name) {
   const size = statSync(path).size;
+  if (size > MAX_ATTACHMENT_BYTES) throw new Error(`${name} is larger than ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
   const image = size <= MAX_IMAGE_BYTES ? inspectImage(readFileSync(path)) : null;
   if (image) return { kind: "image", mime: image.mime, size };
   const mime = MIME_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream";
@@ -87,9 +88,31 @@ function classify(path, name) {
   return { kind: text ? "text" : "file", mime: text && mime === "application/octet-stream" ? "text/plain" : mime, size };
 }
 
-function finish(path, name) {
-  const info = classify(path, name);
-  return { id: randomUUID(), name, path, ...info };
+function discardCopy(path) {
+  try { rmSync(path, { force: true }); } catch { /* retried by the prune */ }
+}
+
+// Create exclusively. A collision belongs to another message, while a
+// partial write or an unreadable new copy belongs to this attempt.
+function storeCopy(name, source) {
+  pruneAttachments();
+  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${storedName(name)}`);
+  let created = false;
+  try {
+    if (Buffer.isBuffer(source)) {
+      const fd = openSync(path, "wx", 0o600);
+      created = true;
+      try { writeFileSync(fd, source); } finally { closeSync(fd); }
+    } else {
+      copyFileSync(source, path, constants.COPYFILE_EXCL);
+      created = true;
+      if (process.platform !== "win32") chmodSync(path, 0o600);
+    }
+    return { id: randomUUID(), name, path, ...classify(path, name) };
+  } catch (error) {
+    if (created) discardCopy(path);
+    throw error;
+  }
 }
 
 export function storeAttachmentFromPath(sourcePath) {
@@ -98,22 +121,13 @@ export function storeAttachmentFromPath(sourcePath) {
   const stats = statSync(source);
   if (!stats.isFile()) throw new Error(`${basename(source)} is not a file.`);
   if (stats.size > MAX_ATTACHMENT_BYTES) throw new Error(`${basename(source)} is larger than ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
-  pruneAttachments();
-  const name = displayName(source);
-  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${storedName(name)}`);
-  copyFileSync(source, path);
-  if (process.platform !== "win32") chmodSync(path, 0o600);
-  return finish(path, name);
+  return storeCopy(displayName(source), source);
 }
 
 export function storeAttachmentFromBytes(name, bytes) {
   const buffer = Buffer.from(bytes);
   if (!buffer.length || buffer.length > MAX_ATTACHMENT_BYTES) throw new Error(`Attachments must be 1 byte to ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
-  pruneAttachments();
-  const shown = displayName(name);
-  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${storedName(shown)}`);
-  writeFileSync(path, buffer, { mode: 0o600, flag: "wx" });
-  return finish(path, shown);
+  return storeCopy(displayName(name), buffer);
 }
 
 // --- Staging for a chat's next message ---------------------------------------
@@ -135,7 +149,7 @@ export function stageAttachmentsFromPaths(staged, paths) {
   try {
     for (const path of paths) stored.push(storeAttachmentFromPath(path));
   } catch (error) {
-    for (const attachment of stored) rmSync(attachment.path, { force: true });
+    for (const attachment of stored) discardCopy(attachment.path);
     throw error;
   }
   for (const attachment of stored) staged.set(attachment.id, attachment);
@@ -157,7 +171,7 @@ export function unstageAttachment(staged, id) {
   const attachment = staged.get(id);
   if (!attachment) return false;
   staged.delete(id);
-  try { rmSync(attachment.path, { force: true }); } catch { /* removed by the prune */ }
+  discardCopy(attachment.path);
   return true;
 }
 
@@ -167,6 +181,17 @@ export function discardStagedAttachments(staged) {
 
 function sizeLabel(bytes) {
   return bytes < 1024 ? `${bytes} B` : bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+// A draft may have been open when an old copy was pruned. Images and
+// non-text files also have to exist, even when no text is read from them.
+export function checkAttachmentFiles(attachments) {
+  for (const { path, name } of attachments) {
+    const file = statSync(path, { throwIfNoEntry: false });
+    if (!file?.isFile() || file.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`The copy of ${name} is no longer available. Remove it and attach the file again.`);
+    }
+  }
 }
 
 // The text added to the user's message: every attachment by saved path,

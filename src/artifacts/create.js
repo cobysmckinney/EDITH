@@ -10,8 +10,7 @@ import { basename, dirname, extname, join, relative, isAbsolute } from "node:pat
 import { randomBytes } from "node:crypto";
 import { ARTIFACTS_DIR } from "../constants.js";
 import { canonicalPath, describeProtection, isPrivateConfigFile, resolveAbsPath } from "../paths.js";
-import { atomicWriteFile } from "../file-writes.js";
-import { replaceableFile, writeFailureMessage } from "../file-destination.js";
+import { destinationRefusal, replaceableFile, writeDocumentBytes, writeFailureMessage } from "../file-destination.js";
 import { hasChosenDirectory, workspaceDirectory } from "../workspace.js";
 import { ARTIFACT_KINDS, ARTIFACT_TYPES, CREATABLE_TYPES, MAX_VIEW_BYTES, artifactKindOf } from "./kinds.js";
 import { cleanTitle } from "./store.js";
@@ -81,7 +80,8 @@ function uniqueIn(folder, name) {
   const extension = extname(name), stem = name.slice(0, name.length - extension.length);
   for (let count = 1; count < 1_000; count++) {
     const candidate = join(folder, count === 1 ? name : `${stem} ${count}${extension}`);
-    if (!existsSync(candidate)) return candidate;
+    // A dangling link still occupies the name for an exclusive save.
+    if (!linkStatOrNull(candidate)) return candidate;
   }
   return join(folder, `${stem} ${randomBytes(4).toString("hex")}${extension}`);
 }
@@ -139,10 +139,10 @@ function writeFailure(error, target) {
     busy: `${target.path} could not be replaced. It may be open in another program; close it there and try again.` });
 }
 
-function writeBytes(target, bytes) {
+async function writeBytes(target, bytes, signal) {
   // Wingman's own folder is made on first use; any other folder must exist.
   if (inside(ARTIFACTS_DIR, target.writePath)) mkdirSync(dirname(target.writePath), { recursive: true, mode: 0o700 });
-  try { atomicWriteFile(target.writePath, bytes, target.previous); }
+  try { await writeDocumentBytes(target.writePath, bytes, target.previous, signal); }
   catch (error) { throw new Error(writeFailure(error, target), { cause: error }); }
 }
 
@@ -151,9 +151,9 @@ function writeBytes(target, bytes) {
 // another create_artifact with the same title: the next free name is taken
 // then. A path the caller named is never changed.
 const NAME_RETRIES = 5;
-function writeNewFile(target, bytes) {
+async function writeNewFile(target, bytes, signal) {
   for (let attempt = 0; ; attempt++) {
-    try { writeBytes(target, bytes); return target; }
+    try { await writeBytes(target, bytes, signal); return target; }
     catch (error) {
       if (!target.named || error.cause?.code !== "EEXIST" || attempt >= NAME_RETRIES) throw error;
       const path = uniqueIn(target.named.folder, target.named.name);
@@ -225,11 +225,13 @@ async function build(request, { signal }) {
 // Builds and writes the file. Resolves { path, bytes, replaced, facts,
 // external }; throws ArtifactRefusal when the request cannot be carried out
 // (nothing was written).
-export async function createArtifactFile(request, { signal } = {}) {
+export async function createArtifactFile(request, { signal, reviewArgs } = {}) {
   let target = resolveTarget(request);
+  const refusal = destinationRefusal(reviewArgs, target);
+  if (refusal) refuse(refusal);
   const built = await build(request, { signal });
   signal?.throwIfAborted();
-  target = writeNewFile(target, built.bytes);
+  target = await writeNewFile(target, built.bytes, signal);
   return { path: target.path, bytes: built.bytes.length, replaced: target.replaces, facts: built.facts, external: built.external };
 }
 

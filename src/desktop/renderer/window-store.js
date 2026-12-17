@@ -21,7 +21,7 @@ export function storeReducer(store, action) {
     case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
     case 'side-dismiss': return dismissSide(store, action.chatId, action.id);
     case 'input-restored': return inputRestored(store, action.chatId, action.nonce);
-    case 'restore-unsent': return unsentInput(store, action.chatId, action.text, action.nonce);
+    case 'restore-unsent': return unsentInput(store, action.chatId, action.text, action.nonce, action.attachments);
     default: return store;
   }
 }

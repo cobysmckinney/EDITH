@@ -13,7 +13,8 @@
 // Never touches the user's own data folder or credentials.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { removeTreeSync } from '../src/core/remove-tree.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,7 +119,7 @@ async function runKillSmoke() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, 'config'), `API_URL=http://127.0.0.1:${server.address().port}/v1\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\n`);
-  const env = { ...process.env, WINGMAN_KILL_FIXTURE: fixture };
+  const env = { ...process.env, WINGMAN_KILL_FIXTURE: fixture, HOME: fixture, USERPROFILE: fixture };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'WINGMAN_HOME', 'API_URL', 'API_KEY', 'MODEL', 'NODE_TEST_CONTEXT', 'EDITH_LOG']) delete env[key];
   try {
     // A long task, killed while its command runs.
@@ -141,7 +142,7 @@ async function runKillSmoke() {
   } finally {
     server.closeAllConnections();
     server.close();
-    try { rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* Windows may still hold a file */ }
+    try { removeTreeSync(fixture, { maxRetries: 10, retryDelay: 200 }); } catch { /* Windows may still hold a file */ }
   }
 }
 

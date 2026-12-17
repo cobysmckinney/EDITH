@@ -343,7 +343,8 @@ const sessionEvents = new EventEmitter();
 const standInSession = {
   getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
   setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), webRequest: { onBeforeRequest() {} },
+  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
+  webRequest: { onBeforeRequest() {} },
 };
 const created = [];
 // The native menus the manager pops up: their templates.
@@ -432,8 +433,45 @@ test("page zoom: steps from the panel and the page's keys, not Wingman's text", 
     key({ key: "r", shift: true });
     key({ key: "r" });
     assert.deepEqual(contents.reloads, ["fresh", "reload"]);
+    // AltGr can be reported as Control+Alt by a Windows keyboard.
+    assert.equal(key({ key: "r", alt: true }), false);
+    assert.equal(key({ key: "w", alt: true }), false);
+    assert.equal(contents.isDestroyed(), false);
+    assert.deepEqual(contents.reloads, ["fresh", "reload"]);
     browser.user.reloadFresh(id);
     assert.equal(contents.reloads.at(-1), "fresh");
+  } finally { browser.dispose(); }
+});
+
+test("a crashed page uncovers the panel and a failed retry replaces the crash notice", { skip }, async () => {
+  const browser = manager("browser-crash");
+  const window = new StandInWindow();
+  const visible = new Set();
+  window.contentView = { addChildView: view => visible.add(view), removeChildView: view => visible.delete(view) };
+  browser.attachWindow(window);
+  try {
+    browser.user.setBounds({ x: 0, y: 0, width: 500, height: 300 });
+    const url = "https://contoso.example/crash";
+    const id = browser.user.open(url);
+    await settle(); await settle();
+    const contents = contentsOf(url);
+    assert.equal(visible.size, 1);
+    contents.emit("did-navigate", {}, url, 500);
+    contents.emit("render-process-gone", {}, { reason: "crashed" });
+    assert.equal(tabView(browser, id).crashed, true);
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: false, url });
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: true, url });
+    assert.equal(visible.size, 1);
+    contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", url, true);
+    assert.equal(tabView(browser, id).crashed, false);
+    assert.equal(tabView(browser, id).failed.error, "ERR_NAME_NOT_RESOLVED");
+    assert.equal(visible.size, 0);
+    contents.emit("did-start-navigation", { isMainFrame: true, url });
+    contents.emit("did-navigate", {}, url, 200);
+    assert.equal(visible.size, 1);
+    assert.equal(tabView(browser, id).failed, null);
   } finally { browser.dispose(); }
 });
 
@@ -475,6 +513,12 @@ test("Back and Forward list the tab's pages in a native menu; choosing one goes 
     // On the first page there is nothing to go back to: the start is blank.
     contents.navigationHistory.goToIndex(1);
     assert.equal(tabView(browser, id).canGoBack, false, "Back does not lead to the blank start");
+    browser.user.back(id);
+    contents.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", key: "ArrowLeft", alt: true });
+    assert.equal(contents.active, 1);
+    const back = await browser.run("back", { tab: id }, {});
+    assert.equal(back.not_executed, true);
+    assert.equal(contents.active, 1);
     // A title with "&" is not a Windows menu accelerator.
     contents.entries[2].title = "Q&A";
     browser.user.historyMenu(id, "forward");

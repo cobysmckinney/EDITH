@@ -26,7 +26,7 @@ const { parseSchedule } = schedule;
 const bots = await import("../src/bots.js");
 const data = await import("../src/desktop/data.js");
 const botsData = await import("../src/desktop/bots-data.js");
-const { runDirectJobHere } = await import("../src/scheduler.js");
+const { runDirectJobHere, removeScheduledJob } = await import("../src/scheduler.js");
 const { botStatus, runTone } = await import("../src/desktop/renderer/bots-view.js");
 const { outcomeTagClass } = await import("../src/desktop/renderer/outcome-tags.js");
 const { jobErrorText } = await import("../src/desktop/renderer/schedule-view.js");
@@ -201,6 +201,22 @@ test("a direct job's run is recorded the same way, with its error as a list", as
   assert.equal(run.outcome, "Failed");
   assert.deepEqual(run.errors, ["check host unreachable"]);
   assert.equal(data.scheduleView().jobs.find((entry) => entry.id === job.id).recentRuns[0].errors[0], "check host unreachable");
+});
+
+test("removing a task during a direct check prevents a late record and notification", async () => {
+  const job = schedule.addJob({ name: "Health", schedule: "every 1h", prompt: "Run the checks." });
+  const notices = [];
+  const result = await runDirectJobHere(job, {
+    kind: { run: async () => {
+      removeScheduledJob(job.id);
+      return { outcome: "Finished", reply: "Late result", notify: "Check complete" };
+    } },
+    notify: notice => notices.push(notice),
+  });
+  assert.equal(result.outcome, "Removed");
+  assert.equal(result.runRecord, undefined);
+  assert.equal(records.lastRun(job.id), null);
+  assert.deepEqual(notices, []);
 });
 
 test("the welcome screen's recent runs read old and new records alike", () => {

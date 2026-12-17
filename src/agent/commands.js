@@ -8,7 +8,7 @@ import { findProfile, profileLine } from "../subagents/profiles.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
-import { MAX_ATTACHMENTS } from "../attachments.js";
+import { checkAttachmentFiles, describeAttachments, MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
 import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
@@ -16,22 +16,12 @@ import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 import { MODE_NAMES, modeName } from "../approval-wording.js";
+import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
-const MAX_TASK_TEXT_CHARS = 50000;
 // A task id as Wingman makes them (randomUUID).
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // What /continue sends when it is given no message.
 const CONTINUE_TEXT = "Continue.";
-
-// Splits "/name rest" into a lower-cased command word and its argument.
-function parseInput(input) {
-  const separator = input.search(/\s/);
-  return {
-    isCommand: input.startsWith("/"),
-    command: (separator < 0 ? input : input.slice(0, separator)).toLowerCase(),
-    argument: separator < 0 ? "" : input.slice(separator).trim(),
-  };
-}
 
 export function installCommands(ctx) {
   const { ui, display } = ctx;
@@ -101,6 +91,7 @@ export function installCommands(ctx) {
   // /task new: the next message starts a new task instead of continuing this one.
   function newTaskCommand() {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a new task.");
+    ctx.cancelUnreadFollowUp();
     const closed = ctx.closeOpenTask();
     ctx.checkpoint(readTunables().tunables);
     return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
@@ -166,20 +157,31 @@ export function installCommands(ctx) {
       "an action whose effect is unknown still is not repeated automatically.");
   }
 
-  // The staged attachments and those offered with this message, within the
-  // limit; staging is emptied, since they now belong to this request.
-  function takeAttachments(offered) {
-    const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
-    ctx.stagedAttachments = [];
-    return attachments;
+  // Check every file before starting a request. A failed read must not
+  // change the outcome of the previous task or consume a draft.
+  function startMessage(offered, request) {
+    const attachments = [...ctx.stagedAttachments, ...offered.attachments];
+    if (attachments.length > MAX_ATTACHMENTS) {
+      return display("Attach", `At most ${MAX_ATTACHMENTS} attachments per message. Remove some files and try again.`);
+    }
+    let attachmentText;
+    try {
+      checkAttachmentFiles(attachments);
+      attachmentText = describeAttachments(attachments);
+    } catch (error) { return display("Attach", error.message); }
+    const accepted = () => {
+      ctx.stagedAttachments = [];
+      offered.onMessageAccepted?.();
+    };
+    return ctx.startRequest({ ...request, run: current => request.run(current, { attachments, attachmentText, accepted }) });
   }
 
   // Runs text as a turn. linkedTaskId continues the active task (/continue);
   // without it the text starts a new task.
   function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
-    return ctx.startRequest({
-      kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage,
-      run: (current) => ctx.runTurn(text, current, takeAttachments(offered), linkedTaskId),
+    return startMessage(offered, {
+      kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage, linkedTaskId,
+      run: (current, files) => ctx.runTurn(text, current, files, linkedTaskId),
     });
   }
 
@@ -216,13 +218,13 @@ export function installCommands(ctx) {
     return ui.toggleCollapsed();
   }
 
-  function runSkillCommand(argument) {
+  function runSkillCommand(argument, offered) {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a workflow.");
     const [, name, task] = /^run\s+(\S+)\s*([\s\S]*)$/i.exec(argument) || [];
     const skill = ctx.userSkills.find((s) => s.name.toLowerCase() === name?.toLowerCase());
     if (!skill) return display("Skills", `Unknown workflow: ${name || ""}. Use /skills to list workflows.`);
     if (!task?.trim()) return display("Skills", `Usage: /skills run ${skill.name} <task>\n${skill.example || "Describe the outcome and application or files to use."}`);
-    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`);
+    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`, offered);
   }
 
   // The learning curator on demand: merge near-duplicate learned skills and
@@ -248,11 +250,11 @@ export function installCommands(ctx) {
     } catch (err) { return display("Skills", err.message); }
   }
 
-  async function skillsCommand(argument, { raw = argument } = {}) {
+  async function skillsCommand(argument, { raw, offered }) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
     if (arg === "path") return display("Skills Path", `Built-in skills ship with Wingman. User skills: ${SKILLS_DIR}`);
-    if (arg.startsWith("run ")) return runSkillCommand(argument);
+    if (/^run\s/.test(arg)) return runSkillCommand(argument, offered);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
     // Files in ~/.edith/skills that did not load, with the reason.
@@ -315,7 +317,7 @@ export function installCommands(ctx) {
     } catch (err) { return display("Tools", err.message); }
   }
 
-  function startAuthorSkill(argument, { raw }) {
+  function startAuthorSkill(argument, { raw, offered }) {
     const skillName = argument.trim().split(/\s+/)[0];
     if (!skillName) return display("Author skill", "Usage: /author-skill <name> [description]");
     // The names save_skill accepts: those of every learned skill.
@@ -326,14 +328,14 @@ export function installCommands(ctx) {
       return display("Author skill", "That name belongs to a built-in skill. Choose a different name.");
     }
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return ctx.startRequest({ kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
-      run: (current) => ctx.authorSkillCommand(argument, current) });
+    return startMessage(offered, { kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
+      run: (current, files) => ctx.authorSkillCommand(argument, current, files) });
   }
 
   // /learn <source>: read a folder, document, page or described workflow and
   // save what it says as skills. Attached files count as the source too.
   function startLearn(argument, { raw, offered }) {
-    const attached = ctx.stagedAttachments.length + offered.length > 0;
+    const attached = ctx.stagedAttachments.length + offered.attachments.length > 0;
     const source = argument.trim() || (attached ? "the attached files" : "");
     if (!source) {
       return display("Learn", "Usage: /learn <what to learn from>\n" +
@@ -345,8 +347,8 @@ export function installCommands(ctx) {
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return ctx.startRequest({ kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
-      run: (current) => ctx.learnCommand(source, current, takeAttachments(offered)) });
+    return startMessage(offered, { kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
+      run: (current, files) => ctx.learnCommand(source, current, files) });
   }
 
   // /exit ends this agent, unless its host decides whether Wingman closes
@@ -419,11 +421,14 @@ export function installCommands(ctx) {
 
   // options.attachments: files already stored by storeAttachment*.
   async function submit(raw, options = {}) {
-    const offered = Array.isArray(options.attachments) ? options.attachments : [];
-    const input = raw.trim() || (offered.length ? "Please look at the attached files." : "");
+    const attachments = Array.isArray(options.attachments) ? options.attachments : [];
+    const input = raw.trim() || (attachments.length ? "Please look at the attached files." : "");
     if (!input || ctx.closed) return;
+    const offered = { attachments, onMessageAccepted: options.onMessageAccepted };
 
-    const { isCommand, command, argument } = parseInput(input);
+    // A browser note prefixed to plain text can start with a slash. Only
+    // the command the user actually typed in the composer is a command.
+    const { isCommand, command, argument } = options.plainText ? { isCommand: false } : parseInput(input);
     const handler = isCommand ? commandTable.get(command) : null;
     // The user acting replaces a paused task's automatic continuation
     // (/stop reports it itself). options.housekeeping: a host button that

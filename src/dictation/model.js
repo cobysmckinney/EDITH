@@ -70,9 +70,9 @@ export function modelPaths(manifest, directory = modelDirectory(manifest)) {
 
 // A file left by an earlier, interrupted download is kept when it already
 // matches, so a second try fetches only what is missing.
-async function alreadyVerified(entry, path) {
+async function alreadyVerified(entry, path, signal) {
   if (fileSize(path) !== entry.size) return false;
-  const { size, sha256 } = await hashFile(path);
+  const { size, sha256 } = await hashFile(path, { signal });
   if (size === entry.size && sha256 === entry.sha256) return true;
   rmSync(path, { force: true });
   return false;
@@ -85,6 +85,7 @@ async function alreadyVerified(entry, path) {
 // file is not asked again (baseUrl: a single one).
 export async function downloadModel(manifest, { directory = modelDirectory(manifest), baseUrl, baseUrls = baseUrl ? [baseUrl] : modelBaseUrls(manifest),
   downloads, onProgress = () => {}, signal } = {}) {
+  signal?.throwIfAborted();
   const places = [...baseUrls];
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   rmSync(join(directory, COMPLETE_MARKER), { force: true });
@@ -93,11 +94,12 @@ export async function downloadModel(manifest, { directory = modelDirectory(manif
   for (const entry of manifest.files) {
     signal?.throwIfAborted();
     const path = join(directory, entry.file);
-    if (!await alreadyVerified(entry, path)) await downloadModelFile(entry, path, places, {
+    if (!await alreadyVerified(entry, path, signal)) await downloadModelFile(entry, path, places, {
       downloads, signal, onProgress: received => onProgress({ received: done + Math.min(received, entry.size), total }) });
     done += entry.size;
     onProgress({ received: done, total });
   }
+  signal?.throwIfAborted();
   writeFileSync(join(directory, COMPLETE_MARKER), `${JSON.stringify({ id: manifest.id,
     files: Object.fromEntries(manifest.files.map(entry => [entry.file, entry.sha256])) })}\n`);
 }

@@ -10,7 +10,7 @@
 // never overwrites a notebook that changed while it ran, and is skipped when
 // learning is off (LEARNING=off). Whatever stays queued is shown to the bot's
 // next unattended run instead (botRunPrompt).
-import { findBot, readNotebook, writeNotebook, notebookVersion, pendingChat, clearPendingChat, markChatReviewed, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
+import { findBot, readNotebook, writeNotebook, pendingChat, clearPendingChat, markChatReviewed, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
 import { readLearningConfig } from "./learning/state.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -95,13 +95,12 @@ export async function reviewBotChat(id, { callModel, signal }) {
   const proposal = parseReview(reply?.text);
   if (!proposal) return { status: "unreadable" };
   if (!proposal.change) { clearPendingChat(id, through); return { status: "unchanged" }; }
-  // A run or the user wrote the notebook while the model was thinking.
-  if (readNotebook(id) !== notebook) return { status: "conflict" };
   let written;
-  try { written = writeNotebook(id, proposal.notebook, { by: "review" }); }
+  try { written = writeNotebook(id, proposal.notebook, { by: "review" }, notebook); }
   catch (error) { markChatReviewed(id, through); return { status: "rejected", reason: error.message }; }
+  if (written.conflict !== undefined) return { status: "conflict" };
   clearPendingChat(id, through);
-  return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: notebookVersion(id) } : { status: "unchanged" };
+  return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: written.noticeVersion } : { status: "unchanged" };
 }
 
 // Every review in this process. botChatReviewsIdle is for tests only: a

@@ -5,11 +5,27 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { laneArguments, MACHINE_GUARD, mergeReports, parseArguments, powershellLane, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
+import { laneArguments, MACHINE_GUARD, mergeReports, parseArguments, powershellLane, runLanes, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
 import { POWERSHELL_LANE, PROCESS_LANE, PROCESS_LANE_CONCURRENCY } from "./helpers/lanes.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const TEST_FOLDER = new URL("./", import.meta.url);
+
+test("small Windows runners finish one lane before starting the next, including after failure", async () => {
+  for (const [platform, cpus, serial] of [["win32", 4, true], ["win32", 8, false], ["linux", 4, false]]) {
+    const order = [];
+    const results = await runLanes(["main", "process"], async (lane) => {
+      order.push(lane);
+      await Promise.resolve();
+      order.push(lane + " done");
+      return lane === "process";
+    }, { platform, cpus });
+    assert.deepEqual(results, [false, true]);
+    assert.deepEqual(order, serial
+      ? ["main", "main done", "process", "process done"]
+      : ["main", "process", "main done", "process done"]);
+  }
+});
 
 test("every process-lane name is a test file here, once", () => {
   const files = new Set(readdirSync(TEST_FOLDER));
@@ -57,7 +73,7 @@ import test, { after } from "node:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 const { fixtureHome } = await import(${JSON.stringify(helper)});
-const before = { home: process.env.HOME, cwd: process.cwd(), extra: process.env.EDITH_HARNESS_PROBE };
+const before = { home: process.env.HOME, data: process.env.WINGMAN_HOME, cwd: process.cwd(), extra: process.env.EDITH_HARNESS_PROBE };
 const fixture = fixtureHome("harness-probe", { workspace: true, env: { EDITH_HARNESS_PROBE: "set" } });
 const events = [];
 fixture.quitAfter({ quit: async () => { events.push("agent quit, folder " + existsSync(fixture.root)); } });
@@ -65,14 +81,15 @@ fixture.teardown(() => events.push("first teardown"));
 fixture.teardown(() => events.push("second teardown"));
 test("inside", () => {
   if (process.env.HOME !== fixture.home || process.env.USERPROFILE !== fixture.home || homedir() !== fixture.home) throw new Error("HOME is not the fixture");
+  if (process.env.WINGMAN_HOME) throw new Error("inherited data folder");
   if (process.cwd() !== fixture.workspace || process.env.EDITH_HARNESS_PROBE !== "set") throw new Error("not in the workspace");
 });
 after(() => writeFileSync(${JSON.stringify(record)}, JSON.stringify({ events, root: fixture.root, gone: !existsSync(fixture.root),
-  restored: process.env.HOME === before.home && process.cwd() === before.cwd && process.env.EDITH_HARNESS_PROBE === before.extra })));
+  restored: process.env.HOME === before.home && process.env.WINGMAN_HOME === before.data && process.cwd() === before.cwd && process.env.EDITH_HARNESS_PROBE === before.extra })));
 `);
   // A runner of its own: without NODE_TEST_CONTEXT, which tells a child of
   // this runner to report to it instead.
-  const env = { ...process.env };
+  const env = { ...process.env, WINGMAN_HOME: join(scratch, "outside") };
   delete env.EDITH_HARNESS_PROBE;
   delete env.NODE_TEST_CONTEXT;
   const run = spawnSync(process.execPath, ["--test", file], { cwd: scratch, encoding: "utf8", env });
@@ -129,6 +146,13 @@ test("parent", async (t) => { await t.test("child fails", () => { throw new Erro
   assert.deepEqual(Object.keys(report.files), ["probe.test.mjs"]);
   assert.deepEqual(report.failed, [{ file: "probe.test.mjs", name: "fails" }, { file: "probe.test.mjs", name: "parent" }]);
   assert.doesNotMatch(JSON.stringify(report), /secret detail|nested/);
+});
+
+test("tests that start installed PowerShell hosts use the limited-concurrency process lane", () => {
+  for (const name of readdirSync(TEST_FOLDER).filter((name) => name.endsWith(".test.js"))) {
+    const source = readFileSync(new URL(name, TEST_FOLDER), "utf8");
+    if (/from ["']\.\/powershells\.js["']/.test(source)) assert.ok(PROCESS_LANE.includes(name), name);
+  }
 });
 
 test("the powershell lane names test files that start processes, once each", () => {

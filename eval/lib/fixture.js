@@ -4,11 +4,12 @@
 // skills (eval/skills/<name>.md). Like test/helpers/fixture-home.js, but for a child
 // process: the run's process gets this home in its environment, so the
 // user's own data folder and files are never read or changed.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataDir as resolveDataDir } from "../../src/data-dir.js";
+import { removeTreeSync } from "../../src/core/remove-tree.js";
 import { isInside } from "./paths.js";
 
 export const SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
@@ -20,10 +21,20 @@ const FIXTURE_SETTINGS = new Set(["RECOVERY_ENABLED", "LEARNING", "CONTEXT_TOKEN
 
 // fixturesDir: eval/fixtures. settings: the provider's, then the task's
 // own (null leaves a setting out). skills: personal skill names. Returns { root, home, dataDir, workspace, remove() }.
-export function createFixture(taskId, fixturesDir, { settings = {}, skills = [], skillsDir = SKILLS_DIR } = {}) {
+export function createFixture(taskId, fixturesDir, options = {}) {
   const temporary = realpathSync.native(tmpdir());
   const root = realpathSync.native(mkdtempSync(join(temporary, `wingman-eval-${taskId}-`)));
   if (!isInside(temporary, root)) throw new Error("The eval fixture must be in the temporary folder.");
+  const remove = () => removeTreeSync(root, CLEANUP_RETRIES);
+  try {
+    return { root, ...populate(root, taskId, fixturesDir, options), remove };
+  } catch (error) {
+    try { remove(); } catch { /* report the setup failure */ }
+    throw error;
+  }
+}
+
+function populate(root, taskId, fixturesDir, { settings = {}, skills = [], skillsDir = SKILLS_DIR }) {
   const home = join(root, "home");
   // The folder Wingman would use in this home, as src/data-dir.js decides it.
   const dataDir = resolveDataDir({ home, env: {} });
@@ -43,8 +54,5 @@ export function createFixture(taskId, fixturesDir, { settings = {}, skills = [],
     if (value !== undefined && value !== null) lines.push(`${key}=${value}`);
   }
   writeFileSync(join(dataDir, "config"), `${lines.join("\n")}\n`);
-  return {
-    root, home, dataDir, workspace,
-    remove() { rmSync(root, { recursive: true, force: true, ...CLEANUP_RETRIES }); },
-  };
+  return { home, dataDir, workspace };
 }

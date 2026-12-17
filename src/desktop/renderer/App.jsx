@@ -222,13 +222,15 @@ export function App() {
       if (restore.text) handlers.restoreUnsent(restore.chatId, restore.text);
     }
   }, []);
-  // Before Restart: what the next window brings back, returned for Restart
-  // to hand to main. The open chat's message box is on screen, or its draft
-  // was kept when it went away.
+  // A read-only composer shows unconfirmed dictation. Keep the underlying
+  // draft for a restart or when adding a suggestion from a panel.
+  const draftText = chatId => {
+    const input = document.getElementById('input');
+    return input && !input.readOnly ? input.value : handlers.savedDraft(chatId)?.text ?? '';
+  };
   const prepareRestart = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
-    const input = document.getElementById('input');
-    const text = input && typeof input.value === 'string' ? input.value : handlers.savedDraft(chatId)?.text ?? '';
+    const text = draftText(chatId);
     return saveRestartRestore({ chatId, text });
   }, []);
   const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
@@ -332,7 +334,7 @@ export function App() {
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
   const askWingman = useStableCallback(text => {
-    const draft = document.getElementById('input')?.value ?? handlers.savedDraft(selectedId)?.text ?? '';
+    const draft = draftText(selectedId);
     requests.compose(draft.trim() ? `${draft}\n\n${text}` : text);
     if (browserSolo) showChatInView(null);
   });

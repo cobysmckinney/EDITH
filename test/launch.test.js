@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,7 @@ import { machineFolders, powerShellHost, powerShellPath, windowsFolder, windowsP
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(() => removeTree(directory));
   return directory;
 }
 
@@ -98,11 +99,19 @@ test('two launches that unpack at the same moment both end with the one complete
 
 // Starts a program that idles (this Node.js, or a copy of it) and resolves a
 // function that ends it and waits until it is gone.
-const IDLE_NODE = ['-e', 'setTimeout(() => {}, 120000)'];
+const IDLE_NODE = ['-e', 'process.stdout.write("ready"); setTimeout(() => {}, 120000)'];
 async function startIdleProgram(executable, cwd, args = IDLE_NODE) {
-  const child = spawn(executable, args, { cwd, stdio: 'ignore', windowsHide: true });
+  // Windows can still rename the working folder after the spawn event,
+  // before the child has opened it. Wait for the child to run its script.
+  const stdio = args === IDLE_NODE ? ['ignore', 'pipe', 'ignore'] : 'ignore';
+  const child = spawn(executable, args, { cwd, stdio, windowsHide: true });
   const exited = new Promise(resolve => child.once('exit', resolve));
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', () => reject(new Error('The idle program exited before it was ready.')));
+    if (child.stdout) child.stdout.once('data', resolve);
+    else child.once('spawn', resolve);
+  });
   return () => { child.kill(); return exited; };
 }
 
@@ -154,7 +163,7 @@ function linkTo(t, target) {
   symlinkSync(fileURLToPath(new URL(target, import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
   t.after(() => {
     try { unlinkSync(link); } catch { /* already gone */ }
-    if (!existsSync(link)) rmSync(parent, { recursive: true, force: true });
+    if (!existsSync(link)) removeTree(parent);
   });
   return link;
 }

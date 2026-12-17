@@ -18,6 +18,9 @@ const MAX_RECORDS = MAX_ITEMS;
 // 40,000-character pages; the rest of the 60,000-character tool-result
 // budget is for the handle, hash, header and warnings.
 const MAX_PAGE_CHARS = 40_000;
+// Leave 12,000 characters for the other fields even on a full page. A
+// 200-column export can then use descriptive names on every page.
+const MAX_HEADER_CHARS = 8_000;
 const MAX_HANDLES = 32;
 const TIME_MS = 5_000;
 // Includes worker startup and loading pdf.js, not only parsing.
@@ -127,7 +130,7 @@ function csv(text, separator, signal, deadline) {
 }
 function csvResult(rows, truncated) {
   const header = rows.shift()?.cells ?? null;
-  if (header && JSON.stringify(header).length > 1_000) throw new Error('CSV header exceeds the extraction output limit.');
+  if (header && JSON.stringify(header).length > MAX_HEADER_CHARS) throw new Error('CSV header exceeds the extraction output limit.');
   // A blank line at the end of the file is not a record with one empty cell.
   while (header && header.length > 1 && rows.length && rows.at(-1).cells.length === 1 && rows.at(-1).cells[0] === '') rows.pop();
   for (const row of rows) if (row.cells.length !== header.length) throw new Error(`Malformed CSV: inconsistent column count at row ${row.row}.`);

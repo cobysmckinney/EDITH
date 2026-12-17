@@ -163,6 +163,30 @@ test("a run due while offline waits, keeps its slot, and starts once when the ne
   assert.ok(recorded.includes("scheduled_job_network_back"));
 });
 
+test("stopping during a provider check leaves the due run for the next scheduler", async () => {
+  for (const online of [true, false]) {
+    const job = dueJob();
+    const checking = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const runs = [];
+    const loop = scheduler.startScheduler({
+      networkReady() { checking.resolve(); return answer.promise; },
+      runJob: async (entry) => { runs.push(entry.id); return { outcome: "Finished" }; },
+    });
+    const tick = loop.tick();
+    await checking.promise;
+    assert.equal(loop.running, true);
+    assert.equal(loop.runInFlight, false, "a provider check alone does not delay an update restart");
+    loop.stop({ endRun: true });
+    answer.resolve(online);
+    await tick;
+    assert.equal(await loop.idle(), true);
+    assert.deepEqual(runs, []);
+    assert.deepEqual(schedule.findJob(job.id), job);
+    schedule.removeJob(job.id);
+  }
+});
+
 test("the network is checked once per round of due runs, not once per run", async () => {
   dueJob("First"); dueJob("Second"); dueJob("Third");
   const { network, runs, loop, tick } = fakeScheduler();
@@ -175,6 +199,45 @@ test("the network is checked once per round of due runs, not once per run", asyn
     // Checked again after each run, since a run can take a long time.
     assert.equal(network.checks, 1 + 3);
   } finally { loop.stop(); }
+});
+
+test("Pause scheduling during a network check or an earlier run keeps the remaining slots", async () => {
+  const first = dueJob("First");
+  const second = dueJob("Second");
+  let pauseOnCheck = true;
+  const runs = [];
+  const pause = () => writeFileSync(CONFIG_PATH, "SCHEDULER_ENABLED=0\n");
+  const resume = () => writeFileSync(CONFIG_PATH, "SCHEDULER_ENABLED=1\n");
+  const loop = scheduler.startScheduler({
+    networkReady: async () => { if (pauseOnCheck) pause(); return true; },
+    runJob: async (entry) => { runs.push(entry.id); pause(); return { outcome: "Finished" }; },
+  });
+  try {
+    await loop.tick();
+    assert.deepEqual(runs, []);
+    assert.deepEqual(schedule.readJobs(), [first, second]);
+    resume();
+    pauseOnCheck = false;
+    await loop.tick();
+    assert.deepEqual(runs, [first.id]);
+    assert.deepEqual(schedule.findJob(second.id), second);
+    resume();
+    await loop.tick();
+    assert.deepEqual(runs, [first.id, second.id]);
+  } finally { loop.stop(); }
+});
+
+test("a job edited during the network check runs and reports under its new name", async () => {
+  const job = dueJob();
+  const seen = [];
+  const loop = scheduler.startScheduler({
+    networkReady: async () => { schedule.updateJob(job.id, { name: "Updated", prompt: "New instructions." }); return true; },
+    runJob: async (entry) => { seen.push(entry.prompt); return { outcome: "Crashed" }; },
+    onEvent: (event) => seen.push(event.job.name),
+    notify: async (notice) => seen.push(notice.title),
+  });
+  try { await loop.tick(); } finally { loop.stop(); }
+  assert.deepEqual(seen, ["Updated", "New instructions.", "Wingman · Updated", "Updated"]);
 });
 
 test("a run waits for the network at most its limit of waking time, then runs and reports itself", async () => {

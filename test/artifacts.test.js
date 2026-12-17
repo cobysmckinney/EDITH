@@ -6,7 +6,7 @@
 import test, { after } from "node:test";
 import { removeTree } from "./helpers/fixture-home.js";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -22,6 +22,7 @@ after(() => {
 });
 
 const { ARTIFACTS_DIR } = await import("../src/constants.js");
+const { requireArtifactFile, saveArtifactCopy } = await import("../src/desktop/artifact-files.js");
 const { formatNumber, isDateFormat } = await import("../src/artifacts/number-formats.js");
 const { buildXlsx, normalizeSheets } = await import("../src/documents/xlsx-writer.js");
 const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
@@ -49,6 +50,25 @@ const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js"
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
 const { filesArtifact, pickedKey } = await import("../src/desktop/renderer/panel-view.js");
 const { default: JSZip } = await import("jszip");
+
+test("the Files panel reports missing and replaced documents before opening or revealing them", async () => {
+  const missing = join(fixture, "missing.pdf");
+  await assert.rejects(requireArtifactFile(missing), /moved or deleted/);
+  await assert.rejects(requireArtifactFile(fixture), /no longer a file/);
+  await assert.rejects(saveArtifactCopy(missing, join(fixture, "elsewhere.pdf")), /moved or deleted/);
+});
+
+test("Save a copy needs a different file, including when the original has a second name", async () => {
+  const original = join(fixture, "original.html"), alias = join(fixture, "alias.html"), copy = join(fixture, "copy.html");
+  writeFileSync(original, "original");
+  linkSync(original, alias);
+  await assert.rejects(saveArtifactCopy(original, original), /original file/);
+  await assert.rejects(saveArtifactCopy(original, alias), /original file/);
+  assert.equal(await saveArtifactCopy(original, copy), "copy.html");
+  assert.equal(readFileSync(copy, "utf8"), "original");
+  assert.equal(readFileSync(original, "utf8"), "original");
+  await assert.rejects(saveArtifactCopy(original, fixture), error => !error.message.includes(fixture) && /could not be saved/.test(error.message));
+});
 
 // A small solid PNG, built by hand.
 function png(width, height) {
@@ -104,6 +124,17 @@ test("number formats show a value as Excel would", () => {
   assert.equal(isDateFormat("yyyy-mm-dd"), true);
   assert.equal(isDateFormat("#,##0.00"), false);
   assert.equal(isDateFormat("\"day\" 0"), false, "letters in quoted text are not date parts");
+});
+
+test("conditional formats keep the signed number instead of applying the wrong label or scale", () => {
+  const scaled = '[>=1000000]$#,##0.0,,"M";[>=1000]$#,##0.0,"K";$#,##0';
+  const labelled = '[Red][<0]"Loss "$#,##0;"Gain "$#,##0';
+  for (const code of [scaled, labelled, '[=0]"None";yyyy-mm-dd', '[<>10]0.00;0%']) {
+    for (const value of [500, -5000, 0, 1200000]) assert.equal(formatNumber(value, code), String(value));
+  }
+  assert.equal(formatNumber(0.25, '"[>=0] "0%'), "[>=0] 25%");
+  assert.equal(formatNumber(0.25, '\\[>=\\]0%'), "[>=]25%");
+  assert.equal(formatNumber(-2, '0;[Red](0)'), "(2)");
 });
 
 test("a long or repetitive number format costs little and still reads as before (#385)", () => {
@@ -284,6 +315,66 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
 });
 
+test("hidden tabs do not crowd visible sheets out of the workbook preview", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const main = "xl/workbook.xml";
+  const xml = await zip.file(main).async("string");
+  const hidden = Array.from({ length: 50 }, (_, index) =>
+    `<sheet name="Hidden${index}" sheetId="${index + 4}" state="veryHidden" r:id="rId${index + 4}"/>`).join("");
+  zip.file(main, xml.replace("<sheets>", `<sheets>${hidden}`), { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  assert.deepEqual(book.sheets.map(sheet => sheet.name), ["Sales", "Notes"]);
+  assert.deepEqual(book.warnings, []);
+});
+
+test("a large sheet still shows the merged headings declared after the last preview row", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const part = "xl/worksheets/sheet1.xml";
+  const sheet = (await zip.file(part).async("string"))
+    .replace("</sheetData>", '<row r="2001"><c r="A2001"><v>8888</v></c></row></sheetData>')
+    .replace('<mergeCell ref="A5:B6"/>', '<mergeCell ref="A2001:B2002"/><mergeCell ref="A1:B1"/>')
+    .replace('mergeCells count="1"', 'mergeCells count="2"');
+  zip.file(part, sheet, { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  const [sales] = book.sheets;
+  assert.equal(sales.truncated, true);
+  assert.equal(sales.lastRow, 4);
+  assert.deepEqual(sales.merges, [{ row: 1, column: 1, lastRow: 1, lastColumn: 2 }]);
+  const html = renderWorkbookHtml(book);
+  assert.match(html, /<td [^>]*colspan="2"[^>]*>Region<\/td>/);
+  assert.doesNotMatch(html, />8888<|>Q1</);
+});
+
+test("inline phonetic annotations stay out of cell text and missing results stay unknown", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const file = "xl/worksheets/sheet2.xml";
+  const xml = await zip.file(file).async("string");
+  const cells = '<c r="B1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c>' +
+    '<c r="C1" t="b"><f>A1&gt;0</f></c><c r="D1" t="b"><v>0</v></c>' +
+    '<c r="E1" t="s"><f>A1</f><v/></c><c r="F1" t="d"><v>2026-12-17T08:30:00</v></c>';
+  zip.file(file, xml.replace("</row>", cells + "</row>"), { createFolders: false });
+  const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+  assert.deepEqual(book.sheets[1].rows[0].cells.map(cell => cell.text), ["3", "東京", "=A1>0", "FALSE", "=A1", "2026-12-17T08:30:00"]);
+});
+
+test("a workbook preview uses its own date system without shifting elapsed time", async () => {
+  const zip = await JSZip.loadAsync(await styledWorkbook());
+  const main = "xl/workbook.xml";
+  const xml = await zip.file(main).async("string");
+  for (const flag of ["true", "1", "false", "0"]) {
+    zip.file(main, xml.replace("<sheets>", `<workbookPr date1904="${flag}"/><sheets>`), { createFolders: false });
+    const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
+    assert.equal(book.sheets[0].rows[1].cells[2].text, ["true", "1"].includes(flag) ? "2030-11-27" : "2026-11-26");
+  }
+  assert.equal(formatNumber(0, "yyyy-mm-dd", { date1904: true }), "1904-01-01");
+  assert.equal(formatNumber(1.5, "[h]:mm", { date1904: true }), "36:00");
+  assert.equal(formatNumber(0.5, "yyyy-mm-dd hh:mm"), "1900-01-00 12:00");
+  assert.equal(formatNumber(1, "yyyy-mm-dd"), "1900-01-01");
+  assert.equal(formatNumber(59, "yyyy-mm-dd"), "1900-02-28");
+  assert.equal(formatNumber(60.5, "yyyy-mm-dd hh:mm"), "1900-02-29 12:00");
+  assert.equal(formatNumber(61, "yyyy-mm-dd"), "1900-03-01");
+});
+
 test("a workbook preview shows text stored with _xHHHH_ escapes as Excel does (#658)", async () => {
   const book = parseWorkbook(await styledWorkbook({ text: "one_x000D_\ntwo _x0041_ _x005F_x0041_ _x0007_" }));
   assert.equal(book.sheets[0].rows[1].cells[0].text, "one\r\ntwo A _x0041_ _x0007_", "a shared string");
@@ -402,6 +493,80 @@ test("charts are drawn from their values for every kind", () => {
   assert.match(chartSvg({ ...base, kind: "doughnut", hole: 55, categories: ["all"], series: [{ name: "s", values: [4], color: null, pointColors: [] }] }), /<circle /, "one whole slice is a ring");
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "bar", series: [{ name: "none", values: [null, null, null], color: null, pointColors: [] }] }));
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "pie", series: [{ name: "zero", values: [0, 0, 0], color: null, pointColors: [] }] }));
+});
+
+test("stacked charts keep negative values below zero and the axis covers the full range", () => {
+  const series = (values) => ({ name: "Sales", values });
+  const chart = { kind: "bar", categories: ["Q1"], stacked: true, series: [series([-3]), series([2]), series([-6])] };
+  for (const horizontal of [false, true]) {
+    const svg = chartSvg({ ...chart, horizontal });
+    const bars = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+      .map((match) => match.slice(1).map(Number));
+    assert.equal(bars.length, 3);
+    const [[x1, y1, w1, h1], [x2, y2, w2, h2], [x3, y3, w3, h3]] = bars;
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, a + " near " + b);
+    assert.ok(bars.every(([, , width, height]) => width > 0 && height > 0));
+    if (horizontal) { near(x1 + w1, x2); near(x3 + w3, x1); near(w3, 2 * w1); }
+    else { near(y2 + h2, y1); near(y1 + h1, y3); near(h3, 2 * h1); }
+    assert.match(svg, />-10<\/text>/);
+  }
+  const peak = chartSvg({ ...chart, stacked: false, series: [series([8.1])] });
+  assert.match(peak, />10<\/text>/, "round the upper tick up to cover the highest value");
+  for (const values of [[Number.MIN_VALUE], [-1e308, 1e308]]) {
+    const extreme = chartSvg({ kind: "bar", categories: values.map(String), series: [series(values)] });
+    assert.doesNotMatch(extreme, /NaN|Infinity|undefined/);
+    assert.doesNotMatch(extreme, /height="0"/);
+  }
+});
+
+test("scatter plots keep each series' x coordinates, uneven spacing and missing pairs", () => {
+  const points = (axis, values) => `<c:${axis}Val><c:numLit>` + values.map((value, index) => value === null ? "" :
+    `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`).join("") + `</c:numLit></c:${axis}Val>`;
+  const series = (name, x, y) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx>${points("x", x)}${points("y", y)}</c:ser>`;
+  const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:scatterChart>' +
+    series("A", [-2, 0, 8], [-1, 2, 4]) + series("B", [8, null, -2], [3, 3, 2]) +
+    '</c:scatterChart></c:plotArea></c:chart></c:chartSpace>';
+  const chart = chartOf(xml, {}, () => {});
+  assert.deepEqual(chart.series.map((item) => item.xValues), [[-2, 0, 8], [8, null, -2]]);
+  const svg = chartSvg(chart);
+  const x = [...svg.matchAll(/<circle cx="([\d.]+)"/g)].map((match) => Number(match[1]));
+  assert.equal(x.length, 5, "a point with no x coordinate is skipped");
+  assert.equal(x[0], x[4]);
+  assert.equal(x[2], x[3]);
+  assert.ok(x[0] < x[1] && x[1] < x[2]);
+  assert.ok(Math.abs((x[2] - x[1]) / (x[1] - x[0]) - 4) < 0.001);
+  const outline = presentationOutline({ slides: [{ elements: [{ type: "chart", chart }] }] });
+  assert.match(outline.text, /A: \(-2, -1\), \(0, 2\), \(8, 4\)/);
+  assert.match(outline.text, /B: \(8, 3\), \(, 3\), \(-2, 2\)/);
+  const uneven = chartOf(xml.replace("</c:scatterChart>", series("C", [], [4]) +
+    '<c:ser>' + points("y", [4, 7]) + '</c:ser></c:scatterChart>'), {}, () => {});
+  assert.deepEqual(uneven.series[2].xValues, [null], "an explicitly empty x axis has no observations");
+  assert.deepEqual(uneven.series[3].xValues, [1, 2], "an omitted x axis counts only this series' observations");
+  assert.deepEqual(uneven.series[3].values, [4, 7]);
+});
+
+test("scatter plots with more than 60 observations still draw every point", () => {
+  const values = Array.from({ length: 125 }, (_unused, at) => at % 9);
+  const svg = chartSvg({ kind: "scatter", categories: values.map((_v, at) => String(at)), series: [{ name: "A", values }] });
+  assert.doesNotMatch(svg, /<polyline|NaN|Infinity/);
+  assert.equal((svg.match(/<circle |M[\d.]+ [\d.]+h0.01/g) ?? []).length, values.length);
+});
+
+test("a chart can store categories and values directly in the slide deck", () => {
+  const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>' +
+    '<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>North &amp; East</c:v></c:pt>' +
+    '<c:pt idx="2"><c:v>West</c:v></c:pt><c:pt idx="3"><c:v>Extra</c:v></c:pt></c:strLit></c:cat>' +
+    '<c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>-4</c:v></c:pt><c:pt idx="1"><c:v> </c:v></c:pt>' +
+    '<c:pt idx="2"><c:v>0</c:v></c:pt><c:pt idx="100000"><c:v>42</c:v></c:pt></c:numLit></c:val></c:ser>' +
+    '</c:barChart></c:plotArea></c:chart></c:chartSpace>';
+  const chart = chartOf(xml, {}, () => {});
+  assert.deepEqual(chart.categories, ["North & East", "", "West"]);
+  assert.deepEqual(chart.series[0].values, [-4, null, 0]);
+  const svg = chartSvg(chart);
+  assert.match(svg, /North &amp; East/);
+  assert.equal((svg.match(/<rect /g) ?? []).length, 2);
+  const outline = presentationOutline({ slides: [{ elements: [{ type: "chart", chart }] }] });
+  assert.match(outline.text, /Sales: -4, , 0/);
 });
 
 test("a chart's point indexes are read only within its cache and a fixed limit (#384)", () => {
@@ -568,6 +733,26 @@ test("the artifacts feature is an on-demand group with one mutating and one read
     { blocked: true, message: "Slide 1 chart.series[1].values has 2 numbers for 1 categories; they must match. Nothing was created.", errors: [], diagnostic: "artifact_request_invalid" });
 });
 
+test("an artifact approval covers only the file that was reviewed", async () => {
+  const state = feature.createState({ ui: {} });
+  const approve = feature.definitions.find((item) => item.function.name === "create_artifact").approvalDetail;
+  for (const existing of [false, true]) {
+    const path = join(fixture, `approved-${existing}.html`);
+    const args = { type: "html", title: "Page", html: "<p>New</p>", path, overwrite: true };
+    if (existing) writeFileSync(path, "original");
+    approve(args);
+    writeFileSync(path, "a later save");
+    const refused = await createArtifactTool(args, { state });
+    assert.equal(readFileSync(path, "utf8"), "a later save");
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /changed.*approval/);
+    const fresh = { ...args };
+    approve(fresh);
+    const saved = await createArtifactTool(fresh, { state });
+    assert.equal(saved.action, "artifact_updated", saved.error);
+  }
+});
+
 test("create_artifact writes the file, lists it and tells the interface; a refusal changes nothing", async () => {
   const shown = [];
   const ui = { artifact: (view, options) => shown.push([view.id, view.kind, view.version, options.show, options.card]) };
@@ -623,12 +808,12 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
 
   // A revision is the same artifact, one version on.
   const revised = await createArtifactTool({ type: "html", title: "Page", path: page.path, overwrite: true, html: "<p>again</p>" }, context);
-  assert.deepEqual([revised.action, revised.id, revised.not_loaded], ["artifact_updated", "a1", undefined]);
+  assert.deepEqual([revised.action, revised.id, revised.not_loaded], ["artifact_updated", "a1", undefined], revised.error);
   assert.equal(readFileSync(page.path, "utf8"), "<p>again</p>");
   assert.deepEqual(shown, [["a1", "html", 1, true, true], ["a2", "xlsx", 1, true, true], ["a3", "pptx", 1, true, true], ["a3", "pptx", 2, true, true], ["a1", "html", 2, true, true]]);
   // Replacing the workbook is a new version of the same artifact.
   const replaced = await documents.handlers.write_document({ path: book.path, overwrite: true, sheets: [{ name: "Data", rows: [["B", 4]] }] }, { featureStates: { artifacts: state }, ui });
-  assert.deepEqual([replaced.action, shown.at(-1)], ["document_replaced", ["a2", "xlsx", 2, true, true]]);
+  assert.deepEqual([replaced.action, shown.at(-1)], ["document_replaced", ["a2", "xlsx", 2, true, true]], replaced.error);
 
   // show_artifact lists an existing file; it never changes one.
   const viewed = showArtifactTool({ path: book.path }, context);
@@ -727,6 +912,21 @@ test("a file too large for the panel is not reported as shown", async () => {
   } finally { setArtifactHost(null); removeTree(folder); }
 });
 
+test("automatic artifact names skip a dangling link without changing it", async () => {
+  const folder = join(fixture, "dangling");
+  mkdirSync(folder);
+  const link = join(folder, "Report.html");
+  const missing = join(folder, "missing");
+  symlinkSync(missing, link, process.platform === "win32" ? "junction" : "dir");
+  const state = feature.createState({ ui: {} });
+  const request = { type: "html", title: "Report", path: folder, html: "<p>Results</p>" };
+  const result = await createArtifactTool(request, { state, ui: {} });
+  assert.equal(result.path, join(folder, "Report 2.html"), JSON.stringify(result));
+  assert.throws(() => resolveTarget(checkCreateRequest({ ...request, path: link })), /already exists/);
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.equal(existsSync(missing), false);
+});
+
 test("two artifacts with the same title and no file name both get a file", async () => {
   const folder = join(fixture, "race");
   mkdirSync(folder);
@@ -750,6 +950,39 @@ test("pptxgenjs and jszip are loaded when a deck is written, not when the tools 
     const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /^import\s[^;]*from\s+["'](pptxgenjs|jszip)["']/m, file);
   }
+});
+
+test("cancelling PDF creation during runtime discovery never starts a printer", async () => {
+  const cancel = new AbortController();
+  const reason = new Error("Cancelled during discovery");
+  let started = false;
+  const result = printPdfWithRuntime("<p>x</p>", {}, {
+    signal: cancel.signal,
+    resolveExecutable: async () => "electron",
+    start: () => { started = true; throw new Error("Should not start"); },
+  });
+  cancel.abort(reason);
+  await assert.rejects(result, (error) => error === reason);
+  assert.equal(started, false);
+});
+
+test("cancelling PDF creation at launch stops the printer and cleans its temporary page", async () => {
+  const cancel = new AbortController();
+  const reason = new Error("Cancelled at launch");
+  let input, killed = 0;
+  const start = (_executable, args) => {
+    input = args[1];
+    const child = new EventEmitter();
+    child.kill = () => { killed++; child.emit("close", null); };
+    cancel.abort(reason);
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  };
+  await assert.rejects(printPdfWithRuntime("<p>x</p>", {}, {
+    signal: cancel.signal, resolveExecutable: async () => "electron", start,
+  }), (error) => error === reason);
+  assert.equal(killed, 1);
+  assert.equal(existsSync(input), false);
 });
 
 test("printing through the desktop runtime reports why it could not, and cleans up", async () => {

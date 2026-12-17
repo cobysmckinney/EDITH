@@ -1641,9 +1641,12 @@ for (const mode of ['native', 'bridge']) {
       return final();
     });
     await agent.submit('Read PDF');
-    // Without a handle the run stops after round 2: the last tool result says
-    // why (under load, the PDF time limit can pass before the worker answers).
-    assert.equal(round, 3, `the run stopped after round ${round}; the model last saw: ${outputs.at(-1)?.slice(-600)}`);
+    // The request ends with the approval mode. Report the extraction
+    // error from the native or bridge result without printing the prompt.
+    const lastTool = agent.conversation.findLast(message => message.role === 'tool' ||
+      (message.role === 'user' && typeof message.content === 'string' && message.content.includes('\nResult: ')));
+    const error = lastTool?.content?.match(/"error":"([^"]{1,200})"/)?.[1];
+    assert.equal(round, 3, `stopped after round ${round}, extraction error: ${error ?? 'none reported'}`);
     assert(outputs.some(text => text.includes('first PDF private') && text.includes('page')));
     assert(outputs.some(text => text.includes('second PDF private') && text.includes('page')));
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);

@@ -31,9 +31,8 @@ export const botChatDirectory = Object.freeze({
   session: botChatSession,
   reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
   post: runReportPost,
-  // Resolves once the marker is saved, or could not be: the chat remembers
-  // what it was given either way (chat.reportedRuns), so a failed save only
-  // costs a repeated report after a restart.
+  // The chat remembers delivery in memory and with its saved conversation.
+  // A restored chat can retry a failed marker without repeating the report.
   async reported(id, started) {
     if (!validBotId(id) || !findBot(id)) return false;
     try { await markRunsReportedAsync(id, started); return true; } catch { return false; }

@@ -102,6 +102,14 @@ test("Quit from the tray stops the run in progress and waits for the scheduler l
 const closeWindowSource = mainSource.slice(mainSource.indexOf("const closeWindow = choice => {"), mainSource.indexOf("app.on('window-all-closed'"));
 const continueSource = mainSource.slice(mainSource.indexOf("const continueInBackground = "), mainSource.indexOf("let choosing = false;"));
 
+test("dictation ends on a forced exit and before background work or a restart, but stays available in the tray", () => {
+  const stop = closeWindowSource.indexOf("dictation.dispose();");
+  assert.ok(stop > closeWindowSource.indexOf("closing = true;") && stop < closeWindowSource.indexOf("continueInBackground("));
+  assert.match(mainSource, /function exitApp\(code = 0\) \{\s+dictation\?\.dispose\(\);/);
+  assert.match(mainSource, /sendEvent\(\{ type: 'dictation-stop' \}\);\s+if \(window && !window\.isDestroyed\(\)\) window\.hide\(\);/);
+  assert.match(mainSource, /allowed: \(\) => !inTray && !closing && Boolean\(dictation\?\.installed\(\)\)/);
+});
+
 test("Restart to update starts the new window after this one's chats, scheduler lock, tray place and browser are let go (#914)", () => {
   const finish = closeWindowSource.slice(closeWindowSource.indexOf("const finish = async () => {"));
   const order = ["await scheduler.idle({ timeoutMs: 10_000 })", "await trayClosed;", "browser.dispose();", "artifacts.dispose();", "startNewWindow();", "window.destroy();"]

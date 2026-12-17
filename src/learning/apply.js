@@ -4,7 +4,8 @@
 import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
-import { saveLearnedSkill, readSkillFile, archiveSkill, skillHasSource, SKILL_FILE_NAME } from "./skill-store.js";
+import { saveLearnedSkill, readSkillFile, archiveSkill, skillHasSource, skillMatches, SKILL_FILE_NAME } from "./skill-store.js";
+import { reflectedSkillText } from "./digest.js";
 import { queueSuggestion, findSuggestion, takeSuggestion } from "./state.js";
 import { rememberLearnedMemory } from "./memory-undo.js";
 
@@ -39,14 +40,21 @@ const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
 
 // Decides create vs update for a proposal against the current skills.
 // Returns { mode: "create"|"update", skill, unseen? } or { rejected: reason }.
-// seenSkills: names of the skills whose text the reflection read (null when
-// the caller is not a reflection). An update of a skill the reflection never
-// read is marked unseen: it was written blind.
+// seenSkills names the skills in the review (null for other callers). Only
+// allow an automatic rewrite of the same complete procedure it read.
 export function resolveTarget(proposal, skills, seenSkills = null) {
   const target = resolveMode(proposal, skills);
-  if (target.rejected || target.mode !== "update" || !seenSkills) return target;
-  const seen = seenSkills.some((name) => name.toLowerCase() === target.skill.name.toLowerCase());
-  return seen ? target : { ...target, unseen: true };
+  if (target.rejected || !seenSkills) return target;
+  const name = target.skill.name.toLowerCase();
+  const prior = skills.find((item) => item.name.toLowerCase() === name && !item.builtIn);
+  // An undo or archive during the review must not become a new creation.
+  if (target.mode === "create") return prior ? { rejected: "missing_skill" } : target;
+  const current = readSkillFile(target.skill.name);
+  if (!current) return { rejected: "missing_skill" };
+  if (!prior || !seenSkills.some((seen) => seen.toLowerCase() === name) || prior.metadata ||
+      reflectedSkillText(prior) !== prior.content) return { ...target, unseen: true };
+  const expected = { version: prior.learned?.version ?? 1, body: prior.content, source: "" };
+  return skillMatches(current, expected) ? { ...target, expected } : { ...target, unseen: true };
 }
 
 function resolveMode(proposal, skills) {
@@ -86,8 +94,8 @@ function undoStamp(saved) {
   try { return rememberLearnedMemory(saved); } catch { return null; }
 }
 
-function writeSkill({ mode, skill }, sessionId) {
-  const saved = saveLearnedSkill({ skill, sessionId, mode });
+function writeSkill({ mode, skill, expected }, sessionId) {
+  const saved = saveLearnedSkill({ skill, sessionId, mode, expected });
   return { status: "applied", kind: "skill", ...saved };
 }
 
@@ -125,14 +133,20 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], see
   // A skill learned from the user's documents (/learn) follows those
   // documents: the background review may propose a change, never make one.
   const fromSource = target.mode === "update" && skillHasSource(target.skill.name);
-  if (mode === "suggest" || target.unseen || fromSource) {
-    const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
-      reason: proposal.patch_reason || "" });
-    const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
-    return { ...result, text: noticeText(result) };
+  if (mode !== "suggest" && !target.unseen && !fromSource) {
+    try {
+      const result = writeSkill(target, sessionId);
+      return { ...result, reason: proposal.patch_reason || "", text: noticeText(result) };
+    } catch (error) {
+      // Another process changed it before we acquired the file lock.
+      if (error.code !== "ESTALESKILL") throw error;
+      if (!readSkillFile(target.skill.name)) return { status: "rejected", kind: "skill", reasons: ["missing_skill"] };
+    }
   }
-  const result = writeSkill(target, sessionId);
-  return { ...result, reason: proposal.patch_reason || "", text: noticeText(result) };
+  const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
+    reason: proposal.patch_reason || "" });
+  const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
+  return { ...result, text: noticeText(result) };
 }
 
 // Approves a queued suggestion: re-checked against the skills as they are now.

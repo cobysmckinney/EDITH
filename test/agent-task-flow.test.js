@@ -29,7 +29,7 @@ const { validOpenTask } = await import("../src/agent/continuation.js");
 const { isFailure } = await import("../src/outcomes.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
-const { saveSession, loadSession } = await import("../src/sessions.js");
+const { saveSession, loadSession, saveRecovery } = await import("../src/sessions.js");
 const { readBuiltInSkills } = await import("../src/extensions.js");
 const { applyChatEvent, createChat } = await import("../src/desktop/renderer/chat-store.js");
 mkdirSync(CONFIG_DIR);
@@ -261,8 +261,12 @@ test("/task lists open actions by number, and /scope-drop takes a number or all"
   await agent.submit("/task");
   const listing = String(ui.events.filter((event) => event[0] === "message" && event[1] === "TASK").at(-1)[2]);
   assert.match(listing, /1\. first_change \(effect unknown\)\n {2}2\. second_change \(failed\)/);
+  agent.persistConversation();
   await agent.submit("/scope-drop 2");
   assert.equal(agent.sessionSnapshot().taskEvidence.excludedActionIds.length, 1);
+  const reopened = agent.persistConversation({ unsavedOnly: true });
+  assert.deepEqual(loadSession(reopened).taskEvidence.excludedActionIds, agent.sessionSnapshot().taskEvidence.excludedActionIds);
+  assert.equal(agent.persistConversation({ unsavedOnly: true }), reopened);
   await agent.submit("/scope-drop all");
   assert.equal(agent.sessionSnapshot().taskEvidence.excludedActionIds.length, 2);
   await agent.submit("/scope-drop 9");
@@ -322,12 +326,65 @@ test("a stopped task continues with a plain message; /task new starts a new one 
   assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId);
   assert.equal(agent.sessionSnapshot().taskEvidence.objective, "Research the vendors");
   // /task new: the next message starts a new task.
+  agent.persistConversation();
   await agent.submit("/task new");
   assert.equal(agent.sessionSnapshot().openTask, null);
+  assert.equal(loadSession(agent.persistConversation({ unsavedOnly: true })).openTask ?? null, null);
   slow = false;
   await agent.submit("Continue, but about something else");
   assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, taskId);
 });
+
+test("quitting retries a failed checkpoint once and reuses a current one", async () => {
+  config("RECOVERY_ENABLED=1\n");
+  let fail = false, writes = 0;
+  const { agent } = await agentWith(async () => final(), { deps: {
+    saveRecovery(...args) {
+      writes++;
+      if (fail) throw new Error("temporary write failure");
+      return saveRecovery(...args);
+    },
+  } });
+  await agent.submit("First turn");
+  const previous = writes;
+  agent.persistConversation({ unsavedOnly: true });
+  assert.equal(writes, previous);
+  fail = true;
+  agent.setApprovalMode("plan");
+  assert.notEqual(loadSession(agent.recoveryId).approvalMode, "plan");
+  fail = false;
+  const saved = agent.persistConversation({ unsavedOnly: true });
+  assert.equal(loadSession(saved).approvalMode, "plan");
+  assert.equal(agent.persistConversation({ unsavedOnly: true }), saved);
+  assert.equal(writes, previous + 2);
+});
+
+test("quitting after turning recovery off and back on saves the intervening turn", async () => {
+  config("RECOVERY_ENABLED=1\n");
+  const { agent } = await agentWith(async () => final());
+  await agent.submit("First turn");
+  const id = agent.recoveryId;
+  const first = loadSession(id);
+  config();
+  await agent.submit("Second turn");
+  assert.deepEqual(loadSession(id).messages, first.messages);
+  config("RECOVERY_ENABLED=1\n");
+  assert.equal(agent.persistConversation({ unsavedOnly: true }), id);
+  assert.deepEqual(loadSession(id).messages, agent.conversation);
+});
+
+for (const recovery of [false, true]) {
+  test(`quitting saves an idle folder change with recovery ${recovery ? "on" : "off"}`, async () => {
+    if (recovery) config("RECOVERY_ENABLED=1\n");
+    const { agent } = await agentWith(async () => final());
+    await agent.submit("Work in this chat");
+    agent.persistConversation();
+    agent.setDirectory(home);
+    const saved = agent.persistConversation({ unsavedOnly: true });
+    assert.equal(loadSession(saved).directory, home);
+    assert.equal(agent.persistConversation({ unsavedOnly: true }), saved);
+  });
+}
 
 test("/continue works without an id, with the active id, and refuses another task's id", async () => {
   let round = 0;

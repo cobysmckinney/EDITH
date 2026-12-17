@@ -6,6 +6,7 @@
 // tell: a protected or private path, a file that is too large or not text,
 // a path that is not there.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { resolveAbsPath, describeProtection, describeDestructivePath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText } from "./binary.js";
@@ -127,7 +128,7 @@ export function overwriteApprovalDetail(args = {}) {
 
 // Files, folders and links below root and the files' total size, without
 // following links. complete is false when the bounds stopped the count.
-export function measureTree(root, { maxEntries = MAX_MEASURED_ENTRIES, budgetMs = MEASURE_BUDGET_MS, now = Date.now } = {}) {
+export function measureTree(root, { maxEntries = MAX_MEASURED_ENTRIES, budgetMs = MEASURE_BUDGET_MS, now = Date.now, observe } = {}) {
   const deadline = now() + budgetMs;
   const total = { files: 0, folders: 0, links: 0, bytes: 0, unreadable: 0, complete: true };
   const stack = [root];
@@ -138,11 +139,17 @@ export function measureTree(root, { maxEntries = MAX_MEASURED_ENTRIES, budgetMs 
     for (const entry of entries) {
       const path = join(folder, entry.name);
       if (total.files + total.folders + total.links >= maxEntries || now() > deadline) { total.complete = false; break; }
-      if (entry.isSymbolicLink()) total.links++;
-      else if (entry.isDirectory()) { total.folders++; stack.push(path); }
+      let stats;
+      if (observe || (!entry.isSymbolicLink() && !entry.isDirectory())) {
+        try { stats = lstatSync(path, { bigint: true }); } catch { /* counted below even when the size is unknown */ }
+      }
+      observe?.(path, stats);
+      const kind = stats ?? entry;
+      if (kind.isSymbolicLink()) total.links++;
+      else if (kind.isDirectory()) { total.folders++; stack.push(path); }
       else {
         total.files++;
-        try { total.bytes += lstatSync(path).size; } catch {}
+        if (stats) total.bytes += Number(stats.size);
       }
     }
   }
@@ -159,14 +166,54 @@ export function describeMeasure(total) {
   return `${parts.join("")}.${unreadable}`;
 }
 
-// delete_path with recursive: how many entries and how much data go with
-// the folder.
+// Keep a digest of the entries measured for this approval. Include names,
+// identity and modification times so a replacement of the same size and a
+// change deep in a folder both invalidate the review. Never open file contents.
+const reviewedDeletes = new WeakMap();
+function inspectTree(target, recursive, { maxEntries, budgetMs } = {}) {
+  const hash = createHash("sha256");
+  let checked = true;
+  const observe = (path, stats) => {
+    if (!stats) checked = false;
+    hash.update(path).update("\0");
+    hash.update(stats ? `${stats.dev}:${stats.ino}:${stats.mode}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}\0` : "?\0");
+  };
+  const root = lstatSync(target, { bigint: true });
+  observe(target, root);
+  const total = recursive && root.isDirectory() ? measureTree(target, { observe, maxEntries, budgetMs }) : null;
+  // For a partial count compare the same prefix, even if the second walk is faster.
+  const measured = total && !total.complete ? total.files + total.folders + total.links : undefined;
+  return { total, measured, digest: hash.digest("hex"), checked };
+}
+
+// A move that falls back to copy and delete must check the whole source.
+// A bounded sample of a large folder could miss a later edit or arrival.
+export function moveSourceRevision(target) {
+  const { total, checked, digest } = inspectTree(target, true, { maxEntries: Infinity, budgetMs: Infinity });
+  if (!checked || total?.unreadable) throw new Error("Could not check every entry in the source folder.");
+  return digest;
+}
+
+export function deleteApprovalChanged(args, target) {
+  if (!reviewedDeletes.has(args)) return false;
+  const review = reviewedDeletes.get(args);
+  if (!review) return true;
+  try { return inspectTree(target, args.recursive === true, { maxEntries: review.measured }).digest !== review.digest; }
+  catch { return true; }
+}
+
+// A single file still has the usual path-only prompt. Recursive deletes
+// also show how many entries and how much data go with the folder.
 export function deleteApprovalDetail(args = {}) {
-  if (args.recursive !== true || typeof args.path !== "string" || !args.path.trim()) return null;
+  if (typeof args.path !== "string" || !args.path.trim()) return null;
+  reviewedDeletes.set(args, null);
   try {
     const target = resolveAbsPath(args.path);
-    if (describeDestructivePath(target) || !lstatSync(target).isDirectory()) return null;
-    const total = measureTree(target);
+    if (describeDestructivePath(target)) return null;
+    const review = inspectTree(target, args.recursive === true);
+    reviewedDeletes.set(args, review);
+    const { total } = review;
+    if (!total) return null;
     // The approval's count: the folder and every entry in it, when all were counted.
     const count = total.complete && !total.unreadable ? total.files + total.folders + total.links + 1 : null;
     return { approval_text: [target, "  recursive: true", describeMeasure(total)].join("\n"), ...(count === null ? {} : { effect: { count } }) };

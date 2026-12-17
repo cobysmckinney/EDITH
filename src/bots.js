@@ -22,13 +22,14 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR } from "./constants.js";
-import { readJobs, updateJobs, updateJobsAsync, addJob, addJobAsync, findJob, queueJobRun, queueJobRunAsync, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, convertJobToBotAsync, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
+import { readJobs, updateJobs, updateJobsAsync, addJob, addJobAsync, findJob, queueJobRun, queueJobRunAsync, parseSchedule, isOnDemand, isBotJob, isRunNow, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, convertJobToBotAsync, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob, removeScheduledJobAsync } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { defineStore, writeWholeFile } from "./core/store.js";
+import { withStoreLock, withStoreLockAsync } from "./store-file.js";
 import { clipLine } from "./plain-text.js";
 import { refusedStepsLine } from "./approval-wording.js";
 
@@ -195,7 +196,7 @@ function botEdit(id, changes, now) {
       // slot follows the (new) schedule. An unchanged schedule is resumed as
       // a scheduled task's is (resumeSlot): an interval keeps counting from
       // the last run.
-      const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
+      const queued = isRunNow(job);
       const slot = !next.enabled || !next.schedule ? null : scheduleChanged ? nextRunAfter(next.schedule, now) : resumeSlot(next, now);
       next.next_run_at = queued && next.enabled ? job.next_run_at : slot ? new Date(slot).toISOString() : null;
     }
@@ -207,19 +208,14 @@ function botEdit(id, changes, now) {
 
 // Queues a run: the scheduler starts it on its next check (within a minute).
 export function queueBotRun(id, now = Date.now()) {
-  checkBotMayRun(id);
+  requireBot(id);
   // A paused bot runs this once and stays paused (queueJobRun).
   return queueJobRun(id, undefined, now);
 }
 
 export async function queueBotRunAsync(id, now = Date.now()) {
-  checkBotMayRun(id);
+  requireBot(id);
   return queueJobRunAsync(id, undefined, now);
-}
-
-function checkBotMayRun(id) {
-  const bot = requireBot(id);
-  if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
 }
 
 // Deletes the bot and everything it kept. A run it has in progress is stopped
@@ -227,22 +223,24 @@ function checkBotMayRun(id) {
 // runs are removed with the job (removeScheduledJob).
 export function deleteBot(id) {
   requireBot(id);
-  return removeBotFiles(id, removeScheduledJob(id));
+  const removed = removeScheduledJob(id);
+  for (const store of botStores(id)) withStoreLock(store.path(), store.remove);
+  removeTreeSync(historyDirectory(id));
+  return removed;
 }
 
 export async function deleteBotAsync(id) {
   requireBot(id);
-  return removeBotFiles(id, await removeScheduledJobAsync(id));
-}
-
-function removeBotFiles(id, removed) {
-  // With the copies the store layer kept of them.
-  notebookStore(notebookPath(id)).remove();
-  previousNotebookStore(id).remove();
-  pendingChatStore(id).remove();
-  reportedStore(id).remove();
+  const removed = await removeScheduledJobAsync(id);
+  for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   return removed;
+}
+
+// Once the job is gone, let writers already holding their locks finish
+// before removing what they saved. Later writers check the job under lock.
+function botStores(id) {
+  return [notebookStore(notebookPath(id)), previousNotebookStore(id), pendingChatStore(id), reportedStore(id)];
 }
 
 export function readNotebook(id) {
@@ -255,7 +253,10 @@ export function readNotebook(id) {
 // can tell whether that notebook is still the current one. Rewriting the same
 // text later gives another number: that is a different change to undo.
 export function notebookVersion(id) {
-  const text = readNotebook(id);
+  return notebookStamp(id, readNotebook(id));
+}
+
+function notebookStamp(id, text) {
   if (!text) return 0;
   let written = 0;
   try { written = statSync(notebookPath(id)).mtimeMs; } catch { /* the text alone then */ }
@@ -269,7 +270,7 @@ function notebookWrittenAt(id) {
 
 export function notebookInfo(id) {
   const text = readNotebook(id);
-  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readPreviousNotebook(id)) };
+  return { text, updated: notebookWrittenAt(id), hasPrevious: readPreviousNotebook(id) !== null };
 }
 
 function validateNotebook(text) {
@@ -286,38 +287,6 @@ function validateNotebook(text) {
 function readPreviousNotebook(id) {
   return previousNotebookStore(id).read()?.trim() ?? null;
 }
-
-// A notebook change is written as steps, [store, text] (text null: remove
-// the file), yielded by the generators below, which return the change's
-// result. The plain writers run them for tools, the scheduler and the
-// terminal; the *Async ones for the desktop's main process, where waiting
-// for a lock another process holds never holds up the window (#915).
-function runSteps(steps) {
-  let step = steps.next();
-  while (!step.done) {
-    const [store, text] = step.value;
-    if (text === null) store.remove(); else store.replace(text);
-    step = steps.next();
-  }
-  return step.value;
-}
-
-async function runStepsAsync(steps) {
-  let step = steps.next();
-  while (!step.done) {
-    const [store, text] = step.value;
-    if (text === null) store.remove(); else await store.replaceAsync(text);
-    step = steps.next();
-  }
-  return step.value;
-}
-
-// An empty notebook is no file, and its copies go with it.
-const storeNotebook = (id, text) => [notebookStore(notebookPath(id)), text ? `${text}\n` : null];
-
-// The previous version is kept also when it is empty (an empty file), so
-// that undoing a bot's first notebook gives back an empty one.
-const keepPreviousNotebook = (id, text) => [previousNotebookStore(id), text ? `${text}\n` : ""];
 
 // ---------------------------------------------------------------------------
 // Notebook history: ~/.edith/bots/<id>.history/<n>.md holds version n of the
@@ -427,93 +396,100 @@ function notebookVersionsByRun(id) {
   return byRun;
 }
 
-// Replaces the notebook, keeping the version it replaces for undo and the
-// new one in the history. author: { by, run? } (NOTEBOOK_AUTHORS).
-export function writeNotebook(id, text, author = { by: "chat" }) {
-  return runSteps(notebookWrite(id, text, author));
-}
-
-export function writeNotebookAsync(id, text, author = { by: "chat" }) {
-  return runStepsAsync(notebookWrite(id, text, author));
-}
-
-function* notebookWrite(id, text, author) {
-  requireBot(id);
-  const notebook = validateNotebook(text);
-  const current = readNotebook(id);
-  if (current === notebook) return { changed: false, chars: notebook.length };
-  const written = notebookWrittenAt(id);
-  yield keepPreviousNotebook(id, current);
-  yield storeNotebook(id, notebook);
-  const version = recordNotebookVersion(id, current, notebook, author, written);
-  return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
-}
-
-// writeNotebook for the running run, which sends the whole notebook as it
-// rewrote it from the one it was given. When something else changed it since
-// (the user's correction, saved from the bot's chat or the Bots page), saving
-// would drop that change: nothing is written, and the current notebook is
-// returned as { conflict } for the run to merge and save again.
-export function writeRunNotebook(id, text) {
-  const current = readNotebook(id);
-  if (activeRunNotebook !== null && current !== activeRunNotebook && current !== validateNotebook(text)) {
-    activeRunNotebook = current;
-    activeRunRefused = true;
-    return { changed: false, conflict: current };
+// Read, choose the replacement, and keep the text it replaces under the
+// notebook's lock. A run, a review and the Bots page can all write at once.
+// The desktop waits for that lock asynchronously. The previous copy has
+// its own lock for older writers, which never hold the notebook lock too.
+function changeNotebook(id, choose, desktop = false) {
+  const store = notebookStore(notebookPath(id));
+  let result;
+  let recordChange;
+  function change(stored) {
+    requireBot(id);
+    const current = (stored ?? "").trim();
+    const { text, author, expected = null } = choose(current);
+    const notebook = validateNotebook(text);
+    if (expected !== null && current !== expected && (author?.by === "review" || current !== notebook)) {
+      result = { changed: false, conflict: current };
+      return;
+    }
+    result = { changed: current !== notebook, chars: notebook.length, text: notebook };
+    if (!result.changed) return;
+    const written = notebookWrittenAt(id);
+    // Even an empty notebook is a real Undo target.
+    previousNotebookStore(id).replace(current ? `${current}\n` : "", desktop ? { waitMs: 0 } : {});
+    recordChange = () => {
+      const version = recordNotebookVersion(id, current, notebook, author, written);
+      if (version) result.version = version;
+      if (author?.by === "review") result.noticeVersion = notebookStamp(id, notebook);
+    };
+    if (notebook) return `${notebook}\n`;
+    // An empty notebook is no file, and its copies go with it.
+    store.remove();
+    recordChange();
   }
-  const result = writeNotebook(id, text, { by: "run", run: activeRunStarted });
-  activeRunNotebook = readNotebook(id);
-  activeRunRefused = false;
+  const options = { afterWrite: () => recordChange() };
+  if (desktop) return store.updateAsync(change, options).then(() => result);
+  store.update(change, options);
   return result;
 }
 
-// Puts back version n of the history as the current notebook. It is a new
-// change of its own (Undo last change can take it back), recorded as a
-// restore of n. Returns the notebook text.
-export function restoreNotebookVersion(id, version) {
-  return runSteps(notebookVersionRestore(id, version));
+function writeResult({ text, ...result }) {
+  return result;
 }
 
-export function restoreNotebookVersionAsync(id, version) {
-  return runStepsAsync(notebookVersionRestore(id, version));
+// Replaces the notebook, keeping the version it replaces for undo and the
+// new one in the history. author: { by, run? } (NOTEBOOK_AUTHORS).
+export function writeNotebook(id, text, author = { by: "chat" }, expected = null) {
+  return writeResult(changeNotebook(id, () => ({ text, author, expected })));
 }
 
-function* notebookVersionRestore(id, version) {
-  requireBot(id);
+export async function writeNotebookAsync(id, text, author = { by: "chat" }) {
+  return writeResult(await changeNotebook(id, () => ({ text, author }), true));
+}
+
+// A run submits the whole notebook. If another writer changed what the
+// run was given, return that change to merge instead of replacing it.
+export function writeRunNotebook(id, text) {
+  const result = writeNotebook(id, text, { by: "run", run: activeRunStarted }, activeRunNotebook);
+  activeRunRefused = result.conflict !== undefined;
+  activeRunNotebook = result.conflict ?? text.trim();
+  return result;
+}
+
+// Puts back version n of the history as a new change of its own.
+function versionToRestore(id, version) {
   if (!Number.isSafeInteger(version) || version < 1) throw new Error("Invalid notebook version.");
   const entry = readVersion(id, version);
   if (!entry) throw new Error(`Version ${version} of the notebook is no longer kept.`);
-  yield* notebookWrite(id, entry.text, { by: "restore", from: version });
-  return readNotebook(id);
+  return { text: entry.text, author: { by: "restore", from: version } };
 }
 
-// Swaps the notebook with its previous version (so undo can be undone).
-// expect: the notebookVersion the caller means to undo, when it has one (Undo
-// on a notice in the chat). The swap is blind: once the notebook has changed
-// again, it would put back something other than what that notice replaced, so
-// it is refused. Without `expect` (Undo last change on the bot's page, which
-// shows the current notebook) the last change is undone whatever it was.
-export function restorePreviousNotebook(id, { expect = null } = {}) {
-  return runSteps(previousNotebookRestore(id, expect));
+export function restoreNotebookVersion(id, version) {
+  return changeNotebook(id, () => versionToRestore(id, version)).text;
 }
 
-export function restorePreviousNotebookAsync(id, { expect = null } = {}) {
-  return runStepsAsync(previousNotebookRestore(id, expect));
+export async function restoreNotebookVersionAsync(id, version) {
+  return (await changeNotebook(id, () => versionToRestore(id, version), true)).text;
 }
 
-function* previousNotebookRestore(id, expect) {
-  requireBot(id);
-  if (expect !== null && expect !== notebookVersion(id)) {
+// Undo on a chat notice must still refer to the notebook that change
+// produced. Undo last change on the bot's page always swaps the latest pair.
+function previousToRestore(id, current, expect) {
+  if (expect !== null && expect !== notebookStamp(id, current)) {
     throw new Error("The notebook has changed since then, so this change can no longer be undone from here. The bot's page shows the notebook as it is now.");
   }
   const previous = readPreviousNotebook(id);
   if (previous === null) throw new Error("There is no earlier notebook version.");
-  const current = readNotebook(id);
-  const written = notebookWrittenAt(id);
-  yield storeNotebook(id, previous);
-  yield keepPreviousNotebook(id, current);
-  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" }, written);
-  return readNotebook(id);
+  return { text: previous, author: { by: "undo" } };
+}
+
+export function restorePreviousNotebook(id, { expect = null } = {}) {
+  return changeNotebook(id, (current) => previousToRestore(id, current, expect)).text;
+}
+
+export async function restorePreviousNotebookAsync(id, { expect = null } = {}) {
+  return (await changeNotebook(id, (current) => previousToRestore(id, current, expect), true)).text;
 }
 
 const RUN_VIEW_REPORT_CHARS = 2_000;
@@ -599,18 +575,19 @@ export function unreportedRuns(id) {
 // The chat was given the report of the run that started at `started`, and
 // with it every earlier one.
 export function markRunsReported(id, started) {
-  reportedStore(id).update(reportedChange(started));
+  reportedStore(id).update(reportedChange(id, started));
 }
 
 // The same for the desktop's main process, which places the reports (#915).
 export async function markRunsReportedAsync(id, started) {
-  await reportedStore(id).updateAsync(reportedChange(started));
+  await reportedStore(id).updateAsync(reportedChange(id, started));
 }
 
 // The marker only moves forward; the change runs under the marker's lock.
-function reportedChange(started) {
+function reportedChange(id, started) {
   if (typeof started !== "string" || !RUN_STARTED.test(started)) throw new Error("Invalid run.");
   return (stored) => {
+    requireBot(id);
     const through = (stored ?? "").trim();
     return RUN_STARTED.test(through) && started <= through ? undefined : `${started}\n`;
   };
@@ -675,7 +652,10 @@ export function pendingChat(id) {
 function changePendingChat(id, change) {
   let exchanges;
   pendingChatStore(id).update((stored) => {
-    exchanges = change(queuedExchanges(stored));
+    const current = queuedExchanges(stored);
+    exchanges = change(current);
+    // A late review or run must not recreate a deleted bot's empty queue.
+    if (!current.length && !exchanges.length) return undefined;
     return { ...stored, exchanges };
   });
   return exchanges;
@@ -686,8 +666,15 @@ export function recordChatExchange(id, { user, reply }, now = Date.now()) {
   requireBot(id);
   const said = exchangeText(user);
   if (!said) return pendingChat(id);
-  const exchange = { at: new Date(now).toISOString(), user: said, reply: exchangeText(reply) };
-  return changePendingChat(id, (exchanges) => [...exchanges, exchange].slice(-MAX_PENDING_EXCHANGES));
+  const answer = exchangeText(reply);
+  return changePendingChat(id, (exchanges) => {
+    requireBot(id);
+    // Reviews clear through a timestamp. Assign it under the queue lock so
+    // two windows writing in the same millisecond get distinct cutoffs.
+    const previous = exchanges.at(-1);
+    const at = new Date(previous ? Math.max(now, Date.parse(previous.at) + 1) : now).toISOString();
+    return [...exchanges, { at, user: said, reply: answer }].slice(-MAX_PENDING_EXCHANGES);
+  });
 }
 
 // Drops the exchanges up to and including `through` (an exchange's `at`);

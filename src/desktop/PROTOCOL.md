@@ -46,7 +46,7 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
-| `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
+| `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
@@ -768,6 +768,8 @@ batched per chat). Events without `chatId` are global.
   after the chat closes and after a restart. See Telling the user for the taskbar
   flash and notifications.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
+- `dictation-stop` is sent when the user closes the window to the tray.
+  The composer releases the microphone and discards unfinished dictation.
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
   debug packs; the fields are those of the per-chat `activity` event).
 - `update-status` `{ view }`: the `UpdateView` changed (a check started or
@@ -839,9 +841,10 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 While the window is not in front (unfocused, minimized or hidden) or gone
 (chats finishing in the background), `src/desktop/attention.js` flashes the
 taskbar entry and raises one OS notification per chat per run when a chat
-starts waiting for an approval or answer, or its task ends. A notification
-carries the chat's title and how the task ended (`Finished.`, `Stopped: it
-needs your answer...`), never reply or prompt text. Clicking it brings the
+starts waiting for an approval, answer, browser hand-off or certificate
+choice, or its task ends. A notification carries the chat's title and the
+kind of help needed or how the task ended. It omits replies, prompt text,
+web addresses and certificate details. Clicking it brings the
 window forward on that chat (`show-chat`); with no window it opens Wingman
 again. Nothing fires while the window is focused; focusing it resets what was
 already told. Bots' unattended runs never reach it (the scheduler notifies

@@ -88,6 +88,9 @@ export function installModes(ctx) {
     const wanted = String(mode ?? "").trim().toLowerCase();
     if (!APPROVAL_MODES.includes(wanted)) return `Unknown mode ${JSON.stringify(mode)}. Use ask, auto or plan.`;
     ctx.approvalMode = wanted;
+    // A task turn saves its mode at the next checkpoint. An idle chat or
+    // a maintenance command can close without another recovery write.
+    if (!ctx.operation?.turn && ctx.conversation.length) ctx.checkpoint(readTunables().tunables);
     publishMeta();
     ui.activity(`Approval mode: ${modeName(wanted)} (${wanted})`);
     return "";
@@ -116,10 +119,18 @@ export function installModes(ctx) {
     }
     if (steps.length) ctx.agentToolHandlers.update_plan({ items: steps });
     ui.setState(WAITING_FOR_ANSWER, true);
+    const current = ctx.operation, revision = current?.steeringRevision;
     const answer = await ctx.confirmSerially({ name: PROPOSE_PLAN_NAME, args: { steps: steps.length }, approval_text: plan, plan: true },
       { signal: context.signal, allowAlways: false, plan: true });
-    if (answer !== true && answer !== "always") {
-      return { action: "plan_not_approved", note: "The user did not approve the plan. Stop here and wait for their feedback; stay in plan mode." };
+    context.signal?.throwIfAborted();
+    const approved = answer === true || answer === "always";
+    const superseded = ctx.operation !== current || current?.pendingUpdate || current?.steeringRevision !== revision;
+    if (superseded || (approved && currentMode() !== "plan")) {
+      return { action: "plan_not_approved", note: "The task or approval mode changed during review. Follow the current instructions and approval mode." };
+    }
+    if (!approved) {
+      const modeNote = currentMode() === "plan" ? " Stay in plan mode." : "";
+      return { action: "plan_not_approved", note: `The user did not approve the plan. Stop here and wait for their feedback.${modeNote}` };
     }
     setApprovalMode("auto");
     ui.message("SYSTEM", "Plan approved. This chat now works on its own (other chats are not affected); Wingman is carrying it out.");

@@ -5,7 +5,8 @@
 // change approvals (src/file-change-preview.js).
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
+import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -46,7 +47,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTree(fixture);
 });
 
 const canonical = (path) => canonicalPath(path).replace(/\\/g, "/");
@@ -140,7 +141,10 @@ function mockUi(answer) {
   ui.message = (...args) => { events.push(["message", ...args]); return {}; };
   ui.enterConversation = () => { ui.viewMode = "conversation"; };
   ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
+  ui.confirmTool = async (tool, options) => {
+    ui.approvals.push({ tool, options });
+    return typeof answer === "function" ? answer(tool) : answer;
+  };
   return ui;
 }
 const callsWith = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
@@ -363,6 +367,63 @@ test("the edit_file and delete_path definitions supply these details through app
   const definition = (name) => TOOL_DEFINITIONS.find((entry) => entry.function.name === name);
   assert.equal(definition("edit_file").approvalDetail, overwriteApprovalDetail);
   assert.equal(definition("delete_path").approvalDetail, deleteApprovalDetail);
+});
+
+for (const when of ["before", "during"]) {
+  test(`delete reports that the file was gone ${when} approval`, async () => {
+    writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+    const path = join(workspace, `gone-${when}.txt`);
+    if (when === "during") writeFileSync(path, "before");
+    const { result, ui } = await runTool("delete_path", { path }, () => {
+      if (when === "during") rmSync(path);
+      return true;
+    });
+    assert.equal(ui.approvals.length, 1);
+    assert.equal(result.exists, false);
+    assert.match(result.error, /ENOENT/);
+  });
+}
+
+for (const change of ["edited file", "new file", "nested change", "replacement folder"]) {
+  test(`a delete approval does not cover a later ${change}`, async () => {
+    writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+    const path = join(workspace, change);
+    const recursive = change === "nested change" || change === "replacement folder";
+    const file = recursive ? join(path, "nested", "note.txt") : path;
+    if (recursive) mkdirSync(join(path, "nested"), { recursive: true });
+    if (change !== "new file") writeFileSync(file, "before");
+    const { result, ui } = await runTool("delete_path", { path, recursive }, () => {
+      if (change === "replacement folder") {
+        renameSync(path, `${path}-old`);
+        mkdirSync(join(path, "nested"), { recursive: true });
+      }
+      writeFileSync(file, change === "nested change" ? "edited" : "after review");
+      if (change === "nested change") utimesSync(file, 1_600_000_000, 1_600_000_000);
+      return true;
+    });
+    assert.equal(ui.approvals.length, 1);
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, /changed.*approval/);
+    assert.equal(readFileSync(file, "utf8"), change === "nested change" ? "edited" : "after review");
+    const retried = await runTool("delete_path", { path, recursive }, true);
+    assert.equal(retried.result.action, recursive ? "directory_deleted" : "file_deleted", retried.result.error);
+    assert.equal(existsSync(path), false);
+  });
+}
+
+test("a delete review counts a folder link without tracking or removing its contents", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  const path = join(workspace, "delete-with-link");
+  const keep = join(elsewhere, "keep.txt");
+  mkdirSync(path);
+  symlinkSync(elsewhere, join(path, "shared"), "junction");
+  const { result, ui } = await runTool("delete_path", { path, recursive: true }, () => {
+    writeFileSync(keep, "new outside");
+    return true;
+  });
+  assert.match(ui.approvals[0].tool.approval_text, /1 link/);
+  assert.equal(result.action, "directory_deleted", result.error);
+  assert.equal(readFileSync(keep, "utf8"), "new outside");
 });
 
 test("a recursive delete approval says how many files and how much data it removes", () => {

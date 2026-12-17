@@ -3,9 +3,10 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { useDismiss, onMenuKeys } from './ui.jsx';
-import { insertDictation } from './dictation-recorder.js';
+import { finishDictation, insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
+import { acceptsAttachments } from '../../message-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, mergeAttachments, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.wingman;
 
@@ -117,6 +118,12 @@ function FolderChip({ folder, locked }) {
 export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND,
   done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
+  // Live words are a preview. Only a finished recording changes the draft
+  // kept across chat switches and navigation.
+  const [preview, setPreview] = useState(null);
+  const dictationBase = useRef(null);
+  const dictating = preview !== null;
+  const displayedText = preview ?? text;
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -127,12 +134,27 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDraft({ text, attachments }); }, [text, attachments]);
-  const addAttachments = promise => promise.then(added => setAttachments(previous => [...previous, ...added])).catch(onError);
+  const addAttachments = promise => promise.then(added => {
+    if (!added.length) return;
+    if (!mounted.current) { onUnsent?.('', added); return; }
+    setAttachments(previous => mergeAttachments(previous, added));
+  }).catch(onError);
   const removeAttachment = id => { setAttachments(previous => previous.filter(item => item.id !== id)); api.chats.removeAttachment(chatId, id).catch(() => {}); };
+  const restoreIfEmpty = value => {
+    const base = dictationBase.current;
+    if (base && !base.text.trim() && value.trim()) base.fallback ??= value;
+    setText(current => (current.trim() ? current : value));
+  };
   useEffect(() => {
     if (!draft) return;
-    setText(current => (draft.ifEmpty && current.trim() ? current : draft.text));
-    if (draft.ifEmpty) return;
+    if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
+    if (draft.ifEmpty) { restoreIfEmpty(draft.text); return; }
+    // A starter or a panel explicitly replaces this draft. Release the
+    // microphone as well as the preview before putting the new text in.
+    const recording = dictationBase.current;
+    dictationBase.current = null;
+    recording?.discard();
+    setText(draft.text);
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.setSelectionRange(draft.text.length, draft.text.length);
@@ -151,10 +173,10 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     if (!field) return;
     field.style.height = 'auto';
     field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
-  }, [text]);
+  }, [displayedText]);
 
   // While a task runs only /stop and /btw apply, so only they are suggested.
-  const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
+  const suggestions = useMemo(() => dictating ? [] : commandSuggestions(text, commands, busy), [busy, commands, text, dictating]);
   // The list can shrink under the highlight (a task starts, the commands change).
   const highlighted = activeSuggestion(selected, suggestions.length);
   // The highlighted command stays in view while the arrows move through a long list.
@@ -177,19 +199,17 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // Dictated words go where the cursor was when dictation started (or
   // replace the selection), and appear there while the user speaks. The
   // message box is read-only meanwhile, so nothing typed is overwritten.
-  const dictationBase = useRef(null);
-  const [dictating, setDictating] = useState(false);
   const dictation = {
-    start() {
+    start(discard) {
       const field = input.current;
       const value = field?.value ?? text;
-      dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length };
-      setDictating(true);
+      dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length, discard };
+      setPreview(value);
     },
     show(words) {
       const base = dictationBase.current;
       if (!base) return;
-      setText(insertDictation(base.text, base.start, base.end, words).text);
+      setPreview(insertDictation(base.text, base.start, base.end, words).text);
       const field = input.current;
       if (field && base.end >= base.text.length) requestAnimationFrame(() => { field.scrollTop = field.scrollHeight; });
     },
@@ -197,19 +217,23 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     end(words) {
       const base = dictationBase.current;
       dictationBase.current = null;
-      setDictating(false);
-      if (!base) return;
-      const result = insertDictation(base.text, base.start, base.end, words ?? '');
-      setText(result.text);
+      setPreview(null);
+      const result = finishDictation(base, text, words);
+      if (!result) return;
+      if (words?.trim()) setText(result.text);
       const field = input.current;
-      requestAnimationFrame(() => { if (!field) return; field.focus(); field.setSelectionRange(result.caret, result.caret); });
+      requestAnimationFrame(() => {
+        if (!field || field !== input.current || dictationBase.current) return;
+        field.focus();
+        field.setSelectionRange(result.start, result.end);
+      });
     },
   };
   // A side question leaves the task and any staged attachments as they are.
   const askAside = (value, question) => {
     if (!question) { onError(new Error(EMPTY_SIDE_QUESTION_MESSAGE)); return; }
     setText(''); setSelected(0);
-    onSide(question).catch(error => { onError(error); setText(current => current || value); });
+    onSide(question).catch(error => { onError(error); restoreIfEmpty(value); });
   };
   const send = event => {
     event.preventDefault();
@@ -223,16 +247,15 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       if (action === 'stop') { setText(''); setSelected(0); onStop(); return; }
       if (action === 'refuse') { onError(new Error(BUSY_COMMAND_MESSAGE)); return; }
     }
-    const sent = attachments;
-    setText(''); setSelected(0); recalled.current = null; if (!busy) setAttachments([]);
-    const request = busy ? onUpdate(value) : onSubmit(value, sent.map(item => item.id));
+    const attached = !busy && acceptsAttachments(value) ? attachments : [];
+    setText(''); setSelected(0); recalled.current = null; if (attached.length) setAttachments([]);
+    const request = busy ? onUpdate(value) : onSubmit(value, attached.map(item => item.id));
     request.catch(error => {
       onError(error);
       // What was typed since stays; an empty box gets the message back.
-      const attached = busy ? [] : sent;
       if (!mounted.current) { onUnsent?.(value, attached); return; }
-      setText(current => (current.trim() ? current : value));
-      if (attached.length) setAttachments(current => (current.length ? current : attached));
+      restoreIfEmpty(value);
+      if (attached.length) setAttachments(current => mergeAttachments(attached, current));
     });
   };
   // Up in an empty box shows the previous message sent in this chat, Down the
@@ -250,7 +273,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     return true;
   };
   const keyDown = event => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || dictating) return;
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recall(event)) return;
     if (suggestions.length && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
       event.preventDefault();
@@ -286,7 +309,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     </div>}
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <div className="composer-row">
-      <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
+      <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />

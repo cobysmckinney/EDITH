@@ -250,8 +250,11 @@ const CHART_KINDS = { barChart: "bar", bar3DChart: "bar", lineChart: "line", lin
 // states past it (or past the cache's own ptCount) is skipped.
 const MAX_CHART_POINTS = 10_000;
 
-const cachedPoints = (holder) => {
-  const cache = descendants(holder, "strCache")[0] ?? descendants(holder, "numCache")[0] ?? descendants(holder, "multiLvlStrCache")[0];
+// A series can hold literal points or the cached values of a reference.
+// Both forms use the same point indexes and bounds.
+const chartPoints = (holder) => {
+  const cache = child(holder, "strLit") ?? child(holder, "numLit") ??
+    descendants(holder, "strCache")[0] ?? descendants(holder, "numCache")[0] ?? descendants(holder, "multiLvlStrCache")[0];
   const stated = child(cache, "ptCount")?.attrs.val;
   const limit = present(stated) ? Math.min(Math.max(integer(stated), 0), MAX_CHART_POINTS) : MAX_CHART_POINTS;
   const points = [];
@@ -262,6 +265,8 @@ const cachedPoints = (holder) => {
   return Array.from(points, (value) => value ?? "");
 };
 
+const numericPoint = (text) => text?.trim() && Number.isFinite(Number(text)) ? Number(text) : null;
+
 // The first plot of a chart part: its kind, categories and series.
 export function chartOf(xml, look, check) {
   const space = xmlTree(xml, check);
@@ -270,14 +275,15 @@ export function chartOf(xml, look, check) {
   if (!plot) return null;
   const kind = CHART_KINDS[plot.name];
   const series = children(plot, "ser").slice(0, 24).map((item, index) => {
-    const values = cachedPoints(child(item, kind === "scatter" ? "yVal" : "val")).map((value) => (value === "" ? null : Number(value)));
+    const values = chartPoints(child(item, kind === "scatter" ? "yVal" : "val")).map(numericPoint);
+    const axis = child(item, kind === "scatter" ? "xVal" : "cat");
     const properties = child(item, "spPr");
     const color = fillIn(properties, look);
     const stroke = colorIn(path(properties, "ln", "solidFill"), look);
     const points = new Map(children(item, "dPt").map((point) => [integer(path(point, "idx")?.attrs.val), fillIn(child(point, "spPr"), look)]));
     return { name: textOf(descendants(child(item, "tx"), "v")[0]) || `Series ${index + 1}`,
-      categories: cachedPoints(child(item, kind === "scatter" ? "xVal" : "cat")),
-      values: values.map((value) => (Number.isFinite(value) ? value : null)),
+      categories: chartPoints(axis), hasAxis: !!axis,
+      values,
       color: (["line", "scatter"].includes(kind) ? stroke : null) ?? (color && color !== "none" ? color : null),
       pointColors: Array.from({ length: values.length }, (_unused, at) => { const fill = points.get(at); return fill && fill !== "none" ? fill : null; }) };
   });
@@ -289,7 +295,16 @@ export function chartOf(xml, look, check) {
     hole: integer(child(plot, "holeSize")?.attrs.val, kind === "doughnut" ? 50 : 0), title: title ? descendants(title, "t").map(textOf).join("") : "",
     legend: path(space, "chart", "legend") ? (path(space, "chart", "legend", "legendPos")?.attrs.val ?? "r") : null,
     categories: Array.from({ length: count }, (_unused, at) => longest[at] ?? String(at + 1)),
-    series: series.map((item) => ({ name: item.name, values: Array.from({ length: count }, (_unused, at) => item.values[at] ?? null), color: item.color, pointColors: item.pointColors })) };
+    series: series.map((item) => {
+      const length = kind === "scatter" ? Math.max(item.categories.length, item.values.length) : count;
+      const values = Array.from({ length }, (_unused, at) => item.values[at] ?? null);
+      const result = { name: item.name, values, color: item.color, pointColors: item.pointColors };
+      if (kind === "scatter") {
+        // Each series has its own x values. Only a missing axis uses ordinals.
+        result.xValues = values.map((_value, at) => item.hasAxis ? numericPoint(item.categories[at]) : at + 1);
+      }
+      return result;
+    }) };
 }
 
 // --- A part's shapes ------------------------------------------------------------
@@ -442,8 +457,17 @@ export function presentationOutline(deck, limit = 20_000) {
       else if (element.type === "table") for (const row of element.rows) lines.push(`| ${row.cells.map((cell) => cell.paragraphs.map(paragraphText).join(" ")).join(" | ")} |`);
       else if (element.type === "chart") {
         const { chart } = element;
-        lines.push(`Chart (${chart.kind})${chart.title ? `: ${chart.title}` : ""}. Categories: ${chart.categories.join(", ")}`);
-        for (const series of chart.series) lines.push(`  ${series.name}: ${series.values.map((value) => value ?? "").join(", ")}`);
+        const heading = `Chart (${chart.kind})${chart.title ? `: ${chart.title}` : ""}`;
+        if (chart.kind === "scatter") {
+          lines.push(`${heading}. Points (x, y)`);
+          for (const series of chart.series) {
+            const points = series.values.map((value, at) => `(${series.xValues[at] ?? ""}, ${value ?? ""})`);
+            lines.push(`  ${series.name}: ${points.join(", ")}`);
+          }
+        } else {
+          lines.push(`${heading}. Categories: ${chart.categories.join(", ")}`);
+          for (const series of chart.series) lines.push(`  ${series.name}: ${series.values.map((value) => value ?? "").join(", ")}`);
+        }
       } else if (element.type === "image") lines.push("[picture]");
     }
     if (slide.notes) lines.push(`Notes: ${slide.notes}`);

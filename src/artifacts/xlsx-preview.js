@@ -50,7 +50,7 @@ function colorOf(node, theme) {
 }
 
 // The cell styles of a workbook: for each style index, what the preview uses.
-function stylesOf(zip, check) {
+function stylesOf(zip, check, date1904) {
   if (!zip.names.includes("xl/styles.xml")) return [];
   const theme = themeColors(zip, check);
   const sheet = xmlTree(zip.read("xl/styles.xml"), check);
@@ -66,7 +66,7 @@ function stylesOf(zip, check) {
     const font = fonts[integer(xf.attrs.fontId)] ?? {};
     return { code: formats.get(id) ?? BUILTIN_FORMATS[id] ?? "General", bold: font.bold === true, italic: font.italic === true, color: font.color ?? null,
       fill: fills[integer(xf.attrs.fillId)] ?? null, align: child(xf, "alignment")?.attrs.horizontal ?? null,
-      wrap: child(xf, "alignment")?.attrs.wrapText === "1" };
+      wrap: child(xf, "alignment")?.attrs.wrapText === "1", date1904 };
   });
 }
 
@@ -100,13 +100,17 @@ function parseReference(text) {
 function cellView(cell, styles, shared) {
   const style = styles[cell.style] ?? {};
   let text = "", kind = "text";
-  if (cell.type === "s") text = shared[integer(cell.value, -1)] ?? "";
+  if (cell.type === "s") text = cell.value.trim() ? shared[integer(cell.value, -1)] ?? "" : "";
+  else if (cell.type === "d") text = cell.value;
   else if (cell.type === "inlineStr" || cell.type === "str") text = cell.type === "str" ? cell.value : cell.inline;
-  else if (cell.type === "b") { text = cell.value === "1" ? "TRUE" : "FALSE"; kind = "boolean"; }
+  else if (cell.type === "b") {
+    if (cell.value === "1" || cell.value === "0") { text = cell.value === "1" ? "TRUE" : "FALSE"; kind = "boolean"; }
+    else text = cell.value;
+  }
   else if (cell.type === "e") { text = cell.value; kind = "error"; }
   else if (cell.value !== "") {
     const number = Number(cell.value);
-    text = Number.isFinite(number) ? (style.code && style.code !== "General" ? formatNumber(number, style.code) : formatGeneral(number)) : cell.value;
+    text = Number.isFinite(number) ? (style.code && style.code !== "General" ? formatNumber(number, style.code, style) : formatGeneral(number)) : cell.value;
     kind = "number";
   }
   // A formula without a stored result shows the formula itself.
@@ -119,11 +123,12 @@ function cellView(cell, styles, shared) {
 
 function sheetOf(xml, styles, shared, check) {
   const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
-  let row = null, cell = null, capture = null, rowNumber = 0;
+  let row = null, cell = null, capture = null, rowNumber = 0, phonetic = 0, rowsDone = false;
   try {
     parseXml(xml, {
       open(tag) {
         const name = tag.local, attribute = (key) => tag.attributes[key]?.value;
+        if (rowsDone && name !== "mergeCell") return;
         if (name === "col") {
           const width = Number(attribute("width"));
           // Columns are numbered from 1; a range the file states outside the preview is skipped, not walked.
@@ -139,17 +144,26 @@ function sheetOf(xml, styles, shared, check) {
           sheet.frozenRows = Math.min(integer(attribute("ySplit")), 20);
         } else if (name === "mergeCell") {
           const [from, to] = String(attribute("ref") ?? "").split(":").map(parseReference);
-          if (from && to && sheet.merges.length < 5_000) sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
+          if (from && to && from.row <= MAX_PREVIEW_ROWS && from.column <= MAX_PREVIEW_COLUMNS && sheet.merges.length < 5_000) {
+            sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
+          }
         } else if (name === "row") {
           rowNumber = integer(attribute("r"), rowNumber + 1);
-          if (rowNumber > MAX_PREVIEW_ROWS) { sheet.truncated = true; throw new Stop(); }
+          if (rowNumber > MAX_PREVIEW_ROWS || sheet.rows.length >= MAX_PREVIEW_ROWS) {
+            sheet.truncated = true;
+            // Merges for visible headings are declared after all the rows.
+            if (!xml.includes("mergeCell")) throw new Stop();
+            rowsDone = true;
+            return;
+          }
           row = { index: rowNumber, cells: [], next: 1 };
         } else if (name === "c" && row) {
           const reference = parseReference(attribute("r"));
           const column = reference?.column ?? row.next;
           row.next = column + 1;
           cell = { column, type: attribute("t") ?? "n", style: integer(attribute("s")), value: "", inline: "", formula: "" };
-        } else if (cell && (name === "v" || name === "f" || name === "t")) { capture = name; cell.textFrom = cell.inline.length; }
+        } else if (name === "rPh") phonetic++;
+        else if (cell && (name === "v" || name === "f" || (name === "t" && !phonetic))) { capture = name; cell.textFrom = cell.inline.length; }
       },
       text(value) {
         if (!cell || !capture) return;
@@ -157,7 +171,9 @@ function sheetOf(xml, styles, shared, check) {
         if (cell[key].length < MAX_CELL_CHARS) cell[key] += value;
       },
       close(tag) {
+        if (rowsDone) return;
         const name = tag.local;
+        if (name === "rPh") phonetic--;
         // An inline string's _xHHHH_ escapes, one <t> at a time.
         if (name === "t" && cell && capture === "t") cell.inline = cell.inline.slice(0, cell.textFrom) + decodeCellText(cell.inline.slice(cell.textFrom));
         if (name === "v" || name === "f" || name === "t") capture = null;
@@ -184,17 +200,18 @@ export function parseWorkbook(bytes, { check = () => {} } = {}) {
   if (!zip.names.includes(main)) throw new Error("This is not an Excel workbook.");
   const workbook = xmlTree(zip.read(main), check);
   const relationships = relationshipsOf(zip, main, check);
-  const styles = stylesOf(zip, check);
+  const date1904 = ["1", "true"].includes(child(workbook, "workbookPr")?.attrs.date1904);
+  const styles = stylesOf(zip, check, date1904);
   const shared = sharedStringsOf(zip, check);
   const warnings = new Set();
-  const listed = children(child(workbook, "sheets"), "sheet");
+  const listed = children(child(workbook, "sheets"), "sheet")
+    .filter(entry => entry.attrs.state !== "hidden" && entry.attrs.state !== "veryHidden");
   if (listed.length > MAX_PREVIEW_SHEETS) warnings.add(`Showing the first ${MAX_PREVIEW_SHEETS} of ${listed.length} sheets.`);
   const sheets = [];
   for (const entry of listed.slice(0, MAX_PREVIEW_SHEETS)) {
     check();
     const relationship = relationships.get(entry.attrs["r:id"]);
     const name = String(entry.attrs.name ?? `Sheet${sheets.length + 1}`).slice(0, 80);
-    if (entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden") continue;
     if (!relationship || relationship.type !== "worksheet" || !zip.names.includes(relationship.target)) {
       sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
       continue;

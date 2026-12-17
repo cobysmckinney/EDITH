@@ -9,7 +9,8 @@
 // same way, and the terminal is never it, even when this runs on Electron as
 // Node (CI on Windows). Both must be set before
 // Wingman's modules load, so everything below imports them dynamically.
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,7 +35,7 @@ const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "wingman-budget-"
 const home = join(fixture, "home");
 const padding = PATH_CHARS - JSON.stringify(join(fixture, "w", BIG_FILE)).length;
 if (padding < 0) {
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture);
   throw new Error(`The temporary folder ${fixture} is too long for the request budget scenario.`);
 }
 const workspace = join(fixture, `w${"_".repeat(padding)}`);
@@ -400,5 +401,5 @@ try {
   process.stdout.write(JSON.stringify(result));
 } finally {
   process.chdir(tmpdir());
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture, { maxRetries: 5 });
 }

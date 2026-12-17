@@ -59,7 +59,23 @@ function removeSkillFile(path) {
   skillFile(path).remove();
 }
 
-const writeSkill = (path, text) => skillFile(path).replace(text);
+// A skill's Markdown file owns the lock for both extensions and its history.
+// Decide the change from the active text under that lock, including the
+// version it replaces. A move or removal returns no text to write.
+function changeSkill(name, change) {
+  const path = skillPath(name);
+  let result, converted;
+  skillFile(path).update((raw) => {
+    const current = raw === null ? readSkillFile(name) : { name, path, raw, ...parseLearnedSkill(raw) };
+    const { text, ...summary } = change(current);
+    result = summary;
+    if (text !== undefined && current && current.path !== path) converted = current;
+    return text;
+  });
+  // Only retire a .txt original once the replacement is safely on disk.
+  if (converted && readSkillText(converted.path) === converted.raw) removeSkillFile(converted.path);
+  return result;
+}
 
 // The active file of a personal skill (.md, or .txt for hand-written ones).
 function activeFile(name) {
@@ -95,17 +111,31 @@ const now = () => new Date().toISOString();
 // the app, update_skill) instead of as the learner's fields; skill then only
 // needs name and description.
 // Returns { action: "created"|"updated", name, version, previousVersion }.
-export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null }) {
-  return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode });
+export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null, expected = null }) {
+  return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode, expected });
+}
+
+// The procedure a writer read. Usage counters may advance while a review
+// is in flight, and a hand edit may change the body without a new version.
+export function skillMatches(current, expected) {
+  return Boolean(current && (current.meta?.version ?? 1) === expected.version &&
+    (expected.body === undefined || current.body.replace(/\r\n?/g, "\n") === expected.body.replace(/\r\n?/g, "\n")) &&
+    (expected.source === undefined || (current.meta?.source ?? "") === expected.source));
 }
 
 // The same, for a skill whose Markdown is already written (/learn). source:
 // what it was learned from; an update without one keeps the skill's source.
-export function saveSkillText({ name: requested, description, body, source = "", sessionId = "", mode = "create" }) {
-  const name = checkName(requested);
+export function saveSkillText(options) {
+  const name = checkName(options.name);
   // Refused before anything is written, history included.
-  if (holdsControlCharacters(body)) throw new Error("the skill holds control characters (such as terminal color codes); remove them and save again.");
-  const existing = readSkillFile(name);
+  if (holdsControlCharacters(options.body)) throw new Error("the skill holds control characters (such as terminal color codes); remove them and save again.");
+  return changeSkill(name, (existing) => nextSkill(existing, options));
+}
+
+function nextSkill(existing, { name, description, body, source = "", sessionId = "", mode = "create", expected = null }) {
+  if (expected && !skillMatches(existing, expected)) {
+    throw Object.assign(new Error(`${name} changed since it was read. Read it again and repeat the correction.`), { code: "ESTALESKILL" });
+  }
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);
   const timestamp = now();
@@ -115,17 +145,13 @@ export function saveSkillText({ name: requested, description, body, source = "",
     meta = { ...(existing.meta ?? { origin: "personal", created: timestamp, uses: 0, successes: 0, failures: 0, last_used: "" }),
       description, updated: timestamp, version: nextVersion(name), previous: previousVersion,
       learned_from: sessionId || existing.meta?.learned_from || "", ...(source ? { source } : {}) };
-    // A hand-written .txt skill becomes Markdown; its original stays in history.
-    if (!existing.path.endsWith(".md")) removeSkillFile(existing.path);
-    writeSkill(skillPath(name), formatLearnedSkill(meta, body));
-    return { action: "updated", name, version: meta.version, previousVersion };
+    return { action: "updated", name, version: meta.version, previousVersion, text: formatLearnedSkill(meta, body) };
   }
   // A name that was used before (a skill undone back to nothing) continues its
   // numbering, so the earlier skill's history is not taken over.
   meta = { origin: "learned", description, learned_from: sessionId, created: timestamp, updated: timestamp,
     version: nextVersion(name), previous: 0, uses: 0, successes: 0, failures: 0, last_used: "", ...(source ? { source } : {}) };
-  writeSkill(skillPath(name), formatLearnedSkill(meta, body));
-  return { action: "created", name, version: meta.version, previousVersion: null };
+  return { action: "created", name, version: meta.version, previousVersion: null, text: formatLearnedSkill(meta, body) };
 }
 
 const sameText = (a, b) => a.body === b.body && (a.meta?.description ?? "") === (b.meta?.description ?? "");
@@ -155,19 +181,24 @@ const replacedVersion = (meta, version) => meta?.previous ?? version - 1;
 // replaced, or (for a skill learned from scratch) moves it out of the skill
 // list into history. Refuses when the skill changed since that notice.
 export function undoSkillChange(name, version) {
-  const current = readSkillFile(name);
+  return changeSkill(name, (current) => undoVersion(name, version, current));
+}
+
+function undoVersion(name, version, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
-  const currentVersion = current.meta?.version ?? 1;
+  if (!current.meta) throw new Error(`Wingman has not changed ${name}. There is nothing to undo.`);
+  const currentVersion = current.meta.version;
   if (Number.isInteger(version) && version !== currentVersion) throw new Error(`${name} changed since then (now version ${currentVersion}). Use its history instead.`);
-  keepInHistory(name, currentVersion, current.raw);
   const previousVersion = replacedVersion(current.meta, currentVersion);
-  if (previousVersion >= 1 && existsSync(historyPath(name, previousVersion))) {
+  if (previousVersion >= 1 && !existsSync(historyPath(name, previousVersion))) {
+    throw new Error(`Version ${previousVersion} of ${name} is not in history. The current skill was kept.`);
+  }
+  keepInHistory(name, currentVersion, current.raw);
+  if (previousVersion >= 1) {
     const previous = parseLearnedSkill(readFileSync(historyPath(name, previousVersion), "utf8"));
     // Usage statistics are facts about the skill's use, not about its text.
     const text = previous.meta ? formatLearnedSkill({ ...previous.meta, ...statsOf(current.meta) }, previous.body) : previous.body;
-    if (current.path !== skillPath(name)) removeSkillFile(current.path);
-    writeSkill(skillPath(name), text);
-    return { action: "restored", name, version: previousVersion };
+    return { action: "restored", name, version: previousVersion, text };
   }
   removeSkillFile(current.path);
   return { action: "removed", name, version: currentVersion };
@@ -178,18 +209,19 @@ const statsOf = (meta) => (meta ? { uses: meta.uses, successes: meta.successes, 
 // Restores an earlier version's text as a new version.
 export function restoreSkillVersion(name, version) {
   if (!Number.isInteger(version) || version < 1) throw new Error("Invalid version.");
+  return changeSkill(name, (current) => restoreVersion(name, version, current));
+}
+
+function restoreVersion(name, version, current) {
   const path = historyPath(name, version);
   if (!existsSync(path)) throw new Error(`Version ${version} of ${name} is not in history.`);
   const old = parseLearnedSkill(readFileSync(path, "utf8"));
-  const current = readSkillFile(name);
   const previous = current ? keepInHistory(name, current.meta?.version ?? 1, current.raw) : 0;
   const meta = { ...(old.meta ?? { origin: "personal", created: now(), learned_from: "" }), ...statsOf(current?.meta),
     description: old.meta?.description ?? current?.meta?.description ?? "", updated: now(), version: nextVersion(name), previous };
   for (const key of ["uses", "successes", "failures"]) meta[key] ??= 0;
   meta.last_used ??= "";
-  if (current && !current.path.endsWith(".md")) removeSkillFile(current.path);
-  writeSkill(skillPath(name), formatLearnedSkill(meta, old.body));
-  return { action: "restored", name, version: meta.version, from: version };
+  return { action: "restored", name, version: meta.version, from: version, text: formatLearnedSkill(meta, old.body) };
 }
 
 export function historyVersions(name) {
@@ -233,8 +265,14 @@ function freeArchiveId(name) {
 
 // Moves a skill out of the active list. Never deletes it, and never replaces
 // a skill archived earlier under the same name.
-export function archiveSkill(name) {
-  const current = readSkillFile(name);
+export function archiveSkill(name, { when } = {}) {
+  return changeSkill(name, (current) => {
+    if (when && !when(current)) return { action: "skipped", name };
+    return moveToArchive(name, current);
+  });
+}
+
+function moveToArchive(name, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
   mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
   const archivedAs = freeArchiveId(name);
@@ -260,10 +298,12 @@ export function listArchivedSkills() {
 export function restoreArchivedSkill(id) {
   const name = typeof id === "string" ? ARCHIVED_SKILL_ID.exec(id)?.[1] : null;
   if (!name) throw new Error("Invalid skill name.");
-  if (!existsSync(archivePath(id))) throw new Error(`${id} is not archived.`);
-  if (activeFile(name)) throw new Error(`A skill named ${name} is active; rename or archive it first.`);
-  renameSync(archivePath(id), skillPath(name));
-  return { action: "unarchived", name };
+  return changeSkill(name, (current) => {
+    if (!existsSync(archivePath(id))) throw new Error(`${id} is not archived.`);
+    if (current) throw new Error(`A skill named ${name} is active; rename or archive it first.`);
+    renameSync(archivePath(id), skillPath(name));
+    return { action: "unarchived", name };
+  });
 }
 
 // Usage counts of built-in and hand-written skills, on the store layer: a

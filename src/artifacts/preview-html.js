@@ -207,9 +207,41 @@ function ticksFor(low, high) {
   if (low === high) { low = Math.min(0, low); high = Math.max(1, high); }
   const rough = (high - low) / 5, power = 10 ** Math.floor(Math.log10(rough)), unit = rough / power;
   const step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
-  const first = Math.floor(low / step) * step, ticks = [];
-  for (let value = first; value <= high + step * 0.5 && ticks.length < 14; value += step) ticks.push(Number(value.toPrecision(12)));
+  const first = Math.floor(low / step), last = Math.ceil(high / step);
+  // At the limits of floating point, a rounded step may not exist.
+  if (!step || !Number.isFinite(first * step) || !Number.isFinite(last * step)) return [low, high];
+  const ticks = [];
+  for (let i = 0; i <= last - first && i < 14; i++) ticks.push(Number(((first + i) * step).toPrecision(12)));
   return ticks;
+}
+
+function axisScale(ticks) {
+  const low = ticks[0], high = ticks.at(-1);
+  if (!Number.isFinite(high - low)) return (value) => (value / 2 - low / 2) / (high / 2 - low / 2);
+  return (value) => (value - low) / (high - low || 1);
+}
+
+// Positive and negative stacks grow away from zero independently. Use the
+// same running totals to size the axis and to position the bars or areas.
+function stackValues(count) {
+  const positive = new Array(count).fill(0), negative = new Array(count).fill(0);
+  return (at, value) => {
+    const totals = value < 0 ? negative : positive;
+    totals[at] += value;
+    return totals[at];
+  };
+}
+
+function valueTicks(chart, stacked) {
+  const stack = stacked ? stackValues(chart.categories.length) : null;
+  let low = 0, high = 0;
+  for (const series of chart.series) series.values.forEach((value, at) => {
+    if (value === null) return;
+    const shown = stack ? stack(at, value) : value;
+    low = Math.min(low, shown);
+    high = Math.max(high, shown);
+  });
+  return ticksFor(low, high);
 }
 
 const shortNumber = (value) => {
@@ -220,6 +252,29 @@ const shortNumber = (value) => {
   return formatGeneral(Number(value.toPrecision(4)));
 };
 const clip = (text, length) => (text.length > length ? `${text.slice(0, Math.max(1, length - 1))}…` : text);
+
+// A scatter plot uses a numeric x axis shared by the series, each of
+// which can have different x coordinates and gaps.
+function scatterAxis(chart, plot, width, ink) {
+  const coordinates = chart.series.map((series) => series.xValues ?? chart.categories.map(Number));
+  let low = Infinity, high = -Infinity;
+  for (const values of coordinates) {
+    const valid = values.filter(Number.isFinite);
+    low = smallest(valid, low);
+    high = largest(valid, high);
+  }
+  const ticks = low <= high ? ticksFor(low, high) : [0, 1];
+  const scale = axisScale(ticks);
+  const x = (value) => plot.left + scale(value) * width;
+  const labels = ticks.map((tick, index) => {
+    const anchor = index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle";
+    return `<text x="${number(x(tick))}" y="${plot.bottom + 16}" font-size="11" text-anchor="${anchor}" fill="${ink}">${escapeHtml(shortNumber(tick))}</text>`;
+  }).join("");
+  return { labels, position(index, at) {
+    const value = coordinates[index][at];
+    return Number.isFinite(value) ? x(value) : null;
+  } };
+}
 
 function legendSvg(entries, x, y, width, ink) {
   let out = "", at = x, line = y;
@@ -280,15 +335,12 @@ export function chartSvg(chart, width = 640, height = 400) {
 
   const count = chart.categories.length;
   const stacked = chart.stacked && chart.kind !== "line" && chart.kind !== "scatter";
-  const totals = chart.categories.map((_label, at) => chart.series.reduce((sum, series) => sum + Math.max(0, series.values[at] ?? 0), 0));
-  const all = chart.series.flatMap((series) => series.values.filter((value) => value !== null));
-  const ticks = ticksFor(smallest(all, 0), stacked ? largest(totals, 0) : largest(all, 0));
-  const low = ticks[0], high = ticks.at(-1);
+  const ticks = valueTicks(chart, stacked);
   const horizontal = chart.kind === "bar" && chart.horizontal;
   const labelWidth = horizontal ? Math.min(160, largest(chart.categories.map((label) => label.length), 3) * 6.4 + 12) : Math.max(...ticks.map((tick) => shortNumber(tick).length)) * 6.6 + 14;
   const plot = { left: 12 + labelWidth, right: width - 16, top, bottom: bottom - (horizontal ? 20 : 24) };
   const plotWidth = Math.max(10, plot.right - plot.left), plotHeight = Math.max(10, plot.bottom - plot.top);
-  const scale = (value) => (value - low) / (high - low || 1);
+  const scale = axisScale(ticks);
   for (const tick of ticks) {
     if (horizontal) {
       const x = plot.left + scale(tick) * plotWidth;
@@ -300,20 +352,22 @@ export function chartSvg(chart, width = 640, height = 400) {
   }
   const band = (horizontal ? plotHeight : plotWidth) / Math.max(count, 1);
   const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor((horizontal ? plotHeight : plotWidth) / (horizontal ? 16 : 56)))));
-  chart.categories.forEach((label, at) => {
+  const scatter = chart.kind === "scatter" ? scatterAxis(chart, plot, plotWidth, ink) : null;
+  if (scatter) body += scatter.labels;
+  else chart.categories.forEach((label, at) => {
     if (at % every) return;
     if (horizontal) body += `<text x="${plot.left - 6}" y="${number(plot.top + band * (at + 0.5) + 4)}" font-size="11" text-anchor="end" fill="${ink}">${escapeHtml(clip(label, 24))}</text>`;
     else body += `<text x="${number(plot.left + band * (at + 0.5))}" y="${plot.bottom + 16}" font-size="11" text-anchor="middle" fill="${ink}">${escapeHtml(clip(label, Math.max(4, Math.floor((band * every) / 6.4))))}</text>`;
   });
   const zero = scale(0);
+  const stack = stacked ? stackValues(count) : null;
   if (chart.kind === "bar") {
     const groups = stacked ? 1 : chart.series.length;
     const thickness = (band * 0.72) / groups;
-    const stackedSoFar = new Array(count).fill(0);
     chart.series.forEach((series, index) => series.values.forEach((value, at) => {
       if (value === null) return;
-      const from = stacked ? scale(stackedSoFar[at]) : zero, to = stacked ? scale(stackedSoFar[at] + Math.max(0, value)) : scale(value);
-      if (stacked) stackedSoFar[at] += Math.max(0, value);
+      const end = stack ? stack(at, value) : value;
+      const from = stack ? scale(end - value) : zero, to = scale(end);
       const offset = band * at + band * 0.14 + (stacked ? 0 : thickness * index);
       const [start, length] = [Math.min(from, to), Math.abs(to - from)];
       body += horizontal
@@ -321,15 +375,23 @@ export function chartSvg(chart, width = 640, height = 400) {
         : `<rect x="${number(plot.left + offset)}" y="${number(plot.bottom - (start + length) * plotHeight)}" width="${number(thickness)}" height="${number(length * plotHeight)}" fill="${entries[index].color}"/>`;
     }));
   } else {
-    const stackedSoFar = new Array(count).fill(0);
     chart.series.forEach((series, index) => {
       const points = [];
       series.values.forEach((value, at) => {
         if (value === null) return;
-        const shown = stacked ? (stackedSoFar[at] += Math.max(0, value)) : value;
-        points.push([plot.left + band * (at + 0.5), plot.bottom - scale(shown) * plotHeight]);
+        const x = scatter ? scatter.position(index, at) : plot.left + band * (at + 0.5);
+        if (x === null) return;
+        const shown = stack ? stack(at, value) : value;
+        points.push([x, plot.bottom - scale(shown) * plotHeight]);
       });
       if (!points.length) return;
+      if (scatter && points.length > 60) {
+        // Tiny round-ended strokes draw the dots in one path, without a
+        // separate SVG element for each of up to 240,000 observations.
+        const dots = points.map(([x, y]) => `M${number(x)} ${number(y)}h0.01`).join("");
+        body += `<path d="${dots}" fill="none" stroke="${entries[index].color}" stroke-width="4" stroke-linecap="round"/>`;
+        return;
+      }
       const line = points.map(([x, y]) => `${number(x)},${number(y)}`).join(" ");
       if (chart.kind === "area") {
         const base = plot.bottom - zero * plotHeight;

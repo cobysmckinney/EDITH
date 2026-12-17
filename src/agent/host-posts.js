@@ -8,13 +8,13 @@
 // then on: saved, resumed (shown under its label, src/agent/history-view.js)
 // and sent to the model like any other message.
 import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
-import { readTunables } from "../config.js";
 import { oneLine } from "../plain-text.js";
 
 const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
 // Notes saved before the rename to Wingman carry this one.
 const LEGACY_POST_MARK = "MESSAGE PLACED BY EDITH, SHOWN AS: ";
 const LABEL_PATTERN = /^[A-Z][A-Z ]{0,30}[A-Z]$/;
+export const validPostId = (id) => typeof id === "string" && /^[a-zA-Z0-9:._-]{1,128}$/.test(id);
 
 // Posts nobody replied to pile up at the end of an idle conversation: a bot
 // that runs every 15 minutes while its chat is only read adds two messages a
@@ -58,7 +58,8 @@ export function installHostPosts(ctx) {
   // (post it once the chat is idle), and when the conversation with the post
   // in it could not be saved: the caller records a post as delivered, and one
   // that was only shown would be gone after a restart. Try again later.
-  function postMessage({ label, note, text } = {}) {
+  function postMessage({ label, note, text, id } = {}) {
+    if (id != null && !validPostId(id)) throw new Error("Invalid post id.");
     if (typeof label !== "string" || !LABEL_PATTERN.test(label)) throw new Error("Invalid post label.");
     if (typeof text !== "string" || !text.trim()) throw new Error("A post needs text.");
     if (!ctx.ready || ctx.closed || ctx.operation || ctx.conversation.at(-1)?.tool_calls?.length) return false;
@@ -68,9 +69,18 @@ export function installHostPosts(ctx) {
     const keepFrom = Math.max(from, ctx.conversation.length - 2 * (MAX_UNANSWERED_POSTS - 1));
     const next = [...ctx.conversation.slice(0, from), ...ctx.conversation.slice(keepFrom), ...post];
     // A reply to the post is a new task, not the continuation of an earlier one.
-    const openTask = ctx.openTask;
+    // Save the last identified post with its messages. If the host stops
+    // before it records delivery, it can recognize the post after /resume.
+    // The id is never part of either message sent to the model.
+    const { openTask, lastPostId } = ctx;
     ctx.openTask = null;
-    if (!ctx.checkpoint(readTunables().tunables, next)) { ctx.openTask = openTask; return false; }
+    if (id != null) ctx.lastPostId = id;
+    let saved;
+    try { saved = ctx.persistIdle(next); }
+    finally {
+      if (!saved) { ctx.openTask = openTask; ctx.lastPostId = lastPostId; }
+    }
+    if (!saved) return false;
     ctx.publishContinuation();
     // In place: the conversation stays the same array for everything that holds it.
     ctx.conversation.splice(from, keepFrom - from);

@@ -22,7 +22,7 @@ const keys = await import("../src/key-store.js");
 const backends = await import("../src/key-backends.js");
 const { readSavedConfig, saveConfig, loadConfig } = await import("../src/config.js");
 const providers = await import("../src/providers.js");
-const { exportData } = await import("../src/data-transfer.js");
+const { exportData, importData, importPreviewForDesktop } = await import("../src/data-transfer.js");
 const { safeConfig, buildDebugPack } = await import("../src/debug.js");
 const { createTokenStore } = await import("../src/graph/token-store.js");
 const { isPrivateConfigFile } = await import("../src/paths.js");
@@ -211,6 +211,26 @@ test("without copies, provider keys leave providers.json and only reach their ow
   assert.equal(backend.secrets.has("provider:p-22222222"), false);
 });
 
+test("providers imported with the same id keep separate keys, edits and selections", () => {
+  useStore({ keepPlainCopies: false });
+  const other = provider({ name: "Other", apiUrl: "https://other.example/v1", apiKey: "sk-other-fixture" });
+  const third = provider({ id: "p-11111111-2", name: "Third", apiUrl: "https://third.example/v1", apiKey: "sk-third-fixture" });
+  writeProvidersFile([provider(), other, third]);
+  const first = providers.readProviders();
+  const ids = first.providers.map((entry) => entry.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.equal(ids[0], provider().id);
+  assert.equal(ids[2], third.id);
+  assert.equal(first.active, ids[0]);
+  assert.deepEqual(first.providers.map((entry) => entry.apiKey), [provider().apiKey, other.apiKey, third.apiKey]);
+  keys.clearKeyStoreCaches();
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ids);
+  providers.saveProvider({ id: ids[1], name: "Renamed", apiUrl: other.apiUrl });
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.name), ["Gateway", "Renamed", "Third"]);
+  providers.deleteProvider(ids[1]);
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.apiKey), [provider().apiKey, third.apiKey]);
+});
+
 test("a store that cannot be read just now never loses a provider's key on the next write", () => {
   const backend = useStore({ keepPlainCopies: false });
   writeProvidersFile([provider()]);
@@ -233,6 +253,76 @@ test("an older Wingman after a migration without copies finds no key and asks fo
   keys.configureKeyStoreForTests({ backend: null });
   assert.equal(readSavedConfig().API_KEY, undefined);
   assert.equal(providers.readProviders().providers[0].apiKey, "");
+});
+
+test("including keys in an export leaves the source keyring and settings alone", () => {
+  const backend = useStore({ keepPlainCopies: false });
+  writeProvidersFile([provider()]);
+  const before = configText();
+  const file = providersFile();
+  exportData(join(fixture, "export-no-migration"), { home, withKeys: true });
+  assert.deepEqual(backend.calls, { put: 0, get: 0, remove: 0 });
+  assert.equal(existsSync(KEYS), false);
+  assert.equal(configText(), before);
+  assert.deepEqual(providersFile(), file);
+});
+
+test("an export reports unavailable protected keys without listing their names or losing the settings", () => {
+  useStore({ keepPlainCopies: false });
+  writeProvidersFile([provider()]);
+  readSavedConfig(); providers.readProviders();
+  useStore({ keepPlainCopies: false, failGet: true });
+  const { folder, manifest } = exportData(join(fixture, "export-locked"), { home, withKeys: true });
+  const warning = manifest.not_moved.find((line) => /protected API keys could not be read/i.test(line));
+  assert.ok(warning);
+  assert.doesNotMatch(JSON.stringify(manifest), /fixture|API_KEY|Gateway|p-11111111/);
+  assert.ok(manifest.categories.some((entry) => entry.id === "providers"));
+  assert.ok(manifest.categories.some((entry) => entry.id === "config"));
+  const target = join(fixture, "import-locked");
+  assert.ok(importPreviewForDesktop(folder, { home: target }).notMoved.includes(warning));
+  assert.ok(importData(folder, { home: target }).redo.includes(warning));
+});
+
+test("the keyring fills only the matching address when exported provider ids repeat", () => {
+  useStore({ keepPlainCopies: false });
+  writeProvidersFile([provider()]);
+  providers.readProviders();
+  writeProvidersFile([provider({ apiKey: "" }), provider({ apiKey: "", apiUrl: "https://other.example/v1" })]);
+  const { folder } = exportData(join(fixture, "export-repeated"), { home, withKeys: true });
+  const saved = JSON.parse(readFileSync(join(folder, "edith-data", "providers.json"), "utf8"));
+  assert.equal(saved.providers[0].apiKey, "sk-provider-fixture");
+  assert.equal(saved.providers[1].apiKey, "");
+});
+
+test("an export resolves copied provider ids the same way as Settings, even at the same address", () => {
+  useStore({ keepPlainCopies: false });
+  const first = provider();
+  const second = provider({ id: first.id + "-3", apiKey: "second-fixture" });
+  const reserved = provider({ id: first.id + "-2", apiKey: "reserved-fixture" });
+  writeProvidersFile([first, second, reserved]);
+  providers.readProviders();
+  // An imported or hand-edited file repeats an id. A second copy has no key.
+  const blank = provider({ apiKey: "" });
+  writeProvidersFile([blank, { ...blank, name: "Duplicate", extra: true }, blank, { ...reserved, apiKey: "" }]);
+  const before = providersFile();
+  const shown = providers.readProviders().providers;
+  assert.deepEqual(shown.map(p => p.apiKey), [first.apiKey, second.apiKey, "", reserved.apiKey]);
+  const { folder } = exportData(join(fixture, "export-copied-ids"), { home, withKeys: true });
+  const saved = JSON.parse(readFileSync(join(folder, "edith-data", "providers.json"), "utf8"));
+  assert.deepEqual(saved.providers.map(p => p.apiKey), shown.map(p => p.apiKey));
+  assert.equal(saved.providers[1].extra, true);
+  assert.deepEqual(providersFile(), before);
+});
+
+test("an unrecognized provider cannot borrow a recognized provider's key on export", () => {
+  useStore({ keepPlainCopies: false });
+  writeProvidersFile([provider()]);
+  providers.readProviders();
+  writeProvidersFile([provider({ apiKey: "", toolMode: "future-mode" }), provider({ apiKey: "" })]);
+  const { folder } = exportData(join(fixture, "export-unknown-copy"), { home, withKeys: true });
+  const saved = JSON.parse(readFileSync(join(folder, "edith-data", "providers.json"), "utf8"));
+  assert.equal(saved.providers[0].toolMode, "future-mode");
+  assert.deepEqual(saved.providers.map(p => p.apiKey), ["", provider().apiKey]);
 });
 
 test("an export carries keys from the store only when asked, in plain text", () => {
@@ -376,6 +466,11 @@ test("macOS and Linux keep the Microsoft 365 sign-in in the keyring across resta
   const restarted = createTokenStore({ directory, platform: "linux", backend });
   assert.deepEqual(await restarted.load(), record);
   assert.equal(restarted.readAccount().username, "ada@contoso.example");
+  const controller = new AbortController();
+  const pending = store.save({ ...record, tenant: "different" }, { signal: controller.signal });
+  controller.abort(new Error("cancelled while waiting for the lock"));
+  await assert.rejects(pending, /cancelled/);
+  assert.deepEqual(await restarted.load(), record);
   assert.equal(await restarted.clear(), true);
   assert.equal(backend.secrets.size, 0);
   assert.equal(await restarted.load(), null);

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, session, Tray, nativeImage, nativeTheme } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
@@ -62,6 +62,7 @@ import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
+import { requireArtifactFile, saveArtifactCopy } from './artifact-files.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
@@ -72,7 +73,7 @@ import { createDictationController, microphonePermissions, workerEnvironment } f
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 import { isExistingDirectory } from '../workspace.js';
 import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
-import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView } from './zoom.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView, validPanelBounds } from './zoom.js';
 import { applyTheme, windowBackground } from './theme.js';
 import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
@@ -302,6 +303,7 @@ app.on('child-process-gone', (_event, details) => {
 // and that event is what writes the event-log lines and usage replies still
 // waiting to be written together. They are written here first.
 function exitApp(code = 0) {
+  dictation?.dispose();
   closeLaunchRecord();
   flushEventLog();
   flushLedger();
@@ -427,7 +429,7 @@ function createChats() {
     // that is comes from here, never from the renderer's browser calls.
     onStatus: view => { attention.status(view); remoteDesktop.showChat(view.activeChatId); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
-    onChatEnd: chatId => { remoteDesktop.endChat(chatId); browser?.endChat(chatId); },
+    onChatEnd: (chatId, options) => { remoteDesktop.endChat(chatId); browser?.endChat(chatId, options); },
     // Done by Wingman (./chats/model-done.js): the setting, whether the
     // window is on screen (visible, not minimized, and focused), and the
     // chats whose browser waits on the user:
@@ -543,18 +545,7 @@ function installChatHandlers() {
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
-  handle('chats:submit', async (chatId, text, attachmentIds = []) => {
-    await chats.whenStarted(chatId);
-    const chat = chats.get(chatId);
-    if (typeof text !== 'string' || text.length > 100_000) throw new Error('Enter a message under 100,000 characters.');
-    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_ATTACHMENTS || attachmentIds.some(id => !chat.staged.has(id))) {
-      throw new Error('An attachment is no longer available; attach it again.');
-    }
-    if (!text.trim() && !attachmentIds.length) throw new Error('Enter a message.');
-    const attachments = attachmentIds.map(id => chat.staged.get(id));
-    chats.submit(chatId, text, attachments);
-    for (const id of attachmentIds) chat.staged.delete(id);
-  });
+  handle('chats:submit', (chatId, text, attachmentIds) => chats.submitDraft(chatId, text, attachmentIds));
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
@@ -641,14 +632,14 @@ function installAttachmentHandlers() {
   // Several files are staged together or not at all (src/attachments.js): a
   // call that fails leaves nothing staged that the renderer was not told of.
   handle('chats:attach-dialog', async chatId => {
-    const chat = chats.get(chatId);
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
-    if (canceled) return [];
-    return stageAttachmentsFromPaths(chat.staged, filePaths.slice(0, MAX_ATTACHMENTS)).map(stagedView);
+    const files = await chats.pickAttachments(chatId, () => dialog.showOpenDialog(window,
+      { title: 'Attach files', properties: ['openFile', 'multiSelections'] }));
+    return files.map(stagedView);
   });
   handle('chats:attach-paths', (chatId, paths) => {
     const chat = chats.get(chatId);
-    if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENTS || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
+    if (Array.isArray(paths) && paths.length > MAX_ATTACHMENTS) throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.`);
+    if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
       throw new Error('Invalid attachment request.');
     }
     return stageAttachmentsFromPaths(chat.staged, paths).map(stagedView);
@@ -720,8 +711,11 @@ function installSettingsHandlers() {
 // Starts the active release in a new window, then closes this one (see the
 // close handler). What the window handed over is written first, for the next
 // window (#998).
-function restartIntoUpdate() {
+function restartIntoUpdate(scheduler) {
   relaunchRequested = true;
+  // The update is ready and the restart accepted. Don't let a pending
+  // schedule check start a run while we save the window's draft.
+  scheduler.stop();
   const restore = restoreForNextWindow;
   const close = () => { if (window && !window.isDestroyed()) window.close(); };
   if (!restore) { close(); return; }
@@ -733,9 +727,9 @@ function restartIntoUpdate() {
 // then could not open the window's storage or the browser's sign-ins this
 // one holds (#998): the restart waits for the user to let it finish or stop it.
 // restore: what the next window brings back ({ chatId, text } or null).
-function restartFromWindow(restore, start) {
-  const working = chats.runningTasks().length;
-  if (working) throw new Error(restartWaitsMessage(working));
+function restartFromWindow(scheduler, restore, start) {
+  const wait = restartWaitsMessage(chats.runningTasks().length, scheduler.runInFlight);
+  if (wait) throw new Error(wait);
   restoreForNextWindow = restore;
   try { return start(); } finally { restoreForNextWindow = null; }
 }
@@ -761,10 +755,10 @@ function startNewWindow() {
 
 // Settings, Updates: background checks and downloads, the release channel,
 // and restarting into a downloaded release.
-function installUpdateHandlers() {
+function installUpdateHandlers(scheduler) {
   // curl.exe on Windows; without it, Chromium's network stack (certificates, proxy).
   const downloads = updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
-  updates = createUpdateController({ restart: restartIntoUpdate, downloads,
+  updates = createUpdateController({ restart: () => restartIntoUpdate(scheduler), downloads,
     onChange: view => sendEvent({ type: 'update-status', view }),
     prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, downloads }),
     pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths),
@@ -773,9 +767,9 @@ function installUpdateHandlers() {
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
-  handle('update-restart', restore => restartFromWindow(restore, () => updates.restart()));
+  handle('update-restart', restore => restartFromWindow(scheduler, restore, () => updates.restart()));
   // The active release did not start (src/update/boot-guard.js): start it again, or close the notice.
-  handle('update-retry', restore => restartFromWindow(restore, () => updates.retryRelease()));
+  handle('update-retry', restore => restartFromWindow(scheduler, restore, () => updates.retryRelease()));
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
   // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
@@ -802,9 +796,7 @@ function installConnectionHandlers() {
 // pixels, which the text size (zoom) scales.
 function panelBounds(input, panel) {
   if (input === null) return null;
-  const keys = ['x', 'y', 'width', 'height'];
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
-      keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error(`Invalid ${panel} bounds.`);
+  if (!validPanelBounds(input, 50)) throw new Error(`Invalid ${panel} bounds.`);
   const value = scaleBounds(input, window.webContents.getZoomFactor());
   const [contentWidth, contentHeight] = window.getContentSize();
   // Rounding at a zoom level may reach one pixel past the edge.
@@ -855,9 +847,10 @@ function installArtifactHandlers() {
     // A record names a file of its own kind, and nothing else is ever opened.
     return found && artifactKindOf(found.path) === found.kind ? found : null;
   };
-  const required = (chatId, id) => {
+  const required = async (chatId, id) => {
     const found = record(chatId, id);
     if (!found) throw new Error('That artifact is no longer listed in this chat.');
+    await requireArtifactFile(found.path);
     return found;
   };
   artifacts = createArtifactManager({ send: sendEvent, lookup: record });
@@ -870,26 +863,26 @@ function installArtifactHandlers() {
   handle('artifacts:bounds', value => artifacts.user.setBounds(panelBounds(value, 'artifact')));
   // A copy where the user chooses: the save dialog is shown here.
   handle('artifacts:save-as', async (chatId, id) => {
-    const found = required(chatId, id);
+    const found = await required(chatId, id);
+    if (window.isDestroyed()) return null;
     const kind = ARTIFACT_KINDS[found.kind];
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       title: `Save a copy of ${found.title}`, defaultPath: join(app.getPath('documents'), basename(found.path)),
       filters: [{ name: kind.label, extensions: kind.extensions.map(extension => extension.slice(1)) }],
     });
     if (canceled || !filePath) return null;
-    copyFileSync(found.path, filePath);
-    return basename(filePath);
+    return saveArtifactCopy(found.path, filePath);
   });
   // The file in its own app (PowerPoint, Excel, the PDF reader). Never an
   // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
-    const found = required(chatId, id);
+    const found = await required(chatId, id);
     if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Files panel. Use Show in its folder or Save a copy instead.');
     const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;
   });
-  handle('artifacts:reveal', (chatId, id) => { shell.showItemInFolder(required(chatId, id).path); return true; });
+  handle('artifacts:reveal', async (chatId, id) => { shell.showItemInFolder((await required(chatId, id)).path); return true; });
 }
 
 // Dictation (the composer's microphone): the model download in Settings and
@@ -917,8 +910,7 @@ function installDictationHandlers() {
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
-    // Wingman handed a tab to the user and waits: get their attention.
-    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); },
+    onHandoff: ({ chatId, kind }) => attention.browser({ chatId, kind, title: chats.get(chatId).title }),
     // A chat at work keeps its tabs loaded (#810).
     chatWorking: chatId => chats.busy(chatId),
     // A tab handed back with a note nothing waited for (#848): the note is
@@ -1340,6 +1332,9 @@ function scheduledWorkExists() {
 function enterTray({ explain = false } = {}) {
   inTray = true;
   hostCheck?.reset();
+  // Hiding the window leaves the composer mounted. End live dictation as
+  // closing it would, without interrupting a requested model download.
+  if (explain) sendEvent({ type: 'dictation-stop' });
   if (window && !window.isDestroyed()) window.hide();
   app.dock?.hide();
   trayIcon?.show();
@@ -1454,7 +1449,8 @@ app.whenReady().then(async () => {
     else if (action === 'quit') quitGracefully();
   });
   // Only the microphone, for dictation; every other permission is refused.
-  const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
+  const permissions = microphonePermissions({ contents: () => window?.webContents, page,
+    allowed: () => !inTray && !closing && Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
   window.webContents.session.setPermissionCheckHandler(permissions.check);
   window.webContents.on('did-start-loading', () => remoteDesktop.reset());
@@ -1527,7 +1523,7 @@ app.whenReady().then(async () => {
   installAttachmentHandlers();
   installSessionHandlers();
   installSettingsHandlers();
-  installUpdateHandlers();
+  installUpdateHandlers(scheduler);
   installConnectionHandlers();
   installDataHandlers();
   installBrowserHandlers();
@@ -1602,6 +1598,8 @@ app.whenReady().then(async () => {
     // icon and the background scheduler's place go now (#914).
     const trayClosed = closeTray();
     updates.dispose();
+    // The composer is going away, even if chats continue in this process.
+    dictation.dispose();
     if (outcome === 'background') { continueInBackground({ relaunching }); return; }
     // Restart to update starts the new release only once this one has let go
     // of what the two would share: its chats, the scheduler lock, the

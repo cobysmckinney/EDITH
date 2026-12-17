@@ -4,7 +4,7 @@
 //
 //   const store = defineStore({ name, path, kind, parse, format, empty });
 //   store.read()               the value; a damaged file is dealt with below
-//   store.check()              { value, incident }: what was done about one
+//   store.check()              { value, intact, incident }: what was done about one
 //   store.update(change)       lock, read, change(value), replace
 //   store.updateAsync(change)  the same for the desktop's main process
 //   store.replace(value)       write the whole value, under the lock
@@ -29,7 +29,7 @@
 // back to stable runs older code on newer data): the file keeps its name and
 // format, and the copies' names (.bak, .unreadable-<time>, .lock) are ones
 // no store lists or reads. Writers keep top-level fields they do not know.
-import { copyFileSync, readdirSync, renameSync, rmSync, statSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, readdirSync, renameSync, rmSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordDiagnostic } from "../diagnostics.js";
 import { readJsonOr, replaceStoreFile, retryWhileBusy, withStoreLock, withStoreLockAsync } from "../store-file.js";
@@ -191,15 +191,16 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     return parsed.ok ? { text, value: parsed.value } : null;
   }
 
-  // The .bak follows the file: refreshed when the file is newer or another
-  // size (written by an older release, by hand, or copied in by an import,
-  // which keeps the original's time). Best effort; the file is what counts.
+  // A file copied in from elsewhere can be older than its backup and still
+  // have the same size. Compare the text, and refresh only if it is still
+  // current under the writer's lock. A read never waits for that lock.
   function keepBackup(file, text) {
     try {
-      const copy = statSync(backupOf(file), { throwIfNoEntry: false });
-      const current = statSync(file);
-      if (copy && copy.mtimeMs >= current.mtimeMs && copy.size === current.size) return;
-      replaceStoreFile(backupOf(file), text, modes);
+      const backup = backupOf(file);
+      if (existsSync(backup) && readFileSync(backup, "utf8") === text) return;
+      withStoreLock(file, () => {
+        if (readFileSync(file, "utf8") === text) replaceStoreFile(backup, text, modes);
+      }, { waitMs: 0 });
     } catch { /* tried again on the next read */ }
   }
 
@@ -233,7 +234,7 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     const parsed = attempt(text);
     if (parsed.ok) {
       if (backups && !locked) keepBackup(file, text);
-      return { value: parsed.value };
+      return { value: parsed.value, intact: true };
     }
     if (locked) return repair(file);
     try { return withStoreLock(file, () => repair(file), { waitMs: REPAIR_WAIT_MS }); }
@@ -254,7 +255,10 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
 
   // The read-change-write, under the lock. `change` gets the current value
   // and returns the value to save, or undefined to leave the file as it is.
-  function commit(file, change) {
+  // afterWrite, when supplied, records a successful change (for example in
+  // a version history) before a second writer can get ahead of it. Like
+  // change it is synchronous and must not lock this file again.
+  function commit(file, change, afterWrite) {
     const current = load(file, true);
     if (current.stuck) {
       throw Object.assign(new Error(`${basename(file)} could not be read and could not be set aside, so it was not changed.`), { code: "ESTORE" });
@@ -262,6 +266,7 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     const next = change(current.value);
     if (next === undefined) return undefined;
     write(file, next);
+    afterWrite?.(next);
     return next;
   }
 
@@ -269,32 +274,31 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     name, kind,
     path: () => pathOf(),
     read: () => load(pathOf(), false).value,
-    // read(), and what was done about a damaged file: { value, incident,
-    // problem }. incident is as storeIncidents() lists it, or null when the
+    // intact is true only for a successful read of the file itself, never
+    // a missing file, a repair or a fallback while another process repairs.
+    // incident is as storeIncidents() lists it, or null when the
     // file was fine; problem is the parser's message, for the caller alone
     // (it may quote the file): never put it in diagnostics.
     check: () => {
-      const { value, incident = null, problem = null } = load(pathOf(), false);
-      return { value, incident, problem: incident ? problem : null };
+      const { value, intact = false, incident = null, problem = null } = load(pathOf(), false);
+      return { value, intact, incident, problem: incident ? problem : null };
     },
     // Returns what was saved, or undefined when change saved nothing.
-    update: (change, { waitMs } = {}) => {
+    update: (change, { waitMs, afterWrite } = {}) => {
       const file = pathOf();
-      return withStoreLock(file, () => commit(file, change), { waitMs });
+      return withStoreLock(file, () => commit(file, change, afterWrite), { waitMs });
     },
-    updateAsync: async (change, { waitMs } = {}) => {
+    updateAsync: async (change, { waitMs, afterWrite } = {}) => {
       const file = pathOf();
-      return withStoreLockAsync(file, () => commit(file, change), { waitMs });
+      return withStoreLockAsync(file, () => commit(file, change, afterWrite), { waitMs });
     },
     replace: (value, { waitMs } = {}) => {
       const file = pathOf();
-      withStoreLock(file, () => write(file, value), { waitMs });
-      return value;
+      return withStoreLock(file, () => commit(file, () => value), { waitMs });
     },
     replaceAsync: async (value, { waitMs } = {}) => {
       const file = pathOf();
-      await withStoreLockAsync(file, () => write(file, value), { waitMs });
-      return value;
+      return withStoreLockAsync(file, () => commit(file, () => value), { waitMs });
     },
     // The damaged copies of a config or record file that were set aside and
     // are still kept, oldest first: { name, at } with the time it was set

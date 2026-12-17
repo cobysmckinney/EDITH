@@ -124,7 +124,10 @@ export async function browserTool(args = {}, context = {}) {
   const release = handoff ? context.holdDeadline?.() : null;
   // The chat asking is the one the host created this agent for (chatId),
   // never anything in the call: each chat has its own tabs.
-  try { return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null, unattended: context.headless?.() === true }); }
+  try {
+    return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null,
+      unattended: context.headless?.() === true, holdDeadline: handoff ? undefined : context.holdDeadline });
+  }
   finally { release?.(); }
 }
 

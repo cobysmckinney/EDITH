@@ -79,7 +79,8 @@ export function installCommandHandlers(ctx) {
       const restored = saved.summary
         ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
       const nextRecoveryId = `recovery-${makeSessionId()}`;
-      if (readTunables().tunables.recoveryEnabled) {
+      const checkpointed = readTunables().tunables.recoveryEnabled;
+      if (checkpointed) {
         (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       }
       ctx.releaseCheckpoint();
@@ -94,15 +95,15 @@ export function installCommandHandlers(ctx) {
       ctx.skillLearning = null;
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
-      // The conversation is, so far, what that session holds. A scheduled
-      // run's session does not count: those are pruned per job.
-      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.requestNumber = 0;
       // The totals belong to the conversation that was just replaced.
       usage.reset();
       ctx.publishUsage();
       const previousToolMode = ctx.toolMode;
       ctx.toolMode = saved.toolMode;
+      // The conversation is, so far, what that session holds. A scheduled
+      // run's session does not count: those are pruned per job.
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id, { checkpointed });
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();
@@ -430,7 +431,7 @@ export function installCommandHandlers(ctx) {
     return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Wingman listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
-  async function authorSkillCommand(argument, current) {
+  async function authorSkillCommand(argument, current, files) {
     // Presence and the name pattern are validated synchronously by the /author-skill handler (commands.js)
     // before this ever runs.
     const trimmed = argument.trim();
@@ -462,7 +463,7 @@ export function installCommandHandlers(ctx) {
       `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
       "me the result and ask if it looks right.";
 
-    await ctx.runTurn(seedMessage, current);
+    await ctx.runTurn(seedMessage, current, files);
   }
 
   // What the running /learn task learns from, or "". The authority to save
@@ -476,11 +477,11 @@ export function installCommandHandlers(ctx) {
   // /learn <source>: an ordinary turn whose message is what the user typed.
   // The standards for reading the source and writing its skills travel in
   // WINGMAN TURN CONTEXT while the task runs (src/learning/from-source.js).
-  async function learnCommand(source, current, attachments = []) {
+  async function learnCommand(source, current, files) {
     ctx.skillAuthoringName = "";
     ctx.skillLearning = null;
     const previousTaskId = ctx.activeTaskEvidence?.taskId;
-    const turn = ctx.runTurn(`/learn ${source}`, current, attachments);
+    const turn = ctx.runTurn(`/learn ${source}`, current, files);
     // runTurn starts the new task before its first await. Only that task
     // learns: if none started, nothing is authorized.
     const taskId = ctx.activeTaskEvidence?.taskId;

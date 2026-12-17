@@ -17,6 +17,7 @@ import {
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validOpenTask } from './agent/continuation.js';
+import { validPostId } from './agent/host-posts.js';
 // Per-task feature state (the batch ledger's taskBatch). Only used inside
 // functions: features/index.js reaches this module back through learning/.
 import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/index.js';
@@ -27,6 +28,7 @@ import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 import { isRecord as record } from './is-record.js';
 import { removeConversationResults, sweepToolResults } from './result-store.js';
+import { jobIdsForPruning } from './schedule.js';
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
 export { SESSION_ID_PATTERN };
@@ -231,6 +233,7 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
     taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, ...featureFields,
+    ...(validPostId(rest.lastPostId) ? { lastPostId: rest.lastPostId } : {}),
     // The unfinished task a plain message continues (src/agent/continuation.js).
     ...(validOpenTask(openTask, evidence?.taskId) ? { openTask: validOpenTask(openTask, evidence.taskId) } : {}),
     toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),
@@ -469,41 +472,32 @@ function dropStoredResults(conversations) {
   for (const id of new Set(conversations)) if (!remaining.has(id)) removeConversationResults(id);
 }
 
-// The conversation a listed record belongs to.
-const conversationOf = (id) => savedSessionInfo(id)?.conversationId || id;
-
-// The checkpoints of a job's runs that no running process holds any more:
-// left by a run that was killed or whose session could not be saved. They
-// are the job's (recoveryPayload) and kept and pruned with its sessions, not
-// by History's budget.
-function abandonedRunCheckpoints(jobId) {
-  return listSessions().filter((entry) => entry.recovery && entry.scheduled === jobId && !ownerAlive(entry.owner)).map((entry) => entry.id);
-}
-
-// Read again before removal: a listing alone is never permission to delete.
-function stillAbandonedCheckpoint(id, jobId) {
-  try {
-    const current = loadSession(id);
-    return current.recovery && current.scheduled === jobId && !ownerAlive(current.owner);
-  } catch { return false; }
+// Interrupted runs leave checkpoints. A running process's checkpoint and
+// anything kept or reopened by the user are outside the job's rotation.
+function prunableRun(entry, jobId, openChats) {
+  return entry.scheduled === jobId && !entry.kept && !openChats.has(entry.id) &&
+    !(entry.recovery && ownerAlive(entry.owner));
 }
 
 // Keeps the newest `keep` sessions of one scheduled job, counting the
 // checkpoints its interrupted runs left (ids sort by time after their prefix).
-export function pruneScheduledSessions(jobId, keep) {
+export function pruneScheduledSessions(jobId, keep, newestId) {
   if (typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) throw new Error("Invalid scheduled job id.");
-  // The timestamp anchor keeps job "ab" from matching job "ab-c".
-  const own = new RegExp(`^${SCHEDULED_PREFIX}${jobId}-\\d{4}-\\d{2}-\\d{2}T`);
-  const runs = sessionFileNames().filter((name) => own.test(name)).map((name) => name.slice(0, -5))
-    .map((id) => ({ id, time: id.slice(SCHEDULED_PREFIX.length + jobId.length + 1) }));
-  const checkpoints = abandonedRunCheckpoints(jobId).map((id) => ({ id, time: id.slice(id.indexOf("-") + 1), checkpoint: true }));
-  const sessions = [...runs, ...checkpoints].sort((a, b) => a.time.localeCompare(b.time));
+  const openChats = openChatRecords();
+  if (!openChats) return;
+  // A clock correction must never discard the session just saved.
+  const time = ({ id, recovery }) => id.slice(recovery ? id.indexOf("-") + 1 : SCHEDULED_PREFIX.length + jobId.length + 1);
+  const sessions = listSessions().filter(entry => prunableRun(entry, jobId, openChats))
+    .sort((a, b) => Number(a.id === newestId) - Number(b.id === newestId) || time(a).localeCompare(time(b)));
   const removed = [];
   const conversations = [];
   try {
     for (const session of sessions.slice(0, Math.max(0, sessions.length - keep))) {
-      if (session.checkpoint && !stillAbandonedCheckpoint(session.id, jobId)) continue;
-      conversations.push(conversationOf(session.id));
+      // Recheck the file before deletion, even if the listing came from cache.
+      let current;
+      try { current = loadSession(session.id); } catch { continue; }
+      if (!prunableRun(current, jobId, openChats)) continue;
+      conversations.push(current.conversationId || current.id);
       try { unlinkSync(sessionPath(session.id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
       removed.push(session.id);
     }
@@ -796,7 +790,7 @@ function removeRedundantCopies(openChats) {
 // HISTORY_MAX_CONVERSATIONS conversations and HISTORY_MAX_BYTES of session
 // files. Past either, the oldest conversations that may go are removed, whole,
 // until both hold again. One may go when it is not kept (Keep, or a save made
-// before Keep existed), is not a scheduled run's (those are pruned per job), and
+// before Keep existed), does not belong to an existing job (pruned per job), and
 // none of its records is held by a running Wingman, reopened by an open desktop
 // chat or kept by a feature (a bot's chat conversation).
 
@@ -814,11 +808,11 @@ export function historyStorage() {
 }
 
 // Read again before removal: a listing alone is never permission to delete.
-function mayPruneRecord(id, openChats) {
+function mayPruneRecord(id, openChats, scheduled) {
   if (openChats.has(id)) return false;
   try {
     const current = loadSession(id);
-    return !current.kept && !current.scheduled && !(current.recovery && ownerAlive(current.owner));
+    return !current.kept && current.scheduled === scheduled && !(current.recovery && ownerAlive(current.owner));
   } catch { return false; }
 }
 
@@ -832,9 +826,10 @@ function pruneToBudget(openChats, limits) {
   const featureKept = new Set(sessions.map((entry) => entry.id));
   for (const entry of withoutKeptRecords(sessions)) featureKept.delete(entry.id);
   const byId = new Map(sessions.map((entry) => [entry.id, entry]));
-  const mayGo = (group) => !group.kept && !group.scheduled && group.ids.every((id) => {
+  const jobs = bytes > limits.bytes && sessions.some((entry) => entry.scheduled) ? jobIdsForPruning() : null;
+  const mayGo = (group) => !group.kept && group.ids.every((id) => {
     const entry = byId.get(id);
-    return !openChats.has(id) && !featureKept.has(id) && !entry.scheduled && !(entry.recovery && ownerAlive(entry.owner));
+    return !openChats.has(id) && !featureKept.has(id) && entry.scheduled === group.scheduled && !(entry.recovery && ownerAlive(entry.owner));
   });
   const removed = [];
   const conversations = [];
@@ -842,7 +837,10 @@ function pruneToBudget(openChats, limits) {
     // Oldest first: groups come newest first.
     for (const group of [...groups].reverse()) {
       if (within()) break;
-      if (!mayGo(group) || !group.ids.every((id) => mayPruneRecord(id, openChats))) continue;
+      // A removed job will never run its own rotation again. Its runs
+      // count only toward the byte limit, even after the job is gone.
+      if (group.scheduled && (bytes <= limits.bytes || !jobs || jobs.has(group.scheduled))) continue;
+      if (!mayGo(group) || !group.ids.every((id) => mayPruneRecord(id, openChats, group.scheduled))) continue;
       for (const id of group.ids) {
         const size = sessionFileBytes(id);
         try { unlinkSync(sessionPath(id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
@@ -850,7 +848,7 @@ function pruneToBudget(openChats, limits) {
         bytes -= size;
       }
       conversations.push(group.conversationId || group.id);
-      count--;
+      if (!group.scheduled) count--;
     }
   } finally { forgetIndexed(removed); dropStoredResults(conversations); }
 }

@@ -107,11 +107,21 @@ async function namesWithoutTitles(screen) {
   }
 }
 
+// Zoom changes innerWidth before the renderer handles resize. Give the
+// responsive controls a frame to update before measuring or tabbing.
+async function zoomTo(factor) {
+  await js(`window.a11yResized = false;
+    window.addEventListener('resize', () => {
+      requestAnimationFrame(() => { window.a11yResized = true; });
+    }, { once: true }); true`);
+  window.webContents.setZoomFactor(factor);
+  await until('window.a11yResized', `the viewport resizes at ${factor * 100}% zoom`);
+}
+
 // Reflow at 200%: the page does not scroll sideways.
 async function reflow(screen) {
-  window.webContents.setZoomFactor(2);
+  await zoomTo(2);
   try {
-    await pause(300);
     const overflow = await js(`(() => {
       const root = document.documentElement;
       if (root.scrollWidth <= root.clientWidth + 1) return '';
@@ -121,8 +131,7 @@ async function reflow(screen) {
     })()`);
     if (overflow) failures.push(`${screen}: scrolls sideways at 200% zoom: ${overflow}`);
   } finally {
-    window.webContents.setZoomFactor(1);
-    await pause(150);
+    await zoomTo(1);
   }
 }
 
@@ -198,9 +207,102 @@ async function send(text) {
 }
 const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
 
+// After the zoom check the panel may have the whole workspace. Its
+// keyboard route back to the chat is then Chat instead of Close.
+async function closeDesktopPanel() {
+  await until(`(() => {
+    const button = document.querySelector('#rdp-panel #panel-close, #rdp-panel #panel-chat');
+    if (!button) return false;
+    button.focus();
+    return document.activeElement === button;
+  })()`, 'focus the Remote Desktop panel’s Close or Chat button');
+  await press(' ', 32);
+  await until("!document.getElementById('rdp-panel')", 'the Remote Desktop panel closes');
+}
+
 async function newChat() {
   await js("document.getElementById('new-chat').click()");
   await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'a new chat');
+}
+
+async function checkDictation() {
+  const previous = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const select = id => js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
+  await js("window.a11yDemo.enableDictation()");
+  await newChat();
+  await until("!!document.getElementById('dictate')", 'the simulated microphone');
+  const input = "document.getElementById('input')";
+  const mic = 'window.a11yDemo.mic';
+  const button = "document.getElementById('dictate')";
+  const start = () => js(`${input}.setSelectionRange(6, 9); ${button}.click()`);
+  const ready = `!${input}.readOnly && ${input}.value === 'Email Bob.'`;
+  await js(`Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(${input}, 'Email Bob.');
+    ${input}.dispatchEvent(new Event('input', { bubbles: true })); true`);
+  await start();
+  await until(`${input}.readOnly && !${button}.disabled`, 'starting dictation can be cancelled');
+  await press('Escape', 27);
+  await until(ready, 'Escape unlocks the original draft');
+  await js(`${mic}.devices.resolve([])`);
+  await until(`${mic}.opens === 0`, 'a cancelled start leaves the microphone off');
+  const speak = async () => {
+    await start();
+    await until(`${button}.getAttribute('aria-pressed') === 'true'`, 'recording');
+    await js(`${mic}.speak()`);
+    await until(`${input}.value === 'Email preview.'`, 'live dictation replaces the selection on screen');
+  };
+  await speak();
+  await js(`${button}.click()`);
+  await until(`${mic}.stops === 1 && ${input}.readOnly && !${button}.disabled`, 'finishing dictation can be cancelled');
+  await check('dictation pending', { keys: false });
+  await js(`${button}.click()`);
+  await until(ready, 'cancelling the final decode restores the draft');
+  await js(`${mic}.words.resolve('late')`);
+  await speak();
+  const chat = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  await select(previous);
+  await until(`${mic}.stops === 2 && ${input}.value === ''`, 'changing chats releases the microphone');
+  await select(chat);
+  await until(ready, 'partial words were never saved over the original draft');
+  await speak();
+  await js("window.a11yDemo.deliver({ type: 'dictation-stop' })");
+  await until(`${mic}.stops === 3 && ${ready}`, 'closing to the tray releases the microphone and cancels the preview');
+  await js(`${mic}.words = Promise.withResolvers(); ${mic}.words.resolve('Ana')`);
+  await speak();
+  await js(`${button}.click()`);
+  await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 4`, 'finished dictation keeps the final words');
+  await speak();
+  await js("document.querySelector('#welcome .starter').click()");
+  await until(`${mic}.stops === 5 && !${input}.readOnly && ${input}.value === 'Research ' &&
+    ${button}.getAttribute('aria-pressed') === 'false'`, 'a starter replaces the preview and stops recording');
+  await js(`${mic}.restore()`);
+  await select(previous);
+  await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
+}
+
+async function checkAttachments() {
+  const original = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const other = await js("document.querySelector('.chat-item:not(.selected)').dataset.chatId");
+  const select = async id => {
+    await js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
+    await until(`document.querySelector('.chat-item.selected').dataset.chatId === '${id}'`, 'the selected chat');
+  };
+  const files = 'window.a11yDemo.files';
+  const chips = "document.querySelectorAll('#composer .attachment-chip').length";
+  await js("window.a11yDemo.enableAttachments(); document.getElementById('attach').click()");
+  await until("!!document.getElementById('attach-files')", 'the attach menu');
+  await js("document.getElementById('attach-files').click()");
+  await until(`${files}.opened`, 'the stand-in picker opens');
+  await select(other);
+  await js(`${files}.picker.resolve([{ id: 'file1', name: 'agenda.txt', size: 6, kind: 'text' }])`);
+  await until(`${chips} === 0`, 'the other chat has no files');
+  await select(original);
+  await until(`${chips} === 1`, 'a late file returns to its draft');
+  await send('/mode ask');
+  await until(`${files}.sent[0]?.ids.length === 0 && ${chips} === 1`, 'a control command keeps the attachment');
+  await check('chat: staged attachment', { keys: false });
+  await send('/skills run ticket-triage Read the agenda');
+  await until(`${files}.sent[1]?.ids.join() === 'file1' && ${chips} === 0`, 'a workflow takes the file once');
+  await js(`${files}.restore()`);
 }
 
 async function run() {
@@ -210,8 +312,10 @@ async function run() {
   // Offline: the demo's own files only.
   demoSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(`${origin}/`) && !details.url.startsWith('data:') && !details.url.startsWith('devtools:') }));
   demoSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // The hidden test window needs the same resize events and frames as a
+  // visible one, including when the zoom returns to 100%.
   window = new BrowserWindow({ show: false, width: 1280, height: 860, backgroundColor: '#000000',
-    webPreferences: { session: demoSession, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
+    webPreferences: { session: demoSession, backgroundThrottling: false, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
   window.webContents.debugger.attach('1.3');
   await window.loadURL(`${origin}/index.html`);
   // Reduced motion, which the app supports: nothing is part way through a
@@ -246,6 +350,9 @@ async function run() {
   await js("document.querySelector('#activity [aria-label=\"Close activity\"]').click()");
   await until("document.getElementById('activity')?.hidden !== false", 'the Activity drawer closes');
 
+  await checkDictation();
+  await checkAttachments();
+
   // A risky approval, waiting in the chat.
   await newChat();
   await send("Clear out last year's build folders under builds.");
@@ -274,6 +381,9 @@ async function run() {
   })()`);
   await until("!document.getElementById('rdp-connect').disabled", 'the selected computer');
   await check('Remote Desktop sign-in', { required: ['#rdp-panel select', '#rdp-address', '#rdp-port', '#rdp-connect'] });
+  await js("document.getElementById('rdp-connect').click()");
+  await until(`document.querySelector('#rdp-panel form [role="alert"]')?.textContent === 'Disconnect the current remote desktop first.'`,
+    'the connection refusal explains how to proceed');
   const chatId = await js("document.querySelector('.chat-item.selected').dataset.chatId");
   const showDesktop = phase => js(`window.a11yDemo.deliver(${JSON.stringify({ type: 'rdp-state', chatId,
     view: { id: 1, address: 'lab.example.invalid', port: 3389, phase } })})`);
@@ -293,17 +403,18 @@ async function run() {
   await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
   await js("document.getElementById('desktop-overlay').remove()");
   await until(visible, 'closing the overlay reveals the desktop');
-  await js("document.getElementById('panel-close').focus()");
-  await press(' ', 32);
+  await closeDesktopPanel();
   await until("!!document.querySelector('.rdp-hidden') && window.a11yDemo.surface?.bounds === null", 'the active session remains visible while hidden');
   // Settings is the last sidebar button before the workspace banners.
   await check('Hidden Remote Desktop', { from: 'settings', required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
   await js("document.querySelector('.rdp-hidden button').click()");
   await until(visible, 'reopening the same remote desktop');
   await showDesktop('ended');
-  await until("window.a11yDemo.surface?.bounds === null", 'disconnect removes the desktop');
-  await js(`document.getElementById('panel-close').click();
-    window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
+  // The native surface can disappear before the sign-in form returns.
+  await until("window.a11yDemo.surface?.bounds === null && !!document.getElementById('rdp-connect')",
+    'disconnect returns to the Remote Desktop sign-in form');
+  await closeDesktopPanel();
+  await js(`window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
       disableRemoteDesktop: true, disableCustomTools: true, disableScheduledRuns: true };
     window.a11yDemo.deliver({ type: 'schedule-changed' })`);
   await until("!!document.querySelector('.managed-notice summary') && !document.getElementById('rdp-toggle')", 'the administrator policy takes effect');

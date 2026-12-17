@@ -193,7 +193,7 @@ const uncleanExitOf = (record) => ({ started: record.started, seenAt: record.see
 // over. While another live process of the same release holds the record
 // (an app already open), nothing changes. Returns the record now saved.
 export function beginLaunch(role, { install, commit = null, version = null, pid = process.pid, parentPid = process.ppid, now = new Date(),
-  dataDir = dataDirectory(), isAlive = alive } = {}) {
+  dataDir = dataDirectory(), isAlive = alive, deferIfOpen = false } = {}) {
   const before = readLaunchRecord(role, { dataDir });
   const same = sameRelease(before, install, commit);
   if (same && before.pid && before.pid === parentPid) {
@@ -201,7 +201,11 @@ export function beginLaunch(role, { install, commit = null, version = null, pid 
     writeJson(launchRecordPath(role, dataDir), record);
     return record;
   }
-  if (same && before.pid && before.pid !== pid && isAlive(before.pid)) return before;
+  // A shortcut now starts the staged release, even when it only brings the
+  // old window forward. Wait for the single-instance lock before counting
+  // that start. A restart requested by the old window itself can go ahead.
+  const openWindow = deferIfOpen && before?.closedAt === null && before.pid !== parentPid && samePath(before.install, install);
+  if ((same || openWindow) && before.pid && before.pid !== pid && isAlive(before.pid)) return before;
   const started = now.toISOString();
   const record = { role, install: resolve(install), commit: commit ?? null, version, pid, started,
     attempts: same && !before.healthy ? before.attempts + 1 : 1, healthy: false, healthyAt: null,
@@ -250,8 +254,16 @@ export function takeUncleanExit(role, { install, commit = null, pid = process.pi
 
 // The process that runs the role takes over the record its launcher wrote
 // (the desktop's main process, started by a launcher that has exited).
-export function attachLaunch(role, { install, commit = null, pid = process.pid, dataDir = dataDirectory() } = {}) {
+export function attachLaunch(role, { install, commit = null, pid = process.pid, dataDir = dataDirectory(), isAlive = alive } = {}) {
   const record = readLaunchRecord(role, { dataDir });
+  // Only the new primary gets here. The previous release may still be
+  // finishing chats or have quit since we deferred this launch. Keep a
+  // failed release's record intact when this window is its fallback.
+  if (role === "desktop" && record && samePath(record.install, install) && record.commit !== commit
+      && keptFallback(install, record.commit, dataDir)?.to.commit !== commit) {
+    const version = releaseVersion(commit ? versionPath(install, commit) : install);
+    return beginLaunch(role, { install, commit, pid, dataDir, version, isAlive });
+  }
   if (!sameRelease(record, install, commit) || record.pid === pid) return record;
   const attached = { ...record, pid };
   writeJson(launchRecordPath(role, dataDir), attached);
@@ -439,11 +451,13 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   inElectronMain = process.type === "browser" } = {}) {
   const install = installRoot(packageRoot), commit = releaseCommitOf(packageRoot), role = launchRole(argv);
   if (globalThis[HANDED_OVER]) return start(argv, {});
+  const beginDesktop = () => beginLaunch("desktop", { install, commit, version: releaseVersion(packageRoot),
+    pid, parentPid, now: now(), dataDir, isAlive, deferIfOpen: true });
   // A copy that is not a release under versions/ (a git checkout, an install
   // folder's own copy) has no release to fall back to, but its desktop
   // launches are recorded all the same, for the unclean-exit notice (#774).
   if (!commit) {
-    if (role === "desktop") beginLaunch("desktop", { install, version: releaseVersion(packageRoot), pid, parentPid, now: now(), dataDir, isAlive });
+    if (role === "desktop") beginDesktop();
     return start(argv, {});
   }
   const context = { install, commit, packageRoot, role, dataDir, log };
@@ -484,7 +498,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
         return handOver(target, argv, { ...context, from: commit });
       }
     }
-    beginLaunch("desktop", { install, commit, version: releaseVersion(packageRoot), pid, parentPid, now: now(), dataDir, isAlive });
+    beginDesktop();
   }
 
   // A start that fails inside the desktop runtime's main process has loaded

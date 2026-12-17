@@ -67,6 +67,18 @@ async function managerWith(reply, tools = []) {
 const followUps = (events, chatId) => events.filter((event) => event.chatId === chatId && event.type === "follow-up").map(({ status, text, next }) => ({ status, text, ...(next ? { next } : {}) }));
 const youMessages = (events, chatId) => events.filter((event) => event.chatId === chatId && event.type === "message" && event.entry?.role === "YOU").map((event) => event.entry.text);
 
+test("a browser note starting with a slash is text and cannot become a chat command", async () => {
+  const { manager, requests, first } = await managerWith(async () => final("Noted."));
+  try {
+    await manager.submit(first, "Check the page").done;
+    await manager.handBackNote(first, "/new is the path I picked");
+    await manager.submit(first, "Use that page").done;
+    assert.equal(requests.length, 2);
+    assert.ok(usersIn(requests[1]).at(-1).startsWith("/new is the path I picked\n\nUse that page"));
+    assert.equal(manager.get(first).agent.conversation.filter(message => message.role === "user").length, 2);
+  } finally { await manager.quitAll(); }
+});
+
 test("an idle chat shows a handed-back note queued as the user's message and sends it with their next message, without starting a turn", async () => {
   const { manager, events, requests, first } = await managerWith(async () => final("Noted."));
   const { id: other } = manager.create({ activate: false });

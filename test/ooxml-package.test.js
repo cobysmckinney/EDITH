@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readRelationships, readContentTypes, declaresPart, unreadParts, createWarnings, zipParts, isPackagePartName,
   MAX_PACKAGE_PARTS, HYPERLINK_RELATIONSHIP, RELATIONSHIPS_NS } from '../src/ooxml-package.js';
 import { zipPackage } from '../src/documents/zip-writer.js';
+import { docxZip } from './fixtures/docx-package.js';
 
 const none = () => {};
 const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -12,8 +13,40 @@ const TYPES = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const rels = (body) => `<Relationships xmlns="${RELS}">${body}</Relationships>`;
 const types = (body) => `<Types xmlns="${TYPES}">${body}</Types>`;
 
+test('Office ZIP entries can carry local timestamps and ownership fields without shifting their contents', () => {
+  const timestamp = Buffer.from('555405000100000000', 'hex');
+  const owner = Buffer.from('75780b000104e803000004e8030000', 'hex');
+  const parts = { 'a.xml': '<a>One</a>', 'b.xml': '<b>Two</b>' };
+  for (const method of [0, 8]) for (const descriptor of [false, true]) {
+    const bytes = docxZip(parts, { method, descriptor, localExtra: Buffer.concat([timestamp, owner]), centralExtra: timestamp });
+    const parsed = zipParts(bytes, none);
+    for (const [name, value] of Object.entries(parts)) assert.equal(parsed.read(name), value);
+  }
+});
+
+test('Office ZIP extra fields must fit and cannot introduce ZIP64, encryption or alternative paths', () => {
+  const parts = { 'a.xml': '<a/>' };
+  for (const hex of ['55', '5554ff00', '555401000000', '01000000', '17000000', '01990000', '75700000']) {
+    for (const location of ['localExtra', 'centralExtra']) {
+      const bytes = docxZip(parts, { [location]: Buffer.from(hex, 'hex') });
+      assert.throws(() => zipParts(bytes, none), /Malformed or unsafe/, location + ' ' + hex);
+    }
+  }
+  const short = docxZip(parts, { method: 0, localExtra: Buffer.from('555405000100000000', 'hex') });
+  short.writeUInt16LE(0, 28);
+  assert.throws(() => zipParts(short, none), /Malformed or unsafe/, 'no unaccounted bytes before the central directory');
+  short.writeUInt16LE(65535, 28);
+  assert.throws(() => zipParts(short, none), /Malformed or unsafe/, 'extra cannot extend into the directory');
+});
+
 test('relationships: each format states which targets it takes', () => {
   const absolute = rels(`<Relationship Id="rId1" Type="${RELATIONSHIPS_NS}/worksheet" Target="/xl/worksheets/sheet1.xml"/>`);
+  const internal = absolute.replace(' Target=', ' TargetMode="Internal" Target=');
+  assert.deepEqual(readRelationships(internal, none, 'XLSX'), readRelationships(absolute, none, 'XLSX'));
+  for (const invalid of [internal.replace('Internal', 'External'), internal.replace('Internal', 'Unknown'),
+    internal.replace('/xl/', '//server/'), internal.replace('/xl/', 'https://example.invalid/')]) {
+    assert.throws(() => readRelationships(invalid, none, 'XLSX'), /Malformed or unsafe XLSX/);
+  }
   assert.deepEqual([...readRelationships(absolute, none, 'XLSX')], [['rId1', { type: `${RELATIONSHIPS_NS}/worksheet`, target: '/xl/worksheets/sheet1.xml' }]]);
   // A package-absolute target (pptxgenjs writes chart targets so) is a path inside the package; "//" is not.
   assert.equal(readRelationships(absolute, none, 'PPTX', { hyperlinks: true, strictTargets: true }).get('rId1').target, '/xl/worksheets/sheet1.xml');

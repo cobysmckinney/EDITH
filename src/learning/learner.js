@@ -108,6 +108,10 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     state.controller = controller;
     try {
       const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal: controller.signal,
+        readMode: () => {
+          const latest = readConfig();
+          return latest.curateWeekly ? latest.mode : "off";
+        },
         callModel: (prompt, signal) => event.callModel(prompt, signal, { maxTokens: REFLECTION_MAX_TOKENS * 2 }) });
       recordDiagnostic("learning_curator", { mode: config.mode, count: result.merged.length, items: result.archived.length });
       if (result.merged.length || result.archived.length || result.suggested) event.notify?.({ kind: "curator", status: "applied", action: "curated", name: "", version: null, text: result.text });
@@ -139,7 +143,7 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     const run = (async () => {
       try {
         await reflect(event, info, reason);
-        if (!state.closed) await maybeCurate(event, config);
+        if (!state.closed) await maybeCurate(event, readConfig());
       } finally { state.running = null; }
     })();
     state.running = track(run);
@@ -169,7 +173,7 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     const signal = event.signal ? AbortSignal.any([event.signal, controller.signal]) : controller.signal;
     const run = (async () => {
       try {
-        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal,
+        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, readMode: () => readConfig().mode, signal,
           callModel: (prompt, signal) => event.callModel(prompt, signal, { maxTokens: REFLECTION_MAX_TOKENS * 2 }) });
         markCurated();
         recordDiagnostic("learning_curator", { mode: config.mode, count: result.merged.length, items: result.archived.length });

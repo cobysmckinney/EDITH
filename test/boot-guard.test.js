@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  attachLaunch, beginLaunch, clearFallback, EVERY_RELEASE_UPDATE_OPTIONS, fallbackInEffect, fallbackTarget, launchRecordPath, launchRelease,
+  attachLaunch, beginLaunch, clearFallback, closeLaunch, EVERY_RELEASE_UPDATE_OPTIONS, fallbackInEffect, fallbackTarget, launchRecordPath, launchRelease,
   launchRole, markLaunchHealthy, readFallback, readLaunchRecord, startsNeverHealthy, updateArgumentsEveryReleaseKnows, UNHEALTHY_STARTS,
 } from "../src/update/boot-guard.js";
 import { folderId, homeTag, readActive, runningDir, versionPath, writeActive } from "../src/update/versions.js";
@@ -105,6 +105,34 @@ test("src/main.js loads only Node built-ins, versions.js, entry-point.js, boot-g
   visit("src/main.js");
   assert.deepEqual([...seen].sort(), [...allowed].sort());
 });
+
+test("bringing the old window forward twice does not count as failed starts of a staged update", async (t) => {
+  const root = install(t), dataDir = folder(t), isAlive = pid => pid === 103;
+  const current = beginLaunch("desktop", { install: root, commit: PREV, pid: 103, parentPid: 1, dataDir, isAlive });
+  for (const pid of [104, 105]) {
+    await launchBad(root, dataDir, ["electron", "main.js", "desktop"], async () => {}, { pid, parentPid: 1, isAlive });
+  }
+  const beforeRestart = readLaunchRecord("desktop", { dataDir });
+  const restarted = await launchBad(root, dataDir, ["electron", "main.js", "desktop"], async () => {}, { pid: 106, parentPid: 103, isAlive });
+  assert.equal(restarted.started, true);
+  assert.equal(readFallback({ dataDir }), null);
+  assert.deepEqual(beforeRestart, current);
+  assert.equal(readLaunchRecord("desktop", { dataDir }).attempts, 1);
+});
+
+for (const quit of [false, true]) {
+  test(`a new primary records its release when the old one ${quit ? "quits during startup" : "finishes chats in the background"}`, async (t) => {
+    const root = install(t), dataDir = folder(t), old = { install: root, commit: PREV, pid: 103, dataDir };
+    const isAlive = pid => pid === old.pid;
+    beginLaunch("desktop", { ...old, parentPid: 1, isAlive });
+    await launchBad(root, dataDir, ["electron", "main.js", "desktop"], async () => {}, { pid: 104, parentPid: 1, isAlive });
+    assert.equal(readLaunchRecord("desktop", { dataDir }).pid, old.pid);
+    if (quit) closeLaunch("desktop", old);
+    const attached = attachLaunch("desktop", { install: root, commit: BAD, pid: 105, dataDir, isAlive: pid => !quit && isAlive(pid) });
+    assert.deepEqual([attached.pid, attached.commit, attached.attempts, attached.closedAt, attached.uncleanExit], [105, BAD, 1, null, null]);
+    assert.deepEqual(readLaunchRecord("desktop", { dataDir }), attached);
+  });
+}
 
 test("the launch record counts starts that never became healthy, once per launch", (t) => {
   const dataDir = folder(t);
@@ -203,6 +231,8 @@ test("two desktop starts that never became healthy make the next launch start th
   const third = await launchBad(root, dataDir, ["electron", "main.js", "desktop"], quiet);
   assert.deepEqual([third.started, third.ran.map((ran) => ran.commit)], [false, [PREV]]);
   assert.equal(readFallback({ dataDir }).reason, "unhealthy");
+  attachLaunch("desktop", { install: root, commit: PREV, pid: 106, dataDir });
+  assert.equal(readLaunchRecord("desktop", { dataDir }).commit, BAD, "the fallback keeps the failed starts");
 
   // One that became healthy is left alone.
   const healthyData = folder(t);

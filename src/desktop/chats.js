@@ -17,7 +17,8 @@ import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-ha
 import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
-import { discardStagedAttachments } from "../attachments.js";
+import { discardStagedAttachments, MAX_ATTACHMENTS, stageAttachmentsFromPaths } from "../attachments.js";
+import { acceptsAttachments, MAX_TASK_TEXT_CHARS } from "../message-input.js";
 import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
@@ -81,7 +82,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
-//   onChatEnd(chatId)              a chat was made Done (settled) or closed: what it
+//   onChatEnd(chatId, { closed })  a chat was made Done (settled) or closed: what it
 //                                  kept open for itself (its browser tabs) closes
 //   modelDone()                    whether Wingman may mark finished chats Done
 //                                  (Settings, General; ./chats/model-done.js)
@@ -127,7 +128,7 @@ export function createChatManager(options) {
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
   // A chat ended: its listeners must not break the settle or close.
-  const endChat = (chat) => { try { onChatEnd(chat.id); } catch { /* best effort */ } };
+  const endChat = (chat, closed) => { try { onChatEnd(chat.id, { closed }); } catch { /* best effort */ } };
 
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
@@ -195,12 +196,16 @@ export function createChatManager(options) {
     return view;
   }
 
-  // The chat's working folder: the one saved with the open-chat list until
-  // the chat has started, then its agent's.
-  const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
+  // A reopened bot may be listed before /resume has loaded its folder.
+  // A choice from the open list wins, including an explicit clear (null).
+  function directoryOf(chat) {
+    if (chat.savedDirectory !== undefined) return chat.savedDirectory;
+    if (chat.restoreSessionId && !chat.agent?.conversation.length) return savedSessionInfo(chat.restoreSessionId)?.directory ?? null;
+    return chat.agent?.directory ?? null;
+  }
 
   // The saved session a chat reopens from after a restart: the one its agent
-  // names (its recovery record, or with recovery off its last save), or for a
+  // names (its most recent successful save or checkpoint), or for a
   // chat not opened yet the one it is still to restore. A chat whose first
   // task has just started already has its recovery record's name.
   function reopenSessionOf(chat) {
@@ -212,9 +217,9 @@ export function createChatManager(options) {
   // the renderer's first `ready`): a window closed before that knows no
   // chats, and saving would replace the user's list with an empty one.
   function persistList() {
-    if (!store || quitting || !restored) return;
+    if (!store || quitting || !restored) return false;
     try {
-      store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
+      const entries = [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: reopenSessionOf(chat),
         settled: chat.settled, settledAt: chat.settledAt, ...(chat.settledAuto ? { settledAuto: true } : {}),
@@ -224,9 +229,17 @@ export function createChatManager(options) {
         createdAt: chat.createdAt, lastActivity: chat.lastActivity,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
-        ...(directoryOf(chat) ? { directory: directoryOf(chat) } : {}),
-      })) });
-    } catch { /* The list is a convenience; chats keep working without it. */ }
+        directory: directoryOf(chat) ?? undefined,
+      }));
+      store.save({ activeChatId, chats: entries });
+      for (const entry of entries) {
+        if (!entry.botId) continue;
+        const chat = chats.get(entry.id);
+        chat.listedSessionId = entry.sessionId;
+        if (entry.sessionId) reports.confirmReports(chat);
+      }
+      return true;
+    } catch { return false; } // Chats keep working; handoffs retry before acknowledging.
   }
 
   // Tracks what the sidebar shows from the chat's own event stream.
@@ -335,6 +348,7 @@ export function createChatManager(options) {
       // The chat's own id: what the agent keeps per chat (its browser tabs)
       // follows the chat, through /new and /resume.
       chatId: id,
+      onReopenSessionChanged: persistList,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
       // mark_done (src/agent/mark-done.js): never in a bot's chat, nor with
       // the setting off.
@@ -350,7 +364,6 @@ export function createChatManager(options) {
   async function restoreConversation(chat) {
     if (chat.background) { chat.ui.message("SYSTEM", BACKGROUND_BUSY); return; }
     const id = chat.restoreSessionId;
-    chat.restoreSessionId = null;
     let found = Boolean(id);
     if (id) {
       try { loadSession(id); }
@@ -358,10 +371,10 @@ export function createChatManager(options) {
     }
     if (found) {
       await chat.agent.submit(`/resume ${id}`);
-      // A refused resume (Wingman started from another folder, the session is
-      // open elsewhere) must not make the chat forget its conversation.
-      if (!chat.agent.conversation.length) chat.restoreSessionId = id;
     }
+    // Another chat can save the open list while /resume is pending. Keep
+    // the id until the conversation is available, including on refusal.
+    if (!found || chat.agent.conversation.length) chat.restoreSessionId = null;
     if (chat.backgroundNote) { chat.ui.message("SYSTEM", BACKGROUND_NOTES[chat.backgroundNote]); chat.backgroundNote = null; }
     applySavedDirectory(chat);
   }
@@ -387,9 +400,11 @@ export function createChatManager(options) {
       await chat.agent.start();
       if (!chat.agent.ready) throw new Error("Setup incomplete.");
       configured = true;
+      const restoring = chat.restoreSessionId && !chat.background;
       await restoreConversation(chat);
       applySelection(chat);
       nameConversation(chat);
+      if (restoring && chat.agent.conversation.length) persistList();
       recordChat("start");
     })().catch((error) => {
       chat.startPromise = null;
@@ -468,20 +483,19 @@ export function createChatManager(options) {
           directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
+        if (chat.botId) chat.listedSessionId = entry.sessionId;
         // What the task left arrives in the chat now, as it does in a window
         // that was open when the task ended (checkBackground).
         if (handoff && !chat.background) { handoffs.noteHandoff(chat, handoff); chat.lastActivity = now(); }
-        // Applied here once: later windows no longer see it (#498).
-        if (ended && handoff.alive) handoffs.take(handoff.pid, chat.id);
       } catch { /* Skip an entry that cannot be restored. */ }
     }
-    for (const record of records) if (!record.alive) background.remove(record.pid);
-    handoffs.watchBackground();
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
     if (!activeChatId) activeChatId = createChat().id;
     // The handoffs above were noted before the active chat was known. The
     // window opens on that chat, so what it finished is not unseen.
     chats.get(activeChatId).unseen = false;
+    handoffs.commitHandoffs(records);
+    handoffs.watchBackground();
   }
 
   // Renderer start (and restart after a reload or finished setup). Returns
@@ -548,6 +562,7 @@ export function createChatManager(options) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (!chat.agent.ready || !chat.agent.conversation.length) throw new Error("This chat has no conversation to keep yet.");
     chat.agent.updateConversation({ kept });
+    persistList();
     emitStatus(true);
     onSessionsChanged();
     return summary(chat);
@@ -575,17 +590,60 @@ export function createChatManager(options) {
     return configured && (!chat.agent.ready || chat.starting) ? startWhenNeeded(chat) : Promise.resolve();
   }
 
+  // A native picker can outlive the chat that opened it. Only copy the
+  // selection if that chat can still own it, and only if every file fits.
+  async function pickAttachments(chatId, choose) {
+    const chat = get(chatId);
+    if (quitting) return [];
+    const { canceled, filePaths } = await choose();
+    if (canceled || quitting || chat.closing || chats.get(chatId) !== chat) return [];
+    return stageAttachmentsFromPaths(chat.staged, filePaths);
+  }
+
+  // A command can reject its arguments after looking up a workflow. Keep
+  // the staged files until a turn accepts them, without waiting for a reply.
+  async function submitDraft(chatId, text, attachmentIds = []) {
+    await whenStarted(chatId);
+    const chat = get(chatId);
+    if (typeof text !== "string" || text.length > 100_000) throw new Error("Enter a message under 100,000 characters.");
+    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_ATTACHMENTS ||
+        new Set(attachmentIds).size !== attachmentIds.length || attachmentIds.some(id => !chat.staged.has(id))) {
+      throw new Error("An attachment is no longer available. Attach it again.");
+    }
+    if (!attachmentIds.length) {
+      if (!text.trim()) throw new Error("Enter a message.");
+      submit(chatId, text);
+      return;
+    }
+    if (!acceptsAttachments(text)) throw new Error("This command does not use attachments. The files are still in your draft.");
+    const files = attachmentIds.map(id => chat.staged.get(id));
+    const taken = Promise.withResolvers();
+    const { done } = submit(chatId, text, files, () => {
+      for (const id of attachmentIds) chat.staged.delete(id);
+      taken.resolve(true);
+    });
+    done.then(() => taken.resolve(false), taken.reject);
+    if (!await taken.promise) throw new Error("The request did not start. The files are still attached.");
+  }
+
   // Runs input in a chat. Validation errors throw at once; the returned
   // promise (done) settles when the request ends.
-  function submit(chatId, text, attachments = []) {
+  function submit(chatId, text, attachments = [], onAttachmentsTaken) {
     const chat = get(chatId);
     assertCanSubmit(chat);
+    const { message, notes } = withHeldNotes(chat, text);
+    const onMessageAccepted = () => {
+      if (notes) {
+        chat.heldNotes = [];
+        chat.ui.followUp({ status: "applied", text: notes, next: true });
+      }
+      onAttachmentsTaken?.();
+    };
     // Writing in a settled chat picks its work back up; a new message
     // cancels a Done Wingman marked and that is still to happen.
     if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
     modelDoneRule.cancel(chat);
-    const message = withHeldNotes(chat, text);
-    return { done: run(chat, () => chat.agent.submit(message, { attachments })) };
+    return { done: run(chat, () => chat.agent.submit(message, { attachments, onMessageAccepted, plainText: Boolean(notes) })) };
   }
 
   // --- Hand-back notes (#848) ------------------------------------------------
@@ -629,11 +687,13 @@ export function createChatManager(options) {
   // The user's message with the notes held for it in front, each a paragraph
   // of its own. A slash command leaves them held for the next message.
   function withHeldNotes(chat, text) {
-    if (!chat.heldNotes.length || typeof text !== "string" || text.trimStart().startsWith("/")) return text;
+    if (typeof text !== "string" || text.trimStart().startsWith("/")) return { message: text };
     const notes = chat.heldNotes.join("\n\n");
-    chat.heldNotes = [];
-    chat.ui.followUp({ status: "applied", text: notes, next: true });
-    return text.trim() ? `${notes}\n\n${text}` : notes;
+    const message = !notes ? text : text.trim() ? `${notes}\n\n${text}` : notes;
+    if (message.trim().length > MAX_TASK_TEXT_CHARS) {
+      throw new Error("A message, including any queued browser notes, can be at most 50,000 characters. Shorten it and try again.");
+    }
+    return { message, notes };
   }
 
   // The chat to show when the active one is closed: the most recently used
@@ -692,7 +752,7 @@ export function createChatManager(options) {
     chat.doneSignal = null;
     chat.unseen = false;
     // Done: the tabs it opened close, and are not opened again if it is reopened.
-    if (settled) endChat(chat);
+    if (settled) endChat(chat, false);
     if (settled && activeChatId === chat.id) showNewChat(chat);
     recordChat(settled ? (chat.settledAuto ? "auto_done" : chat.settledByModel ? "model_done" : "settle") : "unsettle");
     persistList();
@@ -944,7 +1004,7 @@ export function createChatManager(options) {
       await bounded(chat.agent.quit(), timeoutMs);
       discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
-      endChat(chat);
+      endChat(chat, true);
       recordChat("close");
       if (activeChatId === chat.id) {
         // A chat opened while this one was closing.
@@ -952,7 +1012,9 @@ export function createChatManager(options) {
         if (next) showChat(chats.get(next));
         else activeChatId = create({ activate: true }).id;
       }
-      persistList();
+      // Once the close is saved, opening the bot selects its latest session.
+      const listed = persistList();
+      if (listed && chat.botId && sessionId) reports.confirmReports(chat);
       emitStatus();
       onSessionsChanged();
       return { closed: true, sessionId, activeChatId };
@@ -1248,7 +1310,11 @@ export function createChatManager(options) {
   }
 
   const reports = createBotReports({
-    chats, bots, botChat, isWorking, isQuitting: () => quitting, activeChatId: () => activeChatId, now, persistList, emitStatus,
+    chats, bots, botChat, isWorking, isQuitting: () => quitting, activeChatId: () => activeChatId, now, emitStatus,
+    // A report saved in the already listed conversation is reachable even
+    // if saving the new title or activity time fails.
+    persistList: (chat) => !store || persistList() ||
+      Boolean(chat.listedSessionId && chat.listedSessionId === reopenSessionOf(chat)),
   });
   const handoffs = createBackgroundHandoff({
     chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,
@@ -1260,6 +1326,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
+    pickAttachments, submitDraft,
     list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,

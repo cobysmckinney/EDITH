@@ -91,6 +91,29 @@ test("a plan that is not approved keeps the chat in plan mode and the model wait
   agent.quit();
 });
 
+test("switching to Plan while an approval is open prevents the pending change", async (t) => {
+  const awaiting = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const ui = mockUi({ approve: () => { awaiting.resolve(); return answer.promise; } });
+  let round = 0, latest;
+  const { agent } = await agentWith(async (messages) => {
+    latest = messages;
+    return round++ === 0 ? calls(["make_directory", { path: "pending-change" }]) : final();
+  }, ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Create the directory");
+  await awaiting.promise;
+  agent.setApprovalMode("plan");
+  answer.resolve(true);
+  await running;
+  assert.equal(agent.approvalMode, "plan");
+  assert.equal(existsSync(join(workspace, "pending-change")), false);
+  const result = results(latest).at(-1);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /plan mode is read-only/);
+});
+
 test("auto runs changes without asking even with CONFIRM_TOOLS=1; ask asks even without it", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   let count = 0;
@@ -106,6 +129,53 @@ test("auto runs changes without asking even with CONFIRM_TOOLS=1; ask asks even 
   assert.equal(approvals(ui).length, 1);
   assert.match(agent.setApprovalMode("yolo"), /Unknown mode/);
   agent.quit();
+});
+
+for (const recovery of [true, false]) {
+  test(`an idle mode change survives reopening the chat with recovery ${recovery ? "on" : "off"}`, async (t) => {
+    const { loadSession } = await import("../src/sessions.js");
+    writeFileSync(CONFIG_PATH, `${baseConfig}RECOVERY_ENABLED=${recovery ? 1 : 0}\n`);
+    const { agent } = await agentWith(async () => final());
+    t.after(() => agent.quit());
+    agent.setApprovalMode("auto");
+    await agent.submit("Summarize");
+    const previous = agent.persistConversation({ unsavedOnly: true });
+    assert.equal(loadSession(previous).approvalMode, "auto");
+    agent.setApprovalMode("plan");
+    assert.equal(loadSession(previous).approvalMode, recovery ? "plan" : "auto");
+    const reopened = agent.persistConversation({ unsavedOnly: true });
+    assert.equal(loadSession(reopened).approvalMode, "plan");
+    assert.equal(agent.reopenSessionId, reopened);
+    assert.equal(agent.persistConversation({ unsavedOnly: true }), reopened);
+    agent.quit();
+    const { agent: restored } = await agentWith(async () => final());
+    t.after(() => restored.quit());
+    await restored.submit(`/resume ${reopened}`);
+    assert.equal(restored.approvalMode, "plan");
+  });
+}
+
+test("changing mode during a tool check also changes the saved conversation", async (t) => {
+  const { loadSession } = await import("../src/sessions.js");
+  writeFileSync(CONFIG_PATH, `${baseConfig}RECOVERY_ENABLED=1\n`);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let round = 0;
+  const { agent } = await agentWith(async () => {
+    if (round++ === 0) return final();
+    entered.resolve();
+    await release.promise;
+    return final();
+  });
+  t.after(() => agent.quit());
+  agent.setApprovalMode("auto");
+  await agent.submit("Summarize");
+  const running = agent.submit("/tools test");
+  await entered.promise;
+  agent.setApprovalMode("ask");
+  release.resolve();
+  await running;
+  const saved = agent.persistConversation({ unsavedOnly: true });
+  assert.equal(loadSession(saved).approvalMode, "ask");
 });
 
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
@@ -125,6 +195,49 @@ test("plan mode refuses a subagent that can make changes; a researcher may still
   agent.quit();
 });
 
+for (const change of ["switching to Ask", "a follow-up"]) {
+  test(`an old plan approval cannot switch the chat to Auto after ${change}`, async (t) => {
+    const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+    const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+    let round = 0;
+    const { agent } = await agentWith(async () => round++ === 0
+      ? calls(["propose_plan", { plan: "Make a folder" }]) : final(), ui);
+    t.after(() => agent.quit());
+    agent.setApprovalMode("plan");
+    const running = agent.submit("Organize these files");
+    await shown.promise;
+    if (change === "a follow-up") await agent.submit("/update Only list the files for now");
+    else agent.setApprovalMode("ask");
+    answer.resolve(true);
+    await running;
+    assert.equal(agent.approvalMode, change === "a follow-up" ? "plan" : "ask");
+    assert.equal(results(agent.conversation)[0].action, "plan_not_approved");
+    assert.equal(ui.events.some(event => event[0] === "message" && /Plan approved/.test(event[2])), false);
+  });
+}
+
+for (const mode of ["ask", "auto"]) {
+  test(`rejecting an open plan still tells the model to stop after switching to ${mode}`, async (t) => {
+    const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+    const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+    let round = 0;
+    const { agent } = await agentWith(async () => round++ === 0
+      ? calls(["propose_plan", { plan: "Make a folder" }]) : final(), ui);
+    t.after(() => agent.quit());
+    agent.setApprovalMode("plan");
+    const running = agent.submit("Organize these files");
+    await shown.promise;
+    agent.setApprovalMode(mode);
+    answer.resolve(false);
+    await running;
+    const [reply] = results(agent.conversation);
+    assert.equal(reply.action, "plan_not_approved");
+    assert.match(reply.note, /Stop here and wait for their feedback/);
+    assert.doesNotMatch(reply.note, /stay in plan mode/);
+    assert.equal(agent.approvalMode, mode);
+  });
+}
+
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
@@ -133,9 +246,73 @@ test("the mode is saved with the conversation and restored by /resume; /mode rep
   assert.equal(agent.sessionSnapshot().approvalMode, "plan");
   await agent.submit("/save");
   const { listSessions } = await import("../src/sessions.js");
-  const saved = listSessions().find((entry) => !entry.recovery);
+  const saved = listSessions().find((entry) => !entry.recovery && entry.conversationId === agent.sessionSnapshot().conversationId);
   await agent.submit("/mode auto");
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(agent.approvalMode, "plan");
   agent.quit();
+});
+
+test("resuming a default-mode conversation drops the other chat's mode, while /new keeps it", async (t) => {
+  writeFileSync(CONFIG_PATH, baseConfig + "CONFIRM_TOOLS=1\n");
+  const { listSessions, loadSession } = await import("../src/sessions.js");
+  const { agent } = await agentWith(async () => final());
+  t.after(() => agent.quit());
+  await agent.submit("Use the default approval mode");
+  await agent.submit("/save");
+  const saved = listSessions().find(entry => !entry.recovery && entry.conversationId === agent.sessionSnapshot().conversationId);
+  assert.equal(loadSession(saved.id).approvalMode, undefined);
+  for (const mode of ["auto", "plan"]) {
+    agent.setApprovalMode(mode);
+    await agent.submit("/new");
+    assert.equal(agent.approvalMode, mode);
+    await agent.submit("/resume " + saved.id);
+    assert.equal(agent.approvalMode, "ask");
+    assert.equal(agent.sessionSnapshot().approvalMode, null);
+  }
+});
+
+test("a superseded tool proposal cannot save a lasting Always allow rule", async (t) => {
+  const { loadApprovalRules } = await import("../src/approvals.js");
+  const before = loadApprovalRules().rules;
+  const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+  const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+  let round = 0;
+  const { agent } = await agentWith(async () => round++ === 0
+    ? calls(["make_directory", { path: "withdrawn" }]) : final(), ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Make a folder");
+  await shown.promise;
+  await agent.submit("/update Stop creating folders");
+  answer.resolve("always");
+  await running;
+  assert.equal(existsSync(join(workspace, "withdrawn")), false);
+  assert.deepEqual(loadApprovalRules().rules, before);
+});
+
+test("a mode change while Always allow waits for the rules lock cancels the save", async (t) => {
+  const { APPROVALS_PATH } = await import("../src/constants.js");
+  const { loadApprovalRules } = await import("../src/approvals.js");
+  const lock = `${APPROVALS_PATH}.lock`;
+  const before = loadApprovalRules().rules;
+  const shown = Promise.withResolvers();
+  const ui = mockUi({ approve: () => {
+    writeFileSync(lock, "", { flag: "wx" });
+    shown.resolve();
+    return "always";
+  } });
+  let round = 0;
+  const { agent } = await agentWith(async () => round++ === 0
+    ? calls(["make_directory", { path: "waiting-for-lock" }]) : final(), ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Make a folder");
+  await shown.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  agent.setApprovalMode("plan");
+  rmSync(lock);
+  await running;
+  assert.equal(existsSync(join(workspace, "waiting-for-lock")), false);
+  assert.deepEqual(loadApprovalRules().rules, before);
 });

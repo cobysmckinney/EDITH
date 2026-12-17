@@ -469,6 +469,126 @@ test("a run report that arrives while the bot's chat works is placed after the r
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+// The report's conversation can be saved even while the independent file
+// listing the open chats cannot. Use a synchronous marker to control exactly
+// which saves took effect before the simulated restart.
+async function botWithBlockedList(t, { blockOpen = false, reply = async () => final("ok"), background } = {}) {
+  const botStore = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = botStore.createBot({ name: "Order check", mission: "Count orders." });
+  let saved, blocked = false;
+  const store = { load: () => saved && structuredClone(saved), save: data => {
+    if (blocked) throw new Error("list temporarily locked");
+    saved = structuredClone(data);
+  } };
+  const received = [];
+  const bots = { ...botChatDirectory, reported: (id, started) => {
+    received.push(started);
+    botStore.markRunsReported(id, started);
+  } };
+  const start = () => managerWith(reply, { store, bots, background });
+  const { manager, first } = await start();
+  let current = manager;
+  t.after(async () => { await current.quitAll({ timeoutMs: 2000 }); botStore.deleteBot(bot.id); });
+  blocked = blockOpen;
+  const { id } = manager.openBot(bot.id);
+  await manager.whenStarted(id);
+  const listed = () => saved?.chats.find(entry => entry.id === id)?.sessionId;
+  assert.equal(listed(), blockOpen ? undefined : null);
+  blocked = true;
+  const one = "2026-04-05T08:00:00.000Z", two = "2026-04-06T08:00:00.000Z";
+  writeBotRun(bot.id, one, "Finished", "Seven orders today.");
+  assert.equal(manager.deliverBotReports(), 1);
+  assert.equal(manager.deliverBotReports(), 0);
+  assert.deepEqual(received, []);
+  assert.ok(bots.session(bot.id));
+  assert.equal(listed(), blockOpen ? undefined : null);
+  return { manager, first, id, bot, received, one, two,
+    block(value) { blocked = value; },
+    async restart() {
+      await manager.quitAll({ timeoutMs: 2000 });
+      assert.ok(!listed());
+      blocked = false;
+      current = (await start()).manager;
+      return current;
+    } };
+}
+
+for (const retry of ["restart", "poll", "close"]) {
+  test(`a first bot report survives a blocked chat list and a later ${retry} without appearing twice`, async (t) => {
+    const fixture = await botWithBlockedList(t);
+    let { manager } = fixture;
+    if (retry === "restart") manager = await fixture.restart();
+    else {
+      fixture.block(false);
+      if (retry === "close") await manager.closeBot(fixture.bot.id);
+      else assert.equal(manager.deliverBotReports(), 0);
+      assert.deepEqual(fixture.received, [fixture.one]);
+    }
+    const reopened = manager.openBot(fixture.bot.id);
+    await manager.whenStarted(reopened.id);
+    const messages = manager.get(reopened.id).agent.conversation;
+    assert.equal(messages.filter(item => item.content?.includes("Seven orders today.")).length, 1);
+    assert.deepEqual(fixture.received, [fixture.one]);
+  });
+}
+
+for (const path of ["reopen", "save after close", "unlisted at restart", "background handoff"]) {
+  test(`restoring a bot's saved report avoids a duplicate after a blocked list and ${path}`, async (t) => {
+    const gate = deferred();
+    let records = [];
+    const background = {
+      publish(chats) { records = [{ pid: 1001, alive: false, chats }]; },
+      others: () => records, stopRequests: () => [], remove() { records = []; },
+    };
+    const fixture = await botWithBlockedList(t, {
+      blockOpen: path === "unlisted at restart", background,
+      reply: async (_, signal) => { await abortable(gate.promise, signal); return final("Checked."); },
+    });
+    let { manager } = fixture;
+    if (path === "background handoff") {
+      const task = manager.submit(fixture.id, "Check those orders.").done;
+      await until(() => statusOf(manager, fixture.id) === "working");
+      const done = deferred();
+      assert.equal(manager.drain({ onDone: done.resolve, pollMs: 5 }), 1);
+      gate.resolve();
+      await task;
+      await done.promise;
+      assert.equal(records[0].chats[0].done, true);
+    } else if (path !== "unlisted at restart") {
+      await manager.closeBot(fixture.bot.id);
+      if (path === "save after close") {
+        fixture.block(false);
+        manager.activate(fixture.first);
+      }
+    }
+    if (path !== "reopen") manager = await fixture.restart();
+    const reopened = manager.openBot(fixture.bot.id);
+    await manager.whenStarted(reopened.id);
+    const messages = manager.get(reopened.id).agent.conversation;
+    assert.equal(messages.filter(item => item.content?.includes("Seven orders today.")).length, 1);
+    if (path === "background handoff") assert.equal(messages.at(-1).content, "Checked.");
+    if (path === "reopen") {
+      assert.deepEqual(fixture.received, [], "the old list still points to an empty conversation");
+      fixture.block(false);
+      assert.equal(manager.deliverBotReports(), 0);
+    }
+    assert.deepEqual(fixture.received, [fixture.one]);
+  });
+}
+
+test("a later list save confirms a pending report once and a listed session needs no new pointer", async (t) => {
+  const { manager, first, id, bot, received, one, two, block } = await botWithBlockedList(t);
+  block(false);
+  manager.activate(first);
+  assert.deepEqual(received, [one]);
+  block(true);
+  writeBotRun(bot.id, two, "Finished", "Second report.");
+  assert.equal(manager.deliverBotReports(), 1);
+  assert.deepEqual(received, [one, two]);
+  assert.equal(manager.get(id).agent.conversation.filter(message => message.role === "assistant").length, 2);
+});
+
 test("a restarted chat list restores settled chats", async () => {
   const { createChatListStore } = await import("../src/desktop/chats.js");
   const path = join(fixture, "open-chats-settled.json");
@@ -703,6 +823,34 @@ test("with recovery off, Delete also deletes the conversation's /save from Histo
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("the open-chat list switches from a save to recovery only once the running turn has a checkpoint", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  let saved = null;
+  const store = { load: () => null, save: data => { saved = structuredClone(data); } };
+  const started = deferred(), reply = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "next task")) { started.resolve(); await abortable(reply.promise, signal); }
+    return final("noted");
+  }, { store });
+  const listed = () => saved.chats.find(chat => chat.id === first).sessionId;
+  const agent = manager.get(first).agent;
+  try {
+    await manager.submit(first, "Earlier conversation").done;
+    await manager.command(first, "/save");
+    const manual = listed();
+    assert.notEqual(manual, agent.recoveryId);
+    config("RECOVERY_ENABLED=1\n");
+    const task = manager.submit(first, "next task");
+    await started.promise;
+    assert.equal(listed(), manual);
+    await agent.submit("/update Check the attached report too");
+    assert.equal(listed(), agent.recoveryId);
+    assert.ok(existsSync(join(SESSION_DIR, listed() + ".json")));
+    reply.resolve();
+    await task.done;
+  } finally { reply.resolve(); await manager.quitAll({ timeoutMs: 2000 }); }
+});
+
 test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   let saved = null;
@@ -821,7 +969,7 @@ test("each chat's tool calls carry its own chat id, and settling or closing a ch
   const { manager, events, first } = await managerWith(async (messages) => {
     if (messages.some((message) => message.role === "tool")) return final("finished");
     return call("fixture_chat");
-  }, { tools: [tool], onChatEnd: (chatId) => ended.push(chatId) });
+  }, { tools: [tool], onChatEnd: (chatId, { closed }) => ended.push({ chatId, closed }) });
   const second = await newChat(manager);
   for (const id of [first, second]) {
     const done = manager.submit(id, "use the tool").done;
@@ -835,9 +983,9 @@ test("each chat's tool calls carry its own chat id, and settling or closing a ch
   assert.deepEqual(seen, [first, second], "each call names the chat that made it");
   assert.equal(manager.busy("chat-000000000000"), false);
   manager.settle(first);
-  assert.deepEqual(ended, [first]);
+  assert.deepEqual(ended, [{ chatId: first, closed: false }]);
   manager.settle(first, false);
-  assert.deepEqual(ended, [first], "reopening a chat ends nothing");
+  assert.deepEqual(ended, [{ chatId: first, closed: false }], "reopening a chat ends nothing");
   await manager.close(second);
-  assert.deepEqual(ended, [first, second]);
+  assert.deepEqual(ended, [{ chatId: first, closed: false }, { chatId: second, closed: true }]);
 });

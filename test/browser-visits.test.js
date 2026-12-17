@@ -117,9 +117,9 @@ test("the browser tool has no operation that reads the list", () => {
 
 // --- The manager: what it records, the timeline, clearing -----------------------
 
-function manager(name) {
+function manager(name, options = {}) {
   const visits = createVisitStore({ path: join(fixture, `${name}-visits.json`), writeDelayMs: 60_000 });
-  const browser = stand.createBrowserManager({ profilePath: join(fixture, name), bookmarks: createBookmarkStore({ path: join(fixture, `${name}-bookmarks.json`) }), visits });
+  const browser = stand.createBrowserManager({ profilePath: join(fixture, name), bookmarks: createBookmarkStore({ path: join(fixture, `${name}-bookmarks.json`) }), visits, ...options });
   browser.attachWindow(new stand.StandInWindow());
   browser.showChat("chat-a");
   return { browser, visits };
@@ -165,6 +165,45 @@ test("a chat's pages are recorded by who browsed there; a run's are not; the tim
   } finally { browser.dispose(); }
 });
 
+test("waking an unloaded tab keeps the original visit and who made it", { skip }, async () => {
+  const { browser } = manager("wake", { maxLoadedTabs: 1 });
+  try {
+    const url = "https://orders.example/weekly";
+    const { tab } = await browser.run("open", { url }, { chat: "chat-a" });
+    await stand.settle();
+    const history = browser.user.history({});
+    const timeline = browser.user.timeline();
+    assert.equal(history[0].by, "agent");
+    browser.showChat("chat-b");
+    browser.user.open("https://other.example/");
+    await stand.settle(); await stand.settle();
+    assert.equal((await browser.run("tabs", {}, { chat: "chat-a" })).tabs[0].unloaded, true);
+    browser.showChat("chat-a");
+    await stand.settle(); await stand.settle(); await stand.settle();
+    assert.deepEqual(browser.user.timeline(), timeline);
+    assert.deepEqual(browser.user.history({}).filter(entry => entry.here), history);
+    browser.user.navigate(tab, "https://orders.example/today");
+    await stand.settle(); await stand.settle();
+    assert.equal(browser.user.timeline().length, 2, "a later navigation is still a visit");
+  } finally { browser.dispose(); }
+});
+
+test("an interrupted background reload cannot hide a later visit", { skip }, async () => {
+  const { browser } = manager("interrupt");
+  try {
+    const url = "https://idle.example/";
+    await browser.run("open", { url }, { chat: "chat-a" });
+    await stand.settle();
+    const page = stand.contentsOf(url);
+    page.reload = () => page.emit("did-start-navigation", { url, isMainFrame: true });
+    await browser.user.clearData();
+    const next = "https://idle.example/other";
+    page.emit("did-start-navigation", { url: next, isMainFrame: true });
+    page.emit("did-navigate", {}, next, 200);
+    assert.deepEqual(browser.user.history({}).map(entry => entry.url), [next]);
+  } finally { browser.dispose(); }
+});
+
 test("Clear browsing data and Clear history forget the list and the timelines; bookmarks stay", { skip }, async () => {
   const { browser, visits } = manager("clear");
   try {
@@ -172,11 +211,20 @@ test("Clear browsing data and Clear history forget the list and the timelines; b
     await stand.settle();
     await visits.flush();
     assert.equal(existsSync(join(fixture, "clear-visits.json")), true);
+    const page = stand.contentsOf("https://crm.example/");
+    page.reload = () => {
+      page.emit("did-start-navigation", { url: page.getURL(), isMainFrame: true });
+      page.emit("did-navigate", {}, "https://crm.example/signed-out", 200);
+    };
     await browser.user.clearData();
     assert.equal(existsSync(join(fixture, "clear-visits.json")), false);
     assert.deepEqual(browser.user.history({}), []);
     assert.deepEqual(browser.user.timeline(), []);
 
+    page.emit("did-start-navigation", { url: page.getURL(), isMainFrame: true });
+    page.emit("did-navigate", {}, page.getURL(), 200);
+    assert.equal(browser.user.timeline().length, 1, "a later user reload is recorded");
+    await browser.user.clearHistory();
     browser.user.open("https://g2.example/");
     await stand.settle(); await stand.settle();
     assert.equal(browser.user.history({}).length, 1);

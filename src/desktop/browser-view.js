@@ -29,7 +29,7 @@
 import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from "electron";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { createPageDriver, PageRefusal } from "./browser-driver.js";
+import { canGoBack, createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
@@ -41,6 +41,7 @@ import { parseBookmarksHtml, looksLikeBookmarksFile, MAX_IMPORT_BYTES } from "..
 import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
+import { validPanelBounds } from "./zoom.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { uploadApprovalText } from "../browser/upload-approval.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
@@ -79,8 +80,6 @@ const AGENT_GESTURE_MS = 5_000;
 const FIRST_LOAD_HOLD_MS = 3_000;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const safeCall = (work) => { try { return work(); } catch { return ""; } };
-// Whether the one page before a tab's is the blank page it was opened with.
-const backIsBlankStart = (history) => safeCall(() => history.getActiveIndex()) === 1 && safeCall(() => history.getEntryAtIndex(0)?.url) === BLANK;
 // A page's title or address as one row of a native menu: short, and with
 // "&" doubled (a single one would underline the next letter on Windows).
 const menuLabel = (text) => {
@@ -115,15 +114,9 @@ const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, n
 // chat's tabs, nor a chat another chat's.
 const scopeKey = ({ run = null, chat = null } = {}) => (run ? `run:${run}` : typeof chat === "string" && chat ? `chat:${chat}` : "");
 
-function validBounds(bounds) {
-  if (bounds === null) return true;
-  return Boolean(bounds) && typeof bounds === "object" && ["x", "y", "width", "height"].every((key) => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20_000)
-    && bounds.width >= 50 && bounds.height >= 50;
-}
-
 // options: profilePath (the browser's own profile folder), send(event) to the
 // renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
-// onHandoff() when Wingman hands a tab to the user and waits (to get their attention),
+// onHandoff({ chatId, kind }) when a chat's tab needs the user,
 // bookmarks (the pages saved for later: src/browser/bookmarks.js),
 // chatWorking(chatId) whether a chat has a task running or waits on the user
 // (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810),
@@ -138,6 +131,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const downloads = [];
   // The downloads still in progress, by id: what Cancel stops.
   const downloadItems = new Map();
+  // A late response from a page being torn down must not start an
+  // unowned download after the chat or run is gone.
+  const retiredSources = new WeakSet();
   // Addresses of the tabs closed lately, for reopen: { url, scope }.
   const closedTabs = [];
   // Each scope's active tab: the one its panel shows (#809 builds on it).
@@ -168,7 +164,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
     refuseDevicePermissions(browserSession);
-    browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
+    browserSession.on("will-download", trackDownload);
     browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["mainFrame"] }, holdFirstLoad);
     return browserSession;
   }
@@ -186,12 +182,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // Downloads go straight to the Downloads folder under a name no file has;
   // no dialog interrupts the user or stalls the agent.
-  function trackDownload(item, contents) {
+  function trackDownload(event, item, contents) {
+    if (disposed) return;
+    if (retiredSources.has(contents)) { event.preventDefault(); return; }
     // Not the path of a download still in progress either: its file is not there yet.
     const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()), (candidate) => downloadPathTaken(candidate, downloads));
     item.setSavePath(path);
-    const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
-    const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
+    const from = contents && [...tabs.values()].find((tab) => tab.view.webContents === contents);
+    const sequence = nextDownload++;
+    const entry = { id: `d${sequence}`, sequence, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
       tab: from?.id ?? null, scope: from?.scope ?? "",
       // Where it came from (the site, for the panel's list), and whether
       // Wingman's action started it.
@@ -218,12 +217,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // Only the active tab of the chat in view is on display; a run's never is.
   const displayed = (tab) => !tab.run && tab.scope === viewScope() && tab.id === activeIn(tab.scope) && panelBounds !== null && mainUsable();
 
+  // Closing a tab can outpace Chromium's close event. Conversely, a view
+  // can lose its webContents while its unloaded tab stays in the list.
+  function livePage(tab, view = tab.view) {
+    return !disposed && tabs.get(tab.id) === tab && !tab.unloaded && tab.view === view &&
+      Boolean(view.webContents) && !view.webContents.isDestroyed();
+  }
+
   // Puts a tab's view where it belongs: on display in the main window, or
   // alive but out of sight in the holder. A page that failed to load leaves
   // the panel's own message about it in view, with a way to try again.
   function place(tab) {
-    if (tab.view.webContents.isDestroyed()) return;
-    const target = displayed(tab) && !tab.loadError ? mainWindow : holderWindow();
+    if (!livePage(tab)) return;
+    const target = displayed(tab) && !tab.loadError && !tab.crashed ? mainWindow : holderWindow();
     if (tab.host !== target) {
       if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
       target.contentView.addChildView(tab.view);
@@ -254,7 +260,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
       // Not back to the blank page every tab starts on: there is nothing there.
-      canGoBack: history.canGoBack() && !backIsBlankStart(history), canGoForward: history.canGoForward(),
+      canGoBack: canGoBack(history), canGoForward: history.canGoForward(),
       // Who opened it (Wingman's count toward its limit), and whether its
       // page was unloaded to save memory (it loads again when shown).
       byAgent: tab.owner === "agent", unloaded: false,
@@ -306,6 +312,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (disposed && !openPages.size) app.removeListener("select-client-certificate", onCertificateRequest);
   }
 
+  function needsUser(tab, kind) {
+    if (windowless || tab.run || !tab.scope.startsWith("chat:")) return;
+    try { onHandoff({ chatId: tab.scope.slice(5), kind }); } catch { /* attention only */ }
+  }
+
   // A site asks one of the browser's tabs for a client certificate: the
   // request waits for the user's choice in the Browser panel.
   function onCertificateRequest(event, contents, url, list, callback) {
@@ -318,6 +329,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
     const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
     tab.certificateRequests.push({ id: `c${nextCertificateRequest++}`, site: certificateSite(url), list: offered, choices: certificateChoices(offered), callback });
+    if (tab.certificateRequests.length === 1) needsUser(tab, "certificate");
     // The choice is made in the panel: it gets the keyboard when the tab is on display.
     if (displayed(tab)) mainWindow.webContents.focus();
     publish();
@@ -370,7 +382,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // A tab that is still there: loaded, or unloaded with its address kept.
-  const present = (tab) => Boolean(tab.unloaded) || !tab.view.webContents.isDestroyed();
+  const present = (tab) => Boolean(tab.unloaded) || livePage(tab);
   const tabsIn = (scope) => [...tabs.values()].filter((tab) => tab.scope === scope && present(tab));
 
   // What a tab waits on the user for, or null: a client certificate to
@@ -579,6 +591,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     tab.view = viewInstance;
     tab.host = null;
     const contents = viewInstance.webContents;
+    // Waking a tab or signing out of sites reloads a page on Wingman's
+    // initiative. Follow that one navigation through server redirects,
+    // without re-adding a cleared visit or changing who made it.
+    let restoring = null;
+    tab.restorePage = (url) => {
+      restoring = { url: url ?? contents.getURL(), started: false };
+      return url ? contents.loadURL(url) : contents.reload();
+    };
     tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, saveTable, onDialogChange: () => dialogChanged(tab),
       waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
     // The page connection needs a document to attach to. A new tab waits for
@@ -588,10 +608,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // window of the system's. Not sooner: inside the call that creates the
     // window, Chromium answers nothing until that first page has loaded.
     // Everything else in the tab waits for the connection.
+    const prepare = () => livePage(tab, viewInstance) ? tab.driver.prepare() : undefined;
     const firstDocument = () => new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
-      .then(() => tab.driver.prepare());
+      .then(prepare);
     // Settles either way: whether the window was connected before its page.
-    tab.connecting = fromPage ? new Promise((resolve) => { setImmediate(resolve); }).then(() => tab.driver.prepare()).then(() => true, () => false) : null;
+    tab.connecting = fromPage ? new Promise((resolve) => { setImmediate(resolve); }).then(prepare).then(() => true, () => false) : null;
     tab.ready = (tab.connecting ? tab.connecting.then((connected) => { tab.connecting = null; return connected ? undefined : firstDocument(); }) : firstDocument()).catch(() => {});
     tab.queue = tab.ready;
     contents.setBackgroundThrottling(false);
@@ -626,10 +647,20 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // and the message about one that failed.
     contents.on("did-start-navigation", (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
+      if (restoring && details.url !== BLANK) {
+        if (restoring.started || details.url !== restoring.url) restoring = null;
+        else restoring.started = true;
+      }
       if (details.url !== BLANK) tab.opening = false;
       dropCertificateRequests(tab);
       tab.link = null;
-      if (tab.loadError) { tab.loadError = null; place(tab); publishSoon(); }
+      tab.lastStatus = 0;
+      if (tab.loadError || tab.crashed) {
+        tab.loadError = null;
+        tab.crashed = false;
+        place(tab);
+        publishSoon();
+      }
     });
     // The link under the pointer or keyboard focus, for the line under the
     // page. Wingman's own pointer moves fire it too, while its action runs.
@@ -655,8 +686,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // The page could not be loaded (no such site, no connection, a bad
     // certificate): the panel says so instead of showing an empty page.
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame && restoring?.url === url) restoring = null;
       if (!isMainFrame || code === LOAD_ABORTED) return;
       tab.opening = false;
+      tab.crashed = false;
+      tab.lastStatus = 0;
       tab.loadError = { error: String(description || `error ${code}`).slice(0, 80), url: isWebUrl(url) ? url.slice(0, 4_096) : "" };
       place(tab);
       publish();
@@ -666,15 +700,23 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
     contents.on("did-navigate", (_event, url, status) => {
       tab.loads++; tab.lastStatus = status; tab.crashed = false;
-      visited(tab, url);
+      if (url !== BLANK) {
+        if (!restoring?.started && restoring?.url !== url) visited(tab, url);
+        restoring = null;
+      }
       if (tab.loadStage) tab.loadStage = "response";
       publishSoon();
     });
     contents.on("did-navigate-in-page", publishSoon);
     contents.on("page-title-updated", () => { retitled(tab); publishSoon(); });
     contents.on("render-process-gone", (_event, details) => {
-      if (details.reason === "clean-exit") return;
+      if (details.reason === "clean-exit" || disposed || tab.unloaded || tab.view !== viewInstance) return;
       tab.crashed = true;
+      tab.opening = false;
+      tab.loadStage = null;
+      tab.lastStatus = 0;
+      dropCertificateRequests(tab);
+      place(tab);
       recordDiagnostic("browser_tab_gone", { kind: String(details.reason).slice(0, 40) });
       publish();
     });
@@ -698,6 +740,22 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return tab;
   }
   const newTabView = () => new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } });
+
+  // A pending address belongs only to the page that was opening when it
+  // was requested. A tab woken after unloading has a different page.
+  async function loadWhenReady(tab, url, { restore = false } = {}) {
+    const view = tab.view;
+    const pending = { url };
+    tab.pendingAddress = pending;
+    try {
+      await tab.ready;
+      if (tab.pendingAddress !== pending || !livePage(tab, view)) return;
+      if (restore) await tab.restorePage(url);
+      else await view.webContents.loadURL(url);
+    } catch { /* a navigation can be cancelled; did-fail-load reports errors */ }
+    finally { if (tab.pendingAddress === pending) tab.pendingAddress = null; }
+  }
+
   // The tabs of a chat or run that Wingman opened: what its limit counts.
   const agentOpened = (scope) => tabsIn(scope).filter((tab) => tab.owner === "agent").length;
   const atTabLimit = (scope) => `Wingman has ${maxChatTabs} tabs open in ${scope.startsWith("run:") ? "this run" : "this chat"}, the most allowed. Close one first.`;
@@ -708,6 +766,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   const loadedCount = () => [...tabs.values()].filter((tab) => !tab.unloaded && !tab.view.webContents.isDestroyed()).length;
   const downloading = (tab) => downloads.some((entry) => entry.state === "progressing" && (entry.tab === tab.id || entry.via === tab.id));
+
+  function stopDownloads(scope) {
+    for (const tab of tabs.values()) {
+      if (tab.scope === scope && tab.view.webContents) retiredSources.add(tab.view.webContents);
+    }
+    for (const entry of downloads) {
+      if (entry.scope !== scope || entry.state !== "progressing") continue;
+      try { downloadItems.get(entry.id)?.cancel(); } catch { /* the item ended meanwhile */ }
+    }
+  }
   // A tab that may be unloaded: of a chat out of view that is not working,
   // and with nothing waiting in it. A run's tabs and the chat in view's never are.
   function unloadable(tab) {
@@ -735,7 +803,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // chats' tabs with nothing waiting in them are unloaded.
   function unload(tab) {
     const contents = tab.view.webContents;
-    const url = tab.loadError?.url || contents.getURL();
+    const url = tab.pendingAddress?.url || tab.loadError?.url || contents.getURL();
+    tab.pendingAddress = null;
+    retiredSources.add(contents);
     tab.unloaded = { url: isWebUrl(url) ? url : BLANK, title: String(contents.getTitle() || "").slice(0, 200) };
     tab.loadError = null; tab.crashed = false; tab.opening = false;
     tab.driver.dispose();
@@ -758,7 +828,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.loadURL(BLANK).catch(() => {});
     if (url !== BLANK) {
       tab.opening = true;
-      const landed = tab.ready.then(() => (contents.isDestroyed() ? undefined : contents.loadURL(url).catch(() => {})));
+      const landed = loadWhenReady(tab, url, { restore: true });
       // Until it lands the tab's page is the blank one (#995).
       const reloading = { url, title, landed };
       tab.reloading = reloading;
@@ -787,14 +857,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function shortcut(tab, input) {
     if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
     const command = input.control || input.meta;
+    // Leave AltGr and other Control+Alt combinations to the page.
+    if (command && input.alt) return false;
     const key = String(input.key).toLowerCase();
     // Shift reloads without the cache, as in other browsers.
     if ((command && key === "r") || key === "f5") { reloadTab(tab, { fresh: input.shift }); return true; }
     // Ctrl+= / Ctrl+- / Ctrl+0 zoom the page, not Wingman's text.
-    const zoom = !command || input.alt ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
+    const zoom = !command ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
     if (zoom) { zoomTab(tab, zoom); return true; }
-    if (input.alt && key === "arrowleft") { tab.view.webContents.navigationHistory.goBack(); return true; }
-    if (input.alt && key === "arrowright") { tab.view.webContents.navigationHistory.goForward(); return true; }
+    const history = tab.view.webContents.navigationHistory;
+    if (input.alt && key === "arrowleft") { if (canGoBack(history)) history.goBack(); return true; }
+    if (input.alt && key === "arrowright") { if (history.canGoForward()) history.goForward(); return true; }
     if (command && key === "l") {
       // The address bar is in the app's own page: give it the keyboard first.
       if (mainUsable()) mainWindow.webContents.focus();
@@ -847,10 +920,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   async function chooseFilesForUser(tab, request) {
     if (choosingFiles || !displayed(tab)) return;
     choosingFiles = true;
-    const page = tab.loads;
+    const page = tab.loads, view = tab.view;
     try {
       const chosen = await dialog.showOpenDialog(mainWindow, { properties: ["openFile", ...(request.multiple ? ["multiSelections"] : [])] });
-      const pageStillThere = !disposed && !tab.view.webContents.isDestroyed() && tab.loads === page;
+      const pageStillThere = livePage(tab, view) && tab.loads === page;
       if (!chosen.canceled && chosen.filePaths.length && pageStillThere) await request.setFiles(chosen.filePaths);
     } catch { /* the field went away while the user chose */ }
     finally { choosingFiles = false; }
@@ -892,9 +965,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // by: who closed it, "user" or "agent", for the chat's timeline.
   function closeTab(id, { remember: reopenable = true, by = "user" } = {}) {
     const tab = requireTab(id);
-    if (reopenable) rememberClosed(tab);
     if (reopenable) {
-      const url = tab.unloaded?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      const url = tab.unloaded?.url || tab.pendingAddress?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      rememberClosed(tab, url);
       remember(tab, "closed", by, { url, title: tab.unloaded?.title || safeCall(() => tab.view.webContents.getTitle()) });
     }
     detachView(tab);
@@ -914,9 +987,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // A tab the user can see is closed: its page can be opened again, in the
   // same chat. A run's tabs were never the user's to see.
-  function rememberClosed(tab) {
+  function rememberClosed(tab, url) {
     if (disposed || tab.run || !present(tab)) return;
-    const url = tab.unloaded?.url || tab.loadError?.url || tab.view.webContents.getURL();
     if (!isWebUrl(url) || url === BLANK) return;
     closedTabs.push({ url, scope: tab.scope });
     if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.shift();
@@ -1000,14 +1072,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
     const live = (work) => () => { if (!contents.isDestroyed()) work(); };
-    const template = pageMenuTemplate(params, { canGoBack: history.canGoBack(), canGoForward: history.canGoForward() }, {
+    const template = pageMenuTemplate(params, { canGoBack: canGoBack(history), canGoForward: history.canGoForward() }, {
       openInNewTab: (url) => { try { user.open(url); } catch { /* the tab limit: nothing opens */ } },
       search: (text) => { try { user.open(text); } catch { /* the tab limit */ } },
       copyText: (text) => clipboard.writeText(text),
       copyImage: live(() => contents.copyImageAt(Math.round(params.x), Math.round(params.y))),
       replaceMisspelling: (word) => { if (!contents.isDestroyed()) contents.replaceMisspelling(word); },
       cut: live(() => contents.cut()), copy: live(() => contents.copy()), paste: live(() => contents.paste()), selectAll: live(() => contents.selectAll()),
-      back: live(() => { if (history.canGoBack()) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
+      back: live(() => { if (canGoBack(history)) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
       reload: live(() => contents.reload()),
     });
     if (template.length) Menu.buildFromTemplate(template).popup({ window: mainWindow });
@@ -1031,18 +1103,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!url) throw new Error("Enter a web address.");
       // A tab the user opens belongs to the chat in view (owner decision 8 b).
       const tab = createTab({ scope: viewScope(), opening: url !== BLANK });
-      if (url !== BLANK) tab.ready.then(() => { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.loadURL(url).catch(() => {}); });
+      if (url !== BLANK) void loadWhenReady(tab, url);
       return tab.id;
     },
     navigate(id, address) {
       const url = addressToUrl(address);
       if (!url) throw new Error("Enter a web address or something to search for.");
       const tab = userTab(id);
-      tab.ready.then(() => { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.loadURL(url).catch(() => {}); });
+      void loadWhenReady(tab, url);
       if (displayed(tab)) tab.view.webContents.focus();
       return url;
     },
-    back: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
+    back: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (canGoBack(history)) history.goBack(); return true; },
     forward: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
     // Reloads the page, or tries again the address that failed to load.
     reload: (id) => { reloadTab(userTab(id)); return true; },
@@ -1074,10 +1146,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     reopen() {
       const index = closedTabs.findLastIndex((closed) => closed.scope === viewScope());
       if (index < 0) return null;
-      const [{ url }] = closedTabs.splice(index, 1);
-      return user.open(url);
+      const id = user.open(closedTabs[index].url);
+      closedTabs.splice(index, 1);
+      return id;
     },
-    stop: (id) => { const tab = userTab(id); tab.view.webContents.stop(); dropCertificateRequests(tab); return true; },
+    stop(id) {
+      const tab = userTab(id);
+      tab.pendingAddress = null;
+      tab.opening = false;
+      tab.view.webContents.stop();
+      dropCertificateRequests(tab);
+      publishSoon();
+      return true;
+    },
     close: (id) => closeTab(userTab(id, { wake: false }).id),
     activate: (id) => activate(userTab(id).id),
     // The user's answer to a page dialog: OK or Cancel, with a prompt's text.
@@ -1131,7 +1212,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Where the panel shows the active tab (in the main window's content
     // area), or null while the panel is closed or covered.
     setBounds(bounds) {
-      if (!validBounds(bounds)) throw new Error("Invalid browser bounds.");
+      if (!validPanelBounds(bounds)) throw new Error("Invalid browser bounds.");
       panelBounds = bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
       placeAll();
       return true;
@@ -1165,7 +1246,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       await active.clearCache();
       timelines.clear();
       await visits.clear();
-      for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+      for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.restorePage();
       return true;
     },
     showDownload(id) {
@@ -1305,12 +1386,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer, since: Date.now() };
       signal?.addEventListener("abort", onAbort, { once: true });
       publish();
-      try { onHandoff(); } catch { /* attention only */ }
+      needsUser(tab, "handoff");
     });
     if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "Wingman's browser closed while the user had the tab." : "The user closed the tab." };
     // The window closed while the user had the tab: nobody can hand it back now.
     if (outcome === "window_closed") {
-      const gone = tab.view.webContents.isDestroyed();
+      const gone = !livePage(tab);
       return { handed_back: false, window_closed: true, ...(gone ? { tab_closed: true } : describeTab(tab)),
         note: nobodyThereNote(hostOf(before.url), "needed the user to take over this tab", false) };
     }
@@ -1329,7 +1410,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (!activity) return;
     tab.activity = activity;
     if (typeof args.ref !== "string") return;
-    tab.ready.then(() => (tab.unloaded || tab.view.webContents.isDestroyed() ? null : tab.driver.describeRef(args.ref))).then((described) => {
+    const view = tab.view;
+    tab.ready.then(() => (livePage(tab, view) ? tab.driver.describeRef(args.ref) : null)).then((described) => {
       const name = targetName(described);
       if (name && tab.activity === activity && !disposed) { activity.target = name; publishSoon(); }
     }, () => { /* the page moved on: the line names no control */ });
@@ -1388,14 +1470,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // (or the time limit, the tab closing, the window closing, or a Stop).
   // Resolves null when the tab was not taken over, { paused_ms, note } when
   // it was handed back, or { refused } with a result for Wingman.
-  async function whileTakenOver(tab, signal) {
+  async function whileTakenOver(tab, signal, holdDeadline) {
     const takeOver = tab.takenOver;
     if (!takeOver) return null;
     const started = Date.now();
+    const release = holdDeadline?.();
     takeOver.waiting++;
-    publish();
     let waiter, timer, onAbort;
     try {
+      publish();
       const [outcome, note] = await new Promise((resolve, reject) => {
         waiter = (value, text) => resolve([value, text]);
         takeOver.waiters.add(waiter);
@@ -1413,6 +1496,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       signal?.removeEventListener("abort", onAbort);
       takeOver.waiters.delete(waiter);
       takeOver.waiting--;
+      release?.();
       if (!disposed) publish();
     }
   }
@@ -1426,13 +1510,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // One operation at a time per tab, in the order asked. acts: the operation
   // can change the page, so what the page opens meanwhile is Wingman's doing.
   // While the user has the tab taken over, the operation waits for them.
-  function inTab(tab, signal, work, { acts = false } = {}) {
+  function inTab(tab, signal, work, { acts = false, holdDeadline } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
-      const paused = await whileTakenOver(tab, signal);
+      const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
       tab.agentRunning++;
-      if (acts) tab.acting++;
+      if (acts) {
+        tab.acting++;
+        // The response headers that start a download can come after the
+        // action returns. A later wait must not pick up an earlier file.
+        tab.firstDownload = nextDownload;
+      }
       try { return withHandBack(withRefusedRequests(tab, await work()), paused); }
       catch (error) {
         // Failed after the user handed the tab back: the note still reaches Wingman (run).
@@ -1487,7 +1576,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // cancelled or interrupted) within the time limit.
   async function waitForDownload(tab, { timeout_ms: timeoutMs = MAX_WAIT_MS }, signal) {
     const started = Date.now();
-    const newest = () => downloads.find((entry) => entry.tab === tab.id || entry.via === tab.id);
+    const newest = () => downloads.find((entry) => entry.sequence >= (tab.firstDownload ?? 1) &&
+      (entry.tab === tab.id || entry.via === tab.id));
     for (;;) {
       const entry = newest();
       if (entry && entry.state !== "progressing") {
@@ -1516,7 +1606,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // assigned by the host, never taken from the call's arguments; with
   // neither, the caller has the tabs of no chat. unattended: nobody is
   // watching the caller.
-  async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
+  async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false, holdDeadline } = {}) {
     if (disposed) return notExecuted("Wingman's browser is closed.");
     const scope = scopeKey({ run, chat });
     // tabs: all the chat's tabs; opened_by_wingman: those max_tabs limits.
@@ -1539,7 +1629,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // when it is the chat they are looking at.
       if (inView(tab)) send({ type: "browser-show", tab: tab.id, requested: false });
       let result;
-      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true }); }
+      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true, holdDeadline }); }
       catch (error) {
         // Cancelled or failed while loading: no result names the tab, so it does not stay (#578).
         if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
@@ -1554,9 +1644,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab" || operation === "show") {
-      const paused = await whileTakenOver(tab, signal);
+      const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
-      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended }), paused);
+      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended, holdDeadline }), paused);
     }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
@@ -1580,7 +1670,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
       : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
     let result;
-    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" }); }
+    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating", holdDeadline }); }
     finally { endActivity(tab, operation); }
     markAgent(tab);
     const opened = agentTabs(scope).filter((other) => !known.has(other.id)).map(describeTab);
@@ -1685,13 +1775,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // A run ended (src/browser/run-channel.js): the tabs it opened close.
     endRun(run) {
       if (!run || disposed) return;
+      stopDownloads(scopeKey({ run }));
       for (const tab of [...tabs.values()]) if (tab.run === run && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
     },
     // A chat was settled (Done) or closed (src/desktop/chats.js): its tabs
     // close, loaded or not, and are not offered to reopen (#810).
-    endChat(chatId) {
+    endChat(chatId, { closed = true } = {}) {
       if (typeof chatId !== "string" || !chatId || disposed) return;
       const scope = scopeKey({ chat: chatId });
+      // A Done chat can reopen with its downloads. A closed chat cannot.
+      if (closed) stopDownloads(scope);
       for (const tab of [...tabs.values()]) if (tab.scope === scope && present(tab)) closeTab(tab.id, { remember: false });
       for (let index = closedTabs.length - 1; index >= 0; index--) if (closedTabs[index].scope === scope) closedTabs.splice(index, 1);
       activeTabs.delete(scope);
@@ -1715,12 +1808,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     dispose() {
       if (disposed) return;
       disposed = true;
+      browserSession?.off?.("will-download", trackDownload);
+      for (const item of downloadItems.values()) {
+        try { item.cancel(); } catch { /* the item ended meanwhile */ }
+      }
       clearTimeout(stateTimer);
       for (const tab of [...tabs.values()]) {
         tab.handoff?.answer?.("closed");
         endTakeOver(tab, "closed");
         if (!tab.unloaded) tab.driver.dispose();
-        try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
+        try { if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
       }
       tabs.clear();
       stopAnsweringCertificates();

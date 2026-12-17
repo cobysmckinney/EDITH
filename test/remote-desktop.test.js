@@ -15,11 +15,11 @@ const home = fixtureHome('remote-desktop', { workspace: true, env: {
 const { createRemoteDesktop, startControl, targetOf } = await import('../src/desktop/remote-desktop.js');
 
 test('RDP accepts only a computer address and a separate valid port', () => {
-  for (const address of ['work-01', 'pc.example.org', '192.0.2.1', '2001:db8::1']) {
+  for (const address of ['work-01', 'pc.example.org', 'pc.example.org.', '192.0.2.1', '2001:db8::1']) {
     assert.deepEqual(targetOf(address, 3391), { address, port: 3391 });
   }
   for (const address of ['rdp://machine', 'bob@machine', '/admin', 'a\nb', 'a:123', '192.0.2.256', '::1%scope',
-    'a..b', 'a'.repeat(64), 'x -arg', '-arg', 'a.', '', null, undefined]) {
+    'a..b', 'a'.repeat(64), 'x -arg', '-arg', 'a.', 'a.b..', '192.0.2.1.', '', null, undefined]) {
     assert.throws(() => targetOf(address, 3389));
   }
   for (const port of [0, 65536, '3389', 1.5, NaN]) assert.throws(() => targetOf('pc', port));
@@ -166,9 +166,23 @@ test('chat request waits for sign-in and gives ownership to the user', async () 
   assert.equal(await result, 'signed-in');
   controller.abort();
   assert.equal(manager.state('a').phase, 'signed-in');
+  assert.equal(await manager.request('a', 'PC', 3389), 'signed-in');
+  assert.equal(await manager.request('a', 'pc', 3390), 'busy');
   assert.equal(await manager.request('b', 'pc', 3389), 'busy');
   manager.showChat('b');
   assert.equal(children[0].stdin.read().toString(), 'stop\n');
+});
+
+test('a fully qualified inventory name keeps its final dot through confirmation and sign-in', async () => {
+  const address = 'PC.Example.org.';
+  const { manager, children } = fixture(async target => target.address === address);
+  await manager.connect('a', address, 3389);
+  children[0].stdout.write('signed-in\n');
+  assert.equal(manager.state('a').address, address);
+  assert.equal(await manager.request('a', 'pc.example.org.', 3389), 'signed-in');
+  assert.equal(await manager.request('a', 'pc.example.org', 3389), 'busy', 'a relative name may have a different DNS suffix');
+  assert.equal(children.length, 1);
+  manager.reset();
 });
 
 test('Stop releases an agent waiting on the confirmation even if the dialog replies late', async () => {

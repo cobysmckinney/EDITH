@@ -754,6 +754,41 @@ test("renewal: one request serves concurrent callers, and the replaced refresh t
   assert.equal((await session.accessToken({ force: true })).token, "access-3");
 });
 
+test("a forced renewal after a new sign-in never waits for or reuses the earlier account's request", async () => {
+  const identity = fakeIdentity();
+  const first = Promise.withResolvers(), second = Promise.withResolvers(), started = Promise.withResolvers();
+  const grants = [];
+  const fetch = async (url, init) => {
+    const response = await identity.fetch(url, init);
+    const form = new URLSearchParams(init?.body);
+    if (form.get("grant_type") === "refresh_token") {
+      grants.push(form.get("refresh_token"));
+      started.resolve();
+      await (grants.length === 1 ? first : second).promise;
+    }
+    return response;
+  };
+  const { session, clock } = sessionWith({ identity, fetch });
+  const original = await session.signIn({ cloud: "Global" });
+  const earlier = assert.rejects(session.accessToken({ force: true, expectedAccount: original.account }), /sign-in changed/);
+  await started.promise;
+  clock.now++;
+  const replacement = await session.signIn({ cloud: "Global" });
+  const next = () => session.accessToken({ force: true, expectedAccount: replacement.account });
+  const renewing = next();
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeEarlierFinished = grants.slice();
+  first.resolve();
+  await earlier;
+  const concurrent = next();
+  await new Promise(resolve => setImmediate(resolve));
+  second.resolve();
+  const answers = await Promise.all([renewing, concurrent]);
+  assert.deepEqual(beforeEarlierFinished, ["refresh-1", "refresh-3"]);
+  assert.deepEqual(grants, beforeEarlierFinished, "the old completion did not clear the new request");
+  assert.deepEqual(answers.map(answer => answer.token), ["access-4", "access-4"]);
+});
+
 test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async () => {
   const { session, identity, store } = sessionWith();
   identity.state.graphHost = "dod-graph.microsoft.us";
@@ -805,13 +840,14 @@ test("moving a saved sign-in to its tenant's cloud never brings back one another
     return identity.fetch(url, init);
   };
   const { session } = sessionWith({ identity, store, fetch });
-  const pending = session.accessToken().catch(() => {});
+  const pending = session.accessToken();
   await discovering;
   store.replace(null);
   signedOut();
-  await pending;
+  await assert.rejects(pending, SignInRequired);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(store.saved, null, "the sign-in the user removed stays removed");
+  assert.equal(identity.requests.filter(({ form }) => form.grant_type === "refresh_token").length, 0);
   await assert.rejects(session.accessToken(), SignInRequired);
 });
 
@@ -941,6 +977,55 @@ test("a temporary failure reaching Microsoft is not treated as signed out", asyn
   await assert.rejects(offline.signIn({ method: "device_code" }), /Could not reach Microsoft sign-in \(ENOTFOUND\)/);
 });
 
+test("a late Microsoft reply cannot undo cancellation or sign-out", async () => {
+  for (const action of ["cancel", "sign out"]) {
+    const controller = new AbortController();
+    const identity = fakeIdentity();
+    const discovery = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const { session, store } = sessionWith({ identity, fetch: async (url, init) => {
+      const response = await identity.fetch(url, init);
+      if (String(url).endsWith("/openid-configuration")) {
+        discovery.resolve();
+        await resume.promise;
+      }
+      return response;
+    } });
+    await session.signIn({ cloud: "Global" });
+    const pending = session.signIn({ cloud: "USGov", signal: controller.signal });
+    await discovery.promise;
+    if (action === "cancel") controller.abort(new Error("Cancelled"));
+    else await session.signOut();
+    resume.resolve();
+    await assert.rejects(pending, /cancel/i);
+    assert.equal(store.saves, 1);
+    assert.equal(session.status().account?.cloud, action === "cancel" ? "Global" : undefined);
+  }
+});
+
+test("a new sign-in waits for a pending sign-out to clear the old account", async () => {
+  const { session, store } = sessionWith();
+  await session.signIn({ cloud: "Global" });
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const clear = store.clear;
+  store.clear = async () => {
+    started.resolve();
+    await resume.promise;
+    return clear();
+  };
+  const signingOut = session.signOut();
+  await started.promise;
+  const next = session.signIn({ cloud: "USGov" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.saves, 1);
+  resume.resolve();
+  await signingOut;
+  await next;
+  assert.equal(store.saved.cloud, "USGov");
+  assert.equal(session.status().signedIn, true);
+});
+
 test("a sign-in made, renewed or removed by another Wingman process is picked up", async () => {
   const store = fakeStore();
   const first = sessionWith({ store });
@@ -954,7 +1039,41 @@ test("a sign-in made, renewed or removed by another Wingman process is picked up
   await first.session.signOut();
   assert.equal(store.saved, null);
   assert.equal(second.session.status().signedIn, false);
+  assert.equal(second.session.status().renewedAt, 0);
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
+  assert.equal(second.session.status().renewedAt, 0);
+});
+
+test("a sign-out during a slow read of the saved sign-in cannot renew the removed account", async () => {
+  const store = fakeStore();
+  await sessionWith({ store }).session.signIn({ cloud: "Global" });
+  const load = store.load;
+  store.load = async () => {
+    const previous = await load();
+    store.replace(null);
+    return previous;
+  };
+  const { session, identity } = sessionWith({ store });
+  await assert.rejects(session.accessToken(), error => error instanceof SignInRequired && !error.expired);
+  assert.equal(identity.requests.length, 0, "a sign-out ended the pending read");
+  assert.equal(session.status().signedIn, false);
+});
+
+test("one caller sees a concurrent sign-out even without a second caller checking the store", async () => {
+  for (const expired of [false, true]) {
+    const store = fakeStore();
+    const identity = fakeIdentity();
+    const { session } = sessionWith({ identity, store, fetch: async (url, init) => {
+      const response = await identity.fetch(url, init);
+      if (new URLSearchParams(init.body).get("grant_type") === "refresh_token") store.replace(null);
+      return response;
+    } });
+    await session.signIn({ cloud: "Global" });
+    if (expired) identity.state.refreshError = { error: "invalid_grant", error_description: "Expired" };
+    assert.equal((await session.refresh()).state, "signed_out");
+    assert.equal(session.status().renewedAt, 0);
+    assert.equal(store.saved, null);
+  }
 });
 
 test("a renewal finishing after another process signed out does not save the sign-in back (#380)", async () => {
@@ -967,7 +1086,7 @@ test("a renewal finishing after another process signed out does not save the sig
   const refreshing = session.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
   store.replace(null);
-  await refreshing;
+  assert.equal((await refreshing).state, "signed_out");
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(store.saved, null, "the rotated refresh token is not written back");
   assert.equal(session.status().signedIn, false);
@@ -977,14 +1096,59 @@ test("a renewal finishing after another process signed out does not save the sig
   const other = fakeStore();
   const second = sessionWith({ store: other });
   await second.session.signIn({ cloud: "USGov" });
+  const writes = [], save = other.save;
+  other.save = (record, options) => { writes.push(record.refresh_token); return save(record, options); };
   second.clock.now += 56 * 60_000;
   second.identity.state.delay = 30;
   const renewing = second.session.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
   other.replace({ ...other.saved, refresh_token: "refresh-other-process" });
-  await renewing;
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(other.saved.refresh_token, "refresh-other-process");
+  assert.equal((await renewing).state, "ok");
+  assert.equal(second.identity.requests.at(-1).form.refresh_token, "refresh-other-process");
+  assert.deepEqual(writes, ["refresh-3"], "only the retry against the current record can save");
+  assert.equal(second.session.status().renewedAt, second.clock.now);
+});
+
+test("a lone caller picks up a rotated sign-in when the old renewal is rejected", async () => {
+  const store = fakeStore();
+  const identity = fakeIdentity();
+  const requested = [];
+  const fetch = async (url, init) => {
+    const token = new URLSearchParams(init.body).get("refresh_token");
+    if (token) requested.push(token);
+    if (token === "refresh-1") {
+      store.replace({ ...store.saved, refresh_token: "other-process" });
+      return json({ error: "invalid_grant", error_description: "The old token was already used." }, 400);
+    }
+    return identity.fetch(url, init);
+  };
+  const { session } = sessionWith({ store, identity, fetch });
+  await session.signIn({ cloud: "Global" });
+  const expectedAccount = session.status().account;
+  const renewed = await session.accessToken({ force: true, expectedAccount });
+  assert.equal(renewed.token, "access-2");
+  assert.deepEqual(requested, ["refresh-1", "other-process"]);
+  assert.equal(session.status().problem, "");
+});
+
+test("a lone renewal retries at most once if the saved sign-in keeps changing", async () => {
+  const store = fakeStore();
+  const identity = fakeIdentity();
+  let attempts = 0;
+  const fetch = async (url, init) => {
+    if (new URLSearchParams(init.body).has("refresh_token")) {
+      attempts++;
+      assert.ok(attempts <= 2);
+      store.replace({ ...store.saved, refresh_token: `other-${attempts}` });
+    }
+    return identity.fetch(url, init);
+  };
+  const { session } = sessionWith({ store, identity, fetch });
+  await session.signIn({ cloud: "Global" });
+  await assert.rejects(session.accessToken({ force: true }), /being updated by another/);
+  assert.equal(attempts, 2);
+  assert.equal(store.saved.refresh_token, "other-2");
+  assert.equal(session.status().signedIn, true);
 });
 
 test("a renewal that overlaps another process's save renews again instead of asking for a sign-in", async () => {
@@ -1178,6 +1342,28 @@ test("a renewal still being sealed when another process signs out or in writes n
   await other.save(record({ refresh_token: "newer-sign-in" }));
   assert.equal(await pending, null);
   assert.equal((await other.load()).refresh_token, "newer-sign-in", "a newer sign-in is not written over");
+  assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
+});
+
+test("cancelling while Windows seals a sign-in leaves the earlier account in memory and on disk", async () => {
+  const { directory, renewing: store, other } = twoProcesses("cancel-sign-in");
+  const { session } = sessionWith({ store });
+  await session.signIn({ cloud: "Global" });
+  const controller = new AbortController();
+  const save = store.save;
+  let during;
+  store.save = (next, options) => {
+    const pending = save(next, options);
+    during = session.status().account.cloud;
+    controller.abort(new Error("Sign-in cancelled"));
+    return pending;
+  };
+  await assert.rejects(session.signIn({ cloud: "USGov", signal: controller.signal }), /cancelled/);
+  assert.equal(during, "Global");
+  assert.equal(session.status().account.cloud, "Global");
+  assert.equal((await session.accessToken()).token, "access-1");
+  assert.equal((await other.load()).cloud, "Global");
+  assert.equal(other.readAccount().cloud, "Global");
   assert.deepEqual(readdirSync(directory).sort(), ["account.json", "token.bin"]);
 });
 
@@ -2417,6 +2603,34 @@ test("refresh renews now and reports what it found, without throwing", async () 
   assert.match(expired.message, /sign in again \(invalid_grant\): AADSTS50173/);
   await session.signOut();
   assert.equal(session.status().renewedAt, 0);
+});
+
+test("a late refresh cannot report on a replacement sign-in or hide its own refresh", async () => {
+  for (const action of ["signIn", "signOut"]) {
+    const session = fakeUiSession();
+    const oldCheck = Promise.withResolvers();
+    const nextCheck = Promise.withResolvers();
+    const notices = [];
+    let requests = 0;
+    session.refresh = () => ++requests === 1 ? oldCheck.promise : nextCheck.promise;
+    const connection = createGraphConnection({ session, notify: notice => notices.push(notice) });
+    const previous = connection.refresh();
+    if (action === "signIn") await connection.signIn({ announce: () => {} });
+    else await connection.signOut();
+    assert.equal(connection.refreshing, false);
+    const current = connection.refresh();
+    assert.equal(requests, 2);
+    oldCheck.resolve({ state: "expired", message: "Old sign-in" });
+    await previous;
+    assert.equal(connection.lastCheck, null);
+    assert.deepEqual(notices, []);
+    assert.equal(connection.refreshing, true, "the old request cannot clear the current one");
+    assert.equal(connection.refresh(), current);
+    nextCheck.resolve({ state: action === "signIn" ? "ok" : "signed_out" });
+    await current;
+    assert.equal(connection.refreshing, false);
+    assert.equal(connection.lastCheck.state, action === "signIn" ? "ok" : "signed_out");
+  }
 });
 
 test("the connection refreshes on a timer, shares one attempt, and notifies once when the sign-in expires", async () => {

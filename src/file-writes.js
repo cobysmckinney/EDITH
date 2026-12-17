@@ -1,6 +1,6 @@
 import {
   openSync, writeFileSync, closeSync, fsyncSync, fchmodSync, renameSync,
-  linkSync, unlinkSync, readFileSync, statSync, fstatSync, fchownSync,
+  linkSync, unlinkSync, readFileSync, lstatSync, fstatSync, fchownSync,
 } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -21,6 +21,20 @@ export function fileRevision(content) {
 // reports ERROR_INVALID_FUNCTION, which Node passes on as EISDIR. So every
 // link failure falls back, except the one that says the file already exists.
 
+// A network drive can fail while flushing the new file. Another program
+// can replace it once it closes, so don't remove by name alone.
+function discardIncompleteFile(fd, target) {
+  let partial;
+  try { partial = fstatSync(fd, { bigint: true }); } catch { /* keep an unverified file */ }
+  try { closeSync(fd); } catch { /* preserve the original write error */ }
+  if (!partial) return;
+  try {
+    const current = lstatSync(target, { bigint: true });
+    if (current.isFile() && current.dev === partial.dev && current.ino === partial.ino &&
+        current.birthtimeNs === partial.birthtimeNs && current.size === partial.size) unlinkSync(target);
+  } catch { /* best effort */ }
+}
+
 function writeNewFileExclusively(target, content) {
   // "wx" fails with EEXIST rather than replacing someone else's file.
   const fd = openSync(target, "wx", 0o666 & ~process.umask());
@@ -30,8 +44,8 @@ function writeNewFileExclusively(target, content) {
     fsyncSync(fd);
     complete = true;
   } finally {
-    closeSync(fd);
-    if (!complete) try { unlinkSync(target); } catch {}
+    if (complete) closeSync(fd);
+    else discardIncompleteFile(fd, target);
   }
 }
 
@@ -50,14 +64,32 @@ function installNewFile(temporary, target, content) {
   }
 }
 
+// Windows can briefly refuse a rename just after a file was read. Check
+// identity and contents on each attempt, including after a busy wait.
+function replaceUnchangedFile(temporary, target, previous) {
+  const current = lstatSync(target);
+  if (!current.isFile() || current.nlink > 1 || current.ino !== previous.ino || current.dev !== previous.dev ||
+      current.mode !== previous.mode || current.uid !== previous.uid || current.gid !== previous.gid ||
+      fileRevision(readFileSync(target)) !== previous.revision) {
+    throw new Error("File changed during edit. Read it again before retrying.");
+  }
+  renameSync(temporary, target);
+}
+
 export function atomicWriteFile(target, content, previous = null) {
   // Beside the user's own file: a neutral name, so one an interrupted write
   // leaves behind names no program (#768).
-  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  // A legal target can already fill the filesystem's entire component
+  // limit. Leave space for the UUID, including for multibyte names.
+  const name = basename(target);
+  const stem = Buffer.byteLength(name) <= 200 ? name : "save";
+  const temporary = join(dirname(target), `.${stem}.${randomUUID()}.tmp`);
   let fd;
   let succeeded = false;
+  let cleanTemporary = false;
   try {
     fd = openSync(temporary, "wx", 0o600);
+    cleanTemporary = true;
     writeFileSync(fd, content, "utf8");
     if (previous) {
       if (process.platform !== "win32") {
@@ -74,13 +106,8 @@ export function atomicWriteFile(target, content, previous = null) {
     closeSync(fd);
     fd = undefined;
     if (previous) {
-      const current = statSync(target);
-      if (!current.isFile() || current.nlink > 1 || current.ino !== previous.ino || current.dev !== previous.dev ||
-          current.mode !== previous.mode || current.uid !== previous.uid || current.gid !== previous.gid ||
-          fileRevision(readFileSync(target)) !== previous.revision) {
-        throw new Error("File changed during edit. Read it again before retrying.");
-      }
-      renameSync(temporary, target);
+      replaceUnchangedFile(temporary, target, previous);
+      cleanTemporary = false;
     } else {
       installNewFile(temporary, target, content);
     }
@@ -88,6 +115,7 @@ export function atomicWriteFile(target, content, previous = null) {
   } finally {
     // Cleanup failures must not hide the error that is already propagating.
     if (fd !== undefined) try { closeSync(fd); } catch (err) { if (succeeded) throw err; }
-    try { unlinkSync(temporary); } catch (err) { if (succeeded && err.code !== "ENOENT") throw err; }
+    if (cleanTemporary) try { unlinkSync(temporary); }
+    catch (err) { if (succeeded && err.code !== "ENOENT") throw err; }
   }
 }

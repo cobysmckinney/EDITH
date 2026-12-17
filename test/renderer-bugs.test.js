@@ -657,13 +657,22 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.equal(handedBack.chats["chat-b"], store.chats["chat-b"], "the shown chat is untouched");
   assert.equal(unsentInput(store, "chat-gone", "x", 1), store);
   assert.equal(unsentInput(store, "chat-a", "", 1), store);
+  const first = { id: "a1", name: "schedule.pdf" }, second = { id: "a2", name: "map.pdf" };
+  const withFiles = unsentInput(unsentInput(handedBack, "chat-a", "", 43, [first]), "chat-a", "", 44, [first, second]);
+  assert.deepEqual(pendingRestore(withFiles.chats["chat-a"]),
+    { text: "book the flight", nonce: 44, ifEmpty: true, attachments: [first, second] });
+  assert.equal(withFiles.chats["chat-b"], store.chats["chat-b"]);
+  assert.equal(unsentInput(store, "chat-gone", "", 45, [first]), store);
   // An error names its chat.
   const reported = localError(store, "chat-a", "Could not send", 5);
   assert.equal(reported.chats["chat-a"].entries.at(-1).text, "Could not send");
   assert.equal(reported.chats["chat-b"].entries.length, 0);
 
   const composer = await rendererSource("Composer.jsx");
-  assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+setText\(current => \(current\.trim\(\) \? current : value\)\);/);
+  assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+restoreIfEmpty\(value\);/);
+  assert.match(composer, /if \(draft\.ifEmpty\) \{ restoreIfEmpty\(draft\.text\)/);
+  assert.match(composer, /base\.fallback \?\?= value/);
+  assert.match(composer, /finishDictation\(base, text, words\)/);
   assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
   const windowStore = await rendererSource("window-store.js");
   assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);

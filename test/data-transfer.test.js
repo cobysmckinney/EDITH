@@ -5,14 +5,15 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportData, importData, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
 import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
 import { createVisitStore } from "../src/browser/visits.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const base = mkdtempSync(join(tmpdir(), "edith-transfer-"));
 // A visit recent enough to be kept (the list keeps 90 days).
 const RECENT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-test.after(() => rmSync(base, { recursive: true, force: true }));
+test.after(() => removeTree(base));
 let serial = 0;
 const fresh = (name) => { const path = join(base, `${name}-${++serial}`); mkdirSync(path, { recursive: true }); return path; };
 const write = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
@@ -87,6 +88,110 @@ test("an export holds the allowlist without keys, and never reads connections.js
   assert.deepEqual(result.removedKeys.sort(), ["Model providers: Work", "Settings: API_KEY", "Settings: SEARCH_API_KEY"]);
 });
 
+test("a damaged provider file is a skipped category in both export modes and both interfaces", () => {
+  for (const withKeys of [false, true]) {
+    const home = fresh("broken-providers");
+    write(join(home, ".edith", "providers.json"), '{"providers":[{"apiKey":"private-fixture');
+    write(join(home, ".edith", "memory", "one.md"), "A note");
+    const skipped = "Model providers: not exported (the file could not be read)";
+    const view = exportForDesktop(fresh("desktop-skipped"), withKeys, { home });
+    assert.ok(view.notMoved.includes(skipped));
+    assert.equal(view.removedKeys, 0);
+    assert.deepEqual(view.categories.map((entry) => entry.label), ["Memories"]);
+    assert.equal(existsSync(join(view.folder, DATA_FOLDER, "providers.json")), false);
+    const lines = [], folder = fresh("terminal-skipped");
+    const args = withKeys ? [folder, "--with-keys"] : [folder];
+    assert.equal(runTransfer("export", args, { home, write: (line) => lines.push(line) }), 0);
+    assert.ok(readExport(folder).manifest.not_moved.includes(skipped));
+    assert.ok(lines.join("\n").includes(`Not in the export:\n  ${skipped}`));
+    assert.doesNotMatch(lines.join("\n") + allText(folder), /private-fixture|API keys are included/);
+  }
+});
+
+test("a transfer rejects invalid settings and provider structures before copying them", () => {
+  const source = fresh("invalid-settings");
+  const config = "MODEL=one\nAPI_KEY missing-equals-sign\n";
+  const providers = '{"providers":{"apiKey":"private-fixture"}}';
+  write(join(source, ".edith", "config"), config);
+  write(join(source, ".edith", "providers.json"), providers);
+  write(join(source, ".edith", "notes.md"), "keep this");
+  for (const withKeys of [false, true]) {
+    const { folder, manifest } = exportData(fresh("invalid-export"), { home: source, withKeys });
+    assert.deepEqual(manifest.categories.map((entry) => entry.id), ["notes"]);
+    assert.doesNotMatch(allText(folder), /missing-equals-sign|private-fixture/);
+    for (const label of ["Settings", "Model providers"]) assert.ok(manifest.not_moved.some((line) => line.startsWith(label)));
+  }
+  const { folder } = exportData(fresh("invalid-import"), { home: machineA() });
+  write(join(folder, DATA_FOLDER, "config"), config);
+  write(join(folder, DATA_FOLDER, "providers.json"), providers);
+  const { imported } = importData(folder, { home: fresh("invalid-settings-target") });
+  assert.ok(!imported.some((entry) => ["config", "providers"].includes(entry.id)));
+});
+
+test("only explicit boolean options include keys or replace existing data", () => {
+  const home = machineA(), target = fresh("ambiguous");
+  assert.throws(() => exportData(target, { home, withKeys: "false" }), /include API keys/);
+  assert.deepEqual(readdirSync(target), []);
+  exportData(target, { home });
+  assert.throws(() => importData(target, { home, replace: "false" }), /replace/);
+  assert.ok(!readdirSync(join(home, ".edith")).some((name) => name.startsWith("import-backup")));
+});
+
+test("an interrupted export removes the partial copy of settings with keys", (t) => {
+  const home = machineA(), folder = fresh("incomplete-keys");
+  const write = fs.writeFileSync;
+  let copiedSettings = false;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(folder, DATA_FOLDER, "providers.json")) {
+      copiedSettings = existsSync(join(folder, DATA_FOLDER, "config"));
+      throw new Error("disk full");
+    }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => exportData(folder, { home, withKeys: true }), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.ok(copiedSettings);
+  assert.deepEqual(readdirSync(folder), []);
+  assert.ok(existsSync(join(home, ".edith", "config")));
+});
+
+test("an export that cannot clean up warns about keys and leaves a replacement folder alone", (t) => {
+  const home = machineA(), folder = fresh("changed-payload");
+  const payload = join(folder, DATA_FOLDER);
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(payload, "providers.json")) {
+      fs.renameSync(payload, join(folder, "moved"));
+      mkdirSync(payload);
+      write(join(payload, "other.txt"), "unrelated");
+      throw new Error("disk full");
+    }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => exportData(folder, { home, withKeys: true }), (error) =>
+      error.message.includes(folder) && /plain-text API keys/.test(error.message) && !/sk-secret/.test(error.message));
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(join(payload, "other.txt"), "utf8"), "unrelated");
+});
+
+test("a file that appeared at the manifest path during export is left alone", (t) => {
+  const home = machineA(), folder = fresh("manifest-race");
+  const manifest = join(folder, MANIFEST_NAME);
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(folder, DATA_FOLDER, "config")) write(manifest, "other file");
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => exportData(folder, { home }), { code: "EEXIST" }); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(manifest, "utf8"), "other file");
+  assert.deepEqual(readdirSync(folder), [MANIFEST_NAME]);
+});
+
 test("--with-keys keeps the keys, and an export refuses a folder that is not empty", () => {
   const home = machineA();
   const { folder } = exportData(join(base, "export-keys"), { home, withKeys: true, version: "5.4.0" });
@@ -109,6 +214,82 @@ test("import on a clean machine brings memories, skills, bots and conversations,
   assert.ok(redo.some((line) => /Microsoft 365/.test(line)));
   assert.ok(redo.some((line) => /Inbox summary .*gone-folder.*does not exist here/.test(line)));
   assert.equal(existsSync(join(home, ".edith", "connections.json")), false);
+});
+
+test("imports with the same timestamp keep separate backups, including when a later copy fails", (t) => {
+  const source = fresh("backup-source"), home = fresh("backup-target");
+  const notes = join(home, ".edith", "notes.md");
+  write(join(source, ".edith", "notes.md"), "imported");
+  const { folder } = exportData(fresh("same-time"), { home: source });
+  const options = { home, replace: true, now: new Date("2026-11-02T02:00:00.000Z") };
+  write(notes, "first");
+  const first = importData(folder, options).backup;
+  write(notes, "second");
+  const second = importData(folder, options).backup;
+  assert.notEqual(first, second);
+  assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
+  assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
+  write(notes, "third");
+  const mock = t.mock.method(fs, "copyFileSync", () => { throw new Error("disk full"); });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, options), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(notes, "utf8"), "third");
+  assert.equal(readFileSync(join(first, "notes.md"), "utf8"), "first");
+  assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
+});
+
+test("a partial or linked export cannot displace intact local categories, even with --replace", () => {
+  const source = fresh("partial-source"), home = fresh("partial-target");
+  write(join(source, ".edith", "memory", "first.md"), "one");
+  write(join(source, ".edith", "memory", "second.md"), "two");
+  write(join(source, ".edith", "skills", "lesson.md"), "a lesson");
+  write(join(source, ".edith", "providers.json"), '{"providers":[]}');
+  write(join(source, ".edith", "notes.md"), "usable");
+  const { folder } = exportData(fresh("partial"), { home: source });
+  const payload = join(folder, DATA_FOLDER);
+  rmSync(join(payload, "memory", "second.md"));
+  fs.renameSync(join(payload, "skills"), join(folder, "elsewhere"));
+  fs.symlinkSync(join(folder, "elsewhere"), join(payload, "skills"), "junction");
+  write(join(payload, "providers.json"), '{"providers":[');
+  const local = join(home, ".edith");
+  write(join(local, "memory", "mine.md"), "local memory");
+  write(join(local, "skills", "mine.md"), "local skill");
+  write(join(local, "providers.json"), '{"providers":[]}');
+  const preview = importPreviewForDesktop(folder, { home });
+  assert.deepEqual(preview.categories.map((entry) => entry.label), ["Notes"]);
+  assert.doesNotMatch(preview.command, /--replace/);
+  const result = importData(folder, { home, replace: true });
+  assert.deepEqual(result.imported.map((entry) => entry.id), ["notes"]);
+  assert.equal(result.backup, null);
+  for (const label of ["Memories", "Skills, with their history", "Model providers"]) {
+    assert.ok(preview.notMoved.some((line) => line.startsWith(label)), label);
+    assert.ok(result.redo.some((line) => line.startsWith(label)), label);
+  }
+  assert.equal(readFileSync(join(local, "notes.md"), "utf8"), "usable");
+  assert.equal(readFileSync(join(local, "memory", "mine.md"), "utf8"), "local memory");
+  assert.equal(readFileSync(join(local, "skills", "mine.md"), "utf8"), "local skill");
+  assert.equal(readFileSync(join(local, "providers.json"), "utf8"), '{"providers":[]}');
+});
+
+test("transfer accepts the same UTF-8 byte-order mark as the settings stores", () => {
+  const home = fresh("bom-source");
+  write(join(home, ".edith", "providers.json"), '\uFEFF{"providers":[{"apiKey":"private-fixture"}]}');
+  write(join(home, ".edith", "schedule.json"), '\uFEFF[]');
+  const { folder } = exportData(fresh("bom-export"), { home });
+  assert.doesNotMatch(allText(folder), /private-fixture/);
+  const result = importData(folder, { home: fresh("bom-target") });
+  assert.deepEqual(result.imported.map((item) => item.id), ["schedule", "providers"]);
+});
+
+test("an import refuses a linked payload directory before touching local data", () => {
+  const { folder } = exportData(fresh("moved-payload"), { home: machineA() });
+  const outside = join(base, "payload-outside");
+  fs.renameSync(join(folder, DATA_FOLDER), outside);
+  fs.symlinkSync(outside, join(folder, DATA_FOLDER), "junction");
+  const home = fresh("linked-payload-target");
+  assert.throws(() => importData(folder, { home }), /data folder/i);
+  assert.deepEqual(readdirSync(home), []);
 });
 
 test("import changes nothing where data exists, unless --replace, which moves it aside", () => {
@@ -147,7 +328,7 @@ test("a linked category here is a conflict, and --replace moves the link aside, 
   fs.symlinkSync(synced, join(home, ".edith", "skills", "shared"), "junction");
   assert.equal(skills().conflict, true);
   fs.unlinkSync(join(home, ".edith", "skills", "shared"));
-  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  removeTree(join(home, ".edith", "skills"));
   write(join(synced, "invoice.md"), "LIVE\n");
   fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
   const { backup } = importData(folder, { home, replace: true });
@@ -158,11 +339,50 @@ test("a linked category here is a conflict, and --replace moves the link aside, 
   assert.equal(readFileSync(join(home, ".edith", "skills", "invoice.md"), "utf8"), "# Send the invoice\n");
 });
 
+test("an export ignores a session's temporary files even when they disappear during the copy", (t) => {
+  const home = machineA();
+  const sessions = join(home, ".edith", "sessions");
+  const temporary = [join(sessions, "state.lock"), join(sessions, "save.tmp")];
+  write(temporary[1], "transient");
+  const read = fs.readdirSync;
+  let released = false;
+  const mock = t.mock.method(fs, "readdirSync", (path, ...args) => {
+    const entries = read(path, ...args);
+    if (path === sessions && !released) {
+      released = true;
+      for (const file of temporary) rmSync(file);
+    }
+    return entries;
+  });
+  syncBuiltinESMExports();
+  try {
+    const { folder, manifest } = exportData(fresh("vanishing"), { home });
+    assert.equal(released, true);
+    assert.equal(manifest.categories.find((entry) => entry.id === "sessions").files, 1);
+    assert.deepEqual(readdirSync(join(folder, DATA_FOLDER, "sessions")), ["2026-11-01-chat.json"]);
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("the manifest measures exported bytes and reports skipped links inside copied folders", () => {
+  const home = machineA();
+  const elsewhere = fresh("shared-skill");
+  write(join(elsewhere, "extra.md"), "outside the export");
+  fs.symlinkSync(elsewhere, join(home, ".edith", "skills", "shared"), "junction");
+  const { folder, manifest } = exportData(fresh("count-copies"), { home });
+  assert.ok(manifest.not_moved.some((line) => /Skills, with their history.*link/.test(line)));
+  assert.equal(manifest.categories.find((entry) => entry.id === "skills").files, 2);
+  assert.ok(!existsSync(join(folder, DATA_FOLDER, "skills", "shared")));
+  for (const entry of manifest.categories) {
+    const path = join(folder, DATA_FOLDER, entry.path);
+    if (fs.statSync(path).isFile()) assert.equal(entry.bytes, fs.statSync(path).size, entry.id);
+  }
+});
+
 test("an export says which categories it left out because they are links", () => {
   const home = machineA();
   const synced = fresh("synced-export");
   write(join(synced, "shared.md"), "synced\n");
-  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  removeTree(join(home, ".edith", "skills"));
   fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
   const lines = [];
   assert.equal(runTransfer("export", [join(base, "export-skipped-link")], { home, write: (text) => lines.push(text) }), 0);
@@ -192,7 +412,6 @@ test("a manifest cannot name paths of its own, and import refuses while Wingman 
 });
 
 test("the desktop views: an export into a new dated folder, and an import preview with its command", async () => {
-  const { exportForDesktop, importPreviewForDesktop } = await import("../src/data-transfer.js");
   const parent = fresh("parent");
   const now = new Date("2026-11-27T10:00:00Z");
   const first = exportForDesktop(parent, false, { home: machineA(), now });
@@ -211,7 +430,7 @@ test("the desktop views: an export into a new dated folder, and an import previe
 
 // #661: a Windows install has no Node.js; the desktop runtime runs the launcher as Node.
 test("the import command on Windows runs the desktop runtime, not node", async () => {
-  const { importPreviewForDesktop, TRANSFER_USAGE } = await import("../src/data-transfer.js");
+  const { TRANSFER_USAGE } = await import("../src/data-transfer.js");
   const folder = join(fresh("windows"), "R&D export");
   exportData(folder, { home: machineA() });
   const runtime = "C:\\Users\\O’Neil\\AppData\\Local\\edith-electron\\v1\\electron.exe";
@@ -258,6 +477,89 @@ test("an export may go to a folder whose name merely starts with .edith", () => 
 });
 
 // #572: a copy that fails partway is undone, or the error says where the backup is.
+test("a replacement import moves a setting and its recovery copy together", () => {
+  const home = fresh("existing-recovery");
+  const local = join(home, ".edith");
+  const { folder } = exportData(fresh("replace-recovery"), { home: machineA() });
+  write(join(local, "providers.json"), '{"providers":[]}');
+  write(join(local, "providers.json.bak"), "earlier providers");
+  write(join(local, "desktop-preferences.json.bak"), "only surviving settings");
+  const preview = previewImport(folder, { home });
+  assert.equal(preview.categories.find((entry) => entry.id === "preferences").conflict, true);
+  const { backup } = importData(folder, { home, replace: true });
+  assert.equal(readFileSync(join(backup, "providers.json.bak"), "utf8"), "earlier providers");
+  assert.equal(readFileSync(join(backup, "desktop-preferences.json.bak"), "utf8"), "only surviving settings");
+  assert.equal(existsSync(join(local, "providers.json.bak")), false, "no stale provider list can be restored here");
+  assert.equal(JSON.parse(readFileSync(join(local, "desktop-preferences.json.bak"), "utf8")).autoDoneDays, 3);
+});
+
+test("rollback restores preferences and keeps the correct backup of every store", (t) => {
+  const { folder } = exportData(fresh("rollback-recovery"), { home: machineA() });
+  const home = fresh("rollback-recovery"), local = join(home, ".edith");
+  const settings = join(local, "desktop-preferences.json");
+  write(settings, '{"autoDoneDays":14}');
+  write(settings + ".bak", '{"autoDoneDays":7}');
+  const untouched = join(local, "browser-visits.json.bak");
+  write(untouched, "not a copy made by this import");
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(local, "browser-visits.json")) throw new Error("disk full");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, { home, replace: true }), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(settings, "utf8"), '{"autoDoneDays":14}');
+  assert.equal(readFileSync(settings + ".bak", "utf8"), '{"autoDoneDays":7}');
+  assert.equal(readFileSync(untouched, "utf8"), "not a copy made by this import");
+});
+
+test("a failed import removes only its own files, including inside a folder it created", (t) => {
+  const source = fresh("concurrent-source"), home = fresh("concurrent-target");
+  write(join(source, ".edith", "memory", "first.md"), "a note");
+  write(join(source, ".edith", "memory", "second.md"), "a second note");
+  write(join(source, ".edith", "notes.md"), "notes");
+  const { folder } = exportData(fresh("concurrent-copy"), { home: source });
+  const local = join(home, ".edith");
+  const copy = fs.copyFileSync;
+  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
+    if (to === join(local, "notes.md")) {
+      write(join(local, "memory", "first.md"), "local edit made during import");
+      write(join(local, "memory", "third.md"), "new note");
+      write(to, "existing notes");
+    }
+    return copy(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, { home }), /import/i); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(join(local, "notes.md"), "utf8"), "existing notes");
+  assert.equal(readFileSync(join(local, "memory", "first.md"), "utf8"), "local edit made during import");
+  assert.equal(readFileSync(join(local, "memory", "third.md"), "utf8"), "new note");
+  assert.equal(existsSync(join(local, "memory", "second.md")), false);
+});
+
+test("rollback leaves a late arrival in place and identifies the backup that could not be restored", (t) => {
+  const source = fresh("late-source"), home = fresh("late-target");
+  write(join(source, ".edith", "notes.md"), "from export");
+  const notes = join(home, ".edith", "notes.md");
+  write(notes, "original");
+  const { folder } = exportData(fresh("late-copy"), { home: source });
+  const copy = fs.copyFileSync;
+  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
+    write(to, "new file");
+    return copy(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  let failure;
+  try { importData(folder, { home, replace: true }); }
+  catch (error) { failure = error; }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(notes, "utf8"), "new file");
+  assert.ok(failure.backup && failure.message.includes(failure.backup));
+  assert.equal(readFileSync(join(failure.backup, "notes.md"), "utf8"), "original");
+});
+
 test("an import that fails partway puts the data back as it was", () => {
   const { folder } = exportData(join(base, "export-fail"), { home: machineA(), version: "5.4.0" });
   const home = fresh("fail");

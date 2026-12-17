@@ -118,6 +118,21 @@ test('a cron slot inside a DST spring-forward gap fires at the first valid minut
   assert.equal(schedule.nextRunAfter('30 2 * * *', local(2026, 10, 1, 0, 0)), local(2026, 10, 1, 2, 30));
 });
 
+test('one-off times must exist on the local clock and keep the written year', () => {
+  for (const spec of ['at 2026-03-08 02:30', 'at 0099-12-01 09:00', 'at 2026-02-29 08:00']) {
+    assert.throws(() => schedule.parseSchedule(spec), /Invalid date/, spec);
+  }
+  assert.equal(schedule.parseSchedule('at 2026-03-08 03:30').at, local(2026, 2, 8, 3, 30));
+  assert.equal(schedule.parseSchedule('once 2026-11-01T01:30').at, Date.UTC(2026, 10, 1, 5, 30));
+});
+
+test('cron fields refuse extra range ends, repeated steps and non-decimal numbers', () => {
+  for (const spec of ['0 8-10-12 * * *', '*/15/2 * * * *', '0 1e1 * * *', '0 0x10 * * *', '0 8 * * mon-wed-fri', '*/5.0 * * * *']) {
+    assert.throws(() => schedule.parseSchedule(spec), Error, spec);
+  }
+  assert.equal(schedule.parseSchedule('00 08-16/2 * jan-mar mon-fri').kind, 'cron');
+});
+
 test('a wildcard-hour cron runs in both passes of the hour repeated when clocks fall back (#413)', () => {
   // 2026-11-01 in America/New_York: 01:00-01:59 EDT (05:00Z-05:59Z), then 01:00-01:59 EST (06:00Z-06:59Z).
   const utc = (hour, minute = 0) => Date.UTC(2026, 10, 1, hour, minute);

@@ -74,7 +74,10 @@ test("the next process takes the restore once, and not when it is stale or damag
   }
 });
 
-test("Restart says why it waits while chats work", () => {
+test("Restart waits for working chats and scheduled runs, including bots", () => {
+  assert.equal(restartWaitsMessage(0, false), null);
+  assert.match(restartWaitsMessage(0, true), /scheduled task or bot/);
+  assert.match(restartWaitsMessage(1, true), /scheduled run/);
   assert.equal(restartWaitsMessage(1), "A chat is still working. Restart once it finishes, or stop it first.");
   assert.equal(restartWaitsMessage(3), "3 chats are still working. Restart once they finish, or stop them first.");
 });
@@ -98,13 +101,14 @@ const main = source("src/desktop/main.js");
 const between = (start, end) => main.slice(main.indexOf(start), main.indexOf(end, main.indexOf(start)));
 
 test("Restart and Try again wait while a chat works, and hand main the restore", () => {
-  const gate = between("function restartFromWindow(restore, start) {", "\n}\n");
-  assert.match(gate, /const working = chats\.runningTasks\(\)\.length;\n\s+if \(working\) throw new Error\(restartWaitsMessage\(working\)\);/);
+  const gate = between("function restartFromWindow(scheduler, restore, start) {", "\n}\n");
+  assert.match(gate, /const wait = restartWaitsMessage\(chats\.runningTasks\(\)\.length, scheduler\.runInFlight\);\n\s+if \(wait\) throw new Error\(wait\);/);
   assert.ok(gate.indexOf("throw") < gate.indexOf("start()"), "refused before anything restarts");
-  assert.match(main, /handle\('update-restart', restore => restartFromWindow\(restore, \(\) => updates\.restart\(\)\)\);/);
-  assert.match(main, /handle\('update-retry', restore => restartFromWindow\(restore, \(\) => updates\.retryRelease\(\)\)\);/);
+  assert.match(main, /handle\('update-restart', restore => restartFromWindow\(scheduler, restore, \(\) => updates\.restart\(\)\)\);/);
+  assert.match(main, /handle\('update-retry', restore => restartFromWindow\(scheduler, restore, \(\) => updates\.retryRelease\(\)\)\);/);
   // The restore is written before the window closes.
-  const restart = between("function restartIntoUpdate() {", "\n}\n");
+  const restart = between("function restartIntoUpdate(scheduler) {", "\n}\n");
+  assert.match(restart, /scheduler\.stop\(\);[\s\S]+saveRestartRestore/);
   assert.match(restart, /saveRestartRestore\(restore\)\.catch\(.*\)\.finally\(close\);/);
 });
 

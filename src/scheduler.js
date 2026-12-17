@@ -339,6 +339,26 @@ function workspaceMissing(job) {
   try { return !statSync(job.workspace).isDirectory(); } catch { return true; }
 }
 
+// A timeout report need not mean the child exited. Keep its actual handle
+// until exit so a later stop never acts on a recycled timed-out PID.
+const stoppingChildren = new Map();
+
+function watchTimedOutChild(job, child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  stoppingChildren.set(job.id, child);
+  child.once("exit", () => {
+    if (stoppingChildren.get(job.id) !== child) return;
+    stoppingChildren.delete(job.id);
+    try {
+      if (findJob(job.id)?.child_pid !== child.pid) return;
+      updateJobs(jobs => jobs.map(entry => entry.id === job.id && entry.child_pid === child.pid && entry.last_status !== "running"
+        ? withoutChild(entry) : entry));
+    } catch (error) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error }); }
+  });
+  // The child's own fence can still stop it if the system kill failed.
+  try { if (child.connected) child.disconnect(); } catch { /* already disconnected */ }
+}
+
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
 // env: more variables for the run (OWNER_NOTIFIES_ENV when the scheduler's
@@ -378,10 +398,18 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = scheduled
       Promise.resolve().then(() => stop(child)).catch(() => {});
       grace = setTimeout(() => {
         recordDiagnostic("scheduled_job_kill_unconfirmed", { job: job.id, phase: "scheduler" });
+        watchTimedOutChild(job, child);
         resolve({ outcome: "Timed out", error: `Job process (pid ${child.pid}) did not exit after it was stopped.`, timeoutMs });
       }, killGraceMs);
     }, timeoutMs);
-    child.on("error", (error) => { clearTimeout(timer); clearTimeout(grace); resolve({ outcome: "Failed to start", error: error.message }); });
+    child.on("error", (error) => {
+      // A failed kill or IPC send also emits error. A process that started
+      // still has to exit, or run through the timeout and grace period.
+      if (child.pid) return;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      resolve({ outcome: "Failed to start", error: error.message });
+    });
     child.on("close", (code) => {
       clearTimeout(timer);
       clearTimeout(grace);
@@ -404,11 +432,18 @@ function jobExists(id) {
 // own fence (installScheduledJobFence), so nothing is killed then.
 // Returns whether a process was told to stop.
 export function stopJobRun(job, { kill = killProcessTree } = {}) {
-  if (job?.last_status !== "running" || !Number.isSafeInteger(job.child_pid)) return false;
+  if (!Number.isSafeInteger(job?.child_pid)) return false;
+  const stopping = stoppingChildren.get(job.id);
+  if (stopping ? stopping.pid !== job.child_pid : job.last_status !== "running") return false;
   if (!schedulerStatus().running || !processAlive(job.child_pid, job.child_started)) return false;
   Promise.resolve(kill(job.child_pid)).then((stopped) => {
     // The tree kill failed (taskkill missing or refused): stop the run itself.
-    if (!stopped) { try { process.kill(job.child_pid, "SIGKILL"); } catch { /* already gone */ } }
+    if (!stopped) {
+      try {
+        if (stopping) stopping.kill("SIGKILL");
+        else process.kill(job.child_pid, "SIGKILL");
+      } catch { /* already gone */ }
+    }
   }).catch(() => {});
   return true;
 }
@@ -442,8 +477,10 @@ function recordChildProcess(job, pid) {
 // The next slot of a stored schedule as an ISO time, or null when it has
 // none. Throws when the schedule no longer parses (a hand edit, or a spec an
 // older version accepted) or its slot is not a valid time.
-function nextSlotTime(schedule, now) {
-  const next = nextRunAfter(schedule, now, now);
+function nextSlotTime(job, now) {
+  // An early Run now does not spend a future one-off. Intervals still
+  // count from now, and a one-off already due has no future slot.
+  const next = nextRunAfter(job.schedule, now, isRunNow(job) ? null : now);
   return next ? new Date(next).toISOString() : null;
 }
 
@@ -456,11 +493,14 @@ function unreadableSchedule(entry, error) {
 }
 
 function markStarted(job, now) {
-  let claimed = false;
+  let claimed = null;
   let unreadable = false;
   updateJobs((jobs) => jobs.map((entry) => {
     if (entry.id !== job.id) return entry;
     if (!entry.enabled || entry.next_run_at !== job.next_run_at || Date.parse(entry.next_run_at) > now) return entry;
+    // A previous run may have timed out without leaving yet, including
+    // under another scheduler. Leave its next slot intact until it exits.
+    if (stoppingChildren.has(job.id) || processAlive(entry.child_pid, entry.child_started)) return entry;
     // A new run starts clean: an earlier run's error note no longer applies.
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
     // this once and stays paused. The slot's Run now and network-wait marks
@@ -469,11 +509,13 @@ function markStarted(job, now) {
     // Next run counts from now, so a job missed while Wingman was closed runs
     // once on catch-up rather than once per missed slot.
     let next;
-    try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry.schedule, now) : null; }
+    try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry, now) : null; }
     catch (error) { unreadable = true; return unreadableSchedule(entry, error); }
-    claimed = true;
+    // The user may have edited this very slot while an earlier job ran
+    // or the network check was pending. Use the entry we claimed.
+    claimed = entry;
     // A bot with no further slot stays active and waits to be run again.
-    return { ...rest, last_run_at: new Date(now).toISOString(), last_status: "running",
+    return { ...withoutChild(rest), last_run_at: new Date(now).toISOString(), last_status: "running",
       next_run_at: next, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
   }));
   if (unreadable) recordDiagnostic("scheduled_job_schedule_unreadable", { job: job.id, phase: "scheduler" });
@@ -494,8 +536,10 @@ function markWaitingForNetwork(job) {
 
 // kept: bounded fields a direct job's kind keeps on the job (keptFields).
 function markFinished(job, result, kept = {}) {
+  const stopping = stoppingChildren.get(job.id);
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id
-    ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
+    ? { ...(stopping && entry.child_pid === stopping.pid ? entry : withoutChild(entry)),
+      last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
       ...kept } : entry));
 }
 
@@ -629,6 +673,9 @@ export async function sendRunNotification(args) {
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
   networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree, policy = machinePolicy() } = {}) {
   let running = false;
+  // A window may restart during an idle check, but not between claiming
+  // a due slot and finishing its report.
+  let runInFlight = false;
   let acquiring = false;
   let stopped = false;
   // The process of the run in progress, and whether stop({ endRun }) ended it.
@@ -663,9 +710,10 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     for (const { job, result, kept } of [...unfinished.values()]) finishJob(job, result, kept);
   }
 
-  async function runDue(job) {
+  async function runDue(candidate) {
     const started = Date.now();
-    if (!markStarted(job, started)) return;
+    const job = markStarted(candidate, started);
+    if (!job) return;
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
@@ -674,6 +722,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     finally { runPid = null; }
     // Quit ended it (stop({ endRun })): recorded as interrupted, never retried.
     if (runEnded) { runEnded = false; result = { outcome: INTERRUPTED_STATUS, error: INTERRUPTED_NOTE }; }
+    const kept = await keptFields(job, result);
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
     if (!jobExists(job.id)) {
@@ -681,7 +730,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       onEvent({ type: "finished", job, removed: true, result: { outcome: REMOVED_OUTCOME } });
       return;
     }
-    finishJob(job, result, await keptFields(job, result));
+    finishJob(job, result, kept);
     if (ownerNotifies && notify && result.notice?.message) {
       try { await notify({ title: noticeTitle(job), message: String(result.notice.message).slice(0, 480), job: noticeJob(job), result }); } catch {}
     }
@@ -725,6 +774,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     if (!networkReady || isDirectJob(job) || isRunNow(job)) return true;
     networkCheck ??= Promise.resolve().then(() => networkReady()).then((ready) => ready !== false, () => true);
     const ready = await networkCheck;
+    if (stopped) return false;
     const key = `${job.id} ${job.next_run_at}`;
     const since = waitingForNetwork.get(key);
     if (ready || (since !== undefined && now() - since >= networkWaitMs)) {
@@ -769,7 +819,9 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       for (const key of waitingForNetwork.keys()) if (!slots.has(key)) waitingForNetwork.delete(key);
       for (const job of due) {
         if (stopped) break;
-        if (!await networkAllows(job)) continue;
+        if (!await networkAllows(job) || stopped) continue;
+        // Pause scheduling applies even to jobs already listed as due.
+        if (!readTunables().tunables.schedulerEnabled) break;
         await runIsolated(job);
         networkCheck = null;
       }
@@ -782,12 +834,13 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 
   // One bad job must not stop the others or leave itself marked running.
   async function runIsolated(job) {
+    runInFlight = true;
     try { await runDue(job); }
     catch (error) {
       recordDiagnostic("scheduled_job_error", { job: typeof job?.id === "string" ? job.id : undefined, phase: "scheduler", error });
       try { if (!unfinished.has(job.id)) markFailed(job); }
       catch (markError) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error: markError }); }
-    }
+    } finally { runInFlight = false; }
   }
 
   const safeTick = () => tick().catch((error) => recordDiagnostic("scheduler_tick_failed", { phase: "scheduler", error }));
@@ -830,6 +883,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       });
     },
     get running() { return running; },
+    get runInFlight() { return runInFlight; },
   };
 }
 
@@ -879,16 +933,14 @@ function helperCoverage(messages = []) {
 }
 
 async function saveRunSession(agent, job) {
-  const { saveSession, listSessions, deleteSession, pruneScheduledSessions } = await import("./sessions.js");
+  const { saveSession, pruneScheduledSessions } = await import("./sessions.js");
   const title = `${isBotJob(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
-  // Sessions saved before scheduled runs were marked carry only the title.
-  const legacy = listSessions().filter((entry) => !entry.recovery && !entry.scheduled && entry.title === title.slice(0, 60));
-  for (const entry of legacy.slice(SESSIONS_KEPT_PER_JOB - 1)) {
-    try { deleteSession(entry.id); } catch {}
-  }
-  try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB - 1); }
+  // A matching title alone cannot distinguish an old run from a personal
+  // conversation. Only prune marked sessions, after the new save succeeded.
+  const saved = saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id });
+  try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB, saved.id); }
   catch (error) { recordDiagnostic("scheduled_session_prune_failed", { job: job.id, phase: "run-job", error }); }
-  return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
+  return saved.id;
 }
 
 // A run's conversation is kept as its own scheduled session (saveRunSession).
@@ -912,6 +964,8 @@ async function discardRunCheckpoint(id, job) {
 // Windows admin pack) fails with a clear error instead of reaching a model.
 export async function runDirectJobHere(job, { notify, kind, policy = machinePolicy() } = {}) {
   if (policy.disableScheduledRuns) return { outcome: "Blocked", error: SCHEDULE_BLOCKED };
+  // Direct checks can also be invoked on their own, without a schedule.
+  const scheduled = jobExists(job.id);
   const definition = kind ?? await directJobKind(job.kind);
   const label = typeof definition?.label === "string" ? definition.label : "Scheduled task";
   const started = new Date().toISOString();
@@ -924,6 +978,7 @@ export async function runDirectJobHere(job, { notify, kind, policy = machinePoli
   try {
     if (!definition) throw new Error(`tasks of kind ${job.kind} need a feature that is not available on this platform`);
     const { writeOutputFile } = await import("./output-files.js");
+    if (scheduled && !jobExists(job.id)) return removedRunResult(null);
     const result = await definition.run(job, { writeOutput: writeOutputFile });
     outcome = result.outcome;
     reply = String(result.reply ?? "");
@@ -934,6 +989,7 @@ export async function runDirectJobHere(job, { notify, kind, policy = machinePoli
     errors.push(error.message);
     message = `${label} could not run: ${error.message}`.slice(0, 480);
   }
+  if (scheduled && !jobExists(job.id)) return removedRunResult(null);
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId: null,
     evidence: definition?.evidence ?? "direct job (no model)" });
   recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: isSuccess(outcome), phase: "run-job" });

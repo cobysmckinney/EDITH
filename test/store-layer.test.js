@@ -64,16 +64,19 @@ test("a damaged config-class file is set aside and its last good copy put back",
   const file = join(fixture, "policy", "list.json");
   const store = defineStore({ name: "list", path: file, empty: () => ({ items: [] }) });
   assert.deepEqual(store.read(), { items: [] }, "a missing file is empty");
+  assert.equal(store.check().intact, false);
   store.update((value) => ({ ...value, items: [...value.items, "one"] }));
   assert.equal(readFileSync(`${file}.bak`, "utf8"), readFileSync(file, "utf8"), "every write keeps a copy");
 
   writeFileSync(file, '{ "items": ["one", ');
-  const { value, incident } = store.check();
+  const { value, incident, intact } = store.check();
+  assert.equal(intact, false, "the value came from the backup");
   assert.deepEqual(value, { items: ["one"] });
   assert.deepEqual({ store: incident.store, outcome: incident.outcome }, { store: "list", outcome: "restored" });
   assert.equal(readFileSync(join(dirname(file), incident.kept), "utf8"), '{ "items": ["one", ', "the damaged file is kept as it was");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { items: ["one"] }, "the good copy is back in place");
   assert.equal(store.check().incident, null, "the next read finds nothing wrong");
+  assert.equal(store.check().intact, true);
 
   // Without a good copy: set aside and read as empty; the next write starts over.
   rmSync(`${file}.bak`);
@@ -101,6 +104,58 @@ test("the copy follows a file written by something else, even one with an older 
   store.read();
   assert.deepEqual(JSON.parse(readFileSync(`${file}.bak`, "utf8")), { from: "the export", more: true });
 });
+
+test("a same-size edit with an older timestamp becomes the last good copy", async () => {
+  const { utimesSync } = await import("node:fs");
+  const file = join(fixture, "policy", "same-size.json");
+  const store = defineStore({ name: "same-size", path: file });
+  store.replace({ mode: "auto" });
+  const edited = readFileSync(file, "utf8").replace("auto", "plan");
+  writeFileSync(file, edited);
+  utimesSync(file, 1_600_000_000, 1_600_000_000);
+  assert.equal(store.read().mode, "plan");
+  writeFileSync(file, "{");
+  assert.equal(store.read().mode, "plan", "repair must not silently restore an older setting");
+});
+
+test("reading a changed file can refresh its backup after a writer died", () => {
+  const file = join(fixture, "policy", "abandoned-refresh.json");
+  const store = defineStore({ name: "abandoned-refresh", path: file });
+  store.replace({ n: 1 });
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: 1, started: 0, token: "old" }));
+  writeFileSync(file, '{"n":2}');
+  assert.equal(store.read().n, 2);
+  assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 2);
+});
+
+test("reading a good file leaves its backup alone while another writer holds the lock", () => {
+  const file = join(fixture, "policy", "copy-during-save.json");
+  const store = defineStore({ name: "copy-during-save", path: file });
+  store.replace({ n: 1 });
+  writeFileSync(`${file}.lock`, ""); // a writer has just created its lock
+  writeFileSync(file, '{"n":999}');
+  try {
+    assert.equal(store.read().n, 999);
+    assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 1);
+  } finally { rmSync(`${file}.lock`); }
+  assert.equal(store.read().n, 999);
+  assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 999);
+});
+
+for (const method of ["replace", "replaceAsync"]) {
+  test(`${method} keeps a damaged file even when no one has read it yet`, async () => {
+    const file = join(fixture, "policy", `${method}.json`);
+    const store = defineStore({ name: "whole-list", path: file });
+    store.replace({ n: 1 });
+    writeFileSync(file, '{"some":"unfinished');
+    await store[method]({ n: 2 });
+    assert.equal(store.read().n, 2);
+    const copies = setAsideCopies(file);
+    assert.equal(copies.length, 1);
+    assert.equal(readFileSync(join(dirname(file), copies[0]), "utf8"), '{"some":"unfinished');
+    assert.equal(storeIncidents().at(-1).store, "whole-list");
+  });
+}
 
 test("only the newest damaged copies are kept, and remove() takes them all", () => {
   const file = join(fixture, "policy", "pruned.json");
@@ -432,6 +487,9 @@ test("the desktop's schedule, bot, memory, provider and setting writes wait for 
   const botsData = await import("../src/desktop/bots-data.js");
   const providers = await import("../src/providers.js");
   const { saveConfigAsync } = await import("../src/config.js");
+  // The desktop reads machine policy at startup. Do the same before timing
+  // a lock wait: the first lookup on Windows starts two registry queries.
+  data.schedulerView();
   const workspace = join(fixture, "workspace-915");
   mkdirSync(workspace, { recursive: true });
   const task = { name: "Tea reminder", schedule: "every 1h", prompt: "Remind me to drink tea." };
@@ -479,6 +537,19 @@ test("the Bots page's notebook edit, Undo and Restore, and the run-report marker
   // The marker only moves forward, also from the desktop.
   await botsData.botChatDirectory.reported(bot.id, "2026-02-01T08:00:00.000Z");
   assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
+});
+
+test("deleting a bot waits for a last notebook, chat or report save before removing its files", async () => {
+  const bots = await import("../src/bots.js");
+  for (const [suffix, text] of [[".md", "Last notes."], [".chat.json", '{"exchanges":[]}'], [".reported", "2026-03-01T08:00:00.000Z"]]) {
+    const { id } = bots.createBot({ name: "Leaving", mission: "Keep notes." });
+    const file = join(BOTS_DIR, id + suffix);
+    const { ticks } = await whileLocked(file, () => bots.deleteBotAsync(id), { text });
+    assert.ok(!existsSync(file), `the last ${suffix} write did not outlive deletion`);
+    assert.ok(ticks > 0, "the window kept running during deletion");
+    await assert.rejects(bots.markRunsReportedAsync(id, "2026-03-01T08:00:00.000Z"), /No bot/);
+    assert.ok(!readdirSync(BOTS_DIR).some((name) => name.startsWith(id)));
+  }
 });
 
 test("Undo on a saved-memory notice waits for another process's lock without holding up the window", async () => {

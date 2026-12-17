@@ -2,6 +2,7 @@ import { canonicalPath, currentCanonicalPath, resolveAbsPath } from './paths.js'
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
 import { toolOperationKey } from './tool-results.js';
+import { MAX_TASK_TEXT_CHARS as MAX_OBJECTIVE_CHARS } from './message-input.js';
 
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
@@ -50,7 +51,6 @@ const copyArtifact = artifact => ({ version: 1, sourceActionId: artifact.sourceA
 // cut where the record is created. A record that cannot be saved fails every
 // checkpoint, which refuses every later change in the task.
 const MAX_TARGET_CHARS = 4096;
-const MAX_OBJECTIVE_CHARS = 50000;
 function fileTarget(value) {
   if (typeof value !== 'string' || !value.length) return null;
   const target = canonicalPath(resolveAbsPath(value));

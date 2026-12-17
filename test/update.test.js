@@ -1,3 +1,5 @@
+// Also isolate the launcher and update records when run outside the lanes.
+import "./helpers/machine-guard.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -10,7 +12,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
-import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
+import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, hashFile, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionEntry, channelCommit, homeTag, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
@@ -215,6 +217,38 @@ test("a download that does not match the signed checksum is discarded", async (t
   assert.equal(existsSync(join(directory, "r.zip")) || existsSync(join(directory, "r.zip.part")), false);
 });
 
+test("a download cancelled at the last chunk cannot replace the earlier file", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "wingman-update-cancel-"));
+  t.after(() => removeTree(directory));
+  const target = join(directory, "r.zip");
+  const bytes = Buffer.from("valid new copy");
+  const { manifest } = release(bytes);
+  for (const direct of [true, false]) {
+    writeFileSync(target, "previous");
+    const controller = new AbortController();
+    const options = direct
+      ? { downloadFile: async (_url, part) => { writeFileSync(part, bytes); controller.abort(new Error("cancelled")); } }
+      : { retrieve: async (_url, onChunk) => { onChunk(bytes); controller.abort(new Error("cancelled")); } };
+    await assert.rejects(downloadRelease(manifest, target, { ...options, signal: controller.signal }), /cancelled/);
+    assert.equal(readFileSync(target, "utf8"), "previous");
+    assert.deepEqual(readdirSync(directory), ["r.zip"]);
+  }
+});
+
+test("cancelling a file hash closes the file before reporting the cancellation", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "wingman-hash-cancel-"));
+  t.after(() => removeTree(directory));
+  const file = join(directory, "pending.zip");
+  writeFileSync(file, "file to verify");
+  const controller = new AbortController();
+  const hashing = hashFile(file, { signal: controller.signal });
+  controller.abort(new Error("Cancelled during verification"));
+  await assert.rejects(hashing, error => error === controller.signal.reason);
+  unlinkSync(file);
+  assert.deepEqual(readdirSync(directory), []);
+  await assert.rejects(hashFile(file), error => error.code === "ENOENT");
+});
+
 test("staging downloads only changed files, reuses dependencies and prepares the runtime", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-stage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -324,6 +358,26 @@ test("one failed download stops the others, and staging fails with its error onc
   });
   await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), { ...options, downloadFile: hanging, signal: cancel.signal }), /closed/);
   assert.equal(running.size, 0);
+});
+
+test("cancellation during runtime preparation cannot publish or restamp a release", async t => {
+  const root = mkdtempSync(join(tmpdir(), "wingman-stage-abort-"));
+  t.after(() => removeTree(root));
+  installedCopy(root);
+  const staged = channelRelease({ "src/main.js": "// new", "src/desktop/electron-runtime.json": "{}" });
+  const manifest = parseChannelManifest(staged.bytes, "stable");
+  const server = await releaseServer(t, published(staged));
+  const controller = new AbortController();
+  const options = { root, baseUrl: server.baseUrl, record: () => {} };
+  const folder = versionPath(root, manifest.commit);
+  await assert.rejects(stageVersion(manifest, { ...options, signal: controller.signal,
+    prepareRuntime: async () => { controller.abort(new Error("closed during preparation")); } }), /closed during preparation/);
+  assert.equal(existsSync(folder), false);
+  assert.equal(existsSync(join(root, "versions", `.staging-${manifest.commit}`)), false);
+  await stageVersion(manifest, options);
+  const original = readFileSync(join(folder, "release.json"), "utf8");
+  await assert.rejects(stageVersion({ ...manifest, channel: "beta" }, { ...options, signal: controller.signal }), /closed during preparation/);
+  assert.equal(readFileSync(join(folder, "release.json"), "utf8"), original);
 });
 
 test("channels keep their own release, the launcher picks the active one, and unused releases are pruned", (t) => {
@@ -551,6 +605,15 @@ test("the launcher starts the active release, and the install folder's copy when
   assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
+test("a failed release selection leaves the previous destination alone and no partial file", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman-release-selection-"));
+  t.after(() => removeTree(root));
+  const versions = join(root, "versions");
+  mkdirSync(join(versions, "active.json"), { recursive: true });
+  assert.throws(() => writeActive(root, { channel: "beta" }));
+  assert.deepEqual(readdirSync(versions), ["active.json"]);
+});
+
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -584,12 +647,20 @@ test("the Updates controller checks, downloads in the background, switches chann
   assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
   // Since when it waits (the update line grows more insistent with it, #736).
   assert.ok(Math.abs(Date.parse(ready.ready.since) - Date.now()) < 60_000, ready.ready.since);
+  const waiting = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  utimesSync(join(versionPath(root, ready.ready.commit), ".complete"), waiting, waiting);
+  utimesSync(join(root, "versions", "active.json"), waiting, waiting);
+  const since = controller.view().ready.since;
+  assert.ok(Math.abs(Date.parse(since) - waiting.getTime()) < 1000);
+  selectChannel(root, "stable"); // the scheduled updater found the same release
+  assert.equal(controller.view().ready.since, since, "an up-to-date check keeps the reminder's age");
   assert.equal(ready.phase, "idle");
   assert.ok(phases.includes("downloading"));
   assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");
   await controller.setChannel("beta");
   await settle();
   assert.equal(controller.view().ready.commit, "bbbbbbbbbbbb");
+  assert.notEqual(controller.view().ready.since, since, "choosing a different release starts the reminder afresh");
   assert.equal(controller.view().channel, "beta");
   await controller.setChannel("stable");
   await settle();
@@ -670,6 +741,64 @@ test("an update check still running when the window closes starts no download", 
   assert.deepEqual(phases, ["checking"], "and reports nothing more");
   assert.equal(existsSync(join(root, "versions", ".staging.lock")), false);
   assert.equal(readActive(root).stable, null);
+});
+
+test("starting automatic update checks twice keeps one schedule and closing clears it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let checks = 0;
+  const { controller } = controllerFor(t, { firstCheckMs: 10, intervalMs: 100, check: async () => {
+    checks++;
+    return { available: false, latest: null };
+  } });
+  controller.start();
+  t.mock.timers.tick(5);
+  controller.start();
+  t.mock.timers.tick(5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  t.mock.timers.tick(5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  t.mock.timers.tick(85);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 2);
+  controller.dispose();
+  t.mock.timers.tick(200);
+  assert.equal(checks, 2);
+});
+
+test("closing during the update check aborts it and suppresses its late error", async t => {
+  const pending = Promise.withResolvers();
+  const phases = [];
+  let signal;
+  const { controller } = controllerFor(t, { onChange: view => phases.push(view.phase),
+    check: (_root, _channel, options) => { signal = options.signal; return pending.promise; } });
+  const checking = controller.checkNow();
+  controller.dispose();
+  pending.reject(new Error("the window closed"));
+  await checking;
+  assert.equal(signal?.aborted, true);
+  assert.deepEqual(phases, ["checking"]);
+});
+
+test("a late stage completion after the window closes cannot switch releases or publish progress", async t => {
+  const pending = Promise.withResolvers();
+  const phases = [];
+  let signal;
+  const { root, controller } = controllerFor(t, { onChange: view => phases.push(view.phase),
+    stage: (_manifest, options) => { signal = options.signal; return pending.promise; } });
+  await controller.checkNow();
+  assert.equal(phases.at(-1), "downloading");
+  const beforeClose = [...phases];
+  controller.dispose();
+  assert.ok(signal.aborted);
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readActive(root).stable, null);
+  await controller.setChannel("beta");
+  assert.equal(readActive(root).channel, "stable");
+  assert.deepEqual(phases, beforeClose);
+  assert.equal(existsSync(join(root, "versions", ".staging.lock")), false);
 });
 
 test("a version bump alone does not count as changed dependencies", (t) => {
@@ -902,6 +1031,33 @@ test("where the update task is on, a newer release goes into its inbox and the t
   await taskSettled(controller);
   assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip"]);
   controller.dispose();
+});
+
+test("closing while filling the update inbox never starts the task and cleans up just this attempt's files", async t => {
+  for (const lateSuccess of [false, true]) {
+    const stand = taskStandIn();
+    const started = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const views = [];
+    stand.task.putBlob = async (_inbox, file) => {
+      if (file.url.endsWith("/source.zip")) return "source";
+      started.resolve();
+      return pending.promise;
+    };
+    const { controller, latest } = controllerFor(t, { ...ADMIN, updateTask: stand.task, platformKey: "win32-x64",
+      onChange: view => views.push(view.phase),
+      check: async () => ({ latest: withArchives(latest), available: true }) });
+    await controller.checkNow();
+    await started.promise;
+    const beforeClose = [...views];
+    controller.dispose();
+    if (lateSuccess) pending.resolve("modules");
+    else pending.reject(new Error("closed"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stand.calls.start, 0);
+    assert.deepEqual(stand.calls.removed, [null, lateSuccess ? ["source", "modules"] : ["source"]]);
+    assert.deepEqual(views, beforeClose);
+  }
 });
 
 test("when Windows does not start the task, or its run fails, Install update is offered", async (t) => {

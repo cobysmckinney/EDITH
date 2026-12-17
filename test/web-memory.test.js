@@ -433,6 +433,132 @@ test("every earlier link of a replacement chain stays retired, whatever the name
   assert.deepEqual(memoryDeleteTool({ name: "tz-berlin" }), { action: "memory_deleted", name: "tz-berlin" });
 });
 
+test("reusing a deleted memory's name does not let its old successor retire the new memory", () => {
+  const earlier = { name: "reuse-old", description: "Office hours", content: "Nine to five" };
+  const later = { name: "reuse-new", description: "Changed hours", content: "Eight to four", replaces: earlier.name };
+  assert.equal(memorySaveTool(earlier).action, "memory_created");
+  assert.equal(memorySaveTool(later).action, "memory_created");
+  const path = listMemories().find(memory => memory.name === later.name).path;
+  const customized = readFileSync(path, "utf8").replace("name:", "future_field: kept\nname:") + "replaces: in the body\n";
+  writeFileSync(path, customized);
+  assert.equal(memoryDeleteTool({ name: earlier.name }).action, "memory_deleted");
+  assert.equal(readFileSync(path, "utf8"), customized.replace("replaces: reuse-old\n", ""));
+  assert.equal(memorySaveTool({ ...earlier, content: "Use this name for a different office" }).action, "memory_created");
+  assert.deepEqual(statusOf("reuse-"), { "reuse-old": "active", "reuse-new": "active" });
+  assert.equal(memorySearchTool({ name: later.name }).memories[0].replaces, undefined);
+  assert.equal(memoryDeleteTool({ name: later.name }).reactivated, undefined);
+  memoryDeleteTool({ name: earlier.name });
+});
+
+test("a memory's saved status follows a successor only in the same scope", () => {
+  const previous = { name: "scope-previous", description: "Hours", content: "Open at nine" };
+  const next = { name: "scope-next", description: "Summer hours", content: "Open at eight" };
+  assert.equal(memorySaveTool(previous).action, "memory_created");
+  assert.equal(memorySaveTool({ ...next, replaces: previous.name }).action, "memory_created");
+  assert.equal(memorySaveTool({ ...previous, content: "Open at nine daily" }).action, "memory_updated");
+  assert.equal(memorySaveTool({ ...next, project: "another" }).action, "memory_updated");
+  assert.equal(memorySearchTool({ name: previous.name }).memories[0].status, "active");
+  memoryDeleteTool({ name: next.name });
+  memoryDeleteTool({ name: previous.name });
+});
+
+test("a memory save cannot overwrite an explicit edit made before the writer took the lock", (t) => {
+  const fields = { name: "edit-race", description: "Lunch", content: "Noon", provenance: "inferred" };
+  assert.equal(memorySaveTool(fields).action, "memory_created");
+  const path = listMemories().find(item => item.name === fields.name).path;
+  const explicit = readFileSync(path, "utf8").replace("provenance: inferred", "provenance: user-explicit").replace("Noon", "One");
+  const write = fs.writeFileSync;
+  let changed = false;
+  const mock = t.mock.method(fs, "writeFileSync", (file, ...args) => {
+    if (file === `${path}.lock` && !changed) { changed = true; write(path, explicit); }
+    return write(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = memorySaveTool({ ...fields, content: "Two" });
+    assert.equal(changed, true);
+    assert.match(result.error, /changed elsewhere/);
+    assert.equal(readFileSync(path, "utf8"), explicit);
+  } finally {
+    mock.mock.restore(); syncBuiltinESMExports();
+    memoryDeleteTool({ name: fields.name });
+  }
+});
+
+test("two pending saves cannot both claim the same new memory", async () => {
+  const { saveMemoryAsync } = await import("../src/memory.js");
+  const fields = { name: "two-creates", description: "Lunch", content: "Noon" };
+  const first = saveMemoryAsync({ ...fields, provenance: "user-explicit" });
+  const second = saveMemoryAsync({ ...fields, provenance: "inferred", content: "Two" });
+  await Promise.all([first, assert.rejects(second, { code: "ESTALE" })]);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Noon");
+  memoryDeleteTool({ name: fields.name });
+});
+
+test("only one proposed successor can retire an active memory", async (t) => {
+  const { saveMemory, saveMemoryAsync, readMemory } = await import("../src/memory.js");
+  const original = { name: "race-origin", description: "Meeting day", content: "Friday" };
+  const proposed = { ...original, name: "race-one", replaces: original.name, content: "Saturday" };
+  const other = { ...proposed, name: "race-two", content: "Sunday" };
+  t.after(() => { for (const { name } of [other, proposed, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+  saveMemory(original);
+  const outcomes = await Promise.allSettled([saveMemoryAsync(proposed), saveMemoryAsync(other)]);
+  assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(outcomes.find(result => result.status === "rejected").reason.code, "ESTALE");
+  const winner = readMemory(original.name).replaced_by;
+  assert.ok([proposed.name, other.name].includes(winner));
+  assert.equal(readMemory(winner).status, "active");
+  assert.equal(readMemory(winner === proposed.name ? other.name : proposed.name), null);
+});
+
+test("a queued replacement cannot retire a newer explicit edit or a deleted record", async (t) => {
+  const { saveMemory, saveMemoryAsync, readMemory, deleteMemory } = await import("../src/memory.js");
+  for (const remove of [false, true]) {
+    const original = { name: remove ? "late-gone" : "late-edit", description: "Meeting day", content: "Tuesday" };
+    const next = { ...original, name: original.name + "-next", content: "Wednesday", replaces: original.name };
+    t.after(() => { for (const { name } of [next, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+    saveMemory(original);
+    const pending = saveMemoryAsync(next);
+    if (remove) deleteMemory(original.name);
+    else saveMemory({ ...original, provenance: "user-explicit", content: "Monday" });
+    await assert.rejects(pending, { code: "ESTALE" });
+    assert.equal(readMemory(next.name), null);
+    if (!remove) assert.equal(readMemory(original.name).status, "active");
+  }
+});
+
+test("a queued Forget does not orphan the successor added before it acquired the lock", async (t) => {
+  const { saveMemory, readMemory, deleteMemoryAsync } = await import("../src/memory.js");
+  const original = { name: "forget-active", description: "Meeting day", content: "Friday" };
+  const next = { ...original, name: "forget-active-next", content: "Saturday", replaces: original.name };
+  t.after(() => { for (const { name } of [next, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+  saveMemory(original);
+  const pending = deleteMemoryAsync(original.name);
+  saveMemory(next);
+  await assert.rejects(pending, { code: "ESTALE" });
+  assert.equal(readMemory(original.name).replaced_by, next.name);
+  assert.equal(readMemory(next.name).replaces, original.name);
+});
+
+test("memory search notices a replacement with the same size and modification time", () => {
+  const fields = { name: "copied-choice", description: "Colour", content: "Blue" };
+  assert.equal(memorySaveTool(fields).action, "memory_created");
+  const path = listMemories().find(item => item.name === fields.name).path;
+  const when = 1_600_000_000;
+  fs.utimesSync(path, when, when);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Blue");
+  const matches = query => memorySearchTool({ query }).memories.some(memory => memory.name === fields.name);
+  assert.equal(matches("blue"), true);
+  const temporary = `${path}.incoming`;
+  writeFileSync(temporary, readFileSync(path, "utf8").replace("Blue", "Gold"));
+  fs.utimesSync(temporary, when, when);
+  fs.renameSync(temporary, path);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Gold");
+  assert.equal(matches("gold"), true);
+  assert.equal(matches("blue"), false);
+  memoryDeleteTool({ name: fields.name });
+});
+
 test("a retired memory that was edited since follows its successor the same way", () => {
   const address = { name: "home-address", description: "Home address", type: "user", content: "1 Old Street" };
   memorySaveTool(address);

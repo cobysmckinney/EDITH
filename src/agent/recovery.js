@@ -22,7 +22,7 @@ export function installRecovery(ctx) {
   // The one list of them: savedSessionState copies the same keys from a
   // saved session, so a field added here reaches both.
   function conversationFields() {
-    return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
+    return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, lastPostId: ctx.lastPostId, plan: ctx.plan, activeSkills: [...activeSkills],
       taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask,
       toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
   }
@@ -49,7 +49,8 @@ export function installRecovery(ctx) {
     return { kept: kept === true, ...(title ? { title, customTitle: true } : {}) };
   }
 
-  function restoreTaskState(saved = {}) {
+  function restoreTaskState(session) {
+    const saved = session ?? {};
     ctx.activeTaskEvidence = saved.taskEvidence ? createTaskEvidence(saved.taskEvidence.taskId, saved.taskEvidence) : null;
     // Per-task feature state (the batch ledger) is kept only for its task.
     restoreFeatureSessionFields(ctx.featureStates, saved, ctx.activeTaskEvidence?.taskId);
@@ -60,10 +61,12 @@ export function installRecovery(ctx) {
     ctx.queuedImages = [];
     ctx.taskNotes = normalizeTaskNotes(saved.taskNotes);
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
+    ctx.lastPostId = saved.lastPostId ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups(saved.toolGroups ?? []);
-    // A resumed conversation gets its saved mode; /new keeps the chat's mode.
-    if ("approvalMode" in saved) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
+    // Sessions using the configured default omit approvalMode. Only /new
+    // (no session) keeps the previous chat's explicit choice.
+    if (session) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     // A note about a changed working folder belonged to the old conversation.
     ctx.directoryNote = "";
     ctx.conversationTitle = saved.customTitle === true && typeof saved.title === "string" ? saved.title : null;
@@ -88,10 +91,29 @@ export function installRecovery(ctx) {
     return dependencies.scheduledJob ? { ...state, scheduled: dependencies.scheduledJob } : state;
   }
 
+  // Only a successful, complete checkpoint can stand in for a save at quit.
+  // The file can still exist after recovery was switched off or a write failed.
+  let recorded = null;
+  // The setting can change without a save. Remember which copy actually
+  // advanced, even if the next checkpoint is disabled or fails.
+  let latestId = null;
+  function noteCheckpoint(id) {
+    if (id !== ctx.recoveryId) return;
+    const switched = latestId && latestId !== id;
+    latestId = id;
+    // A running turn may be cut short before its normal end-of-turn save.
+    if (switched) {
+      try { dependencies.onReopenSessionChanged?.(); } catch { /* the checkpoint itself succeeded */ }
+    }
+  }
+
   function checkpoint(tunables, messages = ctx.conversation) {
+    recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
       (dependencies.saveRecovery ?? saveRecovery)(recoveryState(messages), ctx.recoveryId, recoveryOwner);
+      recorded = saveMark(ctx.recoveryId, messages);
+      noteCheckpoint(ctx.recoveryId);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -102,11 +124,15 @@ export function installRecovery(ctx) {
   // is on disk, false when it could not be saved. A saveRecovery supplied by
   // the host (dependencies) is used as it is.
   async function checkpointAsync(tunables, messages = ctx.conversation) {
+    // A tool-round snapshot can include pending results. The end of the
+    // request records the full conversation synchronously.
+    recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
-      const state = recoveryState(messages);
-      if (dependencies.saveRecovery) dependencies.saveRecovery(state, ctx.recoveryId, recoveryOwner);
-      else await saveRecoveryAsync(state, ctx.recoveryId, recoveryOwner);
+      const state = recoveryState(messages), id = ctx.recoveryId;
+      const saved = dependencies.saveRecovery ? dependencies.saveRecovery(state, id, recoveryOwner)
+        : await saveRecoveryAsync(state, id, recoveryOwner);
+      if (!saved?.superseded) noteCheckpoint(id);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -135,12 +161,21 @@ export function installRecovery(ctx) {
   // then: an unchanged conversation is not saved a second time, and a host
   // knows which session reopens it (reopenSessionId).
   let kept = null;
-  const detailsKey = () => JSON.stringify(conversationDetails(ctx.conversationTitle, ctx.conversationKept));
-  function noteConversationSaved(id) {
-    kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1), details: detailsKey() } : null;
+  // These can change between turns, without adding a message: in particular
+  // /task new closes a task and /scope-drop changes its open actions.
+  const detailsKey = () => JSON.stringify({ ...conversationDetails(ctx.conversationTitle, ctx.conversationKept),
+    directory: ctx.workspace.directory, toolMode: ctx.toolMode, openTask: ctx.openTask,
+    unresolved: ctx.activeTaskEvidence?.unresolved().map(action => action.id),
+    approvalMode: ctx.approvalMode, updateStatus: ctx.latestTaskUpdate?.status });
+  function saveMark(id, messages) {
+    return { id, conversationId: ctx.conversationId, count: messages.length, last: messages.at(-1), details: detailsKey() };
+  }
+  function noteConversationSaved(id, { checkpointed = false } = {}) {
+    kept = id ? saveMark(id, ctx.conversation) : null;
+    latestId = checkpointed ? ctx.recoveryId : id;
   }
   const keptSave = () => (kept?.conversationId === ctx.conversationId && sessionExists(kept.id) ? kept : null);
-  const unchangedSince = (save) => save.count === ctx.conversation.length && save.last === ctx.conversation.at(-1) && save.details === detailsKey();
+  const unchangedSince = (save, messages) => save.count === messages.length && save.last === messages.at(-1) && save.details === detailsKey();
 
   // Keeps an idle conversation findable after its chat closes: a fresh
   // recovery checkpoint when recovery is enabled, otherwise a manual save.
@@ -149,19 +184,27 @@ export function installRecovery(ctx) {
   // as it stands; only a conversation recovery does not hold is saved (one
   // held while recovery was off has no record yet, so it is written now).
   function persistConversation({ unsavedOnly = false } = {}) {
-    if (!ctx.conversation.length || ctx.operation) return null;
+    return persistIdle(ctx.conversation, unsavedOnly);
+  }
+
+  // A host post passes the proposed messages so the chat is saved before
+  // the report is shown or marked delivered, including with recovery off.
+  function persistIdle(messages, unsavedOnly = false) {
+    if (!messages.length || ctx.operation) return null;
     const tunables = readTunables().tunables;
     if (tunables.recoveryEnabled) {
-      const recorded = unsavedOnly && sessionExists(ctx.recoveryId);
-      return (recorded || checkpoint(tunables)) ? ctx.recoveryId : null;
+      if (unsavedOnly && recorded?.id === ctx.recoveryId && recorded?.conversationId === ctx.conversationId &&
+          unchangedSince(recorded, messages) && sessionExists(ctx.recoveryId)) return ctx.recoveryId;
+      return checkpoint(tunables, messages) ? ctx.recoveryId : null;
     }
     const save = keptSave();
-    if (save && unchangedSince(save)) return save.id;
+    if (save && unchangedSince(save, messages)) return save.id;
     try {
       // An automatic save: a later one of the same conversation replaces it
       // (src/sessions.js removeRedundantCopies), a save the user made stays.
-      const { id } = saveSession(sessionState(), { automatic: true });
-      noteConversationSaved(id);
+      const { id } = saveSession(sessionState(messages), { automatic: true });
+      kept = saveMark(id, messages);
+      latestId = id;
       return id;
     } catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }
   }
@@ -176,14 +219,12 @@ export function installRecovery(ctx) {
     return persistConversation();
   }
 
-  // The saved session a host reopens this conversation from: its recovery
-  // record, or with recovery off the session it was last saved as. Before
-  // such a save that is still the recovery id, which then names no file.
+  // Before the first save the recovery id still names the expected file.
   function reopenSessionId() {
     if (!ctx.conversation.length) return null;
     const save = keptSave();
-    return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
+    return save && (latestId === save.id || !sessionExists(ctx.recoveryId)) ? save.id : ctx.recoveryId;
   }
 
-  return { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
+  return { persistConversation, persistIdle, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
 }

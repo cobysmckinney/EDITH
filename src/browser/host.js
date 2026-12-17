@@ -4,7 +4,8 @@
 // app which started it (src/browser/run-channel.js); the terminal has none,
 // and the browser tool then says so instead of failing.
 //
-// A host is { run(operation, args, { signal, chat, unattended }) => result }
+// A host is { run(operation, args, { signal, chat, unattended, holdDeadline }) => result }
+// (holdDeadline pauses the request clock while the user has taken over)
 // and may have describe(operation, args, { chat }) => text: the call in words
 // for an approval prompt (the control behind a ref, the page it is on),
 // pageSite(args, { chat }) => the host name of the page in args.tab, for the

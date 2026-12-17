@@ -110,7 +110,13 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
   }, (value) => { if (captureText) { capture += value; if (capture.length > MAX_TEXT) tooLong(); } },
   (tag, n) => {
     if (!cell) { if (n === 'sheetData') inData = false; return; }
-    if (n === 'v') { cell.value = capture; cell.hasValue = true; captureText = false; }
+    if (n === 'v') {
+      cell.value = capture;
+      // An empty <v/> is common on a formula the writer did not calculate.
+      // A cached string, unlike a number, can itself be the empty string.
+      cell.hasValue = capture !== '' || cell.type === 'str';
+      captureText = false;
+    }
     if (n === 'f') {
       cell.formula = capture; captureText = false;
       if (cell.sharedIndex !== null) {
@@ -134,12 +140,13 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
     if (items.length >= MAX_CELLS) throw new CellLimit(range);
     let kind, decoded;
     if (type === 's') {
-      if (!/^(0|[1-9]\d*)$/.test(value ?? '') || !Number.isSafeInteger(Number(value)) || shared[Number(value)] === undefined) fail();
-      kind = 'text'; decoded = shared[Number(value)];
-    } else if (type === 'inlineStr' || type === 'str') { kind = 'text'; decoded = value ?? ''; }
-    else if (type === 'b') { if (value !== '0' && value !== '1') fail(); kind = 'boolean'; decoded = value === '1'; }
+      if (hasValue && (!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value)) || shared[Number(value)] === undefined)) fail();
+      kind = 'text'; decoded = hasValue ? shared[Number(value)] : null;
+    // ISO dates are already written out. Keep their precision and time zone.
+    } else if (type === 'inlineStr' || type === 'str' || type === 'd') { kind = 'text'; decoded = value ?? ''; }
+    else if (type === 'b') { if (hasValue && value !== '0' && value !== '1') fail(); kind = 'boolean'; decoded = value === '1'; }
     else if (type === 'n') { if (hasValue && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) fail(); kind = 'number'; decoded = value; }
-    else if (type === 'e') { kind = 'error'; decoded = value; warnings.add('Spreadsheet error cells are not computed values.'); }
+    else if (type === 'e') { kind = 'error'; decoded = value; if (hasValue) warnings.add('Spreadsheet error cells are not computed values.'); }
     else fail();
     if (formula !== null) {
       if (!formula) fail();
@@ -174,13 +181,13 @@ export function parseXlsx(bytes, check) {
   const { overrides: declared } = readContentTypes(zip.read('[Content_Types].xml'), names, check, 'XLSX', { overrideTypes: false });
   if (declared.get('xl/workbook.xml') !== M) fail();
   const rootRels = readRelationships(zip.read('_rels/.rels'), check, 'XLSX');
-  if (![...rootRels.values()].some(r => r.type === `${R}/officeDocument` && r.target === 'xl/workbook.xml')) fail();
+  if (![...rootRels.values()].some(r => r.type === `${R}/officeDocument` && (r.target === 'xl/workbook.xml' || r.target === '/xl/workbook.xml'))) fail();
   const rels = readRelationships(zip.read('xl/_rels/workbook.xml.rels'), check, 'XLSX');
   const inertReferenced = new Set();
   for (const [path, [type, contentType]] of inertParts) {
     const source = path.startsWith('docProps/') ? rootRels : rels;
     const target = path.startsWith('docProps/') ? path : path.slice(3);
-    const matches = [...source.values()].filter(r => r.type === type && r.target === target);
+    const matches = [...source.values()].filter(r => r.type === type && (r.target === target || r.target === `/${path}`));
     if (matches.length > 1 || (names.has(path) !== (matches.length === 1)) ||
         (names.has(path) && declared.get(path) !== contentType)) fail();
     if (matches.length) {

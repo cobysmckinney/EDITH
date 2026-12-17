@@ -322,6 +322,59 @@ test("a reflection that never read a skill cannot rewrite it: the update is queu
   assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
 });
 
+test("a reflection cannot overwrite edits made after it read the skill, even an unversioned edit", () => {
+  const name = "restart-print-spooler";
+  const proposal = { action: "update_skill", skill: skill({ pitfalls: "- An earlier idea." }) };
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const seen = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  applyProposal({ action: "update_skill", skill: skill({ pitfalls: "- A newer fix." }) }, { mode: "auto", skills: readUserSkills() });
+  assert.equal(applyProposal(proposal, seen).status, "queued");
+  assert.equal(readSkillFile(name).meta.version, 2);
+  assert.match(readSkillFile(name).body, /newer fix/);
+
+  const next = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  const current = readSkillFile(name);
+  writeFileSync(current.path, current.raw.replace("A newer fix", "Edited by hand"));
+  assert.equal(applyProposal(proposal, next).status, "queued");
+  assert.match(readSkillFile(name).body, /Edited by hand/);
+});
+
+test("a pending reflection does not recreate a skill the user just undid", () => {
+  const name = "restart-print-spooler";
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto" });
+  const seen = { mode: "auto", skills: readUserSkills(), seenSkills: [name] };
+  undoSkillChange(name, 1);
+  for (const action of ["create_skill", "update_skill"]) {
+    const reply = applyProposal({ action, skill: skill() }, seen);
+    assert.equal(reply.status, "rejected");
+    assert.deepEqual(reply.reasons, ["missing_skill"]);
+    assert.equal(readSkillFile(name), null);
+  }
+  assert.equal(listSuggestions().length, 0);
+});
+
+test("the background learner queues a rewrite when it saw only an excerpt", async () => {
+  const name = "restart-print-spooler";
+  const path = join(SKILLS_DIR, name + ".md");
+  const original = "# Spooler\n\n" + "Step. ".repeat(1_100) + "\nFinal checks are essential.\n";
+  writeFileSync(path, original);
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode: "auto", dailyLimit: 10, curateWeekly: false }) });
+  let request, notice;
+  const receipt = learner.onRequestFinished({ kind: "turn", outcome: "Finished",
+    info: { userText: "fix the printer", toolLog: [call("run_shell", true), call("run_shell")], corrections: [], usedSkills: [name] },
+    skills: readUserSkills(), notify: (message) => { notice = message; },
+    callModel: async (prompt) => {
+      request = prompt;
+      return { text: JSON.stringify({ action: "update_skill", skill: skill(), patch_reason: "Added a step" }) };
+    } });
+  assert.equal(receipt.started, true);
+  await learningIdle();
+  assert.match(request, /--- skill restart-print-spooler ---/);
+  assert.doesNotMatch(request, /Final checks are essential/);
+  assert.equal(notice?.status, "queued");
+  assert.equal(readFileSync(path, "utf8"), original);
+});
+
 test("learned memories see the memory index and never overwrite a memory they do not replace", () => {
   saveMemory({ name: "prefers-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7 syntax.", provenance: "user-explicit" });
   saveMemory({ name: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in Outlook.", application: "outlook" });
@@ -426,6 +479,62 @@ test("the Memory page's data shows provenance, scope, replacements and the conve
   assert.deepEqual(suggestionFromDesktop(queued.suggestionId, "approve").memorySuggestions, []);
   const approved = memoriesView().find((memory) => memory.name === "prefers-tea");
   assert.deepEqual([approved.provenance, approved.learnedFrom.sessionId], ["inferred", sessionId]);
+});
+
+test("turning learning off during a reflection stops the follow-on weekly review", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  let mode = "auto", calls = 0;
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode, dailyLimit: 10, curateWeekly: true }) });
+  const receipt = learner.onRequestFinished({ kind: "turn", outcome: "Finished", skills: readUserSkills(),
+    info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    callModel: async () => { calls++; mode = "off"; return { text: '{"action":"none"}' }; } });
+  assert.equal(receipt.started, true);
+  await learningIdle();
+  assert.equal(calls, 1);
+  assert.equal(lastCurated(), 0);
+});
+
+test("turning off weekly reviews between curator calls leaves both skills alone", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  let weekly = true, calls = 0;
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode: "auto", dailyLimit: 10, curateWeekly: weekly }) });
+  const model = curatorModel({ merges: [{ into: "printer-first", from: ["printer-second"], reason: "same" }], skill: skill() });
+  learner.onRequestFinished({ kind: "turn", outcome: "Finished", skills: readUserSkills(),
+    info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    callModel: async (prompt) => {
+      if (++calls === 1) return { text: '{"action":"none"}' };
+      weekly = false;
+      return model.callModel(prompt);
+    } });
+  await learningIdle();
+  assert.equal(calls, 2);
+  assert.equal(readSkillFile("printer-first").meta.version, 1);
+  assert.equal(readSkillFile("printer-second").meta.version, 1);
+});
+
+test("a curator rechecks learning settings after each reply, before the next call or save", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  for (const [stopAfter, changed] of [[1, "off"], [2, "off"], [2, "suggest"]]) {
+    let mode = "auto";
+    const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode, dailyLimit: 10 }) });
+    const model = curatorModel({ merges: [{ into: "printer-first", from: ["printer-second"], reason: "same" }], skill: skill() });
+    const result = await learner.curateNow({ skills: readUserSkills(), callModel: async (prompt) => {
+      const reply = await model.callModel(prompt);
+      if (model.prompts.length === stopAfter) mode = changed;
+      return reply;
+    } });
+    assert.equal(model.prompts.length, stopAfter);
+    assert.deepEqual(result.merged, []);
+    assert.equal(result.suggested, changed === "suggest" ? 1 : 0);
+    assert.equal(readSkillFile("printer-first").meta.version, 1);
+    assert.equal(readSkillFile("printer-second").meta.version, 1);
+  }
 });
 
 test("curator passes take a daily slot first, curateNow counts against the limit, and cancel aborts it", async () => {
@@ -640,6 +749,46 @@ function curatorModel({ merges, skill: merged }) {
   return { prompts, callModel };
 }
 const longSteps = (label, lines = 110) => Array.from({ length: lines }, (_item, index) => `${index + 1}. ${label} step ${index + 1}: check the spooler state.`).join("\n");
+
+test("skills used, edited or removed while a review runs are not archived as unused", async () => {
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  for (const name of ["used-report", "edited-report", "removed-report", "still-unused"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+    const path = join(SKILLS_DIR, name + ".md");
+    writeFileSync(path, readFileSync(path, "utf8").replace(/created: .*/, "created: " + old).replace(/updated: .*/, "updated: " + old));
+  }
+  const result = await runCurator({ skills: readUserSkills(), callModel: async () => {
+    recordSkillUse("used-report", true);
+    const other = readSkillFile("edited-report");
+    writeFileSync(other.path, other.raw + "\nKeep this correction.\n");
+    undoSkillChange("removed-report", 1);
+    return { text: '{"merges":[]}' };
+  } });
+  assert.deepEqual(result.archived, ["still-unused"]);
+  assert.deepEqual(result.unused, ["still-unused"]);
+  assert.equal(readSkillFile("used-report").meta.uses, 1);
+  assert.match(readSkillFile("edited-report").body, /Keep this correction/);
+  assert.equal(readSkillFile("removed-report"), null);
+});
+
+test("a curator never merges from an out-of-date copy of either skill", async () => {
+  const names = ["printer-first", "printer-second"];
+  for (const name of names) applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  for (const name of names) {
+    const model = curatorModel({ merges: [{ into: names[0], from: [names[1]], reason: "same" }], skill: skill() });
+    const result = await runCurator({ skills: readUserSkills(), callModel: async (prompt) => {
+      const reply = await model.callModel(prompt);
+      if (model.prompts.length === 2) {
+        applyProposal({ action: "update_skill", skill: skill({ name, pitfalls: "- Keep the newer steps." }) }, { mode: "auto" });
+      }
+      return reply;
+    } });
+    assert.deepEqual(result.merged, []);
+    assert.equal(result.rejected, 1);
+    assert.match(readSkillFile(name).body, /newer steps/);
+    assert.ok(names.every((item) => readSkillFile(item)));
+  }
+});
 
 test("a merge is written from the skills' full text, never from the excerpt that found the group (#674)", async () => {
   applyProposal({ action: "create_skill", skill: skill({ name: "clear-print-queue", description: "Clear a stuck print queue.", steps: longSteps("Queue"), pitfalls: "- QUEUE-LATE-PITFALL: restart the dependent fax service." }) }, { mode: "auto", skills: [] });

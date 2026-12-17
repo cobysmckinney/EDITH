@@ -28,8 +28,8 @@
 // versions/<commit>/src/main.js. An installed copy keeps the launcher it was
 // first installed with, so this file uses Node built-ins only and its format
 // must stay readable by older launchers.
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { win32 } from "node:path";
 import { basename, dirname, join, resolve } from "node:path";
@@ -98,11 +98,28 @@ export function writeActive(root, active) {
   const value = { ...saved, channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
     stable: validCommit(active.stable), beta: validCommit(active.beta),
     previous: readPrevious(active.previous ?? saved.previous) };
-  mkdirSync(versionsDir(root), { recursive: true });
-  const temporary = `${activePath(root)}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temporary, activePath(root));
+  // The file's timestamp starts the restart reminder. A routine check
+  // that selects the same release must not make it look newly staged.
+  if (JSON.stringify(saved) !== JSON.stringify(value)) {
+    mkdirSync(versionsDir(root), { recursive: true });
+    replaceActive(activePath(root), value);
+  }
   return { channel: value.channel, stable: value.stable, beta: value.beta, previous: value.previous };
+}
+
+function replaceActive(path, value) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const fd = openSync(temporary, "wx");
+  try {
+    try {
+      writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(temporary, path);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* the original failure matters */ }
+    throw error;
+  }
 }
 
 export function isCompleteVersion(directory) {

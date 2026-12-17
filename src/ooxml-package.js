@@ -74,12 +74,28 @@ export function isPackagePartName(name) {
     !name.includes('\\') && !name.split('/').includes('') && !/(^|\/)([^/]*vba[^/]*|[\w.-]+\.exe)$/i.test(name);
 }
 
+// Local metadata that cannot change a member's name, encoding or size:
+// NTFS, extended timestamps, Info-ZIP UNIX fields and Office growth padding.
+const LOCAL_METADATA = new Set([0x000a, 0x5455, 0x5855, 0x7855, 0x7875, 0xa220]);
+// Neither directory can supply ZIP64 sizes, encryption or a second path.
+const UNSUPPORTED_FIELDS = new Set([0x0001, 0x0017, 0x7075, 0x9901]);
+
+function checkExtraFields(bytes, start, end, local) {
+  while (start < end) {
+    if (start + 4 > end) bad();
+    const tag = u16(bytes, start), length = u16(bytes, start + 2);
+    if (UNSUPPORTED_FIELDS.has(tag) || (local && !LOCAL_METADATA.has(tag))) bad();
+    start += 4 + length;
+    if (start > end) bad();
+  }
+}
+
 // The local header repeats the central directory fields, except that with a
 // data descriptor (bit 3) CRC and sizes may be zero there.
 function localHeaderMatches(bytes, offset, central) {
   const { flags, method, crc, compressed, size, nameLen } = central;
   if (u32(bytes, offset) !== 0x04034b50 || u16(bytes, offset + 6) !== flags ||
-      u16(bytes, offset + 8) !== method || u16(bytes, offset + 26) !== nameLen || u16(bytes, offset + 28)) return false;
+      u16(bytes, offset + 8) !== method || u16(bytes, offset + 26) !== nameLen) return false;
   const fields = [[14, crc], [18, compressed], [22, size]];
   return fields.every(([at, expected]) => {
     const value = u32(bytes, offset + at);
@@ -118,18 +134,24 @@ function zipDirectory(bytes, check, format) {
     const next = cursor + 46 + nameLen + extra + comment;
     if (next > end || !nameLen || (flags & ~ALLOWED_FLAGS) || (method !== 0 && method !== 8) ||
         compressed > bytes.length || offset >= dir || (unixType && unixType !== 0x8000) || u16(bytes, cursor + 34)) bad();
-    const name = utf8(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
+    const centralName = bytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    checkExtraFields(bytes, cursor + 46 + nameLen, next - comment, false);
+    const name = utf8(centralName);
     if (!isPackagePartName(name) || entries.has(name)) bad();
     if (!localHeaderMatches(bytes, offset, { flags, method, crc, compressed, size, nameLen })) bad();
-    const dataStart = offset + 30 + nameLen;
-    if (dataStart + compressed > dir || !bytes.subarray(offset + 30, dataStart).equals(bytes.subarray(cursor + 46, cursor + 46 + nameLen))) bad();
+    const nameEnd = offset + 30 + nameLen;
+    const dataStart = nameEnd + u16(bytes, offset + 28);
+    if (dataStart + compressed > dir || !bytes.subarray(offset + 30, nameEnd).equals(centralName)) bad();
+    checkExtraFields(bytes, nameEnd, dataStart, true);
     const memberEnd = flags & DESCRIPTOR_FLAG ? descriptorEnd(bytes, dataStart + compressed, { crc, compressed, size }) : dataStart + compressed;
     if (memberEnd > dir) bad();
     ranges.push([offset, memberEnd]);
     entries.set(name, { method, size, crc, start: dataStart, compressed });
     cursor = next;
   }
-  if (cursor !== end || ranges.sort((a, b) => a[0] - b[0]).some((range, i) => range[0] !== (i ? ranges[i - 1][1] : 0))) bad();
+  ranges.sort((a, b) => a[0] - b[0]);
+  if (cursor !== end || (ranges.at(-1)?.[1] ?? 0) !== dir ||
+      ranges.some((range, i) => range[0] !== (i ? ranges[i - 1][1] : 0))) bad();
   // A part's bytes, inflated and checked against its recorded size and CRC.
   const inflate = part => {
     check();
@@ -198,7 +220,7 @@ export const relationshipId = (tag) => Object.values(tag.attributes).find((item)
 // --- Relationships --------------------------------------------------------------
 
 // A .rels part: id -> { type, target }. Every relationship has an id of its
-// own, a type and a target inside the package (no TargetMode). Options for
+// own, a type and a target inside the package (Internal by default). Options for
 // what a format accepts besides: hyperlinks (a hyperlink relationship may
 // point anywhere; it is marked hyperlink and never followed) and
 // strictTargets (a target is a path inside the package: relative, or
@@ -217,7 +239,9 @@ function relationshipsOf(xml, check, format, { hyperlinks = false, strictTargets
       const id = attribute(tag, 'Id'), type = attribute(tag, 'Type'), target = attribute(tag, 'Target');
       if (!id || !type || target === undefined || rels.has(id)) bad();
       if (hyperlinks && type === HYPERLINK_RELATIONSHIP) { rels.set(id, { type, target, hyperlink: true }); return; }
-      if (!target || attribute(tag, 'TargetMode') || (strictTargets && (/[:\\?#]/.test(target) || target.startsWith('//')))) bad();
+      const mode = attribute(tag, 'TargetMode');
+      if (!target || (mode !== undefined && mode !== 'Internal')) bad();
+      if ((strictTargets || mode === 'Internal') && (/[:\\?#]/.test(target) || target.startsWith('//'))) bad();
       rels.set(id, { type, target });
     },
     close() { depth--; },

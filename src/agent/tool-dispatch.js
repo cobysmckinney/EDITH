@@ -240,6 +240,13 @@ export function installToolDispatch(ctx) {
     const { current, tunables, sink, toolset } = turn;
     checkTurn(turn);
     const proposalRevision = current.steeringRevision;
+    // A follow-up or a switch to Plan can supersede the proposal at any
+    // wait, including the wait for the approval rules file's lock.
+    const proposalRefusal = () => {
+      checkTurn(turn);
+      if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
+      return ctx.admitInMode(tool, turn);
+    };
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
       // What a running /learn task learns from ("" otherwise): save_skill
@@ -295,6 +302,10 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
+    // The user can switch to Plan while the tool is being checked. Recheck
+    // only the mode, since a child's full admission also spends a tool call.
+    const modeRefusal = proposalRefusal();
+    if (modeRefusal) return modeRefusal;
     // A feature assessment may mark one call as running elevated (change_*
     // through the chat's elevated session): same badge and no Always allow.
     const elevated = definition?.elevated === true || assessment?.elevated === true;
@@ -335,6 +346,8 @@ export function installToolDispatch(ctx) {
       // keep /stop from ending the request.
       const reviewRequired = source === "always" || Boolean(policy) || approval === "always";
       const { request: base, detail, unavailable } = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
+      const withdrawn = proposalRefusal();
+      if (withdrawn) return withdrawn;
       if (reviewRequired && unavailable) {
         return { error: "Wingman could not prepare the required approval details. Nothing ran.", not_executed: true };
       }
@@ -355,22 +368,32 @@ export function installToolDispatch(ctx) {
       sink.setState(WAITING_FOR_ANSWER, true);
       const approved = await confirmSerially(request, { ...context, ...always, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
-      checkTurn(turn);
+      const superseded = proposalRefusal();
+      if (superseded) return superseded;
       if (approved === "always" && offer?.rule) {
         try {
           // The desktop runs chats in its main process: the save waits for
           // another process's lock without holding up the window.
-          const rule = await addApprovalRuleAsync(offer.rule);
+          let refusal;
+          const rule = await addApprovalRuleAsync(offer.rule, APPROVALS_PATH, () => {
+            refusal = proposalRefusal();
+            return !refusal;
+          });
+          if (refusal) return refusal;
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
           ctx.ui.message("SYSTEM", `Saved an approval rule: this prompt is skipped from now on for ${offer.scope}. `
             + `Change or remove it in Settings, Rules (${APPROVALS_PATH}).`);
-        } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
+        } catch (err) {
+          const refusal = proposalRefusal();
+          if (refusal) return refusal;
+          ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`);
+        }
       } else if (approved !== true) {
         return { error: "User denied this operation; nothing executed. Do not retry without new user direction.", denied: true };
       }
     }
-    checkTurn(turn);
-    if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
+    const stale = proposalRefusal();
+    if (stale) return stale;
     // A subagent runs inside the calling frame, so delegation is the engine's
     // own handler rather than a registry entry.
     const handler = tool.name === DELEGATE_TOOL_NAME
@@ -378,8 +401,8 @@ export function installToolDispatch(ctx) {
       : toolset.registry[tool.name];
     if (typeof handler !== "function") throw new Error(`Tool handler for ${tool.name} is not implemented.`);
     const result = await awaitWithSignal(Promise.resolve().then(() => {
-      checkTurn(turn);
-      if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
+      const refusal = proposalRefusal();
+      if (refusal) return refusal;
       // Features recheck what their claim bound before approval.
       const featureRefusal = checkFeatureCall(ctx.featureStates, tool, featureClaims.get(tool),
         hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));

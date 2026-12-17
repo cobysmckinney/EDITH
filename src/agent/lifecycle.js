@@ -62,24 +62,33 @@ export function installLifecycle(ctx) {
     await resetFeatureStates(ctx.featureStates);
   }
 
+  // Once the composer gets the text back, a linked turn must not read the
+  // same update from recovery. A paused task has no operation until it resumes.
+  function cancelUnreadFollowUp(linkedTaskId) {
+    const update = ctx.latestTaskUpdate;
+    if (update?.status !== "received") return false;
+    // A linked request can fail before it copies the saved update into
+    // pendingUpdate. Only that same task may hand the saved text back.
+    if (ctx.operation && !ctx.operation.pendingUpdate && (!linkedTaskId || linkedTaskId !== update.taskId)) return false;
+    ctx.latestTaskUpdate = { ...update, status: "cancelled" };
+    if (ctx.operation) ctx.operation.pendingUpdate = null;
+    ctx.followUp("cancelled", update.text);
+    return true;
+  }
+
   function cancel(quitWhenIdle = false, source = "/stop") {
     if (ctx.operation) {
       if (ctx.operation.controller.signal.aborted) return;
       ctx.operation.cancelSource = source;
-      if (ctx.operation.pendingUpdate && ctx.latestTaskUpdate?.status === 'received') {
-        const unread = ctx.operation.pendingUpdate.text;
-        ctx.latestTaskUpdate = { ...ctx.latestTaskUpdate, status: 'cancelled' };
-        ctx.operation.pendingUpdate = null;
-        ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables);
-        // The task stopped before reading it: the UI hands the text back.
-        ctx.followUp('cancelled', unread);
-      }
+      if (cancelUnreadFollowUp()) ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables);
       ctx.operation.controller.abort(new DOMException(`Cancelled via ${source}.`, "AbortError"));
       ui.cancelModal();
       ui.setState("Stopping", true);
       ui.activity(`Request ${ctx.operation.id}: stop requested via ${source}`);
-    } else if (ctx.cancelPendingResume()) {
-      // Idle, with a paused task waiting: /stop cancels its continuation.
+    } else if (ctx.cancelPendingResume() || (ctx.openTask?.outcome === "Paused" && ctx.latestTaskUpdate?.status === "received")) {
+      // Another command may already have stopped the timer. /stop still
+      // returns an unread follow-up belonging to the paused task.
+      if (cancelUnreadFollowUp()) ctx.checkpoint(readTunables().tunables);
       ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
     } else if (quitWhenIdle) {
       quit();
@@ -127,5 +136,5 @@ export function installLifecycle(ctx) {
     ui.focusInput();
   }
 
-  return { quit, settleBackground, newConversation, cancel, start: () => ctx.inWorkspace(start) };
+  return { quit, settleBackground, newConversation, cancel, cancelUnreadFollowUp, start: () => ctx.inWorkspace(start) };
 }

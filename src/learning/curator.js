@@ -4,11 +4,10 @@
 // unused for 60 days are flagged. In auto mode merges and archival are
 // applied (history kept, nothing deleted); in suggest mode they are queued
 // for review.
-import { readSkillFile, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
+import { archiveSkill, readSkillFile, skillMatches, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
 import { extractJson } from "./reflect.js";
 import { applyMerge } from "./apply.js";
 import { queueSuggestion } from "./state.js";
-import { archiveSkill, skillHasSource } from "./skill-store.js";
 import { redactText } from "./redact.js";
 import { LEARNED_NAME } from "./safety.js";
 import { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
@@ -44,6 +43,11 @@ export function learnedSkillRecords(skills) {
 export function unusedSkills(records, now = Date.now()) {
   const cutoff = now - UNUSED_DAYS * 86_400_000;
   return records.filter((record) => lastActivity(record.meta, record.path) < cutoff).map((record) => record.name);
+}
+
+function sameProcedure(before, current) {
+  return current?.meta?.origin === "learned" &&
+    skillMatches(current, { version: before.meta.version, body: before.body, source: "" });
 }
 
 // The first call: which skills describe the same procedure. It sees only how
@@ -83,14 +87,14 @@ export function parseCuratorReply(text, names) {
 }
 
 const cutTo = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}\n${CUT_NOTE}` : text);
+const mergeFiles = ({ into, from }) => [into, ...from].map((name) => readSkillFile(name));
 
 // What a merge call is sent: the group's skills as they are now, whole when
 // they fit in MAX_MERGE_SOURCE_CHARS (complete), otherwise the start of each.
 // null when one is gone, or was learned from a source (/learn) since the
 // group was found: such a skill is never merged, and its text is not sent.
-export function mergeSources({ into, from }) {
-  const files = [into, ...from].map((name) => readSkillFile(name));
-  if (files.some((file) => !file || file.meta?.source)) return null;
+export function mergeSources(group, files = mergeFiles(group)) {
+  if (files.some((file) => file?.meta?.origin !== "learned" || file.meta.source)) return null;
   const texts = files.map((file) => redactText(file.body).trim());
   const complete = texts.reduce((sum, text) => sum + text.length, 0) <= MAX_MERGE_SOURCE_CHARS;
   const share = Math.floor(MAX_MERGE_SOURCE_CHARS / texts.length);
@@ -133,44 +137,57 @@ export function parseMergeReply(text, into) {
 // held is false when no merge came of it, so the group's skills are judged
 // on their own (an unused one may still be archived).
 async function writeMerge(group, callModel, signal) {
-  const sources = mergeSources(group);
+  const files = mergeFiles(group);
+  const sources = mergeSources(group, files);
   if (!sources) return { held: true };
   const reply = await callModel(mergePrompt(group, sources), signal);
   signal?.throwIfAborted?.();
   const skill = parseMergeReply(reply?.text, group.into);
   if (!skill) return { held: false };
+  // The model can have missed a correction to either the skill it would
+  // replace or one of those it would archive.
+  if (files.some((file) => !sameProcedure(file, readSkillFile(file.name)))) return { held: true };
   const reason = sources.complete ? group.reason : `${PARTIAL_REASON} ${group.reason}`.trim();
   return { held: true, complete: sources.complete, merge: { into: group.into, from: group.from, skill, reason } };
 }
 
 // callModel(prompt, signal) -> { text }. Returns a summary of what happened.
-export async function runCurator({ skills, callModel, signal, mode = "auto", now = Date.now() }) {
+export async function runCurator({ skills, callModel, signal, mode = "auto", readMode = () => mode, now = Date.now() }) {
   const records = learnedSkillRecords(skills);
   const unused = unusedSkills(records, now);
+  // Learning can be turned off or switched to suggestions while the model
+  // is answering. Re-check before another call, merge or archive.
+  let currentMode = mode;
   let groups = [];
   if (records.length >= 2 && mode !== "off") {
     const reply = await callModel(curatorPrompt(records), signal);
     signal?.throwIfAborted?.();
+    currentMode = readMode();
     groups = parseCuratorReply(reply?.text, records.map((record) => record.name));
   }
-  const results = { merged: [], archived: [], suggested: 0, rejected: 0, unused };
+  const results = { merged: [], archived: [], suggested: 0, rejected: 0, unused: [] };
   const held = new Set();
   for (const group of groups) {
+    if (currentMode === "off") break;
     const written = await writeMerge(group, callModel, signal);
+    currentMode = readMode();
+    if (currentMode === "off") break;
     if (!written.held) continue;
     [group.into, ...group.from].forEach((name) => held.add(name));
     if (!written.merge) { results.rejected++; continue; }
     // A merge written from part of the text is the user's to check.
-    if (mode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
+    if (currentMode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
     const result = applyMerge(written.merge);
     if (result.status === "applied") results.merged.push(`${group.from.join(", ")} -> ${group.into}`);
     else results.rejected++;
   }
   for (const name of unused.filter((name) => !held.has(name))) {
-    // /learn may have given it a source while the model was answering.
-    if (skillHasSource(name)) continue;
-    if (mode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
-    if (mode === "auto") { archiveSkill(name); results.archived.push(name); }
+    const before = records.find((record) => record.name === name);
+    const stillUnused = (current) => sameProcedure(before, current) && unusedSkills([current], now).length > 0;
+    if (!stillUnused(readSkillFile(name))) continue;
+    results.unused.push(name);
+    if (currentMode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
+    if (currentMode === "auto" && archiveSkill(name, { when: stillUnused }).action === "archived") results.archived.push(name);
   }
   results.text = curatorSummary(results, records.length);
   return results;

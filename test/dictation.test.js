@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { downloadModel, modelBaseUrl, modelInstalled, modelPaths, modelSize, readModelManifest, removeModel, validateModelManifest } from "../src/dictation/model.js";
 import { createTranscriber, forkNodeWorker, MAX_SECONDS, SAMPLE_RATE, validateSamples } from "../src/dictation/transcriber.js";
 import { createDictationController, dictationSupported, microphonePermissions, workerEnvironment } from "../src/desktop/dictation.js";
-import { insertDictation, levelHeight } from "../src/desktop/renderer/dictation-recorder.js";
+import { finishDictation, insertDictation, levelHeight, startRecording } from "../src/desktop/renderer/dictation-recorder.js";
 import { createDictationStream, createSpeechGate, joinChunks } from "../src/desktop/renderer/dictation-stream.js";
 import { cleanDictation, removeFillers } from "../src/desktop/renderer/dictation-text.js";
 import { DEFAULT_DICTATION_PREFS, chooseMicrophone, listMicrophones, normalizeDictationPrefs, readDictationPrefs, writeDictationPrefs } from "../src/desktop/renderer/dictation-prefs.js";
 import { diagnosticEvents } from "../src/diagnostics.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const temp = () => mkdtempSync(join(tmpdir(), "edith-dictation-"));
@@ -71,6 +72,31 @@ test("downloading the model verifies every file, reports progress and marks it i
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("cancellation before a model download leaves an installed model alone", async t => {
+  const directory = temporaryFolder("wingman-cancel-model-", t);
+  const { manifest, downloads, requests } = fakeModel();
+  const options = { directory, downloads, baseUrl: "https://example.test/m/" };
+  await downloadModel(manifest, options);
+  requests.length = 0;
+  await assert.rejects(downloadModel(manifest, { ...options, signal: AbortSignal.abort() }), { name: "AbortError" });
+  assert.ok(modelInstalled(manifest, directory));
+  assert.deepEqual(requests, []);
+});
+
+test("cancelling after the final model file was verified leaves files for a retry without marking it installed", async t => {
+  const directory = temporaryFolder("wingman-final-model-", t);
+  const { manifest, downloads, requests, served } = fakeModel();
+  for (const [file, contents] of Object.entries(served)) writeFileSync(join(directory, file), contents);
+  const controller = new AbortController();
+  const options = { directory, downloads, baseUrl: "https://example.test/m/" };
+  await assert.rejects(downloadModel(manifest, { ...options, signal: controller.signal,
+    onProgress: ({ received, total }) => { if (received === total) controller.abort(); } }), { name: "AbortError" });
+  assert.equal(modelInstalled(manifest, directory), false);
+  await downloadModel(manifest, options);
+  assert.ok(modelInstalled(manifest, directory));
+  assert.deepEqual(requests, []);
+});
+
 test("a tampered model file is deleted and nothing is marked installed; a retry fetches only what is missing", async () => {
   const directory = temp();
   try {
@@ -117,6 +143,32 @@ test("a crashed dictation process fails its request and the next one starts a fr
     assert.equal(transcriber.running, false);
     assert.match(await transcriber.transcribe(recording()), /^heard 16000 samples .*\(load 1\)$/);
   } finally { transcriber.dispose(); }
+});
+
+test("a broken worker channel leaves no pending timer or process and dictation can restart", async t => {
+  const timers = new Set();
+  let attempts = 0, killed = 0;
+  const transcriber = createTranscriber({
+    paths: {},
+    setTimer(fn) { timers.add(fn); return fn; }, clearTimer(fn) { timers.delete(fn); },
+    fork() {
+      const broken = ++attempts <= 2;
+      let reply;
+      return {
+        onMessage(handler) { reply = handler; }, onExit() {}, kill() { killed++; },
+        send(message) {
+          if (broken) throw new Error("worker channel closed");
+          reply({ id: message.id, text: "ready" });
+        },
+      };
+    },
+  });
+  t.after(() => transcriber.dispose());
+  assert.throws(() => transcriber.prepare());
+  assert.equal(transcriber.running, false);
+  await assert.rejects(transcriber.transcribe(recording()));
+  assert.deepEqual([transcriber.running, transcriber.busy, timers.size, killed], [false, false, 0, 2]);
+  assert.equal(await transcriber.transcribe(recording()), "ready");
 });
 
 test("the dictation process is ended after it has been idle", async () => {
@@ -173,6 +225,24 @@ test("a cancelled download goes back to idle without an error", async () => {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("a closed desktop cannot restart a dictation download or worker from a late request", async t => {
+  const directory = temporaryFolder("wingman-dictation-close-", t);
+  const { manifest, downloads } = fakeModel();
+  let started = 0, stopped = 0;
+  const controller = createDictationController({ manifest, directory, downloads, supported: true,
+    transcriberFor: () => ({ prepare() { started++; }, dispose() { stopped++; } }) });
+  await downloadModel(manifest, { directory, downloads });
+  assert.equal(controller.prepare(), true);
+  controller.dispose();
+  controller.dispose();
+  assert.equal(controller.prepare(), false);
+  assert.equal(controller.installed(), false, "no microphone permission after close");
+  await assert.rejects(controller.transcribe(recording()), /closing/);
+  assert.throws(() => controller.download(), /closing/);
+  assert.deepEqual([started, stopped], [1, 1]);
+  assert.equal(modelInstalled(manifest, directory), true, "the downloaded model stays installed");
+});
+
 test("dictation is offered only where sherpa-onnx's package for this platform is installed", () => {
   const resolve = names => name => { if (!names.includes(name)) throw new Error("not found"); return name; };
   assert.equal(dictationSupported({ platform: "win32", arch: "x64", resolve: resolve(["sherpa-onnx-node", "sherpa-onnx-win-x64/package.json"]) }), true);
@@ -211,6 +281,85 @@ test("dictated words go where the cursor is, spaced from the words around them",
   assert.deepEqual(insertDictation("Hi", 2, 2, "   "), { text: "Hi", caret: 2 });
   assert.deepEqual(insertDictation("Hi", undefined, undefined, "there"), { text: "Hi there", caret: 8 });
 });
+
+test("live dictation survives a returned draft and cancellation keeps the returned text", () => {
+  const empty = { text: "", start: 0, end: 0, fallback: "queued" };
+  assert.deepEqual(finishDictation(empty, "queued", "Spoken words"), { text: "Spoken words", start: 12, end: 12 });
+  assert.deepEqual(finishDictation(empty, "queued", null), { text: "queued", start: 6, end: 6 });
+  assert.deepEqual(finishDictation(empty, "queued", "   "), { text: "queued", start: 6, end: 6 });
+  assert.equal(finishDictation(empty, "an explicit replacement", "ignore this"), null);
+  assert.equal(finishDictation(null, "queued", "ignore this"), null);
+  const selection = { text: "Hello Sam", start: 6, end: 9 };
+  assert.deepEqual(finishDictation(selection, selection.text, null), selection);
+  assert.deepEqual(finishDictation(selection, selection.text, "Lee"), { text: "Hello Lee", start: 9, end: 9 });
+});
+
+function substituteAudioGlobal(t, name, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, { value, configurable: true });
+  t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else delete globalThis[name]; });
+}
+
+test("cancelling microphone startup stops a late stream or a pending worklet immediately", async t => {
+  const permission = Promise.withResolvers(), worklet = Promise.withResolvers(), loading = Promise.withResolvers();
+  let stopped = 0, closed = 0;
+  const stream = { getTracks: () => [{ stop() { stopped++; } }] };
+  substituteAudioGlobal(t, "navigator", { mediaDevices: { getUserMedia: () => permission.promise } });
+  substituteAudioGlobal(t, "AudioContext", class {
+    audioWorklet = { addModule() { loading.resolve(); return worklet.promise; } };
+    async close() { closed++; }
+  });
+  const first = new AbortController();
+  const opening = startRecording({ maxSeconds: 60, signal: first.signal });
+  first.abort();
+  permission.resolve(stream);
+  await assert.rejects(opening, { name: "AbortError" });
+  assert.deepEqual([stopped, closed], [1, 0]);
+  const second = new AbortController();
+  const starting = startRecording({ maxSeconds: 60, signal: second.signal });
+  await loading.promise;
+  second.abort();
+  assert.deepEqual([stopped, closed], [2, 1], "release even if the audio worklet never loads");
+  worklet.resolve();
+  await assert.rejects(starting, { name: "AbortError" });
+  assert.deepEqual([stopped, closed], [2, 1], "each resource was released once");
+});
+
+for (const ending of ["reply", "closed port", "timeout", "cancel"]) {
+  test(`stopping a recording releases the microphone exactly once after a worklet ${ending}`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let stopped = 0, closed = 0, flushes = 0, samples = 0;
+    const stream = { getTracks: () => [{ stop() { stopped++; } }] };
+    const port = { postMessage(message) {
+      assert.equal(message, "flush");
+      flushes++;
+      if (ending === "closed port") throw new Error("disconnected");
+    } };
+    substituteAudioGlobal(t, "navigator", { mediaDevices: { getUserMedia: async () => stream } });
+    substituteAudioGlobal(t, "AudioContext", class {
+      audioWorklet = { async addModule() {} };
+      createMediaStreamSource() { return { connect: node => node }; }
+      async close() { closed++; }
+    });
+    substituteAudioGlobal(t, "AudioWorkletNode", class { port = port; connect() {} });
+    const recorder = await startRecording({ maxSeconds: 10, onAudio: chunk => { samples += chunk.length; } });
+    const send = flushed => port.onmessage?.({ data: { samples: new Float32Array(10), level: 0.1, flushed } });
+    send(false);
+    const first = recorder.stop();
+    const second = recorder.stop();
+    if (ending === "reply") send(true);
+    if (ending === "timeout") t.mock.timers.tick(1000);
+    if (ending === "cancel") recorder.cancel();
+    await Promise.all([first, second]);
+    assert.equal(first, second, "both callers wait for the same final chunk");
+    assert.deepEqual([stopped, closed, flushes], [1, 1, 1]);
+    recorder.cancel();
+    send(true);
+    t.mock.timers.tick(2000);
+    assert.equal(samples, ending === "reply" ? 20 : 10);
+    assert.deepEqual([stopped, closed], [1, 1]);
+  });
+}
 
 test("recorded chunks are joined and cut at the length limit", () => {
   const chunks = [new Float32Array([1, 2]), new Float32Array([3, 4, 5]), new Float32Array([6])];
@@ -271,6 +420,27 @@ function liveDictation(options = {}) {
   });
   return { stream, calls, shown, errors, pauses: () => pauses };
 }
+
+test("repeated finish waits for the same final transcription", async () => {
+  const { stream, calls } = liveDictation();
+  stream.push(tone(1.5));
+  const first = stream.finish();
+  const second = stream.finish();
+  assert.equal(first, second);
+  assert.equal(await first, "said 1.5");
+  assert.equal(calls.filter(call => !call.draft).length, 1);
+});
+
+test("cancelling before a queued dictation request starts discards the audio", async () => {
+  const { stream, calls, shown } = liveDictation();
+  stream.push(tone(1.5));
+  const pending = stream.finish();
+  stream.cancel();
+  assert.equal(await pending, "");
+  await tick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(shown, []);
+});
 
 test("live dictation shows drafts while the user speaks and the final text of each utterance after a pause", async () => {
   const { stream, calls, shown } = liveDictation();

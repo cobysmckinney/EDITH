@@ -51,18 +51,23 @@ export function installBlocker(install, env = process.env) {
   return null;
 }
 
-export function hashFile(path) {
+export function hashFile(path, { signal } = {}) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const hash = createHash("sha256");
     let size = 0;
     // 8 MiB chunks: the default 64 KiB makes a 158 MB file take many seconds.
     // Settled once the file is closed, not at its end: on Windows a file still
     // open when the caller removes it stays in its folder until it closes.
-    let ended = false;
-    createReadStream(path, { highWaterMark: 8 << 20 }).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
+    let ended = false, failure = null;
+    createReadStream(path, { highWaterMark: 8 << 20, signal }).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
       .once("end", () => { ended = true; })
-      .once("error", reject)
-      .once("close", () => (ended ? resolve({ size, sha256: hash.digest("hex") }) : reject(new Error(`${path} was closed before it was read whole.`))));
+      .once("error", error => { failure = error; })
+      .once("close", () => {
+        if (signal?.aborted) reject(signal.reason);
+        else if (failure || !ended) reject(failure ?? new Error(`${path} was closed before it was read whole.`));
+        else resolve({ size, sha256: hash.digest("hex") });
+      });
   });
 }
 
@@ -91,6 +96,7 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
 // (src/update/update-inbox.js). mismatch: the error for a bad file.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
+  signal?.throwIfAborted();
   const partial = `${path}.part`;
   const url = manifest.url ?? `${baseUrl}${manifest.file}`;
   let result;
@@ -98,19 +104,17 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
     if (downloadFile) {
       await downloadFile(url, partial, { maxBytes: manifest.size, sha256: manifest.sha256, signal,
         onProgress: ({ received }) => onProgress({ phase: "downloading", received, total: manifest.size }) });
-      result = await hashFile(partial);
+      result = await hashFile(partial, { signal });
     } else {
       result = await streamToFile(url, partial, manifest, { retrieve, onProgress, signal });
     }
+    signal?.throwIfAborted();
+    if (result.size !== manifest.size || result.sha256 !== manifest.sha256) throw new Error(mismatch);
+    renameSync(partial, path);
   } catch (error) {
     rmSync(partial, { force: true });
     throw error;
   }
-  if (result.size !== manifest.size || result.sha256 !== manifest.sha256) {
-    rmSync(partial, { force: true });
-    throw new Error(mismatch);
-  }
-  renameSync(partial, path);
 }
 
 // Unpacks a zip with Windows' own tar.exe (much faster than Expand-Archive),
@@ -438,7 +442,7 @@ export async function checkReleaseTree(directory, files, { signal } = {}) {
     const file = listed.get(path);
     if (!file) throw wrong(`holds ${path}, which its signed manifest does not list`);
     listed.delete(path);
-    const actual = await hashFile(join(directory, ...path.split("/")));
+    const actual = await hashFile(join(directory, ...path.split("/")), { signal });
     if (actual.size !== file.size || actual.sha256 !== file.sha256) throw wrong(`file ${path} did not match its signed checksum`);
   }
   if (listed.size) throw wrong(`is missing ${[...listed.keys()][0]}`);
@@ -450,7 +454,8 @@ export async function checkReleaseTree(directory, files, { signal } = {}) {
 // archive already on disk (the installer downloaded it to run this code);
 // it is checked again here and left where it is.
 async function unpackSource(manifest, staging, { sourceArchive, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
-  const local = sourceArchive ? await hashFile(sourceArchive).catch(() => null) : null;
+  const local = sourceArchive ? await hashFile(sourceArchive, { signal }).catch(() => null) : null;
+  signal?.throwIfAborted();
   const reuse = local?.size === manifest.source.size && local?.sha256 === manifest.source.sha256;
   const archive = reuse ? sourceArchive : `${staging}.zip`;
   try {
@@ -485,7 +490,9 @@ export async function addModules(manifest, fingerprint, folder, { baseUrl = upda
   const build = fingerprint && manifest.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platformKey] : null;
   if (!build) {
     onProgress({ phase: "installing dependencies" });
+    signal?.throwIfAborted();
     await install(folder, node);
+    signal?.throwIfAborted();
     return "npm";
   }
   const archive = `${folder}.modules.zip`;
@@ -494,6 +501,7 @@ export async function addModules(manifest, fingerprint, folder, { baseUrl = upda
       onProgress: (progress) => onProgress({ ...progress, phase: "downloading dependencies" }),
       mismatch: "The downloaded dependencies did not match their signed checksum, so nothing was installed. Try again." });
     onProgress({ phase: "unpacking dependencies" });
+    signal?.throwIfAborted();
     extract(archive, folder);
   } finally { rmSync(archive, { force: true }); }
   if (!existsSync(join(folder, "node_modules"))) throw new Error("The downloaded dependencies archive has no node_modules folder.");
@@ -521,6 +529,7 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
       copyFileSync(join(staging, "package.json"), join(building, "package.json"));
       copyFileSync(join(staging, "package-lock.json"), join(building, "package-lock.json"));
       source = await addModules(manifest, fingerprint, building, { baseUrl, retrieve, downloadFile, onProgress, signal, extract, install, node, platformKey });
+      signal?.throwIfAborted();
       writeFileSync(join(building, COMPLETE_MARKER), `${fingerprint}\n`);
       removeTree(shared);
       renameWithRetry(building, shared);
@@ -572,6 +581,7 @@ function restampRelease(directory, manifest) {
 export async function stageVersion(manifest, { root, trees = [], sourceArchive = null, baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, env = process.env, extract = extractZip, install = installModules,
   platformKey = `${process.platform}-${process.arch}`, prepareRuntime = null, record = recordDiagnostic } = {}) {
+  signal?.throwIfAborted();
   const commit = validCommit(manifest.commit);
   if (!commit) throw new Error("The release manifest has an invalid commit.");
   const directory = versionPath(root, commit);
@@ -583,6 +593,7 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
   removeTree(staging);
   mkdirSync(staging, { recursive: true });
   const timed = async (phase, work) => {
+    signal?.throwIfAborted();
     const started = Date.now();
     const result = await work();
     record("update_stage", { phase, duration_ms: Date.now() - started, ...(result && typeof result === "object" ? result : {}) });
@@ -602,6 +613,9 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
           signal, onProgress: (progress) => onProgress({ ...progress, phase: "downloading runtime" }) });
       });
     }
+    // A dependency install or runtime preparation can finish after the
+    // caller cancelled. Never publish the staging folder in that case.
+    signal?.throwIfAborted();
     writeReleaseStamp(staging, manifest);
     writeFileSync(join(staging, COMPLETE_MARKER), `${JSON.stringify({ commit, staged: new Date().toISOString(), modules: modules.source })}\n`);
     removeTree(directory);

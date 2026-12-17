@@ -53,10 +53,10 @@ async function until(condition, label = "condition") {
 const textOf = (messages) => messages.map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? ""))).join("\n");
 const said = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
 
-async function managerWith(reply, { store = null } = {}) {
+async function managerWith(reply, { store = null, bots = null } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store,
+    createAgent, send: (event) => events.push(event), store, bots,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => [] },
   });
   const first = manager.start();
@@ -197,6 +197,39 @@ test("a chat's folder survives a restart, with or without a conversation", async
   await next.manager.submit(empty, "read the note").done;
   assert.match(next.manager.get(empty).agent.conversation.at(-1).content, /from project b/);
   await next.manager.quitAll();
+});
+
+test("a reopened bot keeps its saved folder even if the window exits during restore", async (t) => {
+  const { createBot } = await import("../src/bots.js");
+  const { botChatDirectory: bots } = await import("../src/desktop/bots-data.js");
+  const bot = createBot({ name: "Folder reader", mission: "Read notes in this folder." });
+  const store = createChatListStore(join(fixture, "bot-chats.json"));
+  const { manager } = await managerWith(readsNote, { store, bots });
+  t.after(() => manager.quitAll());
+  const opened = manager.openBot(bot.id);
+  await manager.whenStarted(opened.id);
+  manager.setDirectory(opened.id, folderA);
+  await manager.submit(opened.id, "Read the note").done;
+  await manager.closeBot(bot.id);
+  const reopened = manager.openBot(bot.id);
+  const immediately = store.load();
+  await manager.whenStarted(reopened.id);
+  const folder = list => list.chats.find(chat => chat.id === reopened.id).directory;
+  assert.equal(folder(immediately), folderA);
+  assert.equal(folder(store.load()), folderA);
+  await manager.quitAll();
+  store.save(immediately);
+  const next = await managerWith(readsNote, { store, bots });
+  t.after(() => next.manager.quitAll());
+  assert.equal(next.first, reopened.id);
+  assert.equal(next.manager.get(reopened.id).agent.directory, folderA);
+  next.manager.setDirectory(reopened.id, null);
+  const cleared = store.load();
+  await next.manager.quitAll();
+  store.save(cleared);
+  const again = await managerWith(readsNote, { store, bots });
+  t.after(() => again.manager.quitAll());
+  assert.equal(again.manager.get(reopened.id).agent.directory, null, "an explicit clear still wins");
 });
 
 test("a saved conversation reopens in the folder it worked in", async () => {

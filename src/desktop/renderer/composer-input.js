@@ -37,6 +37,12 @@ export const BUSY_ATTACH_MESSAGE = 'Files cannot be added while a task is runnin
 // Shown with attachments that were staged before the task started.
 export const STAGED_ATTACHMENTS_NOTE = 'Not sent with a follow-up. These stay here for your next message.';
 
+// File copies and rejected sends can finish after a chat switch. A draft
+// may already include some of those files when the message box reopens.
+export function mergeAttachments(first, second) {
+  return [...new Map([...first, ...second].map(file => [file.id, file])).values()];
+}
+
 // Whether the message box has something it can send now. While a task runs
 // that is text: a follow-up carries no attachments, and the ones already
 // staged stay staged for the next message. attachments: how many are staged.

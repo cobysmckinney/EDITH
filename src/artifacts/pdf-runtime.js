@@ -25,16 +25,20 @@ async function runtimeExecutable() {
 function waitForExit(child, signal, timeoutMs) {
   return new Promise((resolve, reject) => {
     let stderr = "";
-    const stop = () => { try { child.kill(); } catch { /* already gone */ } };
     const settle = (finish, value) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); finish(value); };
-    const timer = setTimeout(() => { stop(); settle(reject, new Error("Creating the PDF took too long and was stopped.")); }, timeoutMs);
-    const onAbort = () => { stop(); settle(reject, signal.reason ?? new Error("Cancelled.")); };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const stop = (reason) => {
+      settle(reject, reason);
+      try { child.kill(); } catch { /* already gone */ }
+    };
+    const timer = setTimeout(() => stop(new Error("Creating the PDF took too long and was stopped.")), timeoutMs);
+    const onAbort = () => stop(signal.reason ?? new Error("Cancelled."));
     child.stderr?.on("data", (chunk) => { if (stderr.length < 4_000) stderr += chunk; });
     child.once("error", (error) => settle(reject, new Error(`${UNAVAILABLE}: ${error.message}`)));
     // "close" comes after stderr has been read to its end; "exit" can come
     // before, which would lose the reason the child printed.
     child.once("close", (code) => settle(resolve, { code, stderr }));
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -42,6 +46,7 @@ function waitForExit(child, signal, timeoutMs) {
 export async function printPdfWithRuntime(html, options, { signal, timeoutMs = PDF_PRINT_TIMEOUT_MS, resolveExecutable = runtimeExecutable, start = spawn } = {}) {
   signal?.throwIfAborted();
   const executable = await resolveExecutable();
+  signal?.throwIfAborted();
   const folder = mkdtempSync(join(tmpdir(), "wingman-pdf-"));
   try {
     const input = join(folder, "page.html"), output = join(folder, "page.pdf");
@@ -50,6 +55,7 @@ export async function printPdfWithRuntime(html, options, { signal, timeoutMs = P
     delete env.ELECTRON_RUN_AS_NODE;
     const child = start(executable, [ENTRYPOINT, input, output, JSON.stringify(options), join(folder, "profile")], { stdio: ["ignore", "ignore", "pipe"], env, windowsHide: true });
     const { code, stderr } = await waitForExit(child, signal, timeoutMs);
+    signal?.throwIfAborted();
     if (code !== 0) {
       const reason = /^EDITH-PDF: (.+)$/m.exec(stderr)?.[1];
       throw new Error(reason ? `The PDF could not be created: ${reason}` : `The PDF could not be created (the desktop runtime exited with code ${code}).`);

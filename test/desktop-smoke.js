@@ -11,6 +11,8 @@ import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, webC
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { removeTreeSync } from '../src/core/remove-tree.js';
+import { useDesktopFixture } from '../scripts/desktop-fixture.js';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -304,12 +306,12 @@ const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
+const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
+  (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
-// A data folder chosen for this computer would replace the fixture's.
-delete process.env.WINGMAN_HOME;
-app.setPath('userData', join(fixture, 'electron'));
+useDesktopFixture(app, fixture);
 const server = createServer((request, response) => {
   let body = '';
   request.on('data', chunk => { body += chunk; });
@@ -531,8 +533,6 @@ try {
     await js(`document.getElementById('nav-${id}').click()`);
     await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
-  const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
-    (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
     if (!screenshotDirectory) return;
     // Let the last update paint before capturing.
@@ -912,7 +912,7 @@ try {
       assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
       assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
       assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
-      rmSync(exportParent, { recursive: true, force: true });
+      removeTreeSync(exportParent, { maxRetries: 5 });
     }
     // Escape (or "Page") brings the page back.
     await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
@@ -1292,8 +1292,6 @@ try {
 
     // A whole form in one call and one approval; the outline with an
     // action's result; a table with its links; the downloads a click started.
-    mkdirSync(join(fixture, 'Downloads'));
-    app.setPath('downloads', join(fixture, 'Downloads'));
     const profile = await edith('open', { url: `${site}/site/fill`, snapshot: true });
     assert.match(profile.page?.content ?? '', /\[e\d+\] main\n/, `open returns the outline when asked: ${JSON.stringify(profile).slice(0, 300)}`);
     const refIn = (content, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(content)?.[1];
@@ -1505,13 +1503,7 @@ try {
     // for its runs, so the run does not refuse what would ask.
     const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
       approvalMode: 'auto' });
-    // The run's process finds ~/.edith through its environment: the fixture's.
-    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    let running;
-    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-    try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
-    finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
-    const portalRun = await running;
+    const portalRun = await spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 });
     removeJob(portalJob.id);
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
@@ -2815,7 +2807,7 @@ try {
 finally {
   clearTimeout(timeout); server.closeAllConnections(); server.close();
   os.homedir = originalHome; syncBuiltinESMExports();
-  try { rmSync(fixture, { recursive: true, force: true }); }
+  try { removeTreeSync(fixture); }
   catch { /* Windows may retain Electron profile locks until process exit. */ }
   app.exit(result);
 }

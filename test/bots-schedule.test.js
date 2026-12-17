@@ -3,7 +3,8 @@
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -18,10 +19,11 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
-const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
+const { CONFIG_DIR, CONFIG_PATH, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
 const runRecordStore = await import("../src/run-records.js");
 const bots = await import("../src/bots.js");
+const { reviewBotChat } = await import("../src/bot-chat-review.js");
 const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -101,6 +103,16 @@ async function tickOnce(runJob, options = {}) {
 
 const finishedRun = async () => ({ outcome: "Finished", sessionId: "s1", runRecord: "recorded by the run" });
 
+test("a job never prunes personal conversations that happen to share its title", async () => {
+  const job = schedule.addJob({ name: "Weekly", schedule: "every 1h", prompt: "Check." });
+  const ids = Array.from({ length: 6 }, (_, index) => sessions.saveSession({
+    title: "[Scheduled] Weekly", messages: [{ role: "user", content: `My own conversation ${index}` }],
+  }).id);
+  const result = await runScripted(job.id, async () => final("Checked."));
+  assert.ok(result.sessionId);
+  assert.deepEqual(ids.filter(id => !sessions.sessionExists(id)), []);
+});
+
 test("Run now on a paused scheduled task runs it once and leaves it paused", async () => {
   const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail." });
   schedule.setJobEnabled(task.id, false);
@@ -126,6 +138,18 @@ test("Run now on a paused scheduled task runs it once and leaves it paused", asy
   assert.ok(schedule.setJobEnabled(task.id, true).next_run_at);
 });
 
+test("Run now cannot queue another copy of an active run, through the desktop or the shared schedule", async () => {
+  const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: "every 1h" });
+  schedule.updateJobs(jobs => jobs.map(job => ({ ...job, last_status: "running" })));
+  const before = schedule.readJobs();
+  await assert.rejects(data.jobActionFromDesktop(task.id, "run"), /Hourly is already running/);
+  assert.throws(() => schedule.queueJobRun(task.id), /Hourly is already running/);
+  await assert.rejects(bots.queueBotRunAsync(bot.id), /Watcher is already running/);
+  assert.throws(() => schedule.queueJobRun(bot.id), /Watcher is already running/);
+  assert.deepEqual(schedule.readJobs(), before, "the planned slots are unchanged");
+});
+
 test("Run now on an active task keeps its schedule, and pausing by hand cancels a queued run's pause mark", async () => {
   const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
   await data.jobActionFromDesktop(task.id, "run");
@@ -146,6 +170,28 @@ function atSpec(time) {
 }
 const slotOf = (spec) => new Date(schedule.nextRunAfter(spec)).toISOString();
 
+test("Run now keeps a future one-off for both tasks and bots, then spends it once", async (t) => {
+  const later = atSpec(Date.now() + 7 * 86_400_000);
+  const slot = slotOf(later);
+  const task = schedule.addJob({ name: "Reminder", schedule: later, prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: later });
+  schedule.queueJobRun(task.id);
+  bots.queueBotRun(bot.id);
+  await tickOnce(finishedRun);
+  for (const id of [task.id, bot.id]) {
+    const job = schedule.findJob(id);
+    assert.deepEqual([job.runs, job.enabled, job.next_run_at, job.run_now_at], [1, true, slot, undefined]);
+  }
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(slot) });
+  await tickOnce(finishedRun);
+  t.mock.timers.tick(60_000);
+  await tickOnce(finishedRun);
+  for (const id of [task.id, bot.id]) {
+    const job = schedule.findJob(id);
+    assert.deepEqual([job.runs, job.enabled, job.next_run_at], [2, id === bot.id, null]);
+  }
+});
+
 // A one-off task whose time came and which the scheduler ran: turned off, with no next run.
 async function spentOneOff(name) {
   const task = schedule.addJob({ name, schedule: atSpec(Date.now() + 3_600_000), prompt: "Remind me." });
@@ -156,6 +202,29 @@ async function spentOneOff(name) {
   assert.deepEqual([spent.enabled, spent.next_run_at, spent.last_status], [false, null, "Finished"]);
   return spent;
 }
+
+test("editing an overdue schedule replaces the missed slot unless Run now was requested", async () => {
+  const now = Date.now();
+  const task = schedule.addJob({ name: "Reminder", schedule: "every 1h", prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: "every 1h" });
+  const overdue = new Date(now - 60_000).toISOString();
+  schedule.updateJobs(jobs => jobs.map(job => ({ ...job, next_run_at: overdue, waiting_for_network: overdue })));
+  const later = atSpec(now + 86_400_000);
+  assert.equal(schedule.updateJob(task.id, { schedule: later }).next_run_at, slotOf(later));
+  assert.equal(bots.updateBot(bot.id, { schedule: null }).next_run_at, null);
+  const runs = [];
+  await tickOnce(async job => { runs.push(job.id); return finishedRun(); });
+  assert.deepEqual(runs, []);
+});
+
+test("editing a paused future one-off after an early run keeps it paused", async () => {
+  const task = schedule.addJob({ name: "Reminder", schedule: atSpec(Date.now() + 86_400_000), prompt: "Remind me." });
+  schedule.setJobEnabled(task.id, false);
+  schedule.queueJobRun(task.id);
+  await tickOnce(finishedRun);
+  const changed = schedule.updateJob(task.id, { schedule: "every 1h" });
+  assert.deepEqual([changed.enabled, changed.next_run_at], [false, null]);
+});
 
 test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
   const later = atSpec(Date.now() + 7 * 86_400_000);
@@ -203,9 +272,40 @@ test("a paused task given a one-off time stays paused, and Resume then waits for
   bots.updateBot(bot.id, { enabled: false });
   assert.deepEqual([bots.updateBot(bot.id, { schedule: later }).enabled, bots.findBot(bot.id).next_run_at], [false, null]);
   assert.equal(bots.updateBot(bot.id, { enabled: true }).next_run_at, slotOf(later));
-  // A one-off whose time has passed has nothing to wait for, resumed or not.
+  // A one-off whose time has passed has nothing to wait for. Resume
+  // explains why and cannot silently turn it on without a slot.
   const spent = await spentOneOff("Done");
-  assert.equal(schedule.setJobEnabled(spent.id, true).next_run_at, null);
+  assert.throws(() => schedule.setJobEnabled(spent.id, true), /time has passed/);
+  assert.equal(schedule.findJob(spent.id).next_run_at, null);
+  assert.equal(schedule.findJob(spent.id).enabled, false);
+});
+
+test("Resume explains a missed one-off and leaves it paused until the user chooses what to do", async (t) => {
+  const once = atSpec(Date.now() + 3_600_000);
+  const task = schedule.addJob({ name: "Missed", schedule: once, prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Check.", schedule: once });
+  schedule.setJobEnabled(task.id, false);
+  bots.updateBot(bot.id, { enabled: false });
+  const paused = schedule.readJobs();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 7_200_000 });
+  await assert.rejects(data.jobActionFromDesktop(task.id, "resume"), /time has passed.*new time.*Run now/);
+  await assert.rejects(botsData.botActionFromDesktop(bot.id, "resume"), /time has passed.*new time.*Run now/);
+  assert.deepEqual(schedule.readJobs(), paused);
+  await data.jobActionFromDesktop(task.id, "run");
+  await tickOnce(finishedRun);
+  assert.equal(schedule.findJob(task.id).runs, 1);
+  assert.equal(schedule.findJob(task.id).enabled, false);
+});
+
+test("repeating Resume keeps an enabled task's queued run and overdue slot", () => {
+  const task = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
+  assert.equal(schedule.setJobEnabled(task.id, true, undefined, Date.now() + 7_200_000).next_run_at, task.next_run_at);
+  schedule.setJobEnabled(task.id, false);
+  const queued = schedule.queueJobRun(task.id);
+  const active = schedule.setJobEnabled(task.id, true);
+  assert.equal(active.pause_after_run, undefined);
+  assert.equal(active.next_run_at, queued.next_run_at);
+  assert.ok(schedule.isRunNow(active));
 });
 
 test("/schedule run on a paused task runs it once, and /schedule remove takes a bot's notebook with it", async () => {
@@ -494,7 +594,8 @@ test("a post that could not be saved is not placed: postMessage says so and the 
     return sessions.saveRecovery(state, ...rest);
   } });
   try {
-    assert.equal(agent.postMessage(report(1)), false);
+    assert.equal(agent.postMessage({ ...report(1), id: "failed" }), false);
+    assert.equal(agent.lastPostId, null);
     assert.deepEqual(agent.conversation, []);
     assert.deepEqual(shown(ui), [], "a report that is not in the conversation is not shown as if it were");
     assert.ok(ui.transcript.some((entry) => entry.role === "RECOVERY ERROR" && /the disk is full/.test(entry.text)));
@@ -505,6 +606,96 @@ test("a post that could not be saved is not placed: postMessage says so and the 
     assert.deepEqual(shown(ui), ["Report 1."]);
     assert.deepEqual(saves, [2]);
     assert.equal(sessions.loadSession(agent.recoveryId).messages[1].content, "Report 1.");
+  } finally { await agent.quit(); }
+});
+
+for (const recovery of [0, 1]) {
+  test(`a report id stays with its conversation across a resume with recovery ${recovery}`, async () => {
+    mkdirSync(CONFIG_DIR, { recursive: true });
+    writeFileSync(CONFIG_PATH, `RECOVERY_ENABLED=${recovery}\n`);
+    const id = "1234abcd:2026-04-05T08:00:00.000Z";
+    const { agent } = await chatAgent();
+    try {
+      assert.throws(() => agent.postMessage({ ...report(1), id: "x".repeat(129) }), /post id/i);
+      assert.equal(agent.postMessage({ ...report(1), id }), true);
+      assert.equal(agent.postMessage(report(2)), true, "an unrecorded run does not replace the last id");
+      const saved = agent.reopenSessionId;
+      assert.equal(sessions.loadSession(saved).lastPostId, id);
+      assert.ok(!JSON.stringify(agent.conversation).includes(id));
+      await agent.submit("/new");
+      assert.equal(agent.lastPostId, null);
+      await agent.submit(`/resume ${saved}`);
+      assert.equal(agent.lastPostId, id);
+      assert.equal(sessions.loadSession(agent.reopenSessionId).lastPostId, id);
+      assert.equal(sessions.serializeSession({ ...agent.sessionSnapshot(), lastPostId: {} }).lastPostId, undefined);
+    } finally { await agent.quit(); }
+  });
+}
+
+test("with recovery off a report is delivered only after the chat can reopen with it", async (t) => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
+  const { agent, ui } = await chatAgent();
+  const write = fs.writeFileSync;
+  let failing = false;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (failing && Number.isInteger(path)) throw new Error("fixture: the disk is full");
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(agent.postMessage(report(1)), true);
+    const first = agent.reopenSessionId;
+    assert.notEqual(first, agent.recoveryId);
+    assert.equal(sessions.loadSession(first).messages.at(-1).content, "Report 1.");
+    failing = true;
+    assert.equal(agent.postMessage(report(2)), false);
+    assert.equal(agent.reopenSessionId, first);
+    assert.deepEqual(shown(ui), ["Report 1."]);
+    failing = false;
+    assert.equal(agent.postMessage(report(2)), true);
+    const latest = agent.reopenSessionId;
+    assert.deepEqual(sessions.loadSession(latest).messages, agent.conversation);
+    assert.equal(agent.persistConversation({ unsavedOnly: true }), latest);
+    assert.deepEqual(shown(ui), ["Report 1.", "Report 2."]);
+    assert.equal(sessions.sessionExists(agent.recoveryId), false);
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); await agent.quit(); }
+});
+
+test("switching recovery in either direction keeps the most recently saved report available for reopening", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  const recovery = enabled => writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=" + Number(enabled) + "\n");
+  recovery(true);
+  const { agent } = await chatAgent();
+  try {
+    await agent.submit("Watch this task");
+    await agent.submit("/save");
+    assert.equal(agent.postMessage(report(1)), true);
+    recovery(false);
+    assert.equal(agent.reopenSessionId, agent.recoveryId);
+    assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 1.");
+    assert.equal(agent.postMessage(report(2)), true);
+    const latest = agent.reopenSessionId;
+    assert.notEqual(latest, agent.recoveryId);
+    recovery(true);
+    assert.equal(agent.reopenSessionId, latest);
+    assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 2.");
+    await agent.submit("Thanks for the reports");
+    assert.equal(agent.reopenSessionId, agent.recoveryId);
+    assert.deepEqual(sessions.loadSession(agent.reopenSessionId).messages, agent.conversation);
+  } finally { await agent.quit(); }
+});
+
+test("enabling recovery before the first checkpoint keeps the only saved report", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
+  const { agent } = await chatAgent();
+  try {
+    assert.equal(agent.postMessage(report(1)), true);
+    const first = agent.reopenSessionId;
+    writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=1\n");
+    assert.equal(agent.reopenSessionId, first);
+    assert.equal(sessions.sessionExists(agent.recoveryId), false);
   } finally { await agent.quit(); }
 });
 
@@ -555,6 +746,79 @@ async function reviewedChat(bot, reply) {
 // Undo on a notice, as the renderer sends it: the bot's id and the notice's version.
 const undoNotice = (notice) => botsData.botActionFromDesktop(notice.name, "restore-notebook", notice.version);
 
+// Complete another writer's change just as this save goes to take the lock.
+function beforeNotebookLock(t, id, change) {
+  const lock = join(BOTS_DIR, `${id}.md.lock`);
+  const write = fs.writeFileSync;
+  let pending = true;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (pending && path === lock) { pending = false; change(); }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test("the first desktop edit after a crash reclaims an abandoned notebook Undo lock without a retry", async () => {
+  const { id } = bots.createBot({ name: "After a crash", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  const lock = join(BOTS_DIR, `${id}.previous.md.lock`);
+  writeFileSync(lock, "{");
+  const stale = new Date(Date.now() - 120_000);
+  utimesSync(lock, stale, stale);
+  assert.equal((await bots.writeNotebookAsync(id, "Next")).changed, true);
+  assert.equal(existsSync(lock), false);
+  assert.equal(bots.restorePreviousNotebook(id), "Original");
+});
+
+test("Undo rechecks the notice after waiting for the notebook lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  bots.writeNotebook(id, "From review");
+  const expect = bots.notebookVersion(id);
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From user"));
+  await assert.rejects(bots.restorePreviousNotebookAsync(id, { expect }), /has changed since then/);
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.restorePreviousNotebook(id), "From review");
+});
+
+test("a notebook save keeps the text it actually replaced for Undo", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From run"));
+  await bots.writeNotebookAsync(id, "From user");
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.restorePreviousNotebook(id), "From run");
+  assert.deepEqual(bots.notebookHistory(id).map((entry) => entry.version), [4, 3, 2, 1]);
+});
+
+test("a scheduled run rechecks for new notebook text under the lock", (t) => {
+  const bot = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.setActiveBotRun(bot.id);
+  bots.botRunPrompt(bot);
+  beforeNotebookLock(t, bot.id, () => bots.writeNotebook(bot.id, "From user"));
+  assert.deepEqual(bots.writeRunNotebook(bot.id, "From run"), { changed: false, conflict: "From user" });
+  assert.equal(bots.readNotebook(bot.id), "From user");
+  assert.equal(bots.writeRunNotebook(bot.id, "From user and run").changed, true);
+});
+
+test("a chat review keeps the queued exchange if another writer wins the notebook lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.recordChatExchange(id, { user: "Skip newsletters", reply: "Yes" });
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From user"));
+  const callModel = async () => ({ text: "SUMMARY: Changed\nNOTEBOOK:\nFrom review" });
+  assert.equal((await reviewBotChat(id, { callModel })).status, "conflict");
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.pendingChat(id).length, 1);
+});
+
+test("a notebook save does not recreate a bot removed while waiting for the lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  beforeNotebookLock(t, id, () => bots.deleteBot(id));
+  await assert.rejects(bots.writeNotebookAsync(id, "Late edit"), /bot/i);
+  assert.ok(!readdirSync(BOTS_DIR).some((name) => name.startsWith(id)));
+});
+
 test("Undo on a notebook notice is refused once the notebook is no longer the one the notice produced", async () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
   bots.writeNotebook(bot.id, "N0: flag client mail.");
@@ -578,10 +842,12 @@ test("Undo on a notebook notice is refused once the notebook is no longer the on
 
 test("Undo on a notebook notice puts back what it replaced, also when that was an empty notebook", async () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  assert.equal(botsData.botsView().bots[0].notebookHasPrevious, false);
   assert.throws(() => bots.restorePreviousNotebook(bot.id), /no earlier notebook version/);
   // The bot's first lesson: there was no notebook before it.
   const first = await reviewedChat(bot, "SUMMARY: Skip Acme newsletters.\nNOTEBOOK:\n- Skip Acme newsletters.");
   assert.equal(bots.readNotebook(bot.id), "- Skip Acme newsletters.");
+  assert.equal(botsData.botsView().bots[0].notebookHasPrevious, true, "the bot page offers undo for the first entry too");
   assert.equal((await undoNotice(first)).bots[0].notebook, "");
   assert.equal(bots.notebookVersion(bot.id), 0);
   // The undo can be undone from the bot's page.

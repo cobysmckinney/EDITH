@@ -82,8 +82,8 @@ function formatMemory(memory) {
   return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
 }
 
-// Parsed records keyed by the directory listing plus each file's size and
-// mtime, so the per-request memory index and repeated lookups do not re-read
+// Parsed records keyed by each file's identity, size and change times,
+// so the per-request memory index and repeated lookups do not re-read
 // and re-parse every file. Saves and deletes invalidate it; external edits
 // change the key.
 let parsedCache = { key: null, records: [] };
@@ -102,7 +102,7 @@ function memoryFiles() {
     const path = join(MEMORY_DIR, file);
     try {
       const stats = statSync(path);
-      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.size}:${stats.mtimeMs}` });
+      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` });
     } catch {}
   }
   return files;
@@ -145,7 +145,7 @@ export function listMemories() {
     // while that successor does; once it is deleted the memory is current again.
     const successor = retires(byName.get(memory.replaced_by), memory) ? memory.replaced_by : successorOf.get(memory.name);
     if (successor) { memory.status = 'replaced'; memory.replaced_by = successor; }
-    else if (memory.replaced_by && !byName.has(memory.replaced_by)) { memory.status = 'active'; memory.replaced_by = undefined; }
+    else if (memory.replaced_by) { memory.status = 'active'; memory.replaced_by = undefined; }
   }
   return memories;
 }
@@ -162,34 +162,47 @@ export function memoryRevision(memory) {
     project, application, observed_at, replaces, learned_from])).digest("hex");
 }
 
+const staleMemory = () => Object.assign(new Error("This memory changed elsewhere. Reopen Memory and review the latest copy before trying again."), { code: "ESTALE" });
+
 function checkRevision(text, expected) {
   if (expected === undefined) return;
   const actual = text === null ? null : memoryRevision(parseMemory(text));
-  if (expected !== actual) throw Object.assign(new Error("This memory changed elsewhere. Reopen Memory and review the latest copy before trying again."), { code: "ESTALE" });
+  if (expected !== actual) throw staleMemory();
+}
+
+// A new successor retires the original without changing its file. Check
+// that derived link too, under the original's lock, before acting on it.
+function checkSuccessor(memory) {
+  const current = readMemory(memory.name);
+  if (!current || current.status !== memory.status || current.replaced_by !== memory.replaced_by) throw staleMemory();
 }
 
 // origin.learnedFrom: the conversation the learning loop took this memory
 // from. It is the host's record, not something a model can set through
 // memory_save, and later edits keep it.
 export function saveMemory(fields, options) {
-  const { memory, created } = memoryToSave(fields, options);
-  const path = writeMemoryFile(memory, SAVE_FAILED);
-  return { ...memory, path, created };
+  const { saved, lockName, change } = memoryToSave(fields, options);
+  try { memoryStore(lockName).update(change); }
+  catch (error) { throw error.code === "ESTALE" ? error : new Error(SAVE_FAILED); }
+  finally { invalidateMemoryCache(); }
+  return saved;
 }
 
 // saveMemory for the desktop's main process: waiting for the file's lock
 // never holds up the window (#915).
 export async function saveMemoryAsync(fields, options) {
-  const { memory, created } = memoryToSave(fields, options);
-  const path = await writeMemoryFileAsync(memory, SAVE_FAILED, options?.expectedRevision);
-  return { ...memory, path, created };
+  const { saved, lockName, change } = memoryToSave(fields, options);
+  try { await updateMemoryAsync(lockName, change); }
+  catch (error) { throw error.code === "ESTALE" ? error : new Error(SAVE_FAILED); }
+  finally { invalidateMemoryCache(); }
+  return saved;
 }
 
 const SAVE_FAILED = 'Memory storage failed; no replacement committed.';
 const DELETE_FAILED = 'Memory storage failed; nothing was deleted.';
 
-// The memory saveMemory writes, after every check: { memory, created }.
-function memoryToSave({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
+// The proposed memory and the check to run under the file lock.
+function memoryToSave({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom, expectedRevision } = {}) {
   if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
   if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
@@ -223,37 +236,23 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
     replaced_by: existing?.replaced_by, learned_from: learnedFrom ?? existing?.learned_from };
-  return { memory, created: !existing };
-}
-
-// One atomic write of a memory's file (a temporary file renamed into place).
-function writeMemoryFile(memory, failure) {
-  const path = join(MEMORY_DIR, `${memory.name}.md`);
-  try {
-    memoryStore(memory.name).replace(formatMemory(memory));
-  } catch {
-    throw new Error(failure);
-  } finally {
-    invalidateMemoryCache();
-  }
-  return path;
-}
-
-// Compare and save under one lock, including the check for a free name.
-async function writeMemoryFileAsync(memory, failure, expectedRevision) {
-  const path = join(MEMORY_DIR, `${memory.name}.md`);
-  try {
-    await memoryStore(memory.name).updateAsync(text => {
-      checkRevision(text, expectedRevision);
-      return formatMemory(memory);
-    });
-  } catch (error) {
-    if (error.code === "ESTALE") throw error;
-    throw new Error(failure);
-  } finally {
-    invalidateMemoryCache();
-  }
-  return path;
+  // Provenance and date checks apply to the record we just read. Another
+  // writer can change it (or claim a free name) before we get the lock.
+  const revision = expectedRevision === undefined ? (existing ? memoryRevision(existing) : null) : expectedRevision;
+  const change = text => {
+    checkRevision(text, revision);
+    return formatMemory(memory);
+  };
+  const saved = { ...memory, path: join(MEMORY_DIR, `${name}.md`), created: !existing };
+  if (!replaced || alreadyReplacedByThis) return { saved, lockName: name, change };
+  // Two proposals can use different new names for the same original.
+  // Serialize them on that original and commit only the successor file.
+  const replacedRevision = memoryRevision(replaced);
+  return { saved, lockName: replaced.name, change(text) {
+    checkRevision(text, replacedRevision);
+    checkSuccessor(replaced);
+    memoryStore(name).update(change, { waitMs: 0 });
+  } };
 }
 
 // Deleting B from a chain A <- B <- C must not bring A back as current: C
@@ -270,11 +269,15 @@ export function deleteMemory(name) {
 // deleteMemory for the desktop's main process (#915).
 export async function deleteMemoryAsync(name, expectedRevision) {
   const deletion = memoryDeletion(name, expectedRevision);
+  await updateMemoryAsync(name, deletion.change);
+  return deletion.result();
+}
+
+async function updateMemoryAsync(name, change) {
   const deadline = Date.now() + 5000;
   for (;;) {
     try {
-      await memoryStore(name).updateAsync(deletion.change, { waitMs: Math.max(0, deadline - Date.now()) });
-      return deletion.result();
+      return await memoryStore(name).updateAsync(change, { waitMs: Math.max(0, deadline - Date.now()) });
     } catch (error) {
       if (error.code !== "ELOCKED" || Date.now() >= deadline) throw error;
       // The successor was busy. Drop the first lock and yield before
@@ -298,11 +301,16 @@ function memoryDeletion(name, expectedRevision) {
   let result;
   const change = text => {
     checkRevision(text, revision);
-    if (previous && successor) {
+    checkSuccessor(memory);
+    if (successor) {
       try {
         memoryStore(successor.name).update(current => {
           checkRevision(current, successorRevision);
-          return formatMemory({ ...successor, replaces: previous.name });
+          // Deleting the oldest link detaches its successor. Otherwise
+          // reusing the name would immediately retire a different memory.
+          // Keep the rest of the header and the body exactly as written.
+          return current.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, header =>
+            header.replace(/^replaces:[^\r\n]*(\r?\n)/gm, previous ? `replaces: ${previous.name}$1` : ""));
         }, { waitMs: 0 });
       } catch (error) {
         if (error.code === "ESTALE" || error.code === "ELOCKED") throw error;
@@ -310,6 +318,7 @@ function memoryDeletion(name, expectedRevision) {
       }
     }
     try { memoryStore(memory.name).remove(); } finally { invalidateMemoryCache(); }
+    termCache.delete(memory.name);
     const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
     result = { ...memory, reactivated };
     // The file is gone. Return undefined so the store leaves it empty.
@@ -333,17 +342,15 @@ const hasScope = (context) => Boolean(context.project || context.application);
 
 // A query without a project or application searches every scope (results
 // carry their scope); with one, only that scope and unscoped memories.
-// Word terms of a memory's head (name, description) and body, cached by
-// name and version so repeated searches do not re-tokenize every file.
+// Keep one set of search terms per name. A hand edit can leave both the
+// updated header and the length alone, so compare the actual indexed text.
 const termCache = new Map();
-function memoryTerms(memory) {
-  const key = `${memory.name}\u0000${memory.updated}\u0000${memory.description}\u0000${memory.content.length}`;
-  let terms = termCache.get(key);
-  if (!terms) {
-    if (termCache.size > 2 * MAX_MEMORIES) termCache.clear();
-    terms = { head: new Set(tokenize(`${memory.name.replace(/-/g, " ")} ${memory.description}`)), body: tokenize(memory.content) };
-    termCache.set(key, terms);
-  }
+function memoryTerms({ name, description, content }) {
+  const cached = termCache.get(name);
+  if (cached && cached.description === description && cached.content === content) return cached.terms;
+  if (termCache.size >= 2 * MAX_MEMORIES) termCache.clear();
+  const terms = { head: new Set(tokenize(`${name.replace(/-/g, " ")} ${description}`)), body: tokenize(content) };
+  termCache.set(name, { description, content, terms });
   return terms;
 }
 

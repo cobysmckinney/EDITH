@@ -15,7 +15,7 @@
 // reads it and written through the store; one that is not usable is left
 // out, and the import says so.
 import { readEnv } from "./env-names.js";
-import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -26,6 +26,8 @@ import { psQuote } from "./powershell-quote.js";
 import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
 import { SETTINGS, settingDefinition } from "./settings-registry.js";
+import { parseConfig } from "./config.js";
+import { parseProviders, providerKeyIds } from "./providers.js";
 import { keyStore } from "./key-store.js";
 import { sameAddress } from "./provider-presets.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
@@ -55,6 +57,8 @@ function isSecretSetting(key) {
 }
 
 function stripConfigKeys(text) {
+  // Only a valid settings file can be stripped line by line.
+  parseConfig(text, "config");
   const removed = [];
   const lines = text.split(/\r?\n/).filter((line) => {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
@@ -65,9 +69,9 @@ function stripConfigKeys(text) {
 }
 
 function stripProviderKeys(text) {
-  const saved = JSON.parse(text);
+  const saved = parseProviders(text);
   const removed = [];
-  for (const provider of Array.isArray(saved?.providers) ? saved.providers : []) {
+  for (const provider of saved.providers ?? []) {
     if (provider && typeof provider.apiKey === "string" && provider.apiKey) { provider.apiKey = ""; removed.push(String(provider.name ?? provider.id ?? "provider")); }
   }
   return { text: `${JSON.stringify(saved, null, 2)}\n`, removed };
@@ -77,27 +81,26 @@ function stripProviderKeys(text) {
 // where the file no longer holds them, from the protected store
 // (src/key-store.js; read here, never written to the export's own store).
 function configWithKeys(text, store) {
-  const values = {};
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
-    if (match && !line.trim().startsWith("#")) values[match[1]] = match[2].trim();
-  }
+  const values = parseConfig(text, "config");
   const secrets = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
-  const { values: keys } = store.resolve(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
+  const { values: keys, unavailable } = store.readForExport(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
     binding: key === "API_KEY" ? values.API_URL ?? "" : null })), { sameBinding: sameAddress });
-  const added = secrets.filter((key) => !values[key] && keys.get(`config:${key}`)).map((key) => `${key}=${keys.get(`config:${key}`)}`);
-  return added.length ? `${text.replace(/\s*$/, "")}\n${added.join("\n")}\n` : text;
+  const added = secrets.flatMap((key, i) => keys[i] ? [`${key}=${keys[i]}`] : []);
+  return { text: added.length ? `${text.replace(/\s*$/, "")}\n${added.join("\n")}\n` : text, unavailable };
 }
 
 function providersWithKeys(text, store) {
-  const saved = JSON.parse(text);
-  const providers = (Array.isArray(saved?.providers) ? saved.providers : [])
-    .filter((provider) => provider && typeof provider.id === "string" && typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
-  const { values } = store.resolve(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
+  const saved = parseProviders(text);
+  const ids = providerKeyIds(saved);
+  const providers = [...ids.keys()]
+    .filter((provider) => typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
+  const { values, unavailable } = store.readForExport(providers.map((provider) => ({ name: `provider:${ids.get(provider)}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
     binding: provider.apiUrl })), { sameBinding: sameAddress });
-  for (const provider of providers) if (!provider.apiKey && values.get(`provider:${provider.id}`)) provider.apiKey = values.get(`provider:${provider.id}`);
-  return `${JSON.stringify(saved, null, 2)}\n`;
+  providers.forEach((provider, index) => { if (values[index]) provider.apiKey = values[index]; });
+  return { text: `${JSON.stringify(saved, null, 2)}\n`, unavailable };
 }
+
+const KEYS_UNAVAILABLE = "Some protected API keys could not be read. Enter them again in Settings, AI model.";
 
 // What moves, in ~/.edith. `keys` marks a file whose secrets are removed
 // unless the user asks for them; `withKeys` puts back the ones held in the
@@ -107,16 +110,16 @@ function providersWithKeys(text, store) {
 // The desktop preferences and the browser history are files 6.4 never reads
 // (#826): a 6.4 import of a newer export leaves them out by their ids.
 export const CATEGORIES = Object.freeze([
-  { id: "memory", path: "memory", label: "Memories" },
-  { id: "skills", path: "skills", label: "Skills, with their history" },
-  { id: "learning", path: "learning", label: "Skill versions and learning records" },
-  { id: "tools", path: "tools", label: "Custom tools" },
-  { id: "subagents", path: "subagents", label: "Personal subagents" },
-  { id: "scripts", path: "scripts", label: "Script library" },
-  { id: "sessions", path: "sessions", label: "Saved and recovered conversations" },
+  { id: "memory", path: "memory", directory: true, label: "Memories" },
+  { id: "skills", path: "skills", directory: true, label: "Skills, with their history" },
+  { id: "learning", path: "learning", directory: true, label: "Skill versions and learning records" },
+  { id: "tools", path: "tools", directory: true, label: "Custom tools" },
+  { id: "subagents", path: "subagents", directory: true, label: "Personal subagents" },
+  { id: "scripts", path: "scripts", directory: true, label: "Script library" },
+  { id: "sessions", path: "sessions", directory: true, label: "Saved and recovered conversations" },
   { id: "schedule", path: "schedule.json", label: "Scheduled tasks and bots" },
-  { id: "bots", path: "bots", label: "Bot notebooks" },
-  { id: "runs", path: "schedule-runs", label: "Run reports" },
+  { id: "bots", path: "bots", directory: true, label: "Bot notebooks" },
+  { id: "runs", path: "schedule-runs", directory: true, label: "Run reports" },
   { id: "approvals", path: "approvals.json", label: "Permission rules" },
   { id: "usage", path: "usage.json", label: "Usage totals" },
   { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
@@ -141,48 +144,58 @@ export const NOT_MOVED = Object.freeze([
 ]);
 
 const SKIPPED_FILE = /\.(lock|tmp)$/i;
+// A text file edited on Windows can have a byte-order mark. The stores
+// accept it, so their portable copies and the import checks must too.
+const readText = (path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "");
 
-// Files under a path, for copying: [{ relative, size }]. Links are skipped:
-// an export never follows one out of ~/.edith.
-function listFiles(path, relative = "") {
-  let stats;
-  try { stats = lstatSync(path); } catch { return []; }
-  if (stats.isSymbolicLink()) return [];
-  if (stats.isFile()) return SKIPPED_FILE.test(path) ? [] : [{ relative, size: stats.size }];
-  if (!stats.isDirectory()) return [];
-  return readdirSync(path).sort().flatMap((name) => listFiles(join(path, name), relative ? join(relative, name) : name));
-}
-
-const isLink = (path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
-
-// A link anywhere in an entry, the entry itself included: export skips it,
-// and import must not write through it into the folder it points to.
-function containsLink(path) {
+// Anything inside a destination, including a link or a file the export
+// skips, would otherwise be removed along with a failed import.
+function holdsData(path) {
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (!stats) return false;
-  if (stats.isSymbolicLink()) return true;
-  return stats.isDirectory() && readdirSync(path).some((name) => containsLink(join(path, name)));
+  return !stats.isDirectory() || readdirSync(path).some((name) => holdsData(join(path, name)));
 }
 
-// Data here that an import would replace. A link counts even when it points
-// nowhere or to an empty folder: --replace moves the link aside, never what
-// it points to.
-const holdsData = (path) => listFiles(path).length > 0 || containsLink(path);
+// Config stores have a recovery copy next to the main file. Keep the
+// destination's pair together when replacing a category. A record (such
+// as browser history) never creates or owns a file ending in .bak.
+const CONFIG_STORES = new Set(["schedule", "approvals", "hosts", "bookmarks", "config", "providers", "preferences"]);
+function localPaths(category) {
+  return CONFIG_STORES.has(category.id) ? [category.path, `${category.path}.bak`] : [category.path];
+}
 
-function copyTree(from, to) {
-  let stats;
-  try { stats = lstatSync(from); } catch { return; }
-  if (stats.isSymbolicLink()) return;
-  if (stats.isFile()) {
-    if (SKIPPED_FILE.test(from)) return;
-    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-    // EXCL: never write through an entry that is already there (a link).
-    copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
-    return;
+// Count the files we actually copy. With no destination this is the same
+// walk for an import preview. Never follow a link in either direction.
+function transferTree(source, destination = null, copied = null) {
+  let files = 0, bytes = 0, links = 0;
+  function visit(from, to) {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) { links++; return; }
+    if (stats.isDirectory()) {
+      if (to) {
+        try {
+          mkdirSync(to, { mode: 0o700 });
+          if (copied) rememberCopy(to, copied);
+        } catch (error) {
+          if (error.code !== "EEXIST" || !lstatSync(to).isDirectory()) throw error;
+        }
+      }
+      // A writer can release a lock or rename a temporary file between
+      // listing this folder and statting it. Skip those files by name.
+      for (const entry of readdirSync(from, { withFileTypes: true })) {
+        if (!entry.isDirectory() && SKIPPED_FILE.test(entry.name)) continue;
+        visit(join(from, entry.name), to && join(to, entry.name));
+      }
+    } else if (stats.isFile()) {
+      if (to) {
+        copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
+        bytes += copied ? rememberCopy(to, copied) : lstatSync(to).size;
+      } else bytes += stats.size;
+      files++;
+    }
   }
-  if (!stats.isDirectory()) return;
-  mkdirSync(to, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
+  visit(source, destination);
+  return { files, bytes, links };
 }
 
 // The data folder itself, never a link to it: after the move (#765)
@@ -204,79 +217,173 @@ function folderIsEmpty(folder) {
   try { return readdirSync(folder).length === 0; } catch (error) { return error.code === "ENOENT"; }
 }
 
+function removeExportEntry(path, created) {
+  const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!current) return;
+  if (current.dev !== created.dev || current.ino !== created.ino) throw new Error("Export entry changed.");
+  removeTreeSync(path, { maxRetries: 3 });
+}
+
 // Writes an export of home's ~/.edith into folder (new or empty). Returns
 // { folder, manifest, removedKeys }.
 export function exportData(folder, { home = homedir(), withKeys = false, version = currentRelease(installRoot(fileURLToPath(new URL("../", import.meta.url)))).version, now = new Date() } = {}) {
+  if (typeof withKeys !== "boolean") throw new Error("Choose whether to include API keys.");
   if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
   const target = resolve(folder);
   const source = edithFolder(home);
   if (!existsSync(source)) throw new Error(`There is no Wingman data to export (${source} does not exist).`);
   if (isWithin(source, target)) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
-  mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  // Only this export owns the new data folder. A failed export may
+  // already contain plain-text keys, so clean it up before reporting it.
+  const payload = join(target, DATA_FOLDER);
+  mkdirSync(payload, { mode: 0o700 });
+  const created = lstatSync(payload, { bigint: true });
+  const path = join(target, MANIFEST_NAME);
+  let createdManifest;
+  try {
+    const { manifest, removedKeys } = writeExport(source, payload, { withKeys, version, now });
+    const fd = openSync(path, "wx", 0o600);
+    try {
+      createdManifest = fstatSync(fd, { bigint: true });
+      writeFileSync(fd, `${JSON.stringify(manifest, null, 2)}\n`);
+      fsyncSync(fd);
+    }
+    finally { closeSync(fd); }
+    return { folder: target, manifest, removedKeys };
+  } catch (error) {
+    try {
+      removeExportEntry(payload, created);
+      if (createdManifest) removeExportEntry(path, createdManifest);
+    } catch {
+      throw new Error(`The export failed and could not be fully cleaned up. Check ${target} for partial files.${withKeys ? " They may include plain-text API keys." : ""}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
+function writeExport(source, payload, { withKeys, version, now }) {
   const included = [], removedKeys = [], leftOut = [];
   for (const category of CATEGORIES) {
     const from = join(source, category.path);
-    if (isLink(from)) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
-    const files = listFiles(from);
-    if (!files.length) continue;
-    const to = join(target, DATA_FOLDER, category.path);
+    const stats = lstatSync(from, { throwIfNoEntry: false });
+    if (!stats) continue;
+    if (stats.isSymbolicLink()) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
+    if (category.directory ? !stats.isDirectory() : !stats.isFile()) {
+      leftOut.push(`${category.label}: not exported (the item was not the expected type)`);
+      continue;
+    }
+    const to = join(payload, category.path);
     if (category.portable) {
       let value;
-      try { value = category.portable(readFileSync(from, "utf8"), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
-      writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+      try { value = category.portable(readText(from), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     } else if (category.keys && !withKeys) {
       let stripped;
       // A file that cannot be read cannot have its keys removed: it stays here.
-      try { stripped = category.keys(readFileSync(from, "utf8")); } catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      try { stripped = category.keys(readText(from)); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       const { text, removed } = stripped;
-      writeFileSync(to, text, { mode: 0o600 });
+      writeFileSync(to, text, { mode: 0o600, flag: "wx" });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
     } else if (category.withKeys) {
-      let text;
-      try { text = category.withKeys(readFileSync(from, "utf8"), keyStore({ directory: join(source, "keys") })); }
-      catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
-      writeFileSync(to, text, { mode: 0o600 });
-    } else copyTree(from, to);
-    included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
+      let result;
+      try { result = category.withKeys(readText(from), keyStore({ directory: join(source, "keys") })); }
+      catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      if (result.unavailable && !leftOut.includes(KEYS_UNAVAILABLE)) leftOut.push(KEYS_UNAVAILABLE);
+      writeFileSync(to, result.text, { mode: 0o600, flag: "wx" });
+    } else {
+      const { files, bytes, links } = transferTree(from, to);
+      if (links) leftOut.push(`${category.label}: skipped ${links} ${links === 1 ? "link" : "links"} in the folder`);
+      if (files) included.push({ id: category.id, path: category.path, files, bytes });
+      continue;
+    }
+    included.push({ id: category.id, path: category.path, files: 1, bytes: lstatSync(to).size });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
     categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, AI model"])] };
-  writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  return { folder: target, manifest, removedKeys };
+  return { manifest, removedKeys };
 }
 
 // The export's manifest, checked. Categories are taken from the known list
 // by id, so a manifest can never name a path of its own.
 export function readExport(folder) {
   const source = resolve(String(folder ?? ""));
-  const manifestName = MANIFEST_NAMES.find((name) => existsSync(join(source, name))) ?? MANIFEST_NAME;
+  const entry = (name) => lstatSync(join(source, name), { throwIfNoEntry: false });
+  const manifestName = MANIFEST_NAMES.find(entry) ?? MANIFEST_NAME;
   let manifest;
-  try { manifest = JSON.parse(readFileSync(join(source, manifestName), "utf8")); }
+  try {
+    if (!entry(manifestName)?.isFile()) throw new Error("Not a file.");
+    manifest = JSON.parse(readText(join(source, manifestName)));
+  }
   catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
   if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
   const folders = DATA_FOLDERS[manifestName];
-  const contentFolder = folders.find((name) => existsSync(join(source, name))) ?? folders[0];
+  const contentFolder = folders.find(entry) ?? folders[0];
+  if (!entry(contentFolder)?.isDirectory()) throw new Error(`The data folder in ${source} is missing or is a link. Choose a complete Wingman export.`);
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
-  const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, contentFolder, category.path)));
+  const categories = CATEGORIES.filter((category) => ids.has(category.id));
   const release = [manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
   return { folder: source, contentFolder, manifest, categories, keysIncluded: manifest.keys_included === true,
     createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: release ? release.slice(0, 40) : "" };
 }
 
-// What importing would do here: each category with whether data is already there.
-export function previewImport(folder, { home = homedir() } = {}) {
+// A source can change between the preview and the copy. Check both.
+// Old manifests may not have file counts. No export contains links.
+function checkTransferred(exported, category, { files, links }) {
+  const expected = exported.manifest.categories.find((item) => item?.id === category.id)?.files;
+  if (links || !files || (Number.isSafeInteger(expected) && files < expected)) {
+    throw new Error(`The export is incomplete for ${category.label}.`);
+  }
+}
+
+function checkImportSource(exported, category, now, values) {
+  const from = join(exported.folder, exported.contentFolder, category.path);
+  const stats = lstatSync(from);
+  if (category.directory) {
+    if (!stats.isDirectory()) throw new Error("Not a portable folder.");
+    checkTransferred(exported, category, transferTree(from));
+  } else {
+    if (!stats.isFile()) throw new Error("Not a file.");
+    if (category.portable) {
+      const value = category.portable(readText(from), now.getTime());
+      values?.set(category.id, value);
+    } else if (category.id === "config") parseConfig(readText(from), from);
+    else if (category.id === "providers") parseProviders(readText(from));
+    else if (category.path.endsWith(".json")) JSON.parse(readText(from));
+  }
+}
+
+// Both the command shown in Settings and the import itself use the same
+// checks. Only the actual import keeps the checked values to write.
+function planImport(folder, home, now, values) {
   const exported = readExport(folder);
   const target = edithFolder(home);
-  const categories = exported.categories.map((category) => ({ id: category.id, label: category.label, path: category.path,
-    conflict: holdsData(join(target, category.path)) }));
-  return { ...exported, categories };
+  const categories = [], unusable = [];
+  // Recognize our own warning without displaying arbitrary manifest text.
+  const omissions = exported.manifest.not_moved;
+  if (Array.isArray(omissions) && omissions.includes(KEYS_UNAVAILABLE)) unusable.push(KEYS_UNAVAILABLE);
+  for (const category of exported.categories) {
+    try { checkImportSource(exported, category, now, values); }
+    catch {
+      const reason = category.directory ? "the folder in the export is incomplete, unreadable or contains links" : "the file in the export could not be read";
+      unusable.push(`${category.label}: not imported (${reason}).`);
+      continue;
+    }
+    const conflict = localPaths(category).some((path) => holdsData(join(target, path)));
+    categories.push({ id: category.id, label: category.label, path: category.path, conflict });
+  }
+  return { ...exported, categories, unusable };
+}
+
+export function previewImport(folder, { home = homedir() } = {}) {
+  return planImport(folder, home, new Date());
 }
 
 // Scheduled tasks whose working folder does not exist on this computer.
 function missingJobFolders(home) {
   let jobs = [];
-  try { jobs = JSON.parse(readFileSync(join(edithFolder(home), "schedule.json"), "utf8")); } catch { return []; }
+  try { jobs = JSON.parse(readText(join(edithFolder(home), "schedule.json"))); } catch { return []; }
   const list = Array.isArray(jobs) ? jobs : Array.isArray(jobs?.jobs) ? jobs.jobs : [];
   return list.filter((job) => typeof job?.workspace === "string" && job.workspace && !existsSync(job.workspace))
     .map((job) => `${String(job.name ?? job.id).slice(0, 80)} (${job.workspace.slice(0, 200)})`);
@@ -286,7 +393,7 @@ function missingJobFolders(home) {
 // out because their file in the export could not be used.
 function redoList(imported, keysIncluded, home, unusable = []) {
   const ids = new Set(imported.map((category) => category.id));
-  const redo = unusable.map((category) => `${category.label}: not imported (the file in the export could not be read).`);
+  const redo = [...unusable];
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, AI model (the export did not include them).");
   redo.push("Sign in to Microsoft 365 again in Settings, Accounts, if you used it.");
   redo.push("Sign in again to the websites you used in Wingman's browser.");
@@ -296,22 +403,67 @@ function redoList(imported, keysIncluded, home, unusable = []) {
   return redo;
 }
 
-// Puts ~/.edith back as it was after an import failed partway: removes what
-// was copied in and moves what was moved aside back. Returns false when it
-// could not, and the backup folder then still holds the user's data.
+// Rollback owns this entire folder, so it must never share a previous
+// backup, even if the clock repeats a timestamp or the name is a link.
+function newImportBackup(target, now) {
+  const stem = join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`);
+  for (let index = 1; ; index++) {
+    const folder = index === 1 ? stem : `${stem}-${index}`;
+    try { mkdirSync(folder, { mode: 0o700 }); return folder; }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+}
+
+// Record only entries the import actually created. Another program can
+// add files even to a new folder or change a copy before a later failure.
+function rememberCopy(path, copied) {
+  const stats = lstatSync(path, { bigint: true });
+  const { dev, ino, size, mtimeNs } = stats;
+  copied.push({ path, dev, ino, size, mtimeNs, directory: stats.isDirectory() });
+  return Number(size);
+}
+
 function undoImport(target, backup, copied, movedAside) {
-  try {
-    // A category that was copied into held no files and no link (or it was
-    // moved aside first), so removing it removes only what the import wrote.
-    for (const category of copied) {
-      removeTreeSync(join(target, category.path));
-      // A store write keeps a copy beside a config file; the store makes it again from the file.
-      if (CATEGORIES.find((entry) => entry.id === category.id)?.restore) rmSync(join(target, `${category.path}.bak`), { force: true });
-    }
-    for (const category of [...movedAside].reverse()) renameSync(join(backup, category.path), join(target, category.path));
-    if (backup) removeTreeSync(backup);
-    return true;
-  } catch { return false; }
+  let undone = true;
+  for (const entry of copied.reverse()) {
+    try {
+      const current = lstatSync(entry.path, { bigint: true, throwIfNoEntry: false });
+      if (!current) continue;
+      if (current.dev !== entry.dev || current.ino !== entry.ino ||
+          (!entry.directory && (current.size !== entry.size || current.mtimeNs !== entry.mtimeNs))) {
+        undone = false;
+        continue;
+      }
+      // Only remove a folder if all its children were ours and are gone.
+      if (entry.directory) rmdirSync(entry.path);
+      else removeTreeSync(entry.path);
+    } catch { undone = false; }
+  }
+  let remaining = null;
+  for (const path of movedAside.reverse()) {
+    const to = join(target, path);
+    try {
+      if (lstatSync(to, { throwIfNoEntry: false })) { remaining = backup; continue; }
+      renameSync(join(backup, path), to);
+    } catch { remaining = backup; }
+  }
+  if (backup && !remaining) {
+    try { rmdirSync(backup); } catch { /* keep an unexpected file */ }
+  }
+  return { undone: undone && !remaining, remaining };
+}
+
+function importCategory(preview, category, target, values, copied) {
+  const to = join(target, category.path);
+  if (!values.has(category.id)) {
+    const from = join(preview.folder, preview.contentFolder, category.path);
+    checkTransferred(preview, category, transferTree(from, to, copied));
+    return;
+  }
+  const paths = localPaths(category).map((path) => join(target, path));
+  if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) throw new Error(`${category.label} changed during import.`);
+  CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), to);
+  for (const path of paths) if (existsSync(path)) rememberCopy(path, copied);
 }
 
 // Imports folder into home's ~/.edith. Throws, changing nothing, when data is
@@ -319,20 +471,10 @@ function undoImport(target, backup, copied, movedAside) {
 // cannot be done either, the error names the backup folder that holds what
 // was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
-  const preview = previewImport(folder, { home });
-  // Store files are checked before anything here is moved or written. Like
-  // every copy, an import never follows a link out of the export.
-  const values = new Map(), unusable = [];
-  for (const category of preview.categories) {
-    const known = CATEGORIES.find((entry) => entry.id === category.id);
-    if (!known.portable) continue;
-    const from = join(preview.folder, preview.contentFolder, category.path);
-    try {
-      if (!lstatSync(from).isFile()) throw new Error("Not a file.");
-      values.set(category.id, known.portable(readFileSync(from, "utf8"), now.getTime()));
-    } catch { unusable.push(category); }
-  }
-  const categories = preview.categories.filter((category) => !unusable.includes(category));
+  if (typeof replace !== "boolean") throw new Error("Choose whether to replace existing data.");
+  const values = new Map();
+  const preview = planImport(folder, home, now, values);
+  const { categories, unusable } = preview;
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = categories.filter((category) => category.conflict);
   if (conflicts.length && !replace) {
@@ -341,25 +483,23 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   }
   const target = edithFolder(home);
   mkdirSync(target, { recursive: true, mode: 0o700 });
-  const backup = conflicts.length ? join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`) : null;
+  const backup = conflicts.length ? newImportBackup(target, now) : null;
   const movedAside = [], copied = [];
   try {
-    for (const category of conflicts) {
-      mkdirSync(dirname(join(backup, category.path)), { recursive: true, mode: 0o700 });
-      renameSync(join(target, category.path), join(backup, category.path));
-      movedAside.push(category);
+    for (const path of conflicts.flatMap(localPaths)) {
+      const from = join(target, path);
+      if (!lstatSync(from, { throwIfNoEntry: false })) continue;
+      mkdirSync(dirname(join(backup, path)), { recursive: true, mode: 0o700 });
+      renameSync(from, join(backup, path));
+      movedAside.push(path);
     }
-    for (const category of categories) {
-      copied.push(category);
-      if (values.has(category.id)) CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), join(target, category.path));
-      else copyTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path));
-    }
+    for (const category of categories) importCategory(preview, category, target, values, copied);
   } catch (error) {
-    const undone = undoImport(target, backup, copied, movedAside);
+    const { undone, remaining } = undoImport(target, backup, copied, movedAside);
     const outcome = undone ? "Nothing was imported; your data here is as it was."
-      : backup ? `The import is incomplete. What it replaced is in ${backup}: move it back into ${target} to restore it.`
-        : `The import is incomplete: remove what it copied into ${target} (${copied.map((category) => category.path).join(", ")}) and import again.`;
-    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: undone ? null : backup });
+      : remaining ? `The import is incomplete. What it replaced is in ${remaining}. Check the files in ${target} before restoring them.`
+        : `The import is incomplete. Check for changed files in ${target} before importing again.`;
+    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: remaining });
   }
   return { imported: categories, backup, redo: redoList(categories, preview.keysIncluded, home, unusable) };
 }
@@ -401,7 +541,7 @@ export function runTransfer(mode, args = [], options = {}) {
       const withKeys = args.includes("--with-keys");
       const { folder: written, manifest, removedKeys } = exportData(folder, { home, withKeys });
       write([`Exported to ${written}:`, ...manifest.categories.map((entry) => `  ${CATEGORIES.find((category) => category.id === entry.id).label}  (${entry.files} ${entry.files === 1 ? "file" : "files"}, ${formatSize(entry.bytes)})`),
-        "", withKeys ? "API keys are included, in plain text. Keep this folder private and delete it once imported."
+        "", withKeys ? "Any API keys in this export are in plain text. Keep this folder private and delete it once imported."
           : `API keys were left out${removedKeys.length ? ` (${removedKeys.join(", ")})` : ""}. Add --with-keys to include them.`,
         "", "Not in the export:", ...manifest.not_moved.map((line) => `  ${line}`)].join("\n"));
       return 0;
@@ -464,7 +604,7 @@ export function importPreviewForDesktop(folder, { home = homedir(), platform = p
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
     dataFolder: dataDirLabel(dataDir({ home }), { home }),
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
-    command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...NOT_MOVED] };
+    command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...preview.unusable, ...NOT_MOVED] };
 }
 
 export function runTransferCli(mode, args) {
