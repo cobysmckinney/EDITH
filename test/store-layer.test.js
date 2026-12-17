@@ -487,6 +487,19 @@ test("the Bots page's notebook edit, Undo and Restore, and the run-report marker
   assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
 });
 
+test("deleting a bot waits for a last notebook, chat or report save before removing its files", async () => {
+  const bots = await import("../src/bots.js");
+  for (const [suffix, text] of [[".md", "Last notes."], [".chat.json", '{"exchanges":[]}'], [".reported", "2026-03-01T08:00:00.000Z"]]) {
+    const { id } = bots.createBot({ name: "Leaving", mission: "Keep notes." });
+    const file = join(BOTS_DIR, id + suffix);
+    const { ticks } = await whileLocked(file, () => bots.deleteBotAsync(id), { text });
+    assert.ok(!existsSync(file), `the last ${suffix} write did not outlive deletion`);
+    assert.ok(ticks > 0, "the window kept running during deletion");
+    await assert.rejects(bots.markRunsReportedAsync(id, "2026-03-01T08:00:00.000Z"), /No bot/);
+    assert.ok(!readdirSync(BOTS_DIR).some((name) => name.startsWith(id)));
+  }
+});
+
 test("Undo on a saved-memory notice waits for another process's lock without holding up the window", async () => {
   const data = await import("../src/desktop/data.js");
   const { saveMemory, readMemory: readSaved } = await import("../src/memory.js");

@@ -29,6 +29,7 @@ import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { defineStore, writeWholeFile } from "./core/store.js";
+import { withStoreLock, withStoreLockAsync } from "./store-file.js";
 import { clipLine } from "./plain-text.js";
 import { refusedStepsLine } from "./approval-wording.js";
 
@@ -222,22 +223,24 @@ export async function queueBotRunAsync(id, now = Date.now()) {
 // runs are removed with the job (removeScheduledJob).
 export function deleteBot(id) {
   requireBot(id);
-  return removeBotFiles(id, removeScheduledJob(id));
+  const removed = removeScheduledJob(id);
+  for (const store of botStores(id)) withStoreLock(store.path(), store.remove);
+  removeTreeSync(historyDirectory(id));
+  return removed;
 }
 
 export async function deleteBotAsync(id) {
   requireBot(id);
-  return removeBotFiles(id, await removeScheduledJobAsync(id));
-}
-
-function removeBotFiles(id, removed) {
-  // With the copies the store layer kept of them.
-  notebookStore(notebookPath(id)).remove();
-  previousNotebookStore(id).remove();
-  pendingChatStore(id).remove();
-  reportedStore(id).remove();
+  const removed = await removeScheduledJobAsync(id);
+  for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   return removed;
+}
+
+// Once the job is gone, let writers already holding their locks finish
+// before removing what they saved. Later writers check the job under lock.
+function botStores(id) {
+  return [notebookStore(notebookPath(id)), previousNotebookStore(id), pendingChatStore(id), reportedStore(id)];
 }
 
 export function readNotebook(id) {
@@ -572,18 +575,19 @@ export function unreportedRuns(id) {
 // The chat was given the report of the run that started at `started`, and
 // with it every earlier one.
 export function markRunsReported(id, started) {
-  reportedStore(id).update(reportedChange(started));
+  reportedStore(id).update(reportedChange(id, started));
 }
 
 // The same for the desktop's main process, which places the reports (#915).
 export async function markRunsReportedAsync(id, started) {
-  await reportedStore(id).updateAsync(reportedChange(started));
+  await reportedStore(id).updateAsync(reportedChange(id, started));
 }
 
 // The marker only moves forward; the change runs under the marker's lock.
-function reportedChange(started) {
+function reportedChange(id, started) {
   if (typeof started !== "string" || !RUN_STARTED.test(started)) throw new Error("Invalid run.");
   return (stored) => {
+    requireBot(id);
     const through = (stored ?? "").trim();
     return RUN_STARTED.test(through) && started <= through ? undefined : `${started}\n`;
   };
@@ -664,6 +668,7 @@ export function recordChatExchange(id, { user, reply }, now = Date.now()) {
   if (!said) return pendingChat(id);
   const answer = exchangeText(reply);
   return changePendingChat(id, (exchanges) => {
+    requireBot(id);
     // Reviews clear through a timestamp. Assign it under the queue lock so
     // two windows writing in the same millisecond get distinct cutoffs.
     const previous = exchanges.at(-1);
