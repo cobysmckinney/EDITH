@@ -495,6 +495,51 @@ test("two pending saves cannot both claim the same new memory", async () => {
   memoryDeleteTool({ name: fields.name });
 });
 
+test("only one proposed successor can retire an active memory", async (t) => {
+  const { saveMemory, saveMemoryAsync, readMemory } = await import("../src/memory.js");
+  const original = { name: "race-origin", description: "Meeting day", content: "Friday" };
+  const proposed = { ...original, name: "race-one", replaces: original.name, content: "Saturday" };
+  const other = { ...proposed, name: "race-two", content: "Sunday" };
+  t.after(() => { for (const { name } of [other, proposed, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+  saveMemory(original);
+  const outcomes = await Promise.allSettled([saveMemoryAsync(proposed), saveMemoryAsync(other)]);
+  assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(outcomes.find(result => result.status === "rejected").reason.code, "ESTALE");
+  const winner = readMemory(original.name).replaced_by;
+  assert.ok([proposed.name, other.name].includes(winner));
+  assert.equal(readMemory(winner).status, "active");
+  assert.equal(readMemory(winner === proposed.name ? other.name : proposed.name), null);
+});
+
+test("a queued replacement cannot retire a newer explicit edit or a deleted record", async (t) => {
+  const { saveMemory, saveMemoryAsync, readMemory, deleteMemory } = await import("../src/memory.js");
+  for (const remove of [false, true]) {
+    const original = { name: remove ? "late-gone" : "late-edit", description: "Meeting day", content: "Tuesday" };
+    const next = { ...original, name: original.name + "-next", content: "Wednesday", replaces: original.name };
+    t.after(() => { for (const { name } of [next, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+    saveMemory(original);
+    const pending = saveMemoryAsync(next);
+    if (remove) deleteMemory(original.name);
+    else saveMemory({ ...original, provenance: "user-explicit", content: "Monday" });
+    await assert.rejects(pending, { code: "ESTALE" });
+    assert.equal(readMemory(next.name), null);
+    if (!remove) assert.equal(readMemory(original.name).status, "active");
+  }
+});
+
+test("a queued Forget does not orphan the successor added before it acquired the lock", async (t) => {
+  const { saveMemory, readMemory, deleteMemoryAsync } = await import("../src/memory.js");
+  const original = { name: "forget-active", description: "Meeting day", content: "Friday" };
+  const next = { ...original, name: "forget-active-next", content: "Saturday", replaces: original.name };
+  t.after(() => { for (const { name } of [next, original]) if (readMemory(name)) memoryDeleteTool({ name }); });
+  saveMemory(original);
+  const pending = deleteMemoryAsync(original.name);
+  saveMemory(next);
+  await assert.rejects(pending, { code: "ESTALE" });
+  assert.equal(readMemory(original.name).replaced_by, next.name);
+  assert.equal(readMemory(next.name).replaces, original.name);
+});
+
 test("memory search notices a replacement with the same size and modification time", () => {
   const fields = { name: "copied-choice", description: "Colour", content: "Blue" };
   assert.equal(memorySaveTool(fields).action, "memory_created");

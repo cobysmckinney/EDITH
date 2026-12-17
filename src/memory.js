@@ -162,27 +162,40 @@ export function memoryRevision(memory) {
     project, application, observed_at, replaces, learned_from])).digest("hex");
 }
 
+const staleMemory = () => Object.assign(new Error("This memory changed elsewhere. Reopen Memory and review the latest copy before trying again."), { code: "ESTALE" });
+
 function checkRevision(text, expected) {
   if (expected === undefined) return;
   const actual = text === null ? null : memoryRevision(parseMemory(text));
-  if (expected !== actual) throw Object.assign(new Error("This memory changed elsewhere. Reopen Memory and review the latest copy before trying again."), { code: "ESTALE" });
+  if (expected !== actual) throw staleMemory();
+}
+
+// A new successor retires the original without changing its file. Check
+// that derived link too, under the original's lock, before acting on it.
+function checkSuccessor(memory) {
+  const current = readMemory(memory.name);
+  if (!current || current.status !== memory.status || current.replaced_by !== memory.replaced_by) throw staleMemory();
 }
 
 // origin.learnedFrom: the conversation the learning loop took this memory
 // from. It is the host's record, not something a model can set through
 // memory_save, and later edits keep it.
 export function saveMemory(fields, options) {
-  const { memory, created, change } = memoryToSave(fields, options);
-  const path = writeMemoryFile(memory, change);
-  return { ...memory, path, created };
+  const { saved, lockName, change } = memoryToSave(fields, options);
+  try { memoryStore(lockName).update(change); }
+  catch (error) { throw error.code === "ESTALE" ? error : new Error(SAVE_FAILED); }
+  finally { invalidateMemoryCache(); }
+  return saved;
 }
 
 // saveMemory for the desktop's main process: waiting for the file's lock
 // never holds up the window (#915).
 export async function saveMemoryAsync(fields, options) {
-  const { memory, created, change } = memoryToSave(fields, options);
-  const path = await writeMemoryFileAsync(memory, change);
-  return { ...memory, path, created };
+  const { saved, lockName, change } = memoryToSave(fields, options);
+  try { await updateMemoryAsync(lockName, change); }
+  catch (error) { throw error.code === "ESTALE" ? error : new Error(SAVE_FAILED); }
+  finally { invalidateMemoryCache(); }
+  return saved;
 }
 
 const SAVE_FAILED = 'Memory storage failed; no replacement committed.';
@@ -230,35 +243,16 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
     checkRevision(text, revision);
     return formatMemory(memory);
   };
-  return { memory, created: !existing, change };
-}
-
-// One atomic write of a memory's file (a temporary file renamed into place).
-function writeMemoryFile(memory, change) {
-  const path = join(MEMORY_DIR, `${memory.name}.md`);
-  try {
-    memoryStore(memory.name).update(change);
-  } catch (error) {
-    if (error.code === "ESTALE") throw error;
-    throw new Error(SAVE_FAILED);
-  } finally {
-    invalidateMemoryCache();
-  }
-  return path;
-}
-
-// Compare and save under one lock, including the check for a free name.
-async function writeMemoryFileAsync(memory, change) {
-  const path = join(MEMORY_DIR, `${memory.name}.md`);
-  try {
-    await memoryStore(memory.name).updateAsync(change);
-  } catch (error) {
-    if (error.code === "ESTALE") throw error;
-    throw new Error(SAVE_FAILED);
-  } finally {
-    invalidateMemoryCache();
-  }
-  return path;
+  const saved = { ...memory, path: join(MEMORY_DIR, `${name}.md`), created: !existing };
+  if (!replaced || alreadyReplacedByThis) return { saved, lockName: name, change };
+  // Two proposals can use different new names for the same original.
+  // Serialize them on that original and commit only the successor file.
+  const replacedRevision = memoryRevision(replaced);
+  return { saved, lockName: replaced.name, change(text) {
+    checkRevision(text, replacedRevision);
+    checkSuccessor(replaced);
+    memoryStore(name).update(change, { waitMs: 0 });
+  } };
 }
 
 // Deleting B from a chain A <- B <- C must not bring A back as current: C
@@ -275,11 +269,15 @@ export function deleteMemory(name) {
 // deleteMemory for the desktop's main process (#915).
 export async function deleteMemoryAsync(name, expectedRevision) {
   const deletion = memoryDeletion(name, expectedRevision);
+  await updateMemoryAsync(name, deletion.change);
+  return deletion.result();
+}
+
+async function updateMemoryAsync(name, change) {
   const deadline = Date.now() + 5000;
   for (;;) {
     try {
-      await memoryStore(name).updateAsync(deletion.change, { waitMs: Math.max(0, deadline - Date.now()) });
-      return deletion.result();
+      return await memoryStore(name).updateAsync(change, { waitMs: Math.max(0, deadline - Date.now()) });
     } catch (error) {
       if (error.code !== "ELOCKED" || Date.now() >= deadline) throw error;
       // The successor was busy. Drop the first lock and yield before
@@ -303,6 +301,7 @@ function memoryDeletion(name, expectedRevision) {
   let result;
   const change = text => {
     checkRevision(text, revision);
+    checkSuccessor(memory);
     if (successor) {
       try {
         memoryStore(successor.name).update(current => {
