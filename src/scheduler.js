@@ -493,7 +493,7 @@ function unreadableSchedule(entry, error) {
 }
 
 function markStarted(job, now) {
-  let claimed = false;
+  let claimed = null;
   let unreadable = false;
   updateJobs((jobs) => jobs.map((entry) => {
     if (entry.id !== job.id) return entry;
@@ -511,7 +511,9 @@ function markStarted(job, now) {
     let next;
     try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry, now) : null; }
     catch (error) { unreadable = true; return unreadableSchedule(entry, error); }
-    claimed = true;
+    // The user may have edited this very slot while an earlier job ran
+    // or the network check was pending. Use the entry we claimed.
+    claimed = entry;
     // A bot with no further slot stays active and waits to be run again.
     return { ...withoutChild(rest), last_run_at: new Date(now).toISOString(), last_status: "running",
       next_run_at: next, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
@@ -705,9 +707,10 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     for (const { job, result, kept } of [...unfinished.values()]) finishJob(job, result, kept);
   }
 
-  async function runDue(job) {
+  async function runDue(candidate) {
     const started = Date.now();
-    if (!markStarted(job, started)) return;
+    const job = markStarted(candidate, started);
+    if (!job) return;
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
@@ -814,6 +817,8 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       for (const job of due) {
         if (stopped) break;
         if (!await networkAllows(job) || stopped) continue;
+        // Pause scheduling applies even to jobs already listed as due.
+        if (!readTunables().tunables.schedulerEnabled) break;
         await runIsolated(job);
         networkCheck = null;
       }

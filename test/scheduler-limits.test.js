@@ -199,6 +199,45 @@ test("the network is checked once per round of due runs, not once per run", asyn
   } finally { loop.stop(); }
 });
 
+test("Pause scheduling during a network check or an earlier run keeps the remaining slots", async () => {
+  const first = dueJob("First");
+  const second = dueJob("Second");
+  let pauseOnCheck = true;
+  const runs = [];
+  const pause = () => writeFileSync(CONFIG_PATH, "SCHEDULER_ENABLED=0\n");
+  const resume = () => writeFileSync(CONFIG_PATH, "SCHEDULER_ENABLED=1\n");
+  const loop = scheduler.startScheduler({
+    networkReady: async () => { if (pauseOnCheck) pause(); return true; },
+    runJob: async (entry) => { runs.push(entry.id); pause(); return { outcome: "Finished" }; },
+  });
+  try {
+    await loop.tick();
+    assert.deepEqual(runs, []);
+    assert.deepEqual(schedule.readJobs(), [first, second]);
+    resume();
+    pauseOnCheck = false;
+    await loop.tick();
+    assert.deepEqual(runs, [first.id]);
+    assert.deepEqual(schedule.findJob(second.id), second);
+    resume();
+    await loop.tick();
+    assert.deepEqual(runs, [first.id, second.id]);
+  } finally { loop.stop(); }
+});
+
+test("a job edited during the network check runs and reports under its new name", async () => {
+  const job = dueJob();
+  const seen = [];
+  const loop = scheduler.startScheduler({
+    networkReady: async () => { schedule.updateJob(job.id, { name: "Updated", prompt: "New instructions." }); return true; },
+    runJob: async (entry) => { seen.push(entry.prompt); return { outcome: "Crashed" }; },
+    onEvent: (event) => seen.push(event.job.name),
+    notify: async (notice) => seen.push(notice.title),
+  });
+  try { await loop.tick(); } finally { loop.stop(); }
+  assert.deepEqual(seen, ["Updated", "New instructions.", "Wingman · Updated", "Updated"]);
+});
+
 test("a run waits for the network at most its limit of waking time, then runs and reports itself", async () => {
   const job = dueJob();
   const { runs, loop, tick } = fakeScheduler({ networkWaitMs: 15 * MINUTE });
