@@ -132,6 +132,13 @@ test("parent", async (t) => { await t.test("child fails", () => { throw new Erro
   assert.doesNotMatch(JSON.stringify(report), /secret detail|nested/);
 });
 
+test("tests that start installed PowerShell hosts use the limited-concurrency process lane", () => {
+  for (const name of readdirSync(TEST_FOLDER).filter((name) => name.endsWith(".test.js"))) {
+    const source = readFileSync(new URL(name, TEST_FOLDER), "utf8");
+    if (/from ["']\.\/powershells\.js["']/.test(source)) assert.ok(PROCESS_LANE.includes(name), name);
+  }
+});
+
 test("the powershell lane names test files that start processes, once each", () => {
   const files = new Set(readdirSync(TEST_FOLDER));
   for (const name of POWERSHELL_LANE) assert.ok(files.has(name) && PROCESS_LANE.includes(name), name);
