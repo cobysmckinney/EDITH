@@ -12,10 +12,12 @@ import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { removeTreeSync } from '../../src/core/remove-tree.js';
+import { useDesktopFixture } from '../../scripts/desktop-fixture.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { SCENARIOS } from './scenarios.js';
+import { assertRecordingPrivate } from './recording-privacy.js';
 
 const OUTPUT = fileURLToPath(new URL('./recorded.json', import.meta.url));
 const MODEL = 'qwen3-235b-a22b';
@@ -23,16 +25,15 @@ const SHOWN_HOME = 'C:\\Users\\alex';
 const realHome = os.homedir();
 const realUser = os.userInfo().username;
 
-const fixture = mkdtempSync(join(os.tmpdir(), 'wingman-site-'));
+const realTemp = os.tmpdir();
+const fixture = mkdtempSync(join(realTemp, 'wingman-site-'));
 const home = join(fixture, 'alex');
 mkdirSync(home);
 os.homedir = () => home;
 // The workspace is the working folder: the fixture home, not this checkout.
 process.chdir(home);
 syncBuiltinESMExports();
-// A data folder chosen for this computer would replace the fixture's.
-delete process.env.WINGMAN_HOME;
-app.setPath('userData', join(fixture, 'electron'));
+useDesktopFixture(app, fixture, { home });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // --- Files the scenarios work on --------------------------------------------
@@ -173,13 +174,6 @@ function sanitize(value, forms) {
   return value;
 }
 
-function assertPrivate(text) {
-  const leaks = [realHome, realHome.replaceAll('\\', '/'), realUser, os.tmpdir(), fixture, 'site-fixture']
-    .filter(value => value && value.length > 2 && text.toLowerCase().includes(value.toLowerCase()));
-  const shortName = /[A-Z]:\\Users\\(?!alex\\|alex"|Public)[^\\"]+/i.exec(text.replaceAll('\\\\', '\\'));
-  if (leaks.length || shortName) throw new Error(`The recording still contains local details (${[...leaks, shortName?.[0]].filter(Boolean).length} found); not saved.`);
-}
-
 // --- Recording ---------------------------------------------------------------------
 // Runs after this module loads: Electron emits ready only then.
 async function record() {
@@ -271,7 +265,7 @@ try {
   const recording = sanitize({ format: 1, model: MODEL, recordedAt: new Date().toISOString(), data, scenarios }, homeForms());
   const text = `${JSON.stringify(recording)}\n`;
   if (process.env.WINGMAN_TEST_RECORD_REJECTED) writeFileSync(process.env.WINGMAN_TEST_RECORD_REJECTED, text);
-  assertPrivate(text);
+  assertRecordingPrivate(text, { home: realHome, user: realUser, temp: realTemp, fixture });
   writeFileSync(OUTPUT, text);
   console.log(`Saved ${scenarios.length} scenarios and ${Object.keys(data).length} data views to ${OUTPUT} (${(text.length / 1024).toFixed(0)} KB).`);
   status = 0;
