@@ -12,13 +12,20 @@ import { everyPowerShell, spawnPowerShellSync } from './powershells.js';
 const script = fileURLToPath(new URL('../scripts/install-wingman.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
 const icon = (extension) => fileURLToPath(new URL(`../src/desktop/icons/wingman.${extension}`, import.meta.url));
-const bash = spawnSync('bash', ['--version']).status === 0;
+// Windows' bash.exe can be the WSL launcher. These tests need a shell
+// that sees Windows paths and runs the installer's Windows branch.
+const candidates = process.platform === 'win32'
+  ? [process.env.ProgramFiles && join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe'), 'bash']
+  : ['bash'];
+const bash = candidates.find(command => command && spawnSync(command, process.platform === 'win32'
+  ? ['-c', 'case $(uname -s) in MINGW*|MSYS*|CYGWIN*) exit 0;; *) exit 1;; esac']
+  : ['--version']).status === 0);
 const supported = bash && ['win32', 'linux'].includes(process.platform);
 
 function run(args, dirs, extra = {}) {
   // Git Bash understands forward-slash Windows paths (C:/...) in variables.
   const toBash = (path) => path.replaceAll('\\', '/');
-  return spawnSync('bash', [toBash(script), ...args], {
+  return spawnSync(bash, [toBash(script), ...args], {
     encoding: 'utf8',
     env: { ...process.env, EDITH_NODE: toBash(process.execPath), EDITH_SHORTCUT_DIRS: dirs.join(';'), ...extra },
   });
@@ -114,7 +121,7 @@ test('Exec quoting survives the Desktop Entry string escapes', { skip: !bash }, 
   const source = readFileSync(script, 'utf8').replace(/\r\n/g, '\n');
   const quote = source.match(/^desktop_quote\(\) \{\n[\s\S]*?\n\}\n/m)[0];
   for (const value of ['/opt/plain/node', 'C:\\Users\\me\\node', '/home/a "b"/`c`/$HOME/100%/x\\y', '\\\\server\\share']) {
-    const result = spawnSync('bash', ['-c', `${quote}\ndesktop_quote "$1"`, 'bash', value], { encoding: 'utf8' });
+    const result = spawnSync(bash, ['-c', `${quote}\ndesktop_quote "$1"`, 'bash', value], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readExecArgument(result.stdout), value);
   }
@@ -364,7 +371,7 @@ test(`in an installed copy, ${name} --remove runs node src/main.js uninstall`, {
   const toBash = (path) => path.replaceAll('\\', '/');
   const env = { ...process.env, EDITH_NODE: toBash(process.execPath) };
   delete env.EDITH_SHORTCUT_DIRS;
-  const result = spawnSync('bash', [toBash(join(root, 'scripts', name)), '--remove', '--data'], { encoding: 'utf8', env, cwd: root });
+  const result = spawnSync(bash, [toBash(join(root, 'scripts', name)), '--remove', '--data'], { encoding: 'utf8', env, cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall', '--data']);
 });
@@ -374,7 +381,7 @@ test(`in an installed copy, ${name} --remove runs node src/main.js uninstall`, {
 test('install-edith.sh exits as install-wingman.sh does', { skip: !supported }, (t) => {
   const root = fakeInstalledCopy(t);
   const toBash = (path) => path.replaceAll('\\', '/');
-  const statuses = ['install-wingman.sh', 'install-edith.sh'].map((name) => spawnSync('bash', [toBash(join(root, 'scripts', name)), '--no-such-option'], { encoding: 'utf8', cwd: root }));
+  const statuses = ['install-wingman.sh', 'install-edith.sh'].map((name) => spawnSync(bash, [toBash(join(root, 'scripts', name)), '--no-such-option'], { encoding: 'utf8', cwd: root }));
   assert.notEqual(statuses[0].status, 0);
   assert.equal(statuses[1].status, statuses[0].status);
   assert.equal(statuses[1].stdout + statuses[1].stderr, statuses[0].stdout + statuses[0].stderr);
