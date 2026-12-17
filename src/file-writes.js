@@ -21,6 +21,20 @@ export function fileRevision(content) {
 // reports ERROR_INVALID_FUNCTION, which Node passes on as EISDIR. So every
 // link failure falls back, except the one that says the file already exists.
 
+// A network drive can fail while flushing the new file. Another program
+// can replace it once it closes, so don't remove by name alone.
+function discardIncompleteFile(fd, target) {
+  let partial;
+  try { partial = fstatSync(fd, { bigint: true }); } catch { /* keep an unverified file */ }
+  try { closeSync(fd); } catch { /* preserve the original write error */ }
+  if (!partial) return;
+  try {
+    const current = lstatSync(target, { bigint: true });
+    if (current.isFile() && current.dev === partial.dev && current.ino === partial.ino &&
+        current.birthtimeNs === partial.birthtimeNs && current.size === partial.size) unlinkSync(target);
+  } catch { /* best effort */ }
+}
+
 function writeNewFileExclusively(target, content) {
   // "wx" fails with EEXIST rather than replacing someone else's file.
   const fd = openSync(target, "wx", 0o666 & ~process.umask());
@@ -30,8 +44,8 @@ function writeNewFileExclusively(target, content) {
     fsyncSync(fd);
     complete = true;
   } finally {
-    closeSync(fd);
-    if (!complete) try { unlinkSync(target); } catch {}
+    if (complete) closeSync(fd);
+    else discardIncompleteFile(fd, target);
   }
 }
 

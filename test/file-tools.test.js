@@ -98,6 +98,36 @@ test("a file that appeared meanwhile is never replaced by the fallback", (t) => 
   assert.deepEqual(leftovers(directory), []);
 });
 
+for (const replaced of [false, true]) {
+  test(`a failed exclusive write removes only its own partial file (replaced: ${replaced})`, (t) => {
+    const directory = folder("no-links");
+    const target = join(directory, "partial.txt");
+    const other = join(directory, "other.txt");
+    writeFileSync(other, "other work");
+    const restoreLink = mockFs(t, "linkSync", failing("ENOTSUP"));
+    const close = fs.closeSync, sync = fs.fsyncSync;
+    let failed;
+    const restoreSync = mockFs(t, "fsyncSync", fd => {
+      if (!existsSync(target)) return sync(fd);
+      failed = fd;
+      throw new Error("disk full");
+    });
+    const restoreClose = mockFs(t, "closeSync", fd => {
+      close(fd);
+      if (replaced && fd === failed) {
+        failed = undefined;
+        fs.renameSync(target, join(directory, "uncommitted.txt"));
+        fs.renameSync(other, target);
+      }
+    });
+    try { assert.throws(() => atomicWriteFile(target, "unfinished"), /disk full/); }
+    finally { restoreClose(); restoreSync(); restoreLink(); }
+    if (replaced) assert.equal(readFileSync(target, "utf8"), "other work");
+    else assert.equal(existsSync(target), false);
+    assert.deepEqual(leftovers(directory), []);
+  });
+}
+
 // --- Alternate data stream names (Windows) -----------------------------------
 
 test("a name with a colon after the drive is recognised as a stream on Windows only", () => {
