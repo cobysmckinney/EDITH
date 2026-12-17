@@ -17,6 +17,7 @@ import {
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validOpenTask } from './agent/continuation.js';
+import { validPostId } from './agent/host-posts.js';
 // Per-task feature state (the batch ledger's taskBatch). Only used inside
 // functions: features/index.js reaches this module back through learning/.
 import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/index.js';
@@ -232,6 +233,7 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
     taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, ...featureFields,
+    ...(validPostId(rest.lastPostId) ? { lastPostId: rest.lastPostId } : {}),
     // The unfinished task a plain message continues (src/agent/continuation.js).
     ...(validOpenTask(openTask, evidence?.taskId) ? { openTask: validOpenTask(openTask, evidence.taskId) } : {}),
     toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),

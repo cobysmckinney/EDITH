@@ -19,6 +19,7 @@ import { isSuccess } from "../../outcomes.js";
 
 const RUN_REPORT_ROLE = "RUN REPORT";
 const MAX_UNRECORDED_RUNS = 3;
+const postId = (chat, run) => run.started ? `${chat.botId}:${run.started}` : null;
 
 export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, activeChatId, now, persistList, emitStatus }) {
   // postMessage saved the conversation, but the open chat list may still
@@ -39,8 +40,15 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
     !chat.restoreSessionId && Boolean(chat.agent?.ready) && !isWorking(chat) && !chat.ui.prompting;
 
   function postRunReport(chat, run) {
-    try { return chat.agent.postMessage?.({ label: RUN_REPORT_ROLE, ...bots.post(run) }) === true; }
+    try { return chat.agent.postMessage?.({ label: RUN_REPORT_ROLE, ...bots.post(run), id: postId(chat, run) }) === true; }
     catch { return false; }
+  }
+
+  function rememberReport(chat, started) {
+    if (chat.reportedRuns.has(started)) return;
+    chat.reportedRuns.add(started);
+    if (!pending.has(chat)) pending.set(chat, []);
+    pending.get(chat).push(started);
   }
 
   // Places the reports the bot's chat is owed, oldest first: the runs it was
@@ -51,7 +59,15 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
     if (!idleBotChat(chat) || typeof bots?.post !== "function") return 0;
     let owed = null;
     try { owed = bots.reports?.(chat.botId) ?? null; } catch { /* the next call tries again */ }
-    const recorded = (owed?.runs ?? []).filter((run) => !chat.reportedRuns.has(run.started));
+    // The list and the reported-through marker can both lag the saved
+    // conversation. The runs are oldest first. A matching post in this
+    // conversation covers that run and all earlier ones, even across a
+    // close or background handoff. Retry confirmation without posting again.
+    const waiting = owed?.runs ?? [];
+    const saved = chat.agent.lastPostId;
+    const through = saved ? waiting.findLastIndex(run => postId(chat, run) === saved) : -1;
+    for (let i = 0; i <= through; i++) rememberReport(chat, waiting[i].started);
+    const recorded = waiting.filter((run) => !chat.reportedRuns.has(run.started));
     const runs = [...recorded, ...chat.unrecordedRuns];
     if (!runs.length) {
       if (pending.has(chat) && persistList(chat)) confirmReports(chat);
@@ -67,9 +83,7 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
       outcome = String(run.outcome ?? "");
       if (!run.started) { chat.unrecordedRuns.shift(); continue; }
       // Remembered here as well: a failed write must not repeat the report.
-      chat.reportedRuns.add(run.started);
-      if (!pending.has(chat)) pending.set(chat, []);
-      pending.get(chat).push(run.started);
+      rememberReport(chat, run.started);
     }
     if (!placed) return 0;
     chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;

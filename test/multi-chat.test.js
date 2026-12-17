@@ -472,7 +472,7 @@ test("a run report that arrives while the bot's chat works is placed after the r
 // The report's conversation can be saved even while the independent file
 // listing the open chats cannot. Use a synchronous marker to control exactly
 // which saves took effect before the simulated restart.
-async function botWithBlockedList(t) {
+async function botWithBlockedList(t, { blockOpen = false, reply = async () => final("ok"), background } = {}) {
   const botStore = await import("../src/bots.js");
   const { botChatDirectory } = await import("../src/desktop/bots-data.js");
   const bot = botStore.createBot({ name: "Order check", mission: "Count orders." });
@@ -486,14 +486,15 @@ async function botWithBlockedList(t) {
     received.push(started);
     botStore.markRunsReported(id, started);
   } };
-  const start = () => managerWith(async () => final("ok"), { store, bots });
+  const start = () => managerWith(reply, { store, bots, background });
   const { manager, first } = await start();
   let current = manager;
   t.after(async () => { await current.quitAll({ timeoutMs: 2000 }); botStore.deleteBot(bot.id); });
+  blocked = blockOpen;
   const { id } = manager.openBot(bot.id);
   await manager.whenStarted(id);
-  const listed = () => saved.chats.find(entry => entry.id === id)?.sessionId;
-  assert.equal(listed(), null);
+  const listed = () => saved?.chats.find(entry => entry.id === id)?.sessionId;
+  assert.equal(listed(), blockOpen ? undefined : null);
   blocked = true;
   const one = "2026-04-05T08:00:00.000Z", two = "2026-04-06T08:00:00.000Z";
   writeBotRun(bot.id, one, "Finished", "Seven orders today.");
@@ -501,12 +502,12 @@ async function botWithBlockedList(t) {
   assert.equal(manager.deliverBotReports(), 0);
   assert.deepEqual(received, []);
   assert.ok(bots.session(bot.id));
-  assert.equal(listed(), null);
+  assert.equal(listed(), blockOpen ? undefined : null);
   return { manager, first, id, bot, received, one, two,
     block(value) { blocked = value; },
     async restart() {
       await manager.quitAll({ timeoutMs: 2000 });
-      assert.equal(listed(), null);
+      assert.ok(!listed());
       blocked = false;
       current = (await start()).manager;
       return current;
@@ -528,6 +529,50 @@ for (const retry of ["restart", "poll", "close"]) {
     await manager.whenStarted(reopened.id);
     const messages = manager.get(reopened.id).agent.conversation;
     assert.equal(messages.filter(item => item.content?.includes("Seven orders today.")).length, 1);
+    assert.deepEqual(fixture.received, [fixture.one]);
+  });
+}
+
+for (const path of ["reopen", "save after close", "unlisted at restart", "background handoff"]) {
+  test(`restoring a bot's saved report avoids a duplicate after a blocked list and ${path}`, async (t) => {
+    const gate = deferred();
+    let records = [];
+    const background = {
+      publish(chats) { records = [{ pid: 1001, alive: false, chats }]; },
+      others: () => records, stopRequests: () => [], remove() { records = []; },
+    };
+    const fixture = await botWithBlockedList(t, {
+      blockOpen: path === "unlisted at restart", background,
+      reply: async (_, signal) => { await abortable(gate.promise, signal); return final("Checked."); },
+    });
+    let { manager } = fixture;
+    if (path === "background handoff") {
+      const task = manager.submit(fixture.id, "Check those orders.").done;
+      await until(() => statusOf(manager, fixture.id) === "working");
+      const done = deferred();
+      assert.equal(manager.drain({ onDone: done.resolve, pollMs: 5 }), 1);
+      gate.resolve();
+      await task;
+      await done.promise;
+      assert.equal(records[0].chats[0].done, true);
+    } else if (path !== "unlisted at restart") {
+      await manager.closeBot(fixture.bot.id);
+      if (path === "save after close") {
+        fixture.block(false);
+        manager.activate(fixture.first);
+      }
+    }
+    if (path !== "reopen") manager = await fixture.restart();
+    const reopened = manager.openBot(fixture.bot.id);
+    await manager.whenStarted(reopened.id);
+    const messages = manager.get(reopened.id).agent.conversation;
+    assert.equal(messages.filter(item => item.content?.includes("Seven orders today.")).length, 1);
+    if (path === "background handoff") assert.equal(messages.at(-1).content, "Checked.");
+    if (path === "reopen") {
+      assert.deepEqual(fixture.received, [], "the old list still points to an empty conversation");
+      fixture.block(false);
+      assert.equal(manager.deliverBotReports(), 0);
+    }
     assert.deepEqual(fixture.received, [fixture.one]);
   });
 }

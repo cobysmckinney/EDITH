@@ -172,8 +172,9 @@ export function createAgent(ui, dependencies = {}) {
     get kept() { return ctx.conversationKept === true; },
     updateConversation: (changes) => ctx.updateConversation(changes),
     // Places a message in the idle conversation for the user to read
-    // ({ label, note, text }, src/agent/host-posts.js). false while busy.
+    // ({ label, note, text, id? }, src/agent/host-posts.js). false while busy.
     postMessage: (post) => ctx.postMessage(post),
+    get lastPostId() { return ctx.lastPostId; },
     // Stops the /btw side question in flight (its panel was closed). With an
     // id, only that question. Returns whether one was stopped.
     cancelSideQuestion: (id) => ctx.cancelSideQuestion(id),

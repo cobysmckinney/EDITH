@@ -22,7 +22,7 @@ export function installRecovery(ctx) {
   // The one list of them: savedSessionState copies the same keys from a
   // saved session, so a field added here reaches both.
   function conversationFields() {
-    return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
+    return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, lastPostId: ctx.lastPostId, plan: ctx.plan, activeSkills: [...activeSkills],
       taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask,
       toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
   }
@@ -61,6 +61,7 @@ export function installRecovery(ctx) {
     ctx.queuedImages = [];
     ctx.taskNotes = normalizeTaskNotes(saved.taskNotes);
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
+    ctx.lastPostId = saved.lastPostId ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups(saved.toolGroups ?? []);
     // Sessions using the configured default omit approvalMode. Only /new

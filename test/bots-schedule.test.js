@@ -594,7 +594,8 @@ test("a post that could not be saved is not placed: postMessage says so and the 
     return sessions.saveRecovery(state, ...rest);
   } });
   try {
-    assert.equal(agent.postMessage(report(1)), false);
+    assert.equal(agent.postMessage({ ...report(1), id: "failed" }), false);
+    assert.equal(agent.lastPostId, null);
     assert.deepEqual(agent.conversation, []);
     assert.deepEqual(shown(ui), [], "a report that is not in the conversation is not shown as if it were");
     assert.ok(ui.transcript.some((entry) => entry.role === "RECOVERY ERROR" && /the disk is full/.test(entry.text)));
@@ -607,6 +608,29 @@ test("a post that could not be saved is not placed: postMessage says so and the 
     assert.equal(sessions.loadSession(agent.recoveryId).messages[1].content, "Report 1.");
   } finally { await agent.quit(); }
 });
+
+for (const recovery of [0, 1]) {
+  test(`a report id stays with its conversation across a resume with recovery ${recovery}`, async () => {
+    mkdirSync(CONFIG_DIR, { recursive: true });
+    writeFileSync(CONFIG_PATH, `RECOVERY_ENABLED=${recovery}\n`);
+    const id = "1234abcd:2026-04-05T08:00:00.000Z";
+    const { agent } = await chatAgent();
+    try {
+      assert.throws(() => agent.postMessage({ ...report(1), id: "x".repeat(129) }), /post id/i);
+      assert.equal(agent.postMessage({ ...report(1), id }), true);
+      assert.equal(agent.postMessage(report(2)), true, "an unrecorded run does not replace the last id");
+      const saved = agent.reopenSessionId;
+      assert.equal(sessions.loadSession(saved).lastPostId, id);
+      assert.ok(!JSON.stringify(agent.conversation).includes(id));
+      await agent.submit("/new");
+      assert.equal(agent.lastPostId, null);
+      await agent.submit(`/resume ${saved}`);
+      assert.equal(agent.lastPostId, id);
+      assert.equal(sessions.loadSession(agent.reopenSessionId).lastPostId, id);
+      assert.equal(sessions.serializeSession({ ...agent.sessionSnapshot(), lastPostId: {} }).lastPostId, undefined);
+    } finally { await agent.quit(); }
+  });
+}
 
 test("with recovery off a report is delivered only after the chat can reopen with it", async (t) => {
   mkdirSync(CONFIG_DIR, { recursive: true });

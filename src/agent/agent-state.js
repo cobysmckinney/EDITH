@@ -44,6 +44,7 @@ function initialState() {
     agentId: `agent-${makeSessionId()}`,
     featureStates: null,
     conversationId: makeSessionId(),
+    lastPostId: null,
     // The name the user gave the conversation (null: its first message) and
     // whether History keeps it (src/agent/recovery.js).
     conversationTitle: null,
