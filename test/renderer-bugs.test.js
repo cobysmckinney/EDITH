@@ -669,7 +669,10 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.equal(reported.chats["chat-b"].entries.length, 0);
 
   const composer = await rendererSource("Composer.jsx");
-  assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+setText\(current => \(current\.trim\(\) \? current : value\)\);/);
+  assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+restoreIfEmpty\(value\);/);
+  assert.match(composer, /if \(draft\.ifEmpty\) \{ restoreIfEmpty\(draft\.text\)/);
+  assert.match(composer, /base\.fallback \?\?= value/);
+  assert.match(composer, /finishDictation\(base, text, words\)/);
   assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
   const windowStore = await rendererSource("window-store.js");
   assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);

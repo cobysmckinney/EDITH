@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { useDismiss, onMenuKeys } from './ui.jsx';
-import { insertDictation } from './dictation-recorder.js';
+import { finishDictation, insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { acceptsAttachments } from '../../message-input.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, mergeAttachments, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
@@ -121,6 +121,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // Live words are a preview. Only a finished recording changes the draft
   // kept across chat switches and navigation.
   const [preview, setPreview] = useState(null);
+  const dictationBase = useRef(null);
   const dictating = preview !== null;
   const displayedText = preview ?? text;
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
@@ -139,11 +140,17 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     setAttachments(previous => mergeAttachments(previous, added));
   }).catch(onError);
   const removeAttachment = id => { setAttachments(previous => previous.filter(item => item.id !== id)); api.chats.removeAttachment(chatId, id).catch(() => {}); };
+  const restoreIfEmpty = value => {
+    const base = dictationBase.current;
+    if (base && !base.text.trim() && value.trim()) base.fallback ??= value;
+    setText(current => (current.trim() ? current : value));
+  };
   useEffect(() => {
     if (!draft) return;
     if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
-    setText(current => (draft.ifEmpty && current.trim() ? current : draft.text));
-    if (draft.ifEmpty) return;
+    if (draft.ifEmpty) { restoreIfEmpty(draft.text); return; }
+    if (dictationBase.current) dictationBase.current = null;
+    setText(draft.text);
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.setSelectionRange(draft.text.length, draft.text.length);
@@ -188,7 +195,6 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // Dictated words go where the cursor was when dictation started (or
   // replace the selection), and appear there while the user speaks. The
   // message box is read-only meanwhile, so nothing typed is overwritten.
-  const dictationBase = useRef(null);
   const dictation = {
     start() {
       const field = input.current;
@@ -208,14 +214,14 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       const base = dictationBase.current;
       dictationBase.current = null;
       setPreview(null);
-      if (!base || text !== base.text) return;
-      const result = insertDictation(base.text, base.start, base.end, words ?? '');
-      if (words) setText(result.text);
+      const result = finishDictation(base, text, words);
+      if (!result) return;
+      if (words?.trim()) setText(result.text);
       const field = input.current;
       requestAnimationFrame(() => {
         if (!field || field !== input.current || dictationBase.current) return;
         field.focus();
-        field.setSelectionRange(words ? result.caret : base.start, words ? result.caret : base.end);
+        field.setSelectionRange(result.start, result.end);
       });
     },
   };
@@ -223,7 +229,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   const askAside = (value, question) => {
     if (!question) { onError(new Error(EMPTY_SIDE_QUESTION_MESSAGE)); return; }
     setText(''); setSelected(0);
-    onSide(question).catch(error => { onError(error); setText(current => current || value); });
+    onSide(question).catch(error => { onError(error); restoreIfEmpty(value); });
   };
   const send = event => {
     event.preventDefault();
@@ -244,7 +250,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       onError(error);
       // What was typed since stays; an empty box gets the message back.
       if (!mounted.current) { onUnsent?.(value, attached); return; }
-      setText(current => (current.trim() ? current : value));
+      restoreIfEmpty(value);
       if (attached.length) setAttachments(current => mergeAttachments(attached, current));
     });
   };

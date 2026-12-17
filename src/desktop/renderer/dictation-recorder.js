@@ -20,6 +20,19 @@ export function insertDictation(text, start, end, words) {
   return { text: before + inserted + after, caret: from + lead.length + spoken.length };
 }
 
+// A follow-up or failed send can come back while the preview is showing.
+// In an empty box that text is still useful on cancel, but a successful
+// recording takes precedence. An explicit replacement always wins.
+export function finishDictation(base, draft, words) {
+  if (!base || (draft !== base.text && draft !== base.fallback)) return null;
+  if (!words?.trim()) {
+    return draft === base.text ? { text: draft, start: base.start, end: base.end }
+      : { text: draft, start: draft.length, end: draft.length };
+  }
+  const { text, caret } = insertDictation(base.text, base.start, base.end, words);
+  return { text, start: caret, end: caret };
+}
+
 // A chunk's loudness (its RMS) as a bar height for the waveform, 0..1, on a
 // decibel scale so quiet speech still moves it.
 export function levelHeight(loudness) {

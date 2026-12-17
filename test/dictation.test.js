@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { downloadModel, modelBaseUrl, modelInstalled, modelPaths, modelSize, readModelManifest, removeModel, validateModelManifest } from "../src/dictation/model.js";
 import { createTranscriber, forkNodeWorker, MAX_SECONDS, SAMPLE_RATE, validateSamples } from "../src/dictation/transcriber.js";
 import { createDictationController, dictationSupported, microphonePermissions, workerEnvironment } from "../src/desktop/dictation.js";
-import { insertDictation, levelHeight, startRecording } from "../src/desktop/renderer/dictation-recorder.js";
+import { finishDictation, insertDictation, levelHeight, startRecording } from "../src/desktop/renderer/dictation-recorder.js";
 import { createDictationStream, createSpeechGate, joinChunks } from "../src/desktop/renderer/dictation-stream.js";
 import { cleanDictation, removeFillers } from "../src/desktop/renderer/dictation-text.js";
 import { DEFAULT_DICTATION_PREFS, chooseMicrophone, listMicrophones, normalizeDictationPrefs, readDictationPrefs, writeDictationPrefs } from "../src/desktop/renderer/dictation-prefs.js";
@@ -280,6 +280,18 @@ test("dictated words go where the cursor is, spaced from the words around them",
   assert.deepEqual(insertDictation("Email Bob.", 6, 9, "Ana"), { text: "Email Ana.", caret: 9 });
   assert.deepEqual(insertDictation("Hi", 2, 2, "   "), { text: "Hi", caret: 2 });
   assert.deepEqual(insertDictation("Hi", undefined, undefined, "there"), { text: "Hi there", caret: 8 });
+});
+
+test("live dictation survives a returned draft and cancellation keeps the returned text", () => {
+  const empty = { text: "", start: 0, end: 0, fallback: "queued" };
+  assert.deepEqual(finishDictation(empty, "queued", "Spoken words"), { text: "Spoken words", start: 12, end: 12 });
+  assert.deepEqual(finishDictation(empty, "queued", null), { text: "queued", start: 6, end: 6 });
+  assert.deepEqual(finishDictation(empty, "queued", "   "), { text: "queued", start: 6, end: 6 });
+  assert.equal(finishDictation(empty, "an explicit replacement", "ignore this"), null);
+  assert.equal(finishDictation(null, "queued", "ignore this"), null);
+  const selection = { text: "Hello Sam", start: 6, end: 9 };
+  assert.deepEqual(finishDictation(selection, selection.text, null), selection);
+  assert.deepEqual(finishDictation(selection, selection.text, "Lee"), { text: "Hello Lee", start: 9, end: 9 });
 });
 
 function substituteAudioGlobal(t, name, value) {
