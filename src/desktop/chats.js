@@ -219,7 +219,7 @@ export function createChatManager(options) {
   function persistList() {
     if (!store || quitting || !restored) return false;
     try {
-      store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
+      const entries = [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: reopenSessionOf(chat),
         settled: chat.settled, settledAt: chat.settledAt, ...(chat.settledAuto ? { settledAuto: true } : {}),
@@ -230,7 +230,14 @@ export function createChatManager(options) {
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
         directory: directoryOf(chat) ?? undefined,
-      })) });
+      }));
+      store.save({ activeChatId, chats: entries });
+      for (const entry of entries) {
+        if (!entry.botId) continue;
+        const chat = chats.get(entry.id);
+        chat.listedSessionId = entry.sessionId;
+        if (entry.sessionId) reports.confirmReports(chat);
+      }
       return true;
     } catch { return false; } // Chats keep working; handoffs retry before acknowledging.
   }
@@ -476,6 +483,7 @@ export function createChatManager(options) {
           directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
+        if (chat.botId) chat.listedSessionId = entry.sessionId;
         // What the task left arrives in the chat now, as it does in a window
         // that was open when the task ended (checkBackground).
         if (handoff && !chat.background) { handoffs.noteHandoff(chat, handoff); chat.lastActivity = now(); }
@@ -1004,7 +1012,9 @@ export function createChatManager(options) {
         if (next) showChat(chats.get(next));
         else activeChatId = create({ activate: true }).id;
       }
-      persistList();
+      // Once the close is saved, opening the bot selects its latest session.
+      const listed = persistList();
+      if (listed && chat.botId && sessionId) reports.confirmReports(chat);
       emitStatus();
       onSessionsChanged();
       return { closed: true, sessionId, activeChatId };
@@ -1300,7 +1310,11 @@ export function createChatManager(options) {
   }
 
   const reports = createBotReports({
-    chats, bots, botChat, isWorking, isQuitting: () => quitting, activeChatId: () => activeChatId, now, persistList, emitStatus,
+    chats, bots, botChat, isWorking, isQuitting: () => quitting, activeChatId: () => activeChatId, now, emitStatus,
+    // A report saved in the already listed conversation is reachable even
+    // if saving the new title or activity time fails.
+    persistList: (chat) => !store || persistList() ||
+      Boolean(chat.listedSessionId && chat.listedSessionId === reopenSessionOf(chat)),
   });
   const handoffs = createBackgroundHandoff({
     chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,

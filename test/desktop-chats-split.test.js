@@ -87,7 +87,7 @@ test("bot run reports are placed in an idle bot chat, oldest first, and wait whi
   };
   const reports = createBotReports({ chats: open, bots, botChat: (id) => [...open.values()].find((item) => item.botId === id) ?? null,
     isWorking: () => working, isQuitting: () => false, activeChatId: () => "chat-bbbbbbbbbbbb", now: () => 42,
-    persistList: () => { persisted++; }, emitStatus: () => { statuses++; } });
+    persistList: () => { persisted++; return true; }, emitStatus: () => { statuses++; } });
   assert.equal(reports.deliverRunReports(chat), 0, "nothing while the chat works");
   working = false;
   assert.equal(reports.deliverBotReports(), 2);
