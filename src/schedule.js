@@ -26,7 +26,7 @@ function parseValue(text, index) {
   if (text === "") throw new Error("Empty value in cron field.");
   const names = index === 4 ? DAY_NAMES : index === 3 ? MONTH_NAMES : null;
   const lower = text.toLowerCase();
-  const value = names && Object.hasOwn(names, lower) ? names[lower] : Number(text);
+  const value = names && Object.hasOwn(names, lower) ? names[lower] : /^\d+$/.test(text) ? Number(text) : NaN;
   const [min, max] = FIELD_RANGES[index];
   if (!Number.isInteger(value) || value < min || value > max) throw new Error(`"${text}" is out of range ${min}-${max}.`);
   return value;
@@ -37,9 +37,11 @@ function parseField(text, index) {
   const values = new Set();
   for (const part of text.split(",")) {
     if (!part) throw new Error(`Empty list item in "${text}".`);
-    const [range, stepText] = part.split("/");
+    const [range, stepText, extraStep] = part.split("/");
+    if (extraStep !== undefined || (stepText !== undefined && !/^\d+$/.test(stepText))) throw new Error(`Invalid step in "${part}".`);
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step in "${part}".`);
+    if (range.indexOf("-") !== range.lastIndexOf("-")) throw new Error(`Invalid range "${range}".`);
     let [start, end] = range === "*" ? [min, max] : range.includes("-")
       ? range.split("-").map((value) => parseValue(value, index)) : [parseValue(range, index), undefined];
     if (end === undefined) end = stepText === undefined ? start : max;
@@ -73,10 +75,11 @@ export function parseSchedule(text) {
   const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
   if (once) {
     const [year, month, day] = once[1].split("-").map(Number);
-    const date = new Date(year, month - 1, day, Number(once[2]), Number(once[3]));
-    // Date rolls out-of-range parts over (25:00 becomes 01:00 the next day);
-    // a one-off run must happen at the time that was written.
-    if (Number.isNaN(date.getTime()) || date.getMonth() !== month - 1 || date.getDate() !== day || Number(once[2]) > 23 || Number(once[3]) > 59) throw new Error("Invalid date.");
+    const hour = Number(once[2]), minute = Number(once[3]);
+    const date = new Date(year, month - 1, day, hour, minute);
+    // Date normalizes invalid dates and times skipped by a clock change.
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+        date.getHours() !== hour || date.getMinutes() !== minute) throw new Error("Invalid date. Choose a date and time that exist on your local clock.");
     return { kind: "once", at: date.getTime(), spec };
   }
   const fields = spec.split(" ");
