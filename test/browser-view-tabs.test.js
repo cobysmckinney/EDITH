@@ -324,7 +324,9 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
 
 test("a chat out of view whose browser needs the user is listed as waiting, the panel stays, and only that chat in view can answer (#809)", { skip }, async () => {
   const events = [];
-  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event) });
+  const requests = [];
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event),
+    onHandoff: request => requests.push(request) });
   const lastState = () => events.findLast((event) => event.type === "browser-state")?.view;
   try {
     const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
@@ -337,6 +339,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     const handOff = browser.run("show", { tab: tabB, reason: "Sign in", wait: true }, b);
     await settle();
     assert.deepEqual(lastState().waiting, [{ chat: b.chat, kind: "handoff" }]);
+    assert.deepEqual(requests, [{ chatId: b.chat, kind: "handoff" }]);
     assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "the panel does not jump to chat B");
     assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [tabA], "the panel keeps chat A's tabs");
     // A certificate request in chat B: listed too (the hand-off comes first for that chat).
@@ -344,6 +347,7 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     let answered = null;
     app.emit("select-client-certificate", { preventDefault() {} }, portal, "https://portal-809.example/", [{ subjectName: "Card", issuerName: "CA" }], (chosen) => { answered = chosen ?? "none"; });
     assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
+    assert.deepEqual(requests[1], { chatId: b.chat, kind: "certificate" }, "no site, certificate or prompt details");
     // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
     assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
     assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);

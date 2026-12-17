@@ -917,8 +917,7 @@ function installDictationHandlers() {
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
-    // Wingman handed a tab to the user and waits: get their attention.
-    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); },
+    onHandoff: ({ chatId, kind }) => attention.browser({ chatId, kind, title: chats.get(chatId).title }),
     // A chat at work keeps its tabs loaded (#810).
     chatWorking: chatId => chats.busy(chatId),
     // A tab handed back with a note nothing waited for (#848): the note is

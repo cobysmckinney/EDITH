@@ -1,5 +1,5 @@
 // Tells the user when a chat needs them while Wingman is not in front: a chat
-// starts waiting for an approval or answer, or a task ends (also a task that
+// starts waiting for an approval, answer or browser input, or a task ends (also a task that
 // ends after the window closed and this process finished it alone).
 //
 // It flashes the taskbar entry and raises one notification per chat per run,
@@ -51,6 +51,13 @@ export function createAttentionNotifier({ attending, flash, notify, enabled = ()
   }
 
   return {
+    // Only the chat title and the kind of help, never a site's address,
+    // the hand-off prompt or a certificate's details.
+    browser({ chatId, title, kind }) {
+      if (notified.has(chatId) || !on() || safely(windowless) || !away()) return;
+      safely(flash);
+      raise(chatId, title, kind === "certificate" ? "Needs you to choose a certificate in the Browser panel." : "Needs you in the Browser panel.");
+    },
     // Every chats:status view: a chat that has just started waiting on the user.
     status(view) {
       const items = Array.isArray(view?.chats) ? view.chats : [];

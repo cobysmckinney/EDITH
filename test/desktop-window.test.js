@@ -68,6 +68,25 @@ test("a chat that starts waiting for an approval while unfocused notifies as wel
   assert.equal(state.notices.at(-1).body, "Needs your answer.");
 });
 
+test("browser hand-offs and certificate requests use the same quiet, once-per-chat notifications", () => {
+  const { attention, state } = notifier();
+  const request = { chatId: "chat-a", title: "Work", kind: "handoff" };
+  attention.browser(request);
+  attention.browser({ ...request, kind: "certificate" });
+  assert.deepEqual(state.notices, [{ title: "Work", chatId: "chat-a", body: "Needs you in the Browser panel." }]);
+  assert.equal(state.flashes, 1);
+  attention.run({ type: "finished", chatId: "chat-a", title: "Work", outcome: "Finished" });
+  assert.equal(state.notices.length, 1);
+  attention.browser({ ...request, kind: "certificate" });
+  assert.match(state.notices[1].body, /choose a certificate/);
+  for (const options of [{ attending: true }, { enabled: false }, { windowless: true }]) {
+    const quiet = notifier(options);
+    quiet.attention.browser(request);
+    assert.deepEqual(quiet.state.notices, []);
+    assert.equal(quiet.state.flashes, 0);
+  }
+});
+
 test("nothing fires while the window is focused, and focusing it resets what was told", () => {
   const { attention, state } = notifier({ attending: true });
   attention.status(view(["chat-a", "awaiting_approval"]));

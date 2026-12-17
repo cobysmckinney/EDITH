@@ -116,7 +116,7 @@ const scopeKey = ({ run = null, chat = null } = {}) => (run ? `run:${run}` : typ
 
 // options: profilePath (the browser's own profile folder), send(event) to the
 // renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
-// onHandoff() when Wingman hands a tab to the user and waits (to get their attention),
+// onHandoff({ chatId, kind }) when a chat's tab needs the user,
 // bookmarks (the pages saved for later: src/browser/bookmarks.js),
 // chatWorking(chatId) whether a chat has a task running or waits on the user
 // (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810),
@@ -299,6 +299,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (disposed && !openPages.size) app.removeListener("select-client-certificate", onCertificateRequest);
   }
 
+  function needsUser(tab, kind) {
+    if (windowless || tab.run || !tab.scope.startsWith("chat:")) return;
+    try { onHandoff({ chatId: tab.scope.slice(5), kind }); } catch { /* attention only */ }
+  }
+
   // A site asks one of the browser's tabs for a client certificate: the
   // request waits for the user's choice in the Browser panel.
   function onCertificateRequest(event, contents, url, list, callback) {
@@ -311,6 +316,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
     const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
     tab.certificateRequests.push({ id: `c${nextCertificateRequest++}`, site: certificateSite(url), list: offered, choices: certificateChoices(offered), callback });
+    if (tab.certificateRequests.length === 1) needsUser(tab, "certificate");
     // The choice is made in the panel: it gets the keyboard when the tab is on display.
     if (displayed(tab)) mainWindow.webContents.focus();
     publish();
@@ -1314,7 +1320,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer, since: Date.now() };
       signal?.addEventListener("abort", onAbort, { once: true });
       publish();
-      try { onHandoff(); } catch { /* attention only */ }
+      needsUser(tab, "handoff");
     });
     if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "Wingman's browser closed while the user had the tab." : "The user closed the tab." };
     // The window closed while the user had the tab: nobody can hand it back now.
