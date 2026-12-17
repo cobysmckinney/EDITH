@@ -19,7 +19,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
-const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
+const { CONFIG_DIR, CONFIG_PATH, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
 const runRecordStore = await import("../src/run-records.js");
 const bots = await import("../src/bots.js");
@@ -606,6 +606,36 @@ test("a post that could not be saved is not placed: postMessage says so and the 
     assert.deepEqual(saves, [2]);
     assert.equal(sessions.loadSession(agent.recoveryId).messages[1].content, "Report 1.");
   } finally { await agent.quit(); }
+});
+
+test("with recovery off a report is delivered only after the chat can reopen with it", async (t) => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
+  const { agent, ui } = await chatAgent();
+  const write = fs.writeFileSync;
+  let failing = false;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (failing && Number.isInteger(path)) throw new Error("fixture: the disk is full");
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(agent.postMessage(report(1)), true);
+    const first = agent.reopenSessionId;
+    assert.notEqual(first, agent.recoveryId);
+    assert.equal(sessions.loadSession(first).messages.at(-1).content, "Report 1.");
+    failing = true;
+    assert.equal(agent.postMessage(report(2)), false);
+    assert.equal(agent.reopenSessionId, first);
+    assert.deepEqual(shown(ui), ["Report 1."]);
+    failing = false;
+    assert.equal(agent.postMessage(report(2)), true);
+    const latest = agent.reopenSessionId;
+    assert.deepEqual(sessions.loadSession(latest).messages, agent.conversation);
+    assert.equal(agent.persistConversation({ unsavedOnly: true }), latest);
+    assert.deepEqual(shown(ui), ["Report 1.", "Report 2."]);
+    assert.equal(sessions.sessionExists(agent.recoveryId), false);
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); await agent.quit(); }
 });
 
 test("a chat that is only read keeps its newest unanswered reports instead of growing until it cannot be saved", async () => {

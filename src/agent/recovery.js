@@ -156,7 +156,7 @@ export function installRecovery(ctx) {
     kept = id ? saveMark(id, ctx.conversation) : null;
   }
   const keptSave = () => (kept?.conversationId === ctx.conversationId && sessionExists(kept.id) ? kept : null);
-  const unchangedSince = (save) => save.count === ctx.conversation.length && save.last === ctx.conversation.at(-1) && save.details === detailsKey();
+  const unchangedSince = (save, messages) => save.count === messages.length && save.last === messages.at(-1) && save.details === detailsKey();
 
   // Keeps an idle conversation findable after its chat closes: a fresh
   // recovery checkpoint when recovery is enabled, otherwise a manual save.
@@ -165,20 +165,26 @@ export function installRecovery(ctx) {
   // as it stands; only a conversation recovery does not hold is saved (one
   // held while recovery was off has no record yet, so it is written now).
   function persistConversation({ unsavedOnly = false } = {}) {
-    if (!ctx.conversation.length || ctx.operation) return null;
+    return persistIdle(ctx.conversation, unsavedOnly);
+  }
+
+  // A host post passes the proposed messages so the chat is saved before
+  // the report is shown or marked delivered, including with recovery off.
+  function persistIdle(messages, unsavedOnly = false) {
+    if (!messages.length || ctx.operation) return null;
     const tunables = readTunables().tunables;
     if (tunables.recoveryEnabled) {
       if (unsavedOnly && recorded?.id === ctx.recoveryId && recorded?.conversationId === ctx.conversationId &&
-          unchangedSince(recorded) && sessionExists(ctx.recoveryId)) return ctx.recoveryId;
-      return checkpoint(tunables) ? ctx.recoveryId : null;
+          unchangedSince(recorded, messages) && sessionExists(ctx.recoveryId)) return ctx.recoveryId;
+      return checkpoint(tunables, messages) ? ctx.recoveryId : null;
     }
     const save = keptSave();
-    if (save && unchangedSince(save)) return save.id;
+    if (save && unchangedSince(save, messages)) return save.id;
     try {
       // An automatic save: a later one of the same conversation replaces it
       // (src/sessions.js removeRedundantCopies), a save the user made stays.
-      const { id } = saveSession(sessionState(), { automatic: true });
-      noteConversationSaved(id);
+      const { id } = saveSession(sessionState(messages), { automatic: true });
+      kept = saveMark(id, messages);
       return id;
     } catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }
   }
@@ -202,5 +208,5 @@ export function installRecovery(ctx) {
     return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
   }
 
-  return { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
+  return { persistConversation, persistIdle, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
 }

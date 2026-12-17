@@ -8,7 +8,6 @@
 // then on: saved, resumed (shown under its label, src/agent/history-view.js)
 // and sent to the model like any other message.
 import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
-import { readTunables } from "../config.js";
 import { oneLine } from "../plain-text.js";
 
 const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
@@ -70,7 +69,10 @@ export function installHostPosts(ctx) {
     // A reply to the post is a new task, not the continuation of an earlier one.
     const openTask = ctx.openTask;
     ctx.openTask = null;
-    if (!ctx.checkpoint(readTunables().tunables, next)) { ctx.openTask = openTask; return false; }
+    let saved;
+    try { saved = ctx.persistIdle(next); }
+    finally { if (!saved) ctx.openTask = openTask; }
+    if (!saved) return false;
     ctx.publishContinuation();
     // In place: the conversation stays the same array for everything that holds it.
     ctx.conversation.splice(from, keepFrom - from);
