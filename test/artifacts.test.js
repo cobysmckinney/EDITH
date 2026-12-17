@@ -519,6 +519,39 @@ test("stacked charts keep negative values below zero and the axis covers the ful
   }
 });
 
+test("scatter plots keep each series' x coordinates, uneven spacing and missing pairs", () => {
+  const points = (axis, values) => `<c:${axis}Val><c:numLit>` + values.map((value, index) => value === null ? "" :
+    `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`).join("") + `</c:numLit></c:${axis}Val>`;
+  const series = (name, x, y) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx>${points("x", x)}${points("y", y)}</c:ser>`;
+  const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:scatterChart>' +
+    series("A", [-2, 0, 8], [-1, 2, 4]) + series("B", [8, null, -2], [3, 3, 2]) +
+    '</c:scatterChart></c:plotArea></c:chart></c:chartSpace>';
+  const chart = chartOf(xml, {}, () => {});
+  assert.deepEqual(chart.series.map((item) => item.xValues), [[-2, 0, 8], [8, null, -2]]);
+  const svg = chartSvg(chart);
+  const x = [...svg.matchAll(/<circle cx="([\d.]+)"/g)].map((match) => Number(match[1]));
+  assert.equal(x.length, 5, "a point with no x coordinate is skipped");
+  assert.equal(x[0], x[4]);
+  assert.equal(x[2], x[3]);
+  assert.ok(x[0] < x[1] && x[1] < x[2]);
+  assert.ok(Math.abs((x[2] - x[1]) / (x[1] - x[0]) - 4) < 0.001);
+  const outline = presentationOutline({ slides: [{ elements: [{ type: "chart", chart }] }] });
+  assert.match(outline.text, /A: \(-2, -1\), \(0, 2\), \(8, 4\)/);
+  assert.match(outline.text, /B: \(8, 3\), \(, 3\), \(-2, 2\)/);
+  const uneven = chartOf(xml.replace("</c:scatterChart>", series("C", [], [4]) +
+    '<c:ser>' + points("y", [4, 7]) + '</c:ser></c:scatterChart>'), {}, () => {});
+  assert.deepEqual(uneven.series[2].xValues, [null], "an explicitly empty x axis has no observations");
+  assert.deepEqual(uneven.series[3].xValues, [1, 2], "an omitted x axis counts only this series' observations");
+  assert.deepEqual(uneven.series[3].values, [4, 7]);
+});
+
+test("scatter plots with more than 60 observations still draw every point", () => {
+  const values = Array.from({ length: 125 }, (_unused, at) => at % 9);
+  const svg = chartSvg({ kind: "scatter", categories: values.map((_v, at) => String(at)), series: [{ name: "A", values }] });
+  assert.doesNotMatch(svg, /<polyline|NaN|Infinity/);
+  assert.equal((svg.match(/<circle |M[\d.]+ [\d.]+h0.01/g) ?? []).length, values.length);
+});
+
 test("a chart can store categories and values directly in the slide deck", () => {
   const xml = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>' +
     '<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>North &amp; East</c:v></c:pt>' +

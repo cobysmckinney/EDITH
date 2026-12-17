@@ -6,3 +6,5 @@ PowerPoint previews and outlines now include charts whose labels and
 values are stored directly in the presentation.
 Charts show negative stacked values below zero and extend the value
 axis to cover the whole range.
+Scatter plots use each series’ own horizontal coordinates and stay
+visible with more than 60 points.

@@ -253,6 +253,29 @@ const shortNumber = (value) => {
 };
 const clip = (text, length) => (text.length > length ? `${text.slice(0, Math.max(1, length - 1))}…` : text);
 
+// A scatter plot uses a numeric x axis shared by the series, each of
+// which can have different x coordinates and gaps.
+function scatterAxis(chart, plot, width, ink) {
+  const coordinates = chart.series.map((series) => series.xValues ?? chart.categories.map(Number));
+  let low = Infinity, high = -Infinity;
+  for (const values of coordinates) {
+    const valid = values.filter(Number.isFinite);
+    low = smallest(valid, low);
+    high = largest(valid, high);
+  }
+  const ticks = low <= high ? ticksFor(low, high) : [0, 1];
+  const scale = axisScale(ticks);
+  const x = (value) => plot.left + scale(value) * width;
+  const labels = ticks.map((tick, index) => {
+    const anchor = index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle";
+    return `<text x="${number(x(tick))}" y="${plot.bottom + 16}" font-size="11" text-anchor="${anchor}" fill="${ink}">${escapeHtml(shortNumber(tick))}</text>`;
+  }).join("");
+  return { labels, position(index, at) {
+    const value = coordinates[index][at];
+    return Number.isFinite(value) ? x(value) : null;
+  } };
+}
+
 function legendSvg(entries, x, y, width, ink) {
   let out = "", at = x, line = y;
   for (const entry of entries.slice(0, 16)) {
@@ -329,7 +352,9 @@ export function chartSvg(chart, width = 640, height = 400) {
   }
   const band = (horizontal ? plotHeight : plotWidth) / Math.max(count, 1);
   const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor((horizontal ? plotHeight : plotWidth) / (horizontal ? 16 : 56)))));
-  chart.categories.forEach((label, at) => {
+  const scatter = chart.kind === "scatter" ? scatterAxis(chart, plot, plotWidth, ink) : null;
+  if (scatter) body += scatter.labels;
+  else chart.categories.forEach((label, at) => {
     if (at % every) return;
     if (horizontal) body += `<text x="${plot.left - 6}" y="${number(plot.top + band * (at + 0.5) + 4)}" font-size="11" text-anchor="end" fill="${ink}">${escapeHtml(clip(label, 24))}</text>`;
     else body += `<text x="${number(plot.left + band * (at + 0.5))}" y="${plot.bottom + 16}" font-size="11" text-anchor="middle" fill="${ink}">${escapeHtml(clip(label, Math.max(4, Math.floor((band * every) / 6.4))))}</text>`;
@@ -354,10 +379,19 @@ export function chartSvg(chart, width = 640, height = 400) {
       const points = [];
       series.values.forEach((value, at) => {
         if (value === null) return;
+        const x = scatter ? scatter.position(index, at) : plot.left + band * (at + 0.5);
+        if (x === null) return;
         const shown = stack ? stack(at, value) : value;
-        points.push([plot.left + band * (at + 0.5), plot.bottom - scale(shown) * plotHeight]);
+        points.push([x, plot.bottom - scale(shown) * plotHeight]);
       });
       if (!points.length) return;
+      if (scatter && points.length > 60) {
+        // Tiny round-ended strokes draw the dots in one path, without a
+        // separate SVG element for each of up to 240,000 observations.
+        const dots = points.map(([x, y]) => `M${number(x)} ${number(y)}h0.01`).join("");
+        body += `<path d="${dots}" fill="none" stroke="${entries[index].color}" stroke-width="4" stroke-linecap="round"/>`;
+        return;
+      }
       const line = points.map(([x, y]) => `${number(x)},${number(y)}`).join(" ");
       if (chart.kind === "area") {
         const base = plot.bottom - zero * plotHeight;
