@@ -462,6 +462,54 @@ test("a memory's saved status follows a successor only in the same scope", () =>
   memoryDeleteTool({ name: previous.name });
 });
 
+test("a memory save cannot overwrite an explicit edit made before the writer took the lock", (t) => {
+  const fields = { name: "edit-race", description: "Lunch", content: "Noon", provenance: "inferred" };
+  assert.equal(memorySaveTool(fields).action, "memory_created");
+  const path = listMemories().find(item => item.name === fields.name).path;
+  const explicit = readFileSync(path, "utf8").replace("provenance: inferred", "provenance: user-explicit").replace("Noon", "One");
+  const write = fs.writeFileSync;
+  let changed = false;
+  const mock = t.mock.method(fs, "writeFileSync", (file, ...args) => {
+    if (file === `${path}.lock` && !changed) { changed = true; write(path, explicit); }
+    return write(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = memorySaveTool({ ...fields, content: "Two" });
+    assert.equal(changed, true);
+    assert.match(result.error, /changed elsewhere/);
+    assert.equal(readFileSync(path, "utf8"), explicit);
+  } finally {
+    mock.mock.restore(); syncBuiltinESMExports();
+    memoryDeleteTool({ name: fields.name });
+  }
+});
+
+test("two pending saves cannot both claim the same new memory", async () => {
+  const { saveMemoryAsync } = await import("../src/memory.js");
+  const fields = { name: "two-creates", description: "Lunch", content: "Noon" };
+  const first = saveMemoryAsync({ ...fields, provenance: "user-explicit" });
+  const second = saveMemoryAsync({ ...fields, provenance: "inferred", content: "Two" });
+  await Promise.all([first, assert.rejects(second, { code: "ESTALE" })]);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Noon");
+  memoryDeleteTool({ name: fields.name });
+});
+
+test("memory search notices a replacement with the same size and modification time", () => {
+  const fields = { name: "copied-choice", description: "Colour", content: "Blue" };
+  assert.equal(memorySaveTool(fields).action, "memory_created");
+  const path = listMemories().find(item => item.name === fields.name).path;
+  const when = 1_600_000_000;
+  fs.utimesSync(path, when, when);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Blue");
+  const temporary = `${path}.incoming`;
+  writeFileSync(temporary, readFileSync(path, "utf8").replace("Blue", "Gold"));
+  fs.utimesSync(temporary, when, when);
+  fs.renameSync(temporary, path);
+  assert.equal(memorySearchTool({ name: fields.name }).memories[0].content, "Gold");
+  memoryDeleteTool({ name: fields.name });
+});
+
 test("a retired memory that was edited since follows its successor the same way", () => {
   const address = { name: "home-address", description: "Home address", type: "user", content: "1 Old Street" };
   memorySaveTool(address);

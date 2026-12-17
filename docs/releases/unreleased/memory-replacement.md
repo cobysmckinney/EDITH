@@ -1,1 +1,2 @@
-You can reuse a deleted memory’s name without its old replacement hiding the new entry.
+Reusing a deleted memory’s name keeps the new entry visible. Overlapping
+saves protect newer edits, and search notices same-size replacements.

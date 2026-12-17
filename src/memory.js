@@ -82,8 +82,8 @@ function formatMemory(memory) {
   return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
 }
 
-// Parsed records keyed by the directory listing plus each file's size and
-// mtime, so the per-request memory index and repeated lookups do not re-read
+// Parsed records keyed by each file's identity, size and change times,
+// so the per-request memory index and repeated lookups do not re-read
 // and re-parse every file. Saves and deletes invalidate it; external edits
 // change the key.
 let parsedCache = { key: null, records: [] };
@@ -102,7 +102,7 @@ function memoryFiles() {
     const path = join(MEMORY_DIR, file);
     try {
       const stats = statSync(path);
-      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.size}:${stats.mtimeMs}` });
+      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` });
     } catch {}
   }
   return files;
@@ -172,24 +172,24 @@ function checkRevision(text, expected) {
 // from. It is the host's record, not something a model can set through
 // memory_save, and later edits keep it.
 export function saveMemory(fields, options) {
-  const { memory, created } = memoryToSave(fields, options);
-  const path = writeMemoryFile(memory, SAVE_FAILED);
+  const { memory, created, change } = memoryToSave(fields, options);
+  const path = writeMemoryFile(memory, change);
   return { ...memory, path, created };
 }
 
 // saveMemory for the desktop's main process: waiting for the file's lock
 // never holds up the window (#915).
 export async function saveMemoryAsync(fields, options) {
-  const { memory, created } = memoryToSave(fields, options);
-  const path = await writeMemoryFileAsync(memory, SAVE_FAILED, options?.expectedRevision);
+  const { memory, created, change } = memoryToSave(fields, options);
+  const path = await writeMemoryFileAsync(memory, change);
   return { ...memory, path, created };
 }
 
 const SAVE_FAILED = 'Memory storage failed; no replacement committed.';
 const DELETE_FAILED = 'Memory storage failed; nothing was deleted.';
 
-// The memory saveMemory writes, after every check: { memory, created }.
-function memoryToSave({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
+// The proposed memory and the check to run under the file lock.
+function memoryToSave({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom, expectedRevision } = {}) {
   if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
   if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
@@ -223,16 +223,24 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
     replaced_by: existing?.replaced_by, learned_from: learnedFrom ?? existing?.learned_from };
-  return { memory, created: !existing };
+  // Provenance and date checks apply to the record we just read. Another
+  // writer can change it (or claim a free name) before we get the lock.
+  const revision = expectedRevision === undefined ? (existing ? memoryRevision(existing) : null) : expectedRevision;
+  const change = text => {
+    checkRevision(text, revision);
+    return formatMemory(memory);
+  };
+  return { memory, created: !existing, change };
 }
 
 // One atomic write of a memory's file (a temporary file renamed into place).
-function writeMemoryFile(memory, failure) {
+function writeMemoryFile(memory, change) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
   try {
-    memoryStore(memory.name).replace(formatMemory(memory));
-  } catch {
-    throw new Error(failure);
+    memoryStore(memory.name).update(change);
+  } catch (error) {
+    if (error.code === "ESTALE") throw error;
+    throw new Error(SAVE_FAILED);
   } finally {
     invalidateMemoryCache();
   }
@@ -240,16 +248,13 @@ function writeMemoryFile(memory, failure) {
 }
 
 // Compare and save under one lock, including the check for a free name.
-async function writeMemoryFileAsync(memory, failure, expectedRevision) {
+async function writeMemoryFileAsync(memory, change) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
   try {
-    await memoryStore(memory.name).updateAsync(text => {
-      checkRevision(text, expectedRevision);
-      return formatMemory(memory);
-    });
+    await memoryStore(memory.name).updateAsync(change);
   } catch (error) {
     if (error.code === "ESTALE") throw error;
-    throw new Error(failure);
+    throw new Error(SAVE_FAILED);
   } finally {
     invalidateMemoryCache();
   }
