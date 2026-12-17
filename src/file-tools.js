@@ -1,9 +1,9 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmdirSync, mkdirSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
+  rmdirSync, mkdirSync, mkdtempSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
   chmodSync, utimesSync, constants as fsConstants,
 } from "node:fs";
-import { copyFile, cp, mkdir, readdir, unlink } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, readdir, unlink } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { deleteApprovalChanged, moveSourceRevision } from "./file-change-preview.js";
 import { join, basename, dirname, relative } from "node:path";
@@ -557,6 +557,16 @@ function isCaseOnlyRename(source, destination) {
   return readdirSync(dirname(destination)).filter((entry) => entry.toLowerCase() === name).length === 1;
 }
 
+// Copy into a private sibling. Until publication another program can create
+// the requested folder and write into it. Never merge into that folder or
+// remove it while cleaning up a cancelled or failed copy.
+const copyPrefix = (destination) => join(dirname(destination), ".copy-");
+function publishFolder(staging, destination, mode) {
+  if (process.platform !== "win32") chmodSync(staging, mode & 0o777);
+  if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error(`Destination already exists: ${destination}.`);
+  renameSync(staging, destination);
+}
+
 // rename cannot cross drives or volumes (EXDEV). Copy without overwriting,
 // then delete the source; a failed copy removes only what it created.
 // Links keep their targets as written (verbatimSymlinks): fs.cp would
@@ -564,36 +574,32 @@ function isCaseOnlyRename(source, destination) {
 const COPY_LINK_OPTIONS = Object.freeze({ verbatimSymlinks: true });
 function copyThenRemove(source, destination) {
   const before = moveSourceRevision(source);
-  let created = false;
+  let staging, after;
   try {
-    // Another writer may have claimed the name since rename failed. cpSync
-    // merges into existing directories, so claim the root exclusively first.
     const stats = lstatSync(source);
     if (stats.isSymbolicLink()) {
       symlinkSync(readlinkSync(source), destination);
     } else if (stats.isDirectory()) {
-      mkdirSync(destination, { mode: 0o700 });
-      created = true;
-      cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
-      if (process.platform !== "win32") chmodSync(destination, stats.mode & 0o777);
+      staging = mkdtempSync(copyPrefix(destination));
+      cpSync(source, staging, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
     } else if (stats.isFile()) {
       copyFileSync(source, destination, fsConstants.COPYFILE_EXCL);
-      created = true;
-      utimesSync(destination, stats.atime, stats.mtime);
+      try { utimesSync(destination, stats.atime, stats.mtime); }
+      catch (error) { throw new Error(`Could not set the copy's dates. Check the file at ${destination}: ${error.message}`); }
     } else {
       throw new Error("Only files, folders and links can be moved across volumes.");
     }
+    try { after = moveSourceRevision(source); } catch { /* the source might no longer be readable */ }
+    if (staging) publishFolder(staging, destination, stats.mode);
   } catch (err) {
-    if (created) {
-      try { removeTreeSync(destination); }
-      catch { throw new Error(`Cross-volume move failed. The source is unchanged, and a partial copy may remain at ${destination}: ${err.message}`); }
+    if (staging) {
+      try { removeTreeSync(staging); }
+      catch { throw new Error(`Cross-volume move failed. The source is unchanged, and a partial copy may remain at ${staging}: ${err.message}`); }
     }
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
   }
   // The source may have been edited or gained files while it was being
   // copied. Keep both locations if we cannot establish it is unchanged.
-  let after;
-  try { after = moveSourceRevision(source); } catch { /* the source might no longer be readable */ }
   if (after !== before) {
     throw new Error(`Copied to ${destination}, but the source changed or could not be checked during the copy. The source was not removed. Check both locations before retrying.`);
   }
@@ -610,9 +616,7 @@ const COPY_CANCELLED = "Copy cancelled. Nothing was copied.";
 // is checked first: a private file anywhere in the tree (also one reached by a
 // link) stops the copy, and so does stopping the request.
 async function copyTree(source, destination, { isPrivate, signal }) {
-  // Creating the folder here fails when it exists, so everything in it
-  // afterwards is this copy's own and can be removed if the copy fails.
-  await mkdir(destination);
+  const staging = await mkdtemp(copyPrefix(destination));
   const options = {
     // A relative link in the copy stays relative, not pointing back into the source tree.
     recursive: true, force: false, errorOnExist: true, ...COPY_LINK_OPTIONS,
@@ -623,12 +627,13 @@ async function copyTree(source, destination, { isPrivate, signal }) {
     },
   };
   try {
-    for (const name of await readdir(source)) await cp(join(source, name), join(destination, name), options);
+    for (const name of await readdir(source)) await cp(join(source, name), join(staging, name), options);
     // The filter never runs for an empty folder or after the last entry.
     if (signal?.aborted) throw new Error("Copy cancelled.");
+    publishFolder(staging, destination, 0o777 & ~process.umask());
   } catch (err) {
-    try { await removeTree(destination); }
-    catch { throw new Error(`${err.message} A partial copy may remain at ${destination}.`); }
+    try { await removeTree(staging); }
+    catch { throw new Error(`${err.message} A partial copy may remain at ${staging}.`); }
     throw new Error(`${err.message} Nothing was copied.`);
   }
 }
