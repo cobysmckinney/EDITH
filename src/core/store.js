@@ -254,7 +254,10 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
 
   // The read-change-write, under the lock. `change` gets the current value
   // and returns the value to save, or undefined to leave the file as it is.
-  function commit(file, change) {
+  // afterWrite, when supplied, records a successful change (for example in
+  // a version history) before a second writer can get ahead of it. Like
+  // change it is synchronous and must not lock this file again.
+  function commit(file, change, afterWrite) {
     const current = load(file, true);
     if (current.stuck) {
       throw Object.assign(new Error(`${basename(file)} could not be read and could not be set aside, so it was not changed.`), { code: "ESTORE" });
@@ -262,6 +265,7 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     const next = change(current.value);
     if (next === undefined) return undefined;
     write(file, next);
+    afterWrite?.(next);
     return next;
   }
 
@@ -279,13 +283,13 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
       return { value, intact, incident, problem: incident ? problem : null };
     },
     // Returns what was saved, or undefined when change saved nothing.
-    update: (change, { waitMs } = {}) => {
+    update: (change, { waitMs, afterWrite } = {}) => {
       const file = pathOf();
-      return withStoreLock(file, () => commit(file, change), { waitMs });
+      return withStoreLock(file, () => commit(file, change, afterWrite), { waitMs });
     },
-    updateAsync: async (change, { waitMs } = {}) => {
+    updateAsync: async (change, { waitMs, afterWrite } = {}) => {
       const file = pathOf();
-      return withStoreLockAsync(file, () => commit(file, change), { waitMs });
+      return withStoreLockAsync(file, () => commit(file, change, afterWrite), { waitMs });
     },
     replace: (value, { waitMs } = {}) => {
       const file = pathOf();

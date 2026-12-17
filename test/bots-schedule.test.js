@@ -3,7 +3,8 @@
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -22,6 +23,7 @@ const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constan
 const schedule = await import("../src/schedule.js");
 const runRecordStore = await import("../src/run-records.js");
 const bots = await import("../src/bots.js");
+const { reviewBotChat } = await import("../src/bot-chat-review.js");
 const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -652,6 +654,67 @@ async function reviewedChat(bot, reply) {
 
 // Undo on a notice, as the renderer sends it: the bot's id and the notice's version.
 const undoNotice = (notice) => botsData.botActionFromDesktop(notice.name, "restore-notebook", notice.version);
+
+// Complete another writer's change just as this save goes to take the lock.
+function beforeNotebookLock(t, id, change) {
+  const lock = join(BOTS_DIR, `${id}.md.lock`);
+  const write = fs.writeFileSync;
+  let pending = true;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (pending && path === lock) { pending = false; change(); }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test("Undo rechecks the notice after waiting for the notebook lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  bots.writeNotebook(id, "From review");
+  const expect = bots.notebookVersion(id);
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From user"));
+  await assert.rejects(bots.restorePreviousNotebookAsync(id, { expect }), /has changed since then/);
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.restorePreviousNotebook(id), "From review");
+});
+
+test("a notebook save keeps the text it actually replaced for Undo", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.writeNotebook(id, "Original");
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From run"));
+  await bots.writeNotebookAsync(id, "From user");
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.restorePreviousNotebook(id), "From run");
+  assert.deepEqual(bots.notebookHistory(id).map((entry) => entry.version), [4, 3, 2, 1]);
+});
+
+test("a scheduled run rechecks for new notebook text under the lock", (t) => {
+  const bot = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.setActiveBotRun(bot.id);
+  bots.botRunPrompt(bot);
+  beforeNotebookLock(t, bot.id, () => bots.writeNotebook(bot.id, "From user"));
+  assert.deepEqual(bots.writeRunNotebook(bot.id, "From run"), { changed: false, conflict: "From user" });
+  assert.equal(bots.readNotebook(bot.id), "From user");
+  assert.equal(bots.writeRunNotebook(bot.id, "From user and run").changed, true);
+});
+
+test("a chat review keeps the queued exchange if another writer wins the notebook lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  bots.recordChatExchange(id, { user: "Skip newsletters", reply: "Yes" });
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "From user"));
+  const callModel = async () => ({ text: "SUMMARY: Changed\nNOTEBOOK:\nFrom review" });
+  assert.equal((await reviewBotChat(id, { callModel })).status, "conflict");
+  assert.equal(bots.readNotebook(id), "From user");
+  assert.equal(bots.pendingChat(id).length, 1);
+});
+
+test("a notebook save does not recreate a bot removed while waiting for the lock", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  beforeNotebookLock(t, id, () => bots.deleteBot(id));
+  await assert.rejects(bots.writeNotebookAsync(id, "Late edit"), /bot/i);
+  assert.ok(!readdirSync(BOTS_DIR).some((name) => name.startsWith(id)));
+});
 
 test("Undo on a notebook notice is refused once the notebook is no longer the one the notice produced", async () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
