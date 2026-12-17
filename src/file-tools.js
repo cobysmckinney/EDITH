@@ -5,6 +5,7 @@ import {
 } from "node:fs";
 import { copyFile, cp, mkdir, readdir, unlink } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
+import { deleteApprovalChanged } from "./file-change-preview.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
@@ -476,6 +477,9 @@ export function deletePathTool(args = {}) {
   }
   const protection = describeDestructivePath(target);
   if (protection) return { path: target, error: protection };
+  if (deleteApprovalChanged(args, target)) {
+    return { path: target, error: "The file or folder changed or could not be checked during approval. Review it again. Nothing was deleted.", not_executed: true };
+  }
 
   let stats;
   try {
