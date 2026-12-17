@@ -107,16 +107,16 @@ function providersWithKeys(text, store) {
 // The desktop preferences and the browser history are files 6.4 never reads
 // (#826): a 6.4 import of a newer export leaves them out by their ids.
 export const CATEGORIES = Object.freeze([
-  { id: "memory", path: "memory", label: "Memories" },
-  { id: "skills", path: "skills", label: "Skills, with their history" },
-  { id: "learning", path: "learning", label: "Skill versions and learning records" },
-  { id: "tools", path: "tools", label: "Custom tools" },
-  { id: "subagents", path: "subagents", label: "Personal subagents" },
-  { id: "scripts", path: "scripts", label: "Script library" },
-  { id: "sessions", path: "sessions", label: "Saved and recovered conversations" },
+  { id: "memory", path: "memory", directory: true, label: "Memories" },
+  { id: "skills", path: "skills", directory: true, label: "Skills, with their history" },
+  { id: "learning", path: "learning", directory: true, label: "Skill versions and learning records" },
+  { id: "tools", path: "tools", directory: true, label: "Custom tools" },
+  { id: "subagents", path: "subagents", directory: true, label: "Personal subagents" },
+  { id: "scripts", path: "scripts", directory: true, label: "Script library" },
+  { id: "sessions", path: "sessions", directory: true, label: "Saved and recovered conversations" },
   { id: "schedule", path: "schedule.json", label: "Scheduled tasks and bots" },
-  { id: "bots", path: "bots", label: "Bot notebooks" },
-  { id: "runs", path: "schedule-runs", label: "Run reports" },
+  { id: "bots", path: "bots", directory: true, label: "Bot notebooks" },
+  { id: "runs", path: "schedule-runs", directory: true, label: "Run reports" },
   { id: "approvals", path: "approvals.json", label: "Permission rules" },
   { id: "usage", path: "usage.json", label: "Usage totals" },
   { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
@@ -141,6 +141,9 @@ export const NOT_MOVED = Object.freeze([
 ]);
 
 const SKIPPED_FILE = /\.(lock|tmp)$/i;
+// A text file edited on Windows can have a byte-order mark. The stores
+// accept it, so their portable copies and the import checks must too.
+const readText = (path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "");
 
 // Files under a path, for copying: [{ relative, size }]. Links are skipped:
 // an export never follows one out of ~/.edith.
@@ -170,8 +173,9 @@ function containsLink(path) {
 const holdsData = (path) => listFiles(path).length > 0 || containsLink(path);
 
 function copyTree(from, to) {
-  let stats;
-  try { stats = lstatSync(from); } catch { return; }
+  // A source disappearing after the preview is a failed copy. Import
+  // must roll back instead of reporting a category it never copied.
+  const stats = lstatSync(from);
   if (stats.isSymbolicLink()) return;
   if (stats.isFile()) {
     if (SKIPPED_FILE.test(from)) return;
@@ -223,18 +227,18 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
     const to = join(target, DATA_FOLDER, category.path);
     if (category.portable) {
       let value;
-      try { value = category.portable(readFileSync(from, "utf8"), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      try { value = category.portable(readText(from), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
     } else if (category.keys && !withKeys) {
       let stripped;
       // A file that cannot be read cannot have its keys removed: it stays here.
-      try { stripped = category.keys(readFileSync(from, "utf8")); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      try { stripped = category.keys(readText(from)); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       const { text, removed } = stripped;
       writeFileSync(to, text, { mode: 0o600 });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
     } else if (category.withKeys) {
       let text;
-      try { text = category.withKeys(readFileSync(from, "utf8"), keyStore({ directory: join(source, "keys") })); }
+      try { text = category.withKeys(readText(from), keyStore({ directory: join(source, "keys") })); }
       catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       writeFileSync(to, text, { mode: 0o600 });
     } else copyTree(from, to);
@@ -250,33 +254,70 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
 // by id, so a manifest can never name a path of its own.
 export function readExport(folder) {
   const source = resolve(String(folder ?? ""));
-  const manifestName = MANIFEST_NAMES.find((name) => existsSync(join(source, name))) ?? MANIFEST_NAME;
+  const entry = (name) => lstatSync(join(source, name), { throwIfNoEntry: false });
+  const manifestName = MANIFEST_NAMES.find(entry) ?? MANIFEST_NAME;
   let manifest;
-  try { manifest = JSON.parse(readFileSync(join(source, manifestName), "utf8")); }
+  try {
+    if (!entry(manifestName)?.isFile()) throw new Error("Not a file.");
+    manifest = JSON.parse(readText(join(source, manifestName)));
+  }
   catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
   if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
   const folders = DATA_FOLDERS[manifestName];
-  const contentFolder = folders.find((name) => existsSync(join(source, name))) ?? folders[0];
+  const contentFolder = folders.find(entry) ?? folders[0];
+  if (!entry(contentFolder)?.isDirectory()) throw new Error(`The data folder in ${source} is missing or is a link. Choose a complete Wingman export.`);
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
-  const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, contentFolder, category.path)));
+  const categories = CATEGORIES.filter((category) => ids.has(category.id));
   const release = [manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
   return { folder: source, contentFolder, manifest, categories, keysIncluded: manifest.keys_included === true,
     createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: release ? release.slice(0, 40) : "" };
 }
 
-// What importing would do here: each category with whether data is already there.
-export function previewImport(folder, { home = homedir() } = {}) {
+// A missing or incomplete category must never displace the local one.
+// Old manifests may not have file counts. No export contains links.
+function checkImportSource(exported, category, now, values) {
+  const from = join(exported.folder, exported.contentFolder, category.path);
+  const stats = lstatSync(from);
+  if (category.directory) {
+    if (!stats.isDirectory() || containsLink(from)) throw new Error("Not a portable folder.");
+    const count = listFiles(from).length;
+    const expected = exported.manifest.categories.find((item) => item?.id === category.id)?.files;
+    if (!count || (Number.isSafeInteger(expected) && count < expected)) throw new Error("Incomplete folder.");
+  } else {
+    if (!stats.isFile()) throw new Error("Not a file.");
+    if (category.portable) {
+      const value = category.portable(readText(from), now.getTime());
+      values?.set(category.id, value);
+    } else if (category.path.endsWith(".json")) JSON.parse(readText(from));
+  }
+}
+
+// Both the command shown in Settings and the import itself use the same
+// checks. Only the actual import keeps the checked values to write.
+function planImport(folder, home, now, values) {
   const exported = readExport(folder);
   const target = edithFolder(home);
-  const categories = exported.categories.map((category) => ({ id: category.id, label: category.label, path: category.path,
-    conflict: holdsData(join(target, category.path)) }));
-  return { ...exported, categories };
+  const categories = [], unusable = [];
+  for (const category of exported.categories) {
+    try { checkImportSource(exported, category, now, values); }
+    catch {
+      const reason = category.directory ? "the folder in the export is incomplete, unreadable or contains links" : "the file in the export could not be read";
+      unusable.push(`${category.label}: not imported (${reason}).`);
+      continue;
+    }
+    categories.push({ id: category.id, label: category.label, path: category.path, conflict: holdsData(join(target, category.path)) });
+  }
+  return { ...exported, categories, unusable };
+}
+
+export function previewImport(folder, { home = homedir() } = {}) {
+  return planImport(folder, home, new Date());
 }
 
 // Scheduled tasks whose working folder does not exist on this computer.
 function missingJobFolders(home) {
   let jobs = [];
-  try { jobs = JSON.parse(readFileSync(join(edithFolder(home), "schedule.json"), "utf8")); } catch { return []; }
+  try { jobs = JSON.parse(readText(join(edithFolder(home), "schedule.json"))); } catch { return []; }
   const list = Array.isArray(jobs) ? jobs : Array.isArray(jobs?.jobs) ? jobs.jobs : [];
   return list.filter((job) => typeof job?.workspace === "string" && job.workspace && !existsSync(job.workspace))
     .map((job) => `${String(job.name ?? job.id).slice(0, 80)} (${job.workspace.slice(0, 200)})`);
@@ -286,7 +327,7 @@ function missingJobFolders(home) {
 // out because their file in the export could not be used.
 function redoList(imported, keysIncluded, home, unusable = []) {
   const ids = new Set(imported.map((category) => category.id));
-  const redo = unusable.map((category) => `${category.label}: not imported (the file in the export could not be read).`);
+  const redo = [...unusable];
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, AI model (the export did not include them).");
   redo.push("Sign in to Microsoft 365 again in Settings, Accounts, if you used it.");
   redo.push("Sign in again to the websites you used in Wingman's browser.");
@@ -330,20 +371,9 @@ function undoImport(target, backup, copied, movedAside) {
 // cannot be done either, the error names the backup folder that holds what
 // was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
-  const preview = previewImport(folder, { home });
-  // Store files are checked before anything here is moved or written. Like
-  // every copy, an import never follows a link out of the export.
-  const values = new Map(), unusable = [];
-  for (const category of preview.categories) {
-    const known = CATEGORIES.find((entry) => entry.id === category.id);
-    if (!known.portable) continue;
-    const from = join(preview.folder, preview.contentFolder, category.path);
-    try {
-      if (!lstatSync(from).isFile()) throw new Error("Not a file.");
-      values.set(category.id, known.portable(readFileSync(from, "utf8"), now.getTime()));
-    } catch { unusable.push(category); }
-  }
-  const categories = preview.categories.filter((category) => !unusable.includes(category));
+  const values = new Map();
+  const preview = planImport(folder, home, now, values);
+  const { categories, unusable } = preview;
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = categories.filter((category) => category.conflict);
   if (conflicts.length && !replace) {
@@ -475,7 +505,7 @@ export function importPreviewForDesktop(folder, { home = homedir(), platform = p
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
     dataFolder: dataDirLabel(dataDir({ home }), { home }),
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
-    command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...NOT_MOVED] };
+    command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...preview.unusable, ...NOT_MOVED] };
 }
 
 export function runTransferCli(mode, args) {

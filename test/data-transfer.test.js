@@ -5,14 +5,15 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportData, exportForDesktop, importData, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
 import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
 import { createVisitStore } from "../src/browser/visits.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const base = mkdtempSync(join(tmpdir(), "edith-transfer-"));
 // A visit recent enough to be kept (the list keeps 90 days).
 const RECENT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-test.after(() => rmSync(base, { recursive: true, force: true }));
+test.after(() => removeTree(base));
 let serial = 0;
 const fresh = (name) => { const path = join(base, `${name}-${++serial}`); mkdirSync(path, { recursive: true }); return path; };
 const write = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
@@ -154,6 +155,59 @@ test("imports with the same timestamp keep separate backups, including when a la
   assert.equal(readFileSync(join(second, "notes.md"), "utf8"), "second");
 });
 
+test("a partial or linked export cannot displace intact local categories, even with --replace", () => {
+  const source = fresh("partial-source"), home = fresh("partial-target");
+  write(join(source, ".edith", "memory", "first.md"), "one");
+  write(join(source, ".edith", "memory", "second.md"), "two");
+  write(join(source, ".edith", "skills", "lesson.md"), "a lesson");
+  write(join(source, ".edith", "providers.json"), '{"providers":[]}');
+  write(join(source, ".edith", "notes.md"), "usable");
+  const { folder } = exportData(fresh("partial"), { home: source });
+  const payload = join(folder, DATA_FOLDER);
+  rmSync(join(payload, "memory", "second.md"));
+  fs.renameSync(join(payload, "skills"), join(folder, "elsewhere"));
+  fs.symlinkSync(join(folder, "elsewhere"), join(payload, "skills"), "junction");
+  write(join(payload, "providers.json"), '{"providers":[');
+  const local = join(home, ".edith");
+  write(join(local, "memory", "mine.md"), "local memory");
+  write(join(local, "skills", "mine.md"), "local skill");
+  write(join(local, "providers.json"), '{"providers":[]}');
+  const preview = importPreviewForDesktop(folder, { home });
+  assert.deepEqual(preview.categories.map((entry) => entry.label), ["Notes"]);
+  assert.doesNotMatch(preview.command, /--replace/);
+  const result = importData(folder, { home, replace: true });
+  assert.deepEqual(result.imported.map((entry) => entry.id), ["notes"]);
+  assert.equal(result.backup, null);
+  for (const label of ["Memories", "Skills, with their history", "Model providers"]) {
+    assert.ok(preview.notMoved.some((line) => line.startsWith(label)), label);
+    assert.ok(result.redo.some((line) => line.startsWith(label)), label);
+  }
+  assert.equal(readFileSync(join(local, "notes.md"), "utf8"), "usable");
+  assert.equal(readFileSync(join(local, "memory", "mine.md"), "utf8"), "local memory");
+  assert.equal(readFileSync(join(local, "skills", "mine.md"), "utf8"), "local skill");
+  assert.equal(readFileSync(join(local, "providers.json"), "utf8"), '{"providers":[]}');
+});
+
+test("transfer accepts the same UTF-8 byte-order mark as the settings stores", () => {
+  const home = fresh("bom-source");
+  write(join(home, ".edith", "providers.json"), '\uFEFF{"providers":[{"apiKey":"private-fixture"}]}');
+  write(join(home, ".edith", "schedule.json"), '\uFEFF[]');
+  const { folder } = exportData(fresh("bom-export"), { home });
+  assert.doesNotMatch(allText(folder), /private-fixture/);
+  const result = importData(folder, { home: fresh("bom-target") });
+  assert.deepEqual(result.imported.map((item) => item.id), ["schedule", "providers"]);
+});
+
+test("an import refuses a linked payload directory before touching local data", () => {
+  const { folder } = exportData(fresh("moved-payload"), { home: machineA() });
+  const outside = join(base, "payload-outside");
+  fs.renameSync(join(folder, DATA_FOLDER), outside);
+  fs.symlinkSync(outside, join(folder, DATA_FOLDER), "junction");
+  const home = fresh("linked-payload-target");
+  assert.throws(() => importData(folder, { home }), /data folder/i);
+  assert.deepEqual(readdirSync(home), []);
+});
+
 test("import changes nothing where data exists, unless --replace, which moves it aside", () => {
   const { folder } = exportData(join(base, "export-conflict"), { home: machineA(), version: "5.4.0" });
   const home = fresh("c");
@@ -190,7 +244,7 @@ test("a linked category here is a conflict, and --replace moves the link aside, 
   fs.symlinkSync(synced, join(home, ".edith", "skills", "shared"), "junction");
   assert.equal(skills().conflict, true);
   fs.unlinkSync(join(home, ".edith", "skills", "shared"));
-  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  removeTree(join(home, ".edith", "skills"));
   write(join(synced, "invoice.md"), "LIVE\n");
   fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
   const { backup } = importData(folder, { home, replace: true });
@@ -205,7 +259,7 @@ test("an export says which categories it left out because they are links", () =>
   const home = machineA();
   const synced = fresh("synced-export");
   write(join(synced, "shared.md"), "synced\n");
-  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  removeTree(join(home, ".edith", "skills"));
   fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
   const lines = [];
   assert.equal(runTransfer("export", [join(base, "export-skipped-link")], { home, write: (text) => lines.push(text) }), 0);
@@ -235,7 +289,6 @@ test("a manifest cannot name paths of its own, and import refuses while Wingman 
 });
 
 test("the desktop views: an export into a new dated folder, and an import preview with its command", async () => {
-  const { importPreviewForDesktop } = await import("../src/data-transfer.js");
   const parent = fresh("parent");
   const now = new Date("2026-11-27T10:00:00Z");
   const first = exportForDesktop(parent, false, { home: machineA(), now });
@@ -254,7 +307,7 @@ test("the desktop views: an export into a new dated folder, and an import previe
 
 // #661: a Windows install has no Node.js; the desktop runtime runs the launcher as Node.
 test("the import command on Windows runs the desktop runtime, not node", async () => {
-  const { importPreviewForDesktop, TRANSFER_USAGE } = await import("../src/data-transfer.js");
+  const { TRANSFER_USAGE } = await import("../src/data-transfer.js");
   const folder = join(fresh("windows"), "R&D export");
   exportData(folder, { home: machineA() });
   const runtime = "C:\\Users\\O’Neil\\AppData\\Local\\edith-electron\\v1\\electron.exe";
