@@ -264,7 +264,7 @@ function notebookWrittenAt(id) {
 
 export function notebookInfo(id) {
   const text = readNotebook(id);
-  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readPreviousNotebook(id)) };
+  return { text, updated: notebookWrittenAt(id), hasPrevious: readPreviousNotebook(id) !== null };
 }
 
 function validateNotebook(text) {

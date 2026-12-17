@@ -676,10 +676,12 @@ test("Undo on a notebook notice is refused once the notebook is no longer the on
 
 test("Undo on a notebook notice puts back what it replaced, also when that was an empty notebook", async () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  assert.equal(botsData.botsView().bots[0].notebookHasPrevious, false);
   assert.throws(() => bots.restorePreviousNotebook(bot.id), /no earlier notebook version/);
   // The bot's first lesson: there was no notebook before it.
   const first = await reviewedChat(bot, "SUMMARY: Skip Acme newsletters.\nNOTEBOOK:\n- Skip Acme newsletters.");
   assert.equal(bots.readNotebook(bot.id), "- Skip Acme newsletters.");
+  assert.equal(botsData.botsView().bots[0].notebookHasPrevious, true, "the bot page offers undo for the first entry too");
   assert.equal((await undoNotice(first)).bots[0].notebook, "");
   assert.equal(bots.notebookVersion(bot.id), 0);
   // The undo can be undone from the bot's page.
