@@ -155,9 +155,25 @@ const providersStore = (path) => defineStore({ name: "providers", path, parse: p
 // and any past the limit), which every write puts back as they were.
 function storedEntries(stored) {
   const shown = [], kept = [];
-  for (const entry of stored?.providers ?? []) {
+  const entries = stored?.providers ?? [];
+  const ids = new Set(entries.map((entry) => entry?.id));
+  for (const entry of entries) {
     const provider = shown.length < MAX_PROVIDERS ? validProvider(entry) : null;
-    if (provider) shown.push(provider); else kept.push(entry);
+    if (!provider) { kept.push(entry); continue; }
+    // A copied entry in a hand-edited file can repeat an id. Keys and
+    // edits belong to one entry only. Keep the first (also the active
+    // selection) and give each copy a stable unused id until the next save.
+    if (shown.some((item) => item.id === provider.id)) {
+      for (let i = 2; ; i++) {
+        const suffix = `-${i}`;
+        const id = provider.id.slice(0, 40 - suffix.length) + suffix;
+        if (ids.has(id)) continue;
+        provider.id = id;
+        ids.add(id);
+        break;
+      }
+    }
+    shown.push(provider);
   }
   return { shown, kept };
 }

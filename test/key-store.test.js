@@ -211,6 +211,26 @@ test("without copies, provider keys leave providers.json and only reach their ow
   assert.equal(backend.secrets.has("provider:p-22222222"), false);
 });
 
+test("providers imported with the same id keep separate keys, edits and selections", () => {
+  useStore({ keepPlainCopies: false });
+  const other = provider({ name: "Other", apiUrl: "https://other.example/v1", apiKey: "sk-other-fixture" });
+  const third = provider({ id: "p-11111111-2", name: "Third", apiUrl: "https://third.example/v1", apiKey: "sk-third-fixture" });
+  writeProvidersFile([provider(), other, third]);
+  const first = providers.readProviders();
+  const ids = first.providers.map((entry) => entry.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.equal(ids[0], provider().id);
+  assert.equal(ids[2], third.id);
+  assert.equal(first.active, ids[0]);
+  assert.deepEqual(first.providers.map((entry) => entry.apiKey), [provider().apiKey, other.apiKey, third.apiKey]);
+  keys.clearKeyStoreCaches();
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ids);
+  providers.saveProvider({ id: ids[1], name: "Renamed", apiUrl: other.apiUrl });
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.name), ["Gateway", "Renamed", "Third"]);
+  providers.deleteProvider(ids[1]);
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.apiKey), [provider().apiKey, third.apiKey]);
+});
+
 test("a store that cannot be read just now never loses a provider's key on the next write", () => {
   const backend = useStore({ keepPlainCopies: false });
   writeProvidersFile([provider()]);
