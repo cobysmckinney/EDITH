@@ -605,6 +605,15 @@ test("the launcher starts the active release, and the install folder's copy when
   assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
+test("a failed release selection leaves the previous destination alone and no partial file", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman-release-selection-"));
+  t.after(() => removeTree(root));
+  const versions = join(root, "versions");
+  mkdirSync(join(versions, "active.json"), { recursive: true });
+  assert.throws(() => writeActive(root, { channel: "beta" }));
+  assert.deepEqual(readdirSync(versions), ["active.json"]);
+});
+
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -638,12 +647,20 @@ test("the Updates controller checks, downloads in the background, switches chann
   assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
   // Since when it waits (the update line grows more insistent with it, #736).
   assert.ok(Math.abs(Date.parse(ready.ready.since) - Date.now()) < 60_000, ready.ready.since);
+  const waiting = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  utimesSync(join(versionPath(root, ready.ready.commit), ".complete"), waiting, waiting);
+  utimesSync(join(root, "versions", "active.json"), waiting, waiting);
+  const since = controller.view().ready.since;
+  assert.ok(Math.abs(Date.parse(since) - waiting.getTime()) < 1000);
+  selectChannel(root, "stable"); // the scheduled updater found the same release
+  assert.equal(controller.view().ready.since, since, "an up-to-date check keeps the reminder's age");
   assert.equal(ready.phase, "idle");
   assert.ok(phases.includes("downloading"));
   assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");
   await controller.setChannel("beta");
   await settle();
   assert.equal(controller.view().ready.commit, "bbbbbbbbbbbb");
+  assert.notEqual(controller.view().ready.since, since, "choosing a different release starts the reminder afresh");
   assert.equal(controller.view().channel, "beta");
   await controller.setChannel("stable");
   await settle();
