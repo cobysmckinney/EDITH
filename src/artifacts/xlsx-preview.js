@@ -100,7 +100,8 @@ function parseReference(text) {
 function cellView(cell, styles, shared) {
   const style = styles[cell.style] ?? {};
   let text = "", kind = "text";
-  if (cell.type === "s") text = shared[integer(cell.value, -1)] ?? "";
+  if (cell.type === "s") text = cell.value.trim() ? shared[integer(cell.value, -1)] ?? "" : "";
+  else if (cell.type === "d") text = cell.value;
   else if (cell.type === "inlineStr" || cell.type === "str") text = cell.type === "str" ? cell.value : cell.inline;
   else if (cell.type === "b") {
     if (cell.value === "1" || cell.value === "0") { text = cell.value === "1" ? "TRUE" : "FALSE"; kind = "boolean"; }

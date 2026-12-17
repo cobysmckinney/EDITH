@@ -14,7 +14,8 @@ export const paragraph = (text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
 // flags: general-purpose bits (Office writes 0x0006 for its deflate level).
 // descriptor: write CRC and sizes after the data (bit 3), as streaming
 // writers do; signature controls the optional descriptor signature.
-export function docxZip(entries, { method = 8, trailing = Buffer.alloc(0), flags = 0, descriptor = false, signature = true } = {}) {
+export function docxZip(entries, { method = 8, trailing = Buffer.alloc(0), flags = 0, descriptor = false, signature = true,
+  localExtra = Buffer.alloc(0), centralExtra = Buffer.alloc(0) } = {}) {
   let offset = 0;
   const locals = [], central = [];
   const allFlags = flags | (descriptor ? 0x0008 : 0);
@@ -31,7 +32,8 @@ export function docxZip(entries, { method = 8, trailing = Buffer.alloc(0), flags
       local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(bytes.length, 22);
     }
     local.writeUInt16LE(filename.length, 26);
-    locals.push(local, filename, packed);
+    local.writeUInt16LE(localExtra.length, 28);
+    locals.push(local, filename, localExtra, packed);
     let descriptorBytes = Buffer.alloc(0);
     if (descriptor) {
       descriptorBytes = Buffer.alloc(signature ? 16 : 12);
@@ -47,8 +49,9 @@ export function docxZip(entries, { method = 8, trailing = Buffer.alloc(0), flags
     header.writeUInt32LE(crc, 16); header.writeUInt32LE(packed.length, 20);
     header.writeUInt32LE(bytes.length, 24); header.writeUInt16LE(filename.length, 28);
     header.writeUInt32LE(offset, 42);
-    central.push(header, filename);
-    offset += local.length + filename.length + packed.length + descriptorBytes.length;
+    header.writeUInt16LE(centralExtra.length, 30);
+    central.push(header, filename, centralExtra);
+    offset += local.length + filename.length + localExtra.length + packed.length + descriptorBytes.length;
   }
   const directory = Buffer.concat(central);
   const end = Buffer.alloc(22);

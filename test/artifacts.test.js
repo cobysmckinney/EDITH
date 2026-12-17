@@ -316,15 +316,16 @@ test("hidden tabs do not crowd visible sheets out of the workbook preview", asyn
   assert.deepEqual(book.warnings, []);
 });
 
-test("inline phonetic annotations stay out of cell text and missing boolean results stay unknown", async () => {
+test("inline phonetic annotations stay out of cell text and missing results stay unknown", async () => {
   const zip = await JSZip.loadAsync(await styledWorkbook());
   const file = "xl/worksheets/sheet2.xml";
   const xml = await zip.file(file).async("string");
   const cells = '<c r="B1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c>' +
-    '<c r="C1" t="b"><f>A1&gt;0</f></c><c r="D1" t="b"><v>0</v></c>';
+    '<c r="C1" t="b"><f>A1&gt;0</f></c><c r="D1" t="b"><v>0</v></c>' +
+    '<c r="E1" t="s"><f>A1</f><v/></c><c r="F1" t="d"><v>2026-12-17T08:30:00</v></c>';
   zip.file(file, xml.replace("</row>", cells + "</row>"), { createFolders: false });
   const book = parseWorkbook(await zip.generateAsync({ type: "nodebuffer" }));
-  assert.deepEqual(book.sheets[1].rows[0].cells.map(cell => cell.text), ["3", "東京", "=A1>0", "FALSE"]);
+  assert.deepEqual(book.sheets[1].rows[0].cells.map(cell => cell.text), ["3", "東京", "=A1>0", "FALSE", "=A1", "2026-12-17T08:30:00"]);
 });
 
 test("a workbook preview uses its own date system without shifting elapsed time", async () => {
