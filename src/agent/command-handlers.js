@@ -79,7 +79,8 @@ export function installCommandHandlers(ctx) {
       const restored = saved.summary
         ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
       const nextRecoveryId = `recovery-${makeSessionId()}`;
-      if (readTunables().tunables.recoveryEnabled) {
+      const checkpointed = readTunables().tunables.recoveryEnabled;
+      if (checkpointed) {
         (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       }
       ctx.releaseCheckpoint();
@@ -102,7 +103,7 @@ export function installCommandHandlers(ctx) {
       ctx.toolMode = saved.toolMode;
       // The conversation is, so far, what that session holds. A scheduled
       // run's session does not count: those are pruned per job.
-      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id, { checkpointed });
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();

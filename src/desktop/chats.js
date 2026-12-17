@@ -201,7 +201,7 @@ export function createChatManager(options) {
   const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
 
   // The saved session a chat reopens from after a restart: the one its agent
-  // names (its recovery record, or with recovery off its last save), or for a
+  // names (its most recent successful save or checkpoint), or for a
   // chat not opened yet the one it is still to restore. A chat whose first
   // task has just started already has its recovery record's name.
   function reopenSessionOf(chat) {
@@ -336,6 +336,7 @@ export function createChatManager(options) {
       // The chat's own id: what the agent keeps per chat (its browser tabs)
       // follows the chat, through /new and /resume.
       chatId: id,
+      onReopenSessionChanged: persistList,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
       // mark_done (src/agent/mark-done.js): never in a bot's chat, nor with
       // the setting off.
@@ -549,6 +550,7 @@ export function createChatManager(options) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (!chat.agent.ready || !chat.agent.conversation.length) throw new Error("This chat has no conversation to keep yet.");
     chat.agent.updateConversation({ kept });
+    persistList();
     emitStatus(true);
     onSessionsChanged();
     return summary(chat);

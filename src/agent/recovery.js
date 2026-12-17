@@ -93,12 +93,26 @@ export function installRecovery(ctx) {
   // Only a successful, complete checkpoint can stand in for a save at quit.
   // The file can still exist after recovery was switched off or a write failed.
   let recorded = null;
+  // The setting can change without a save. Remember which copy actually
+  // advanced, even if the next checkpoint is disabled or fails.
+  let latestId = null;
+  function noteCheckpoint(id) {
+    if (id !== ctx.recoveryId) return;
+    const switched = latestId && latestId !== id;
+    latestId = id;
+    // A running turn may be cut short before its normal end-of-turn save.
+    if (switched) {
+      try { dependencies.onReopenSessionChanged?.(); } catch { /* the checkpoint itself succeeded */ }
+    }
+  }
+
   function checkpoint(tunables, messages = ctx.conversation) {
     recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
       (dependencies.saveRecovery ?? saveRecovery)(recoveryState(messages), ctx.recoveryId, recoveryOwner);
       recorded = saveMark(ctx.recoveryId, messages);
+      noteCheckpoint(ctx.recoveryId);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -114,9 +128,10 @@ export function installRecovery(ctx) {
     recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
-      const state = recoveryState(messages);
-      if (dependencies.saveRecovery) dependencies.saveRecovery(state, ctx.recoveryId, recoveryOwner);
-      else await saveRecoveryAsync(state, ctx.recoveryId, recoveryOwner);
+      const state = recoveryState(messages), id = ctx.recoveryId;
+      const saved = dependencies.saveRecovery ? dependencies.saveRecovery(state, id, recoveryOwner)
+        : await saveRecoveryAsync(state, id, recoveryOwner);
+      if (!saved?.superseded) noteCheckpoint(id);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -154,8 +169,9 @@ export function installRecovery(ctx) {
   function saveMark(id, messages) {
     return { id, conversationId: ctx.conversationId, count: messages.length, last: messages.at(-1), details: detailsKey() };
   }
-  function noteConversationSaved(id) {
+  function noteConversationSaved(id, { checkpointed = false } = {}) {
     kept = id ? saveMark(id, ctx.conversation) : null;
+    latestId = checkpointed ? ctx.recoveryId : id;
   }
   const keptSave = () => (kept?.conversationId === ctx.conversationId && sessionExists(kept.id) ? kept : null);
   const unchangedSince = (save, messages) => save.count === messages.length && save.last === messages.at(-1) && save.details === detailsKey();
@@ -187,6 +203,7 @@ export function installRecovery(ctx) {
       // (src/sessions.js removeRedundantCopies), a save the user made stays.
       const { id } = saveSession(sessionState(messages), { automatic: true });
       kept = saveMark(id, messages);
+      latestId = id;
       return id;
     } catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }
   }
@@ -201,13 +218,11 @@ export function installRecovery(ctx) {
     return persistConversation();
   }
 
-  // The saved session a host reopens this conversation from: its recovery
-  // record, or with recovery off the session it was last saved as. Before
-  // such a save that is still the recovery id, which then names no file.
+  // Before the first save the recovery id still names the expected file.
   function reopenSessionId() {
     if (!ctx.conversation.length) return null;
     const save = keptSave();
-    return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
+    return save && (latestId === save.id || !sessionExists(ctx.recoveryId)) ? save.id : ctx.recoveryId;
   }
 
   return { persistConversation, persistIdle, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };

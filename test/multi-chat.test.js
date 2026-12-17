@@ -703,6 +703,34 @@ test("with recovery off, Delete also deletes the conversation's /save from Histo
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("the open-chat list switches from a save to recovery only once the running turn has a checkpoint", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  let saved = null;
+  const store = { load: () => null, save: data => { saved = structuredClone(data); } };
+  const started = deferred(), reply = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "next task")) { started.resolve(); await abortable(reply.promise, signal); }
+    return final("noted");
+  }, { store });
+  const listed = () => saved.chats.find(chat => chat.id === first).sessionId;
+  const agent = manager.get(first).agent;
+  try {
+    await manager.submit(first, "Earlier conversation").done;
+    await manager.command(first, "/save");
+    const manual = listed();
+    assert.notEqual(manual, agent.recoveryId);
+    config("RECOVERY_ENABLED=1\n");
+    const task = manager.submit(first, "next task");
+    await started.promise;
+    assert.equal(listed(), manual);
+    await agent.submit("/update Check the attached report too");
+    assert.equal(listed(), agent.recoveryId);
+    assert.ok(existsSync(join(SESSION_DIR, listed() + ".json")));
+    reply.resolve();
+    await task.done;
+  } finally { reply.resolve(); await manager.quitAll({ timeoutMs: 2000 }); }
+});
+
 test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   let saved = null;

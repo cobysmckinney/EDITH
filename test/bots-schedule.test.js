@@ -638,6 +638,43 @@ test("with recovery off a report is delivered only after the chat can reopen wit
   } finally { mock.mock.restore(); syncBuiltinESMExports(); await agent.quit(); }
 });
 
+test("switching recovery in either direction keeps the most recently saved report available for reopening", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  const recovery = enabled => writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=" + Number(enabled) + "\n");
+  recovery(true);
+  const { agent } = await chatAgent();
+  try {
+    await agent.submit("Watch this task");
+    await agent.submit("/save");
+    assert.equal(agent.postMessage(report(1)), true);
+    recovery(false);
+    assert.equal(agent.reopenSessionId, agent.recoveryId);
+    assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 1.");
+    assert.equal(agent.postMessage(report(2)), true);
+    const latest = agent.reopenSessionId;
+    assert.notEqual(latest, agent.recoveryId);
+    recovery(true);
+    assert.equal(agent.reopenSessionId, latest);
+    assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 2.");
+    await agent.submit("Thanks for the reports");
+    assert.equal(agent.reopenSessionId, agent.recoveryId);
+    assert.deepEqual(sessions.loadSession(agent.reopenSessionId).messages, agent.conversation);
+  } finally { await agent.quit(); }
+});
+
+test("enabling recovery before the first checkpoint keeps the only saved report", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
+  const { agent } = await chatAgent();
+  try {
+    assert.equal(agent.postMessage(report(1)), true);
+    const first = agent.reopenSessionId;
+    writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=1\n");
+    assert.equal(agent.reopenSessionId, first);
+    assert.equal(sessions.sessionExists(agent.recoveryId), false);
+  } finally { await agent.quit(); }
+});
+
 test("a chat that is only read keeps its newest unanswered reports instead of growing until it cannot be saved", async () => {
   const { MAX_UNANSWERED_POSTS } = await import("../src/agent/host-posts.js");
   const { agent } = await chatAgent();
