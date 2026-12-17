@@ -63,7 +63,15 @@ const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
 globalThis.__wingmanStandInElectron = {
   app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
+  WebContentsView: class {
+    constructor() {
+      this.webContents = new StandInContents();
+      created.push(this.webContents);
+      // Electron drops the view's reference when the page goes away.
+      this.webContents.once("destroyed", () => { this.webContents = undefined; });
+    }
+    setBounds() {}
+  },
   session: { fromPath: () => standInSession },
 };
 
@@ -98,6 +106,40 @@ async function later(ms, work) {
   Date.now = () => realNow() + ms;
   try { return await work(); } finally { Date.now = realNow; }
 }
+
+test("closing a tab before its first document is ready cancels pending navigation", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-close") });
+  try {
+    const first = browser.user.open("https://early.example/");
+    browser.user.close(first);
+    const second = browser.user.open("");
+    const page = created.at(-1);
+    const finish = page.close.bind(page);
+    page.close = () => {}; // The tab closes before Chromium finishes destroying the page.
+    browser.user.navigate(second, "https://late.example/");
+    browser.user.close(second);
+    await settle(); await settle();
+    finish();
+    assert.equal(page.getURL(), "about:blank");
+    assert.equal(tabCount(browser), 0);
+  } finally { browser.dispose(); }
+});
+
+test("unloading a tab before its first document is ready leaves the other chat usable", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-unload"), maxLoadedTabs: 1 });
+  try {
+    browser.showChat("chat-aaaaaaaaaaaa");
+    browser.user.open("https://early.example/");
+    const page = created.at(-1);
+    browser.showChat("chat-bbbbbbbbbbbb");
+    const other = browser.user.open("https://other.example/");
+    await settle(); await settle();
+    assert.equal(page.isDestroyed(), true);
+    browser.endChat("chat-aaaaaaaaaaaa");
+    assert.equal(browser.view().activeTabId, other);
+    assert.equal(browser.view().tabs[0].url, "https://other.example/");
+  } finally { browser.dispose(); }
+});
 
 test("a window a run's page opens long after its last action is still the run's (#515)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-515") });
