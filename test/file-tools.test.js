@@ -937,6 +937,19 @@ test("atomicWriteFile creates new files without hard links when linking is unsup
   assert.throws(() => atomicWriteFile(target, "again"), /EEXIST|exist/);
 });
 
+test("a long legal file name leaves room for the temporary file used on create and edit", () => {
+  const directory = folder("long-name");
+  for (const name of ["a".repeat(218) + ".txt", "文".repeat(78) + ".txt"]) {
+    const path = join(directory, name);
+    const created = editFileTool({ path, old_str: "", new_str: "first" });
+    assert.equal(created.action, "file_created", JSON.stringify(created));
+    const changed = editFileTool({ path, old_str: "first", new_str: "second" });
+    assert.equal(changed.error, undefined, JSON.stringify(changed));
+    assert.equal(readFileSync(path, "utf8"), "second");
+  }
+  assert.deepEqual(leftovers(directory), []);
+});
+
 test("atomicWriteFile reports the original failure, not a cleanup error", (t) => {
   const target = join(workspace, "masked.txt");
   const restoreWrite = mockFs(t, "fsyncSync", () => { throw new Error("disk full"); });

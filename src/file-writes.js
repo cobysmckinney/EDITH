@@ -79,7 +79,11 @@ function replaceUnchangedFile(temporary, target, previous) {
 export function atomicWriteFile(target, content, previous = null) {
   // Beside the user's own file: a neutral name, so one an interrupted write
   // leaves behind names no program (#768).
-  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  // A legal target can already fill the filesystem's entire component
+  // limit. Leave space for the UUID, including for multibyte names.
+  const name = basename(target);
+  const stem = Buffer.byteLength(name) <= 200 ? name : "save";
+  const temporary = join(dirname(target), `.${stem}.${randomUUID()}.tmp`);
   let fd;
   let succeeded = false;
   let cleanTemporary = false;
