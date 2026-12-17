@@ -81,7 +81,8 @@ function uniqueIn(folder, name) {
   const extension = extname(name), stem = name.slice(0, name.length - extension.length);
   for (let count = 1; count < 1_000; count++) {
     const candidate = join(folder, count === 1 ? name : `${stem} ${count}${extension}`);
-    if (!existsSync(candidate)) return candidate;
+    // A dangling link still occupies the name for an exclusive save.
+    if (!linkStatOrNull(candidate)) return candidate;
   }
   return join(folder, `${stem} ${randomBytes(4).toString("hex")}${extension}`);
 }

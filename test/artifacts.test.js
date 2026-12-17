@@ -6,7 +6,7 @@
 import test, { after } from "node:test";
 import { removeTree } from "./helpers/fixture-home.js";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -890,6 +890,21 @@ test("a file too large for the panel is not reported as shown", async () => {
     assert.equal(huge.shown_to_user, false);
     assert.match(huge.note, /larger than 64 MB, too large for the Files panel/);
   } finally { setArtifactHost(null); removeTree(folder); }
+});
+
+test("automatic artifact names skip a dangling link without changing it", async () => {
+  const folder = join(fixture, "dangling");
+  mkdirSync(folder);
+  const link = join(folder, "Report.html");
+  const missing = join(folder, "missing");
+  symlinkSync(missing, link, process.platform === "win32" ? "junction" : "dir");
+  const state = feature.createState({ ui: {} });
+  const request = { type: "html", title: "Report", path: folder, html: "<p>Results</p>" };
+  const result = await createArtifactTool(request, { state, ui: {} });
+  assert.equal(result.path, join(folder, "Report 2.html"), JSON.stringify(result));
+  assert.throws(() => resolveTarget(checkCreateRequest({ ...request, path: link })), /already exists/);
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.equal(existsSync(missing), false);
 });
 
 test("two artifacts with the same title and no file name both get a file", async () => {
