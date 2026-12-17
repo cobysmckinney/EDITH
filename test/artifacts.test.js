@@ -932,6 +932,39 @@ test("pptxgenjs and jszip are loaded when a deck is written, not when the tools 
   }
 });
 
+test("cancelling PDF creation during runtime discovery never starts a printer", async () => {
+  const cancel = new AbortController();
+  const reason = new Error("Cancelled during discovery");
+  let started = false;
+  const result = printPdfWithRuntime("<p>x</p>", {}, {
+    signal: cancel.signal,
+    resolveExecutable: async () => "electron",
+    start: () => { started = true; throw new Error("Should not start"); },
+  });
+  cancel.abort(reason);
+  await assert.rejects(result, (error) => error === reason);
+  assert.equal(started, false);
+});
+
+test("cancelling PDF creation at launch stops the printer and cleans its temporary page", async () => {
+  const cancel = new AbortController();
+  const reason = new Error("Cancelled at launch");
+  let input, killed = 0;
+  const start = (_executable, args) => {
+    input = args[1];
+    const child = new EventEmitter();
+    child.kill = () => { killed++; child.emit("close", null); };
+    cancel.abort(reason);
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  };
+  await assert.rejects(printPdfWithRuntime("<p>x</p>", {}, {
+    signal: cancel.signal, resolveExecutable: async () => "electron", start,
+  }), (error) => error === reason);
+  assert.equal(killed, 1);
+  assert.equal(existsSync(input), false);
+});
+
 test("printing through the desktop runtime reports why it could not, and cleans up", async () => {
   const child = (code, stderr = "") => (_executable, args) => {
     const emitter = new EventEmitter();
