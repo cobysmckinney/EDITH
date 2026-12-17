@@ -257,7 +257,7 @@ export function installCommandHandlers(ctx) {
         { key: "api_url", label: `API endpoint    ${process.env.API_URL}` },
         { key: "api_key", label: "API key         configured (hidden)" },
         { key: "model", label: `Model           ${process.env.MODEL}` },
-        { key: "model_pick", label: "Select Model    (Browse from /models endpoint)" },
+        { key: "model_pick", label: "Select Model    (Browse available models)" },
         { key: "tool_mode", label: `Tool mode       ${ctx.toolMode}` },
         { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(agentsPath) ? "existing file" : "create file"}` },
         { key: "agents_toggle", label: `Use AGENTS.md    ${ctx.guidanceEnabled ? "ON" : "OFF"}` },
@@ -373,7 +373,7 @@ export function installCommandHandlers(ctx) {
     // process-wide endpoint's.
     const provider = ctx.selectedProvider();
     const models = provider
-      ? await getModels(current.controller.signal, provider.apiUrl, provider.apiKey, undefined, provider.kind ?? "api")
+      ? await getModels(current.controller.signal, provider.apiUrl, provider.apiKey, undefined, provider.kind ?? "api", provider.dialect)
       : await getModels(current.controller.signal);
     checkCurrent(current);
     const matching = models.filter((id) => id.toLowerCase().includes(filter.toLowerCase()));

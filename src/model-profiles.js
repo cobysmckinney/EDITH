@@ -59,7 +59,7 @@
 // runtime's system prompt, so the runtime's cache serves it every round.
 import { presetForUrl } from "./provider-presets.js";
 
-export const PROFILE_IDS = Object.freeze(["runtime-claude", "runtime-codex", "openai-api", "gateway", "local"]);
+export const PROFILE_IDS = Object.freeze(["runtime-claude", "runtime-codex", "openai-api", "gateway", "local", "envision"]);
 
 const CONTEXT_ROLES = new Set(["user", "system", "developer"]);
 const CONTEXT_AT = new Set(["first", "final"]);
@@ -84,6 +84,8 @@ const PROFILES = Object.freeze({
     observationStubs: "with-rewrite", imageDetail: "auto" }),
   "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text",
     observationStubs: "when-superseded", imageDetail: "auto" }),
+  "envision": Object.freeze({ label: "Envision", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: false, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
   "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text",
     observationStubs: "when-superseded", imageDetail: "auto" }),
   "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text",
@@ -93,7 +95,7 @@ const PROFILES = Object.freeze({
 // What each preset of the provider editor (src/provider-presets.js) is.
 const PRESET_PROFILES = Object.freeze({
   openai: "openai-api", azure: "openai-api", "azure-government": "openai-api", openrouter: "openai-api", anthropic: "openai-api",
-  ollama: "local", lmstudio: "local",
+  envision: "envision", ollama: "local", lmstudio: "local",
 });
 
 // One line per profile for Settings, AI model.
@@ -101,6 +103,7 @@ export const PROFILE_DESCRIPTIONS = Object.freeze({
   "runtime-claude": "The Claude Code sign-in on this computer.",
   "runtime-codex": "The Codex sign-in on this computer.",
   "openai-api": "A cloud service's own API, such as OpenAI, Azure OpenAI, OpenRouter or Anthropic.",
+  "envision": "Text only. Wingman sends a self-contained request and receives one complete reply.",
   "gateway": "An address Wingman does not know, such as a company gateway. Wingman keeps each request self-contained.",
   "local": "A model server on this computer or your network, such as Ollama, LM Studio or Open WebUI.",
 });
@@ -114,7 +117,7 @@ export function isProfileId(value) {
 export function profileChoices(kind = "api") {
   if (kind === "claude") return ["runtime-claude"];
   if (kind === "codex") return ["runtime-codex"];
-  return PROFILE_IDS.filter((id) => PROFILES[id].runtime === "api");
+  return PROFILE_IDS.filter((id) => id !== "envision" && PROFILES[id].runtime === "api");
 }
 
 // Whether a host name is this computer or a private network address.
@@ -131,9 +134,10 @@ function isLocalHost(hostname) {
 // The profile a provider gets by itself: from its kind, then its preset,
 // then its address.
 //   endpoint: { kind, apiUrl } (a saved provider or the configured endpoint)
-export function detectProfileId({ kind = "api", apiUrl = "" } = {}) {
+export function detectProfileId({ kind = "api", apiUrl = "", dialect } = {}) {
   if (kind === "claude") return "runtime-claude";
   if (kind === "codex") return "runtime-codex";
+  if (dialect === "envision") return PRESET_PROFILES.envision;
   const preset = PRESET_PROFILES[presetForUrl(apiUrl)];
   if (preset) return preset;
   try { return isLocalHost(new URL(apiUrl).hostname) ? "local" : "gateway"; } catch { return "gateway"; }
@@ -150,8 +154,9 @@ export function modelFamily(model = "") {
 
 // The profile a provider uses: the one chosen for it, when that suits its
 // kind, else the detected one. { id, detected, chosen }.
-export function effectiveProfileId({ kind = "api", apiUrl = "", profile = null } = {}) {
-  const detected = detectProfileId({ kind, apiUrl });
+export function effectiveProfileId({ kind = "api", apiUrl = "", profile = null, dialect } = {}) {
+  const detected = detectProfileId({ kind, apiUrl, dialect });
+  if (detected === "envision") return { id: detected, detected, chosen: null };
   const chosen = isProfileId(profile) && profileChoices(kind).includes(profile) ? profile : null;
   return { id: chosen ?? detected, detected, chosen };
 }
@@ -185,8 +190,9 @@ function instructionLayout(layout, { id, family, apiUrl, instructionRole }) {
 // imageDetail }. With cache markers the provider caches at breakpoints too,
 // so stale observations wait for a rewrite.
 export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching = false } = {}) {
-  const mode = toolMode === "native" ? "native" : "bridge";
   const { id, detected, chosen } = effectiveProfileId(endpoint);
+  const mode = id !== "envision" && toolMode === "native" ? "native" : "bridge";
+  if (id === "envision") promptCaching = false;
   const data = PROFILES[id];
   const family = modelFamily(endpoint.model);
   return Object.freeze({
@@ -207,10 +213,10 @@ export function defaultProfile(toolMode = "bridge", { promptCaching = false } = 
 // was chosen or detected, and the choices. No keys or addresses.
 export function profileView(provider = {}) {
   const kind = provider.kind ?? "api";
-  const { id, detected, chosen } = effectiveProfileId({ kind, apiUrl: provider.apiUrl ?? "", profile: provider.profile ?? null });
+  const { id, detected, chosen } = effectiveProfileId(provider);
   return {
     id, label: PROFILES[id].label, detected, detectedLabel: PROFILES[detected].label, chosen,
     description: PROFILE_DESCRIPTIONS[id],
-    choices: profileChoices(kind).map((choice) => ({ id: choice, label: PROFILES[choice].label, description: PROFILE_DESCRIPTIONS[choice] })),
+    choices: (id === "envision" ? [id] : profileChoices(kind)).map((choice) => ({ id: choice, label: PROFILES[choice].label, description: PROFILE_DESCRIPTIONS[choice] })),
   };
 }

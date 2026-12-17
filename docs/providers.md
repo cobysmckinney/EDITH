@@ -1,6 +1,6 @@
 # Providers and models
 
-Wingman talks to models through the official `openai` JavaScript SDK, so it works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Open WebUI, vLLM, a gateway at work). It can also use a Codex or Claude Code sign-in on this computer. Credentials stay in Wingman's main process, outside the desktop window. The SDK handles HTTP and streaming; Wingman checks each reply and its tool calls before running anything.
+Wingman uses the official `openai` JavaScript SDK for OpenAI and OpenAI-compatible endpoints (OpenRouter, Open WebUI, vLLM, a gateway at work). It also supports the Envision Foundry query and local Codex or Claude Code sign-ins. Credentials stay in Wingman's main process, outside the desktop window. The SDK handles HTTP and streaming; Wingman checks each reply and its tool calls before running anything.
 
 ## Adding a provider
 
@@ -15,6 +15,7 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 | Azure OpenAI (`azure`) | `https://<resource>.openai.azure.com/openai/v1` | The resource's Keys and Endpoint page in the Azure portal. |
 | Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
 | Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
+| Envision (`envision`) | Approved Foundry query URL, supplied locally | Envision bearer token, without the `Bearer` prefix. |
 | Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
 | LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
 
@@ -23,9 +24,21 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 - **Ollama and LM Studio** run on this computer and need no key: leave it blank and Wingman sends a placeholder. They start in the text bridge; when one is added with a model, Wingman first checks whether native tool calls get through and uses native mode if they do (unless you chose a tool mode yourself).
 - **Other (OpenAI-compatible)** takes any address and key. For a server there that needs no key, enter any placeholder.
 
-Requests to every service go through the same `openai` SDK client.
+## Envision
 
-Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider. In this release every profile sends the same requests as before; later releases use it to make requests cheaper per provider.
+Choose **Envision** under Service. Paste the complete HTTPS query URL including its version. Wingman verifies its SHA-256 fingerprint before sending the token. Paste the token, select **GPT-5.6 Sol** or **Gemini 4 Argon**, then use **Check connection**. The check sends “Reply with OK” once and validates the response. The model list is built in, so seeing a model in the picker does not establish access.
+
+**Test capabilities** in the provider editor sends up to three fixed prompts. It tests whether the model follows a system instruction over a conflicting user request, then asks for a text bridge call and supplies a fictional file listing. It never reads your files or runs the requested tool. One probe cannot establish consistent instruction priority, so Wingman always keeps the bridge instructions with the current request.
+
+The query timeout defaults to 90 seconds. Set it to 1–300 seconds per provider. A shorter global request timeout still applies to chats. Envision returns one complete text reply and reports no token usage. It accepts no images, sampling settings, reasoning effort or output cap. If a request includes an image, remove it or switch providers.
+
+Wingman sends a single HTTPS POST to the verified query address. It sends the conversation as `agent-smith-chat/1` text in `userMessage` and the selected name in `modelChoice`. The limit is 128 messages, 256 KiB of text and 512 KiB after JSON encoding, including Wingman's instructions and tool results. For a long chat, shorten the context or start a new chat.
+
+A 401 means the token was rejected. For a 403, check access to the query. A 404 can mean the ontology, query or pinned version is unavailable. A 400 means Foundry rejected the request parameters. Wingman discards error bodies and never follows redirects. Only transient network failures, 429 and 5xx responses can trigger a retry.
+
+## Provider profiles
+
+Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic), **Envision** (fixed text bridge), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider.
 
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.wingman/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 
@@ -54,11 +67,11 @@ Protocol references: https://developers.openai.com/codex/app-server/ and https:/
 
 ## Load balancing
 
-Load balancing (Settings, AI model) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
+Load balancing (Settings, AI model) spreads the chosen model across saved API providers that list it and share the same API dialect and tool mode. Envision balances between Envision providers only. It waits for the blocking reply before trying another token, without sending a parallel copy. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
 
 Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a provider before it returns 429, until its window resets. A failure rests it briefly (a 429 about 20 s or its retry-after, a server error 30 s), and a rejected key or unknown model for 10 minutes. A request the provider rejects as malformed (HTTP 400, 422) does not rest it, and saving a provider with a new key or endpoint, or re-enabling it, ends its rest.
 
-When a provider has not started answering within about three times its usual time (4 to 15 s), a second free provider is asked too and the first to start wins; the other request is cancelled (the provider may still bill its prompt). When every provider is resting, a request waits only until the first is free and says why (rate limited, server error, connection error). It never waits for a provider that rests because of its key, model or usage limit: when only those are left, one is asked at once and its error is shown.
+When an OpenAI-compatible provider has not started answering within about three times its usual time (4 to 15 s), a second free provider is asked too and the first to start wins; the other request is cancelled (the provider may still bill its prompt). When every provider is resting, a request waits only until the first is free and says why (rate limited, server error, connection error). It never waits for a provider that rests because of its key, model or usage limit: when only those are left, one is asked at once and its error is shown.
 
 ## Usage limits and paused tasks
 

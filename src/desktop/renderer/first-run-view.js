@@ -26,7 +26,7 @@ export const BLANK_CONNECTION = Object.freeze({ service: FIRST_RUN_SERVICES[0].i
 export function connectionAddress(values) {
   const service = serviceOf(values.service);
   if (service.kind !== 'api') return '';
-  if (service.id === OTHER_PRESET) return String(values.apiUrl ?? '').trim();
+  if (service.id === OTHER_PRESET || service.id === 'envision') return String(values.apiUrl ?? '').trim();
   return presetAddress(findPreset(service.id), values.resource);
 }
 
@@ -37,6 +37,7 @@ export function missingForCheck(values) {
   if (service.kind !== 'api') return '';
   const preset = findPreset(service.id);
   if (hasResource(preset) && !connectionAddress(values)) return 'Enter the resource name.';
+  if (service.id === 'envision' && !connectionAddress(values)) return 'Enter the complete Envision query URL.';
   if (service.id === OTHER_PRESET && !connectionAddress(values)) return 'Enter the server address.';
   if (!preset?.keyless && !String(values.apiKey ?? '').trim()) return 'Paste the key.';
   return '';
@@ -50,6 +51,7 @@ export function checkFields(values, model = '') {
   const fields = { kind: service.kind, name: providerName(service), model: String(model ?? '').trim() };
   if (service.kind === 'api') {
     const preset = findPreset(service.id);
+    if (preset?.dialect) fields.dialect = preset.dialect;
     const apiUrl = connectionAddress(values);
     Object.assign(fields, { apiUrl, apiKey: formKey(String(values.apiKey ?? ''), { preset, provider: null, apiUrl }) });
   }
@@ -65,6 +67,7 @@ export function saveFields(values, check) {
   const model = String(values.model ?? '').trim();
   const fields = { ...checkFields(values, model) };
   if (service.kind === 'api') {
+    fields.dialect ??= 'openai';
     fields.toolMode = check?.toolMode ?? findPreset(service.id)?.toolMode ?? DEFAULT_TOOL_MODE;
     if (typeof check?.instructionRole === 'string') fields.instructionRole = check.instructionRole;
   } else {

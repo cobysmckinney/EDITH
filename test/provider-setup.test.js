@@ -80,9 +80,10 @@ function addProvider(fields) {
 // ------------------------------------------------------------- presets --
 
 test("service presets name a base URL, a starting tool mode and where to get a key", () => {
-  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "ollama", "lmstudio"]);
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "envision", "ollama", "lmstudio"]);
   for (const preset of PROVIDER_PRESETS) {
-    assert.match(preset.apiUrl, /^https?:\/\/[^/]+.*\/v1$/);
+    if (preset.id === "envision") assert.equal(preset.apiUrl, "");
+    else assert.match(preset.apiUrl, /^https?:\/\/[^/]+.*\/v1$/);
     assert.ok(["native", "bridge"].includes(preset.toolMode));
     assert.ok(preset.keyHint.length > 10);
   }
@@ -148,7 +149,8 @@ test("adding a local server runs the tool check first unless a check or the pers
   assert.match(form, /needsToolCheck\(\{ preset, provider, model: values\.model, check, modeChosen \}\)\) \{\s*checked = await runCheck\(values\.model\.trim\(\)\);\s*toolMode = checked\?\.toolMode \?\? toolMode;/);
   // So does what it found about system messages (#791).
   assert.match(form, /if \(values\.kind === 'api' && typeof checked\?\.instructionRole === 'string'\) fields\.instructionRole = checked\.instructionRole;/);
-  assert.match(form, /apiKey: keyToSend\(\), toolMode, model:/);
+  assert.match(form, /apiKey: keyToSend\(\)/);
+  assert.match(form, /\.\.\.connectionFields\(values.model.trim\(\)\), toolMode/);
   // What that check (the form's api.checkProvider) answers for a local server.
   const checked = (nativeOk) => checkProviderFields({ kind: "api", apiUrl: ollama.apiUrl, apiKey: PLACEHOLDER_KEY, model: "llama3" }, {
     listModels: async () => ["llama3"],
@@ -444,7 +446,7 @@ test("terminal setup takes a service name, and the connection check chooses the 
   const check = async (fields) => { checked.push(fields); return { toolMode: "native", message: "Reached OpenRouter and the key works; 1 model listed." }; };
   const config = await interactiveSetup(ui, { check });
   assert.deepEqual([config.API_URL, config.API_KEY, config.TOOL_MODE], ["https://openrouter.ai/api/v1", "sk-setup-fixture", "native"]);
-  assert.deepEqual(checked, [{ kind: "api", apiUrl: "https://openrouter.ai/api/v1", apiKey: "sk-setup-fixture", model: "vendor/model" }]);
+  assert.deepEqual(checked, [{ kind: "api", dialect: "openai", apiUrl: "https://openrouter.ai/api/v1", apiKey: "sk-setup-fixture", model: "vendor/model" }]);
   assert.ok(events.some(([role, text]) => role === "SETUP" && /Reached OpenRouter/.test(text)));
 
   // A keyless local server takes Enter for its key; a failed check keeps the preset's mode.

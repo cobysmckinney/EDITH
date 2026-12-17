@@ -90,15 +90,15 @@ test("local: a server on this computer or network keeps its cache for an identic
 
 test("API profiles: a system message natively and a self-contained bridge request; the runtimes: a system prompt (#789, #791)", () => {
   const endpoints = { "runtime-claude": { kind: "claude" }, "runtime-codex": { kind: "codex" }, "openai-api": { apiUrl: "https://api.openai.com/v1" },
-    gateway: { apiUrl: "https://gateway.example/v1" }, local: { apiUrl: "http://localhost:11434/v1" } };
+    envision: { dialect: "envision" }, gateway: { apiUrl: "https://gateway.example/v1" }, local: { apiUrl: "http://localhost:11434/v1" } };
   assert.deepEqual(Object.keys(endpoints).sort(), [...PROFILE_IDS].sort());
   for (const [id, endpoint] of Object.entries(endpoints)) {
     for (const toolMode of ["native", "bridge"]) {
       const profile = modelProfile(endpoint, { toolMode });
       assert.equal(profile.id, id);
-      assert.equal(profile.toolMode, toolMode);
+      assert.equal(profile.toolMode, id === "envision" ? "bridge" : toolMode);
       const runtime = id.startsWith("runtime-");
-      assert.deepEqual(profile.layout, runtime ? RUNTIME_BRIDGE : API[toolMode], `${id} ${toolMode}`);
+      assert.deepEqual(profile.layout, runtime ? RUNTIME_BRIDGE : API[profile.toolMode], `${id} ${toolMode}`);
       assert.equal(profile.turnTail, runtime ? "part" : "text");
       assert.ok(Object.isFrozen(profile));
     }
@@ -134,11 +134,11 @@ test("a provider that refuses system messages gets the instructions as user text
 
 test("each preset of the provider editor is detected as its profile", () => {
   const expected = { openai: "openai-api", openrouter: "openai-api", azure: "openai-api", "azure-government": "openai-api", anthropic: "openai-api",
-    ollama: "local", lmstudio: "local" };
+    envision: "envision", ollama: "local", lmstudio: "local" };
   assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id).sort(), Object.keys(expected).sort(), "a new preset needs its profile here");
   for (const preset of PROVIDER_PRESETS) {
     const apiUrl = presetAddress(preset, "my-resource");
-    assert.equal(detectProfileId({ kind: "api", apiUrl }), expected[preset.id], preset.id);
+    assert.equal(detectProfileId({ kind: "api", apiUrl, dialect: preset.dialect }), expected[preset.id], preset.id);
   }
 });
 

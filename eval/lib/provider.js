@@ -50,7 +50,7 @@ export async function savedProvider({ providerId = null, model = null } = {}) {
   const kind = provider.kind ?? "api";
   const toolMode = providerToolMode(provider);
   const env = kind === "api"
-    ? { MODEL_RUNTIME: "api", API_URL: provider.apiUrl, API_KEY: provider.apiKey, MODEL: chosen, TOOL_MODE: toolMode }
+    ? { MODEL_RUNTIME: "api", ...(provider.dialect ? { API_DIALECT: provider.dialect } : {}), API_URL: provider.apiUrl, API_KEY: provider.apiKey, MODEL: chosen, TOOL_MODE: toolMode }
     : { MODEL_RUNTIME: kind, MODEL: chosen, TOOL_MODE: "bridge", ...runtimeSignIn(kind) };
   if (kind === "api" && !provider.apiKey) throw new Error(`Provider ${provider.id} has no saved API key.`);
   const window = providerWindow(provider, chosen);
