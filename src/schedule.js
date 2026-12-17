@@ -402,10 +402,14 @@ export async function removeJobAsync(id, path = SCHEDULE_PATH) {
 
 // Whether the job is off because its one-off run is behind it: the scheduler
 // turned it off as that run started (markStarted in src/scheduler.js). A task
-// the user paused before its run has no last run.
-function oneOffRan(job) {
+// the user paused may have an earlier Run now or a run of a previous schedule.
+function oneOffRan(job, now) {
   if (job.enabled || !job.last_run_at) return false;
-  try { return parseSchedule(job.schedule).kind === "once"; } catch { return false; }
+  try {
+    const schedule = parseSchedule(job.schedule);
+    // The local time zone may have changed since the last run.
+    return schedule.kind === "once" && schedule.at <= now;
+  } catch { return false; }
 }
 
 // Changes a scheduled task in place: its id, run count and run history stay.
@@ -441,11 +445,10 @@ function updateJobPlan(id, changes, now) {
         next.schedule = parsed.spec;
         // A one-off that has had its run was turned off by the scheduler, not
         // paused by the user: a new schedule puts it back on (#675).
-        if (oneOffRan(job)) next.enabled = true;
+        if (oneOffRan(job, now)) next.enabled = true;
         // A queued run (Run now) is kept; otherwise the next run follows the
         // new schedule. A paused task stays paused.
-        const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-        if (!queued) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
+        if (!isRunNow(job)) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
       }
     }
     found.job = next;

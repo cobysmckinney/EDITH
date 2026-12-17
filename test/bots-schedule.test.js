@@ -189,6 +189,29 @@ async function spentOneOff(name) {
   return spent;
 }
 
+test("editing an overdue schedule replaces the missed slot unless Run now was requested", async () => {
+  const now = Date.now();
+  const task = schedule.addJob({ name: "Reminder", schedule: "every 1h", prompt: "Remind me." });
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: "every 1h" });
+  const overdue = new Date(now - 60_000).toISOString();
+  schedule.updateJobs(jobs => jobs.map(job => ({ ...job, next_run_at: overdue, waiting_for_network: overdue })));
+  const later = atSpec(now + 86_400_000);
+  assert.equal(schedule.updateJob(task.id, { schedule: later }).next_run_at, slotOf(later));
+  assert.equal(bots.updateBot(bot.id, { schedule: null }).next_run_at, null);
+  const runs = [];
+  await tickOnce(async job => { runs.push(job.id); return finishedRun(); });
+  assert.deepEqual(runs, []);
+});
+
+test("editing a paused future one-off after an early run keeps it paused", async () => {
+  const task = schedule.addJob({ name: "Reminder", schedule: atSpec(Date.now() + 86_400_000), prompt: "Remind me." });
+  schedule.setJobEnabled(task.id, false);
+  schedule.queueJobRun(task.id);
+  await tickOnce(finishedRun);
+  const changed = schedule.updateJob(task.id, { schedule: "every 1h" });
+  assert.deepEqual([changed.enabled, changed.next_run_at], [false, null]);
+});
+
 test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
   const later = atSpec(Date.now() + 7 * 86_400_000);
   const task = await spentOneOff("Reminder");
