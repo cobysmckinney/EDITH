@@ -203,6 +203,53 @@ async function newChat() {
   await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'a new chat');
 }
 
+async function checkDictation() {
+  const previous = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const select = id => js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
+  await js("window.a11yDemo.enableDictation()");
+  await newChat();
+  await until("!!document.getElementById('dictate')", 'the simulated microphone');
+  const input = "document.getElementById('input')";
+  const mic = 'window.a11yDemo.mic';
+  const button = "document.getElementById('dictate')";
+  const start = () => js(`${input}.setSelectionRange(6, 9); ${button}.click()`);
+  const ready = `!${input}.readOnly && ${input}.value === 'Email Bob.'`;
+  await js(`Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(${input}, 'Email Bob.');
+    ${input}.dispatchEvent(new Event('input', { bubbles: true })); true`);
+  await start();
+  await until(`${input}.readOnly && !${button}.disabled`, 'starting dictation can be cancelled');
+  await press('Escape', 27);
+  await until(ready, 'Escape unlocks the original draft');
+  await js(`${mic}.devices.resolve([])`);
+  await until(`${mic}.opens === 0`, 'a cancelled start leaves the microphone off');
+  const speak = async () => {
+    await start();
+    await until(`${button}.getAttribute('aria-pressed') === 'true'`, 'recording');
+    await js(`${mic}.speak()`);
+    await until(`${input}.value === 'Email preview.'`, 'live dictation replaces the selection on screen');
+  };
+  await speak();
+  await js(`${button}.click()`);
+  await until(`${mic}.stops === 1 && ${input}.readOnly && !${button}.disabled`, 'finishing dictation can be cancelled');
+  await check('dictation pending', { keys: false });
+  await js(`${button}.click()`);
+  await until(ready, 'cancelling the final decode restores the draft');
+  await js(`${mic}.words.resolve('late')`);
+  await speak();
+  const chat = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  await select(previous);
+  await until(`${mic}.stops === 2 && ${input}.value === ''`, 'changing chats releases the microphone');
+  await select(chat);
+  await until(ready, 'partial words were never saved over the original draft');
+  await js(`${mic}.words = Promise.withResolvers(); ${mic}.words.resolve('Ana')`);
+  await speak();
+  await js(`${button}.click()`);
+  await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 3`, 'finished dictation keeps the final words');
+  await js(`${mic}.restore()`);
+  await select(previous);
+  await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
+}
+
 async function run() {
   const server = await serveDemo();
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -245,6 +292,8 @@ async function run() {
   await check('activity', { keys: false });
   await js("document.querySelector('#activity [aria-label=\"Close activity\"]').click()");
   await until("document.getElementById('activity')?.hidden !== false", 'the Activity drawer closes');
+
+  await checkDictation();
 
   // A risky approval, waiting in the chat.
   await newChat();

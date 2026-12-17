@@ -44,12 +44,14 @@ const AUDIO_PROCESSING = { channelCount: 1, echoCancellation: true, noiseSuppres
 // deviceId: a microphone from enumerateDevices, or null for the system
 // default. One that cannot be opened (unplugged since it was listed) falls
 // back to the default: fellBack says so.
-async function openMicrophone(deviceId) {
+async function openMicrophone(deviceId, signal) {
+  signal?.throwIfAborted();
   const open = audio => navigator.mediaDevices.getUserMedia({ audio, video: false });
   if (deviceId) {
     try { return { stream: await open({ ...AUDIO_PROCESSING, deviceId: { exact: deviceId } }), fellBack: false }; }
     catch (error) { if (error?.name !== 'OverconstrainedError' && error?.name !== 'NotFoundError') throw new Error(microphoneProblem(error)); }
   }
+  signal?.throwIfAborted();
   try { return { stream: await open(AUDIO_PROCESSING), fellBack: Boolean(deviceId) }; }
   catch (error) { throw new Error(microphoneProblem(error)); }
 }
@@ -58,17 +60,23 @@ async function openMicrophone(deviceId) {
 // each chunk's RMS; onLimit() once maxSeconds is reached (the caller then
 // stops). Resolves { stop(): Promise (after the last chunk was delivered),
 // cancel(), microphone (its name), fellBack }.
-export async function startRecording({ deviceId = null, maxSeconds, onAudio = () => {}, onLevel = () => {}, onLimit = () => {} }) {
+export async function startRecording({ deviceId = null, maxSeconds, signal, onAudio = () => {}, onLevel = () => {}, onLimit = () => {} }) {
   const maxSamples = Math.round(maxSeconds * DICTATION_SAMPLE_RATE);
-  const { stream, fellBack } = await openMicrophone(deviceId);
-  let context;
+  const { stream, fellBack } = await openMicrophone(deviceId, signal);
+  let context, released = false;
   const release = () => {
+    if (released) return;
+    released = true;
     for (const track of stream.getTracks()) track.stop();
     context?.close().catch(() => {});
   };
   try {
+    // A microphone permission or worklet load can outlive the composer.
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', release, { once: true });
     context = new AudioContext({ sampleRate: DICTATION_SAMPLE_RATE });
     await context.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', import.meta.url));
+    signal?.throwIfAborted();
     const source = context.createMediaStreamSource(stream);
     const capture = new AudioWorkletNode(context, 'edith-pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
     let recorded = 0, ended = false, live = true, finish = null;
@@ -99,10 +107,12 @@ export async function startRecording({ deviceId = null, maxSeconds, onAudio = ()
           setTimeout(finish, 1000);
         });
       },
-      cancel() { ended = true; live = false; release(); },
+      cancel() { ended = true; live = false; release(); finish?.(); },
     };
   } catch (error) {
     release();
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', release);
   }
 }

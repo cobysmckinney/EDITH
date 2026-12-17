@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { downloadModel, modelBaseUrl, modelInstalled, modelPaths, modelSize, readModelManifest, removeModel, validateModelManifest } from "../src/dictation/model.js";
 import { createTranscriber, forkNodeWorker, MAX_SECONDS, SAMPLE_RATE, validateSamples } from "../src/dictation/transcriber.js";
 import { createDictationController, dictationSupported, microphonePermissions, workerEnvironment } from "../src/desktop/dictation.js";
-import { insertDictation, levelHeight } from "../src/desktop/renderer/dictation-recorder.js";
+import { insertDictation, levelHeight, startRecording } from "../src/desktop/renderer/dictation-recorder.js";
 import { createDictationStream, createSpeechGate, joinChunks } from "../src/desktop/renderer/dictation-stream.js";
 import { cleanDictation, removeFillers } from "../src/desktop/renderer/dictation-text.js";
 import { DEFAULT_DICTATION_PREFS, chooseMicrophone, listMicrophones, normalizeDictationPrefs, readDictationPrefs, writeDictationPrefs } from "../src/desktop/renderer/dictation-prefs.js";
@@ -255,6 +255,36 @@ test("dictated words go where the cursor is, spaced from the words around them",
   assert.deepEqual(insertDictation("Email Bob.", 6, 9, "Ana"), { text: "Email Ana.", caret: 9 });
   assert.deepEqual(insertDictation("Hi", 2, 2, "   "), { text: "Hi", caret: 2 });
   assert.deepEqual(insertDictation("Hi", undefined, undefined, "there"), { text: "Hi there", caret: 8 });
+});
+
+test("cancelling microphone startup stops a late stream or a pending worklet immediately", async t => {
+  const permission = Promise.withResolvers(), worklet = Promise.withResolvers(), loading = Promise.withResolvers();
+  let stopped = 0, closed = 0;
+  const stream = { getTracks: () => [{ stop() { stopped++; } }] };
+  const substitute = (name, value) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else delete globalThis[name]; });
+  };
+  substitute("navigator", { mediaDevices: { getUserMedia: () => permission.promise } });
+  substitute("AudioContext", class {
+    audioWorklet = { addModule() { loading.resolve(); return worklet.promise; } };
+    async close() { closed++; }
+  });
+  const first = new AbortController();
+  const opening = startRecording({ maxSeconds: 60, signal: first.signal });
+  first.abort();
+  permission.resolve(stream);
+  await assert.rejects(opening, { name: "AbortError" });
+  assert.deepEqual([stopped, closed], [1, 0]);
+  const second = new AbortController();
+  const starting = startRecording({ maxSeconds: 60, signal: second.signal });
+  await loading.promise;
+  second.abort();
+  assert.deepEqual([stopped, closed], [2, 1], "release even if the audio worklet never loads");
+  worklet.resolve();
+  await assert.rejects(starting, { name: "AbortError" });
+  assert.deepEqual([stopped, closed], [2, 1], "each resource was released once");
 });
 
 test("recorded chunks are joined and cut at the length limit", () => {

@@ -117,6 +117,12 @@ function DictationWave({ levels }) {
 
 const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so Wingman is listening with the system default microphone.`);
 
+function cancelSession(active) {
+  active.opening.abort();
+  active.recording?.cancel();
+  active.stream.cancel();
+}
+
 // The composer's microphone. Click to start: the words appear in the message
 // box while the user speaks (onStart, then onText with all the text so far).
 // Click again, press Enter, or pause (Settings, Dictation) to stop: onEnd
@@ -129,7 +135,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState(silentWave);
   const [pauseSeconds, setPauseSeconds] = useState(0);
-  const session = useRef(null); // { stream, recording, ending }
+  const session = useRef(null); // { stream, recording, opening, ending }
   const button = useRef(null);
   const mounted = useRef(true);
   // The stream outlives a render; it always calls the latest props.
@@ -145,7 +151,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     try {
       await active.recording?.stop();
       words = await active.stream.finish();
-    } catch (error) { props.current.onError(error); }
+    } catch (error) { if (session.current === active) props.current.onError(error); }
     if (session.current !== active) return;
     session.current = null;
     if (!mounted.current) return;
@@ -156,8 +162,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     const active = session.current;
     if (!active) return;
     session.current = null;
-    active.recording?.cancel();
-    active.stream.cancel();
+    cancelSession(active);
     props.current.onEnd(null);
     setPhase('idle');
   }, []);
@@ -169,8 +174,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
       mounted.current = false;
       const active = session.current;
       session.current = null;
-      active?.recording?.cancel();
-      active?.stream.cancel();
+      if (active) cancelSession(active);
     };
   }, []);
   useEffect(() => {
@@ -178,15 +182,20 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     const started = Date.now();
     setSeconds(0);
     const timer = setInterval(() => setSeconds((Date.now() - started) / 1000), 250);
+    return () => clearInterval(timer);
+  }, [phase]);
+  useEffect(() => {
+    if (phase === 'idle') return undefined;
     const keys = event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); discard(); }
       // Enter in the message box stops dictating; it does not send.
       else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target === field?.current) {
-        event.preventDefault(); event.stopPropagation(); finish();
+        event.preventDefault(); event.stopPropagation();
+        if (phase === 'recording') finish();
       }
     };
     window.addEventListener('keydown', keys, true);
-    return () => { clearInterval(timer); window.removeEventListener('keydown', keys, true); };
+    return () => window.removeEventListener('keydown', keys, true);
   }, [phase, discard, finish, field]);
   useEffect(() => { if (view?.installed) setOffer(false); }, [view?.installed]);
   useEffect(() => {
@@ -198,10 +207,11 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
 
   if (!view) return null;
   const start = async () => {
+    if (session.current) return;
     setPhase('starting');
     api.dictation.prepare().catch(() => {});
     const prefs = readDictationPrefs();
-    const active = { stream: null, recording: null, ending: false };
+    const active = { stream: null, recording: null, opening: new AbortController(), ending: false };
     const current = () => session.current === active;
     active.stream = createDictationStream({
       transcribe: (samples, options) => api.dictation.transcribe(samples, options),
@@ -217,8 +227,10 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     props.current.onStart();
     try {
       const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (!current()) return;
       const choice = chooseMicrophone(prefs.microphone, listMicrophones(devices).microphones);
       const recording = await startRecording({ deviceId: choice.id, maxSeconds: view.maxSeconds,
+        signal: active.opening.signal,
         onAudio: samples => active.stream.push(samples),
         onLevel: loudness => setLevels(previous => [...previous.slice(1), levelHeight(loudness)]),
         onLimit: () => { if (current()) finish(); } });
@@ -237,13 +249,16 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     }
   };
   const click = () => {
+    if (phase === 'starting' || phase === 'finishing') { discard(); return; }
     if (!view.installed) { setOffer(open => !open); return; }
     if (phase === 'recording') finish();
     else if (phase === 'idle') start();
   };
   const recording = phase === 'recording';
-  const label = recording ? 'Stop dictating' : phase === 'finishing' ? 'Finishing the text…' : 'Dictate';
+  const pending = phase === 'starting' || phase === 'finishing';
+  const label = recording ? 'Stop dictating' : pending ? 'Cancel dictation' : 'Dictate';
   const title = recording ? `Click or press Enter to finish${pauseSeconds ? `, or pause for ${pauseSeconds} seconds` : ''}. Escape discards what you said.`
+    : pending ? `${phase === 'starting' ? 'Starting dictation' : 'Finishing the text'}… Click or press Escape to cancel.`
     : view.installed ? 'Dictate: your words appear as you speak' : 'Dictate (needs a one-time download)';
 
   return <div className="dictation">
@@ -254,8 +269,8 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     {recording && <span className="dictation-time" aria-live="off">{clock(seconds)}</span>}
     <button ref={button} id="dictate" type="button" className={`icon-button dictate-button${recording ? ' recording' : ''}`}
       onClick={click} aria-label={label} aria-pressed={recording} aria-expanded={view.installed ? undefined : offer}
-      title={title} disabled={(disabled && !recording) || phase === 'starting' || phase === 'finishing'}>
-      {phase === 'finishing' || phase === 'starting' ? <span className="spinner" /> : <Icon name={recording ? 'stop' : 'mic'} />}
+      title={title} disabled={disabled && phase === 'idle'}>
+      {pending ? <span className="spinner" /> : <Icon name={recording ? 'stop' : 'mic'} />}
     </button>
   </div>;
 }

@@ -117,6 +117,11 @@ function FolderChip({ folder, locked }) {
 export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND,
   done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
+  // Live words are a preview. Only a finished recording changes the draft
+  // kept across chat switches and navigation.
+  const [preview, setPreview] = useState(null);
+  const dictating = preview !== null;
+  const displayedText = preview ?? text;
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -151,10 +156,10 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     if (!field) return;
     field.style.height = 'auto';
     field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
-  }, [text]);
+  }, [displayedText]);
 
   // While a task runs only /stop and /btw apply, so only they are suggested.
-  const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
+  const suggestions = useMemo(() => dictating ? [] : commandSuggestions(text, commands, busy), [busy, commands, text, dictating]);
   // The list can shrink under the highlight (a task starts, the commands change).
   const highlighted = activeSuggestion(selected, suggestions.length);
   // The highlighted command stays in view while the arrows move through a long list.
@@ -178,18 +183,17 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // replace the selection), and appear there while the user speaks. The
   // message box is read-only meanwhile, so nothing typed is overwritten.
   const dictationBase = useRef(null);
-  const [dictating, setDictating] = useState(false);
   const dictation = {
     start() {
       const field = input.current;
       const value = field?.value ?? text;
       dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length };
-      setDictating(true);
+      setPreview(value);
     },
     show(words) {
       const base = dictationBase.current;
       if (!base) return;
-      setText(insertDictation(base.text, base.start, base.end, words).text);
+      setPreview(insertDictation(base.text, base.start, base.end, words).text);
       const field = input.current;
       if (field && base.end >= base.text.length) requestAnimationFrame(() => { field.scrollTop = field.scrollHeight; });
     },
@@ -197,12 +201,16 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     end(words) {
       const base = dictationBase.current;
       dictationBase.current = null;
-      setDictating(false);
-      if (!base) return;
+      setPreview(null);
+      if (!base || text !== base.text) return;
       const result = insertDictation(base.text, base.start, base.end, words ?? '');
-      setText(result.text);
+      if (words) setText(result.text);
       const field = input.current;
-      requestAnimationFrame(() => { if (!field) return; field.focus(); field.setSelectionRange(result.caret, result.caret); });
+      requestAnimationFrame(() => {
+        if (!field || field !== input.current || dictationBase.current) return;
+        field.focus();
+        field.setSelectionRange(words ? result.caret : base.start, words ? result.caret : base.end);
+      });
     },
   };
   // A side question leaves the task and any staged attachments as they are.
@@ -250,7 +258,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     return true;
   };
   const keyDown = event => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || dictating) return;
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recall(event)) return;
     if (suggestions.length && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
       event.preventDefault();
@@ -286,7 +294,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     </div>}
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <div className="composer-row">
-      <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
+      <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />

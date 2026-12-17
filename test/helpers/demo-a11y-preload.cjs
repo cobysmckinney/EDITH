@@ -43,4 +43,35 @@ Object.defineProperty(window, 'wingman', {
 
 window.a11yDemo = {
   deliver: (event) => { for (const listener of [...listeners]) listener(event); },
+  // Exercise the built composer without granting microphone permission or
+  // loading the speech model. The test decides when each pending step ends.
+  enableDictation() {
+    const mic = window.a11yDemo.mic = { devices: Promise.withResolvers(), words: Promise.withResolvers(), opens: 0, stops: 0 };
+    const original = { ...api.dictation };
+    api.dictation.status = async () => ({ supported: true, installed: true, phase: 'idle', maxSeconds: 300 });
+    api.dictation.prepare = async () => true;
+    api.dictation.transcribe = async (_samples, { draft }) => draft ? 'preview' : mic.words.promise;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      enumerateDevices: () => mic.devices.promise,
+      getUserMedia: async () => {
+        mic.opens++;
+        return { getTracks: () => [{ stop() { mic.stops++; } }] };
+      },
+    } });
+    const { AudioContext, AudioWorkletNode } = window;
+    window.AudioContext = class {
+      audioWorklet = { addModule: async () => {} };
+      createMediaStreamSource() { return { connect: node => node }; }
+      async close() {}
+    };
+    window.AudioWorkletNode = class {
+      port = { postMessage: () => this.port.onmessage({ data: { flushed: true, samples: new Float32Array() } }) };
+      connect() { mic.speak = () => this.port.onmessage({ data: { samples: new Float32Array(16000).fill(0.1), level: 0.1 } }); }
+    };
+    mic.restore = () => {
+      Object.assign(api.dictation, original);
+      delete navigator.mediaDevices;
+      Object.assign(window, { AudioContext, AudioWorkletNode });
+    };
+  },
 };
