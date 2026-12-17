@@ -29,7 +29,7 @@
 // back to stable runs older code on newer data): the file keeps its name and
 // format, and the copies' names (.bak, .unreadable-<time>, .lock) are ones
 // no store lists or reads. Writers keep top-level fields they do not know.
-import { copyFileSync, readdirSync, renameSync, rmSync, statSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, readdirSync, renameSync, rmSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordDiagnostic } from "../diagnostics.js";
 import { readJsonOr, replaceStoreFile, retryWhileBusy, withStoreLock, withStoreLockAsync } from "../store-file.js";
@@ -191,15 +191,17 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     return parsed.ok ? { text, value: parsed.value } : null;
   }
 
-  // The .bak follows the file: refreshed when the file is newer or another
-  // size (written by an older release, by hand, or copied in by an import,
-  // which keeps the original's time). Best effort; the file is what counts.
+  // A file copied in from elsewhere can be older than its backup and still
+  // have the same size. Compare the text, and refresh only if it is still
+  // current under the writer's lock. A read never waits for that lock.
   function keepBackup(file, text) {
     try {
-      const copy = statSync(backupOf(file), { throwIfNoEntry: false });
-      const current = statSync(file);
-      if (copy && copy.mtimeMs >= current.mtimeMs && copy.size === current.size) return;
-      replaceStoreFile(backupOf(file), text, modes);
+      const backup = backupOf(file);
+      if (existsSync(backup) && readFileSync(backup, "utf8") === text) return;
+      if (existsSync(`${file}.lock`)) return;
+      withStoreLock(file, () => {
+        if (readFileSync(file, "utf8") === text) replaceStoreFile(backup, text, modes);
+      }, { waitMs: 0 });
     } catch { /* tried again on the next read */ }
   }
 
@@ -293,13 +295,11 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     },
     replace: (value, { waitMs } = {}) => {
       const file = pathOf();
-      withStoreLock(file, () => write(file, value), { waitMs });
-      return value;
+      return withStoreLock(file, () => commit(file, () => value), { waitMs });
     },
     replaceAsync: async (value, { waitMs } = {}) => {
       const file = pathOf();
-      await withStoreLockAsync(file, () => write(file, value), { waitMs });
-      return value;
+      return withStoreLockAsync(file, () => commit(file, () => value), { waitMs });
     },
     // The damaged copies of a config or record file that were set aside and
     // are still kept, oldest first: { name, at } with the time it was set

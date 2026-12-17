@@ -105,6 +105,48 @@ test("the copy follows a file written by something else, even one with an older 
   assert.deepEqual(JSON.parse(readFileSync(`${file}.bak`, "utf8")), { from: "the export", more: true });
 });
 
+test("a same-size edit with an older timestamp becomes the last good copy", async () => {
+  const { utimesSync } = await import("node:fs");
+  const file = join(fixture, "policy", "same-size.json");
+  const store = defineStore({ name: "same-size", path: file });
+  store.replace({ mode: "auto" });
+  const edited = readFileSync(file, "utf8").replace("auto", "plan");
+  writeFileSync(file, edited);
+  utimesSync(file, 1_600_000_000, 1_600_000_000);
+  assert.equal(store.read().mode, "plan");
+  writeFileSync(file, "{");
+  assert.equal(store.read().mode, "plan", "repair must not silently restore an older setting");
+});
+
+test("reading a good file leaves its backup alone while another writer holds the lock", () => {
+  const file = join(fixture, "policy", "copy-during-save.json");
+  const store = defineStore({ name: "copy-during-save", path: file });
+  store.replace({ n: 1 });
+  writeFileSync(`${file}.lock`, ""); // a writer has just created its lock
+  writeFileSync(file, '{"n":999}');
+  try {
+    assert.equal(store.read().n, 999);
+    assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 1);
+  } finally { rmSync(`${file}.lock`); }
+  assert.equal(store.read().n, 999);
+  assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 999);
+});
+
+for (const method of ["replace", "replaceAsync"]) {
+  test(`${method} keeps a damaged file even when no one has read it yet`, async () => {
+    const file = join(fixture, "policy", `${method}.json`);
+    const store = defineStore({ name: "whole-list", path: file });
+    store.replace({ n: 1 });
+    writeFileSync(file, '{"some":"unfinished');
+    await store[method]({ n: 2 });
+    assert.equal(store.read().n, 2);
+    const copies = setAsideCopies(file);
+    assert.equal(copies.length, 1);
+    assert.equal(readFileSync(join(dirname(file), copies[0]), "utf8"), '{"some":"unfinished');
+    assert.equal(storeIncidents().at(-1).store, "whole-list");
+  });
+}
+
 test("only the newest damaged copies are kept, and remove() takes them all", () => {
   const file = join(fixture, "policy", "pruned.json");
   const store = defineStore({ name: "pruned", path: file });
