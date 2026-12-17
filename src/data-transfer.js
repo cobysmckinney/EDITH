@@ -83,21 +83,23 @@ function configWithKeys(text, store) {
     if (match && !line.trim().startsWith("#")) values[match[1]] = match[2].trim();
   }
   const secrets = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
-  const { values: keys } = store.resolve(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
+  const { values: keys, unavailable } = store.readForExport(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
     binding: key === "API_KEY" ? values.API_URL ?? "" : null })), { sameBinding: sameAddress });
-  const added = secrets.filter((key) => !values[key] && keys.get(`config:${key}`)).map((key) => `${key}=${keys.get(`config:${key}`)}`);
-  return added.length ? `${text.replace(/\s*$/, "")}\n${added.join("\n")}\n` : text;
+  const added = secrets.flatMap((key, i) => keys[i] ? [`${key}=${keys[i]}`] : []);
+  return { text: added.length ? `${text.replace(/\s*$/, "")}\n${added.join("\n")}\n` : text, unavailable };
 }
 
 function providersWithKeys(text, store) {
   const saved = JSON.parse(text);
   const providers = (Array.isArray(saved?.providers) ? saved.providers : [])
     .filter((provider) => provider && typeof provider.id === "string" && typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
-  const { values } = store.resolve(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
+  const { values, unavailable } = store.readForExport(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
     binding: provider.apiUrl })), { sameBinding: sameAddress });
-  for (const provider of providers) if (!provider.apiKey && values.get(`provider:${provider.id}`)) provider.apiKey = values.get(`provider:${provider.id}`);
-  return `${JSON.stringify(saved, null, 2)}\n`;
+  providers.forEach((provider, index) => { if (values[index]) provider.apiKey = values[index]; });
+  return { text: `${JSON.stringify(saved, null, 2)}\n`, unavailable };
 }
+
+const KEYS_UNAVAILABLE = "Some protected API keys could not be read. Enter them again in Settings, AI model.";
 
 // What moves, in ~/.edith. `keys` marks a file whose secrets are removed
 // unless the user asks for them; `withKeys` puts back the ones held in the
@@ -245,10 +247,11 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
       writeFileSync(to, text, { mode: 0o600 });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
     } else if (category.withKeys) {
-      let text;
-      try { text = category.withKeys(readText(from), keyStore({ directory: join(source, "keys") })); }
+      let result;
+      try { result = category.withKeys(readText(from), keyStore({ directory: join(source, "keys") })); }
       catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
-      writeFileSync(to, text, { mode: 0o600 });
+      if (result.unavailable && !leftOut.includes(KEYS_UNAVAILABLE)) leftOut.push(KEYS_UNAVAILABLE);
+      writeFileSync(to, result.text, { mode: 0o600 });
     } else copyTree(from, to);
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }
@@ -306,6 +309,9 @@ function planImport(folder, home, now, values) {
   const exported = readExport(folder);
   const target = edithFolder(home);
   const categories = [], unusable = [];
+  // Recognize our own warning without displaying arbitrary manifest text.
+  const omissions = exported.manifest.not_moved;
+  if (Array.isArray(omissions) && omissions.includes(KEYS_UNAVAILABLE)) unusable.push(KEYS_UNAVAILABLE);
   for (const category of exported.categories) {
     try { checkImportSource(exported, category, now, values); }
     catch {

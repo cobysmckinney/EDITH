@@ -179,6 +179,17 @@ export function keyStore({ directory = KEYS_DIR, backend = defaultBackend(direct
     description: backend?.description ?? "",
     keepPlainCopies,
 
+    // An export only fills gaps in the files. It must not migrate, update
+    // or forget a key in the source store. Keep the result in item order so
+    // even repeated names get a value only for their own address.
+    readForExport(items, { sameBinding = (a, b) => a === b } = {}) {
+      const index = readIndexFile(indexPath);
+      const names = items.map((item) => plan(index, item, { keepPlainCopies, sameBinding }) === "read" ? item.name : null);
+      const stored = readStored(index, [...new Set(names.filter(Boolean))]);
+      const values = names.map((name) => name ? stored.get(name) ?? "" : "");
+      return { values, unavailable: names.some((name, i) => name && !values[i]) };
+    },
+
     // The keys to use for items read from a plain file: [{ name, fileValue,
     // binding }]. Moves keys found in the file into the store. Returns
     // { values: Map name -> key ("" when there is none), strip: names whose
