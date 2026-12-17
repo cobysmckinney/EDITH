@@ -198,7 +198,6 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     try {
       const backup = backupOf(file);
       if (existsSync(backup) && readFileSync(backup, "utf8") === text) return;
-      if (existsSync(`${file}.lock`)) return;
       withStoreLock(file, () => {
         if (readFileSync(file, "utf8") === text) replaceStoreFile(backup, text, modes);
       }, { waitMs: 0 });

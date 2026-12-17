@@ -135,6 +135,32 @@ test("a second save in the same turn cannot take over an async writer's lock bef
   assert.deepEqual(leftovers(), []);
 });
 
+for (const lock of [withStoreLock, withStoreLockAsync]) {
+  test(`${lock.name} never releases a replacement writer's lock`, async () => {
+    const target = join(CONFIG_DIR, "replaced-lock.json");
+    const path = `${target}.lock`;
+    const replacement = JSON.stringify({ pid: process.pid, started: Date.now(), token: "replacement" });
+    try {
+      await lock(target, () => {
+        // A paused writer can resume after another process took over.
+        rmSync(path);
+        writeFileSync(path, replacement, { flag: "wx" });
+      });
+      assert.equal(readFileSync(path, "utf8"), replacement);
+    } finally { rmSync(path, { force: true }); }
+  });
+}
+
+test("a nested save cannot reclaim the lock of a writer that is still running", () => {
+  const target = join(CONFIG_DIR, "nested-lock.json");
+  withStoreLock(target, () => {
+    const before = readFileSync(`${target}.lock`, "utf8");
+    assert.throws(() => withStoreLock(target, () => {}, { waitMs: 0 }), { code: "ELOCKED" });
+    assert.equal(readFileSync(`${target}.lock`, "utf8"), before);
+  });
+  assert.deepEqual(leftovers(), []);
+});
+
 test("the store lock is released after a failure, taken over from a process that exited, and respected while its holder runs", async () => {
   const target = join(CONFIG_DIR, "locked.json");
   assert.throws(() => withStoreLock(target, () => { throw new Error("fixture failure"); }), /fixture failure/);

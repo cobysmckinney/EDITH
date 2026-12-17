@@ -90,6 +90,9 @@ const OWNER_CHECK_MS = 25;
 const LOCK_STALE_MS = 30_000;
 const UNEXPLAINED_REFUSALS = 3;
 const UNREADABLE = Object.freeze({ text: null });
+// A store read can itself refresh a backup. A nested attempt must never
+// take the outer writer's lock for a failed release from this process.
+const heldHere = new Set();
 
 // The lock file's text and time; null when there is no lock file; UNREADABLE
 // while it is there but cannot be opened (Windows, as it is being deleted).
@@ -101,6 +104,7 @@ function readLockFile(lockPath) {
 // A lock nobody holds any more: its process is gone, or it is this process's
 // own (the work is synchronous, so that one is a release that failed).
 function lockAbandoned(lock, now) {
+  if (heldHere.has(lock.text)) return false;
   if (now - lock.modified > LOCK_STALE_MS) return true;
   let owner;
   try { owner = JSON.parse(lock.text); } catch { return false; } // Mid-write: its age decides.
@@ -117,8 +121,7 @@ function removeAbandonedLock(lockPath, lock) {
 }
 
 // Null when this process now holds the lock, otherwise why it does not.
-function createLockFile(lockPath) {
-  const text = JSON.stringify({ pid: process.pid, started: PROCESS_STARTED_AT, token: randomUUID() });
+function createLockFile(lockPath, text) {
   try { writeFileSync(lockPath, text, { mode: 0o600, flag: "wx" }); return null; }
   catch (error) {
     // Windows refuses with a busy code while a lock released a moment ago is
@@ -142,13 +145,14 @@ function clearAbandonedLock(lockPath, refused, waiter) {
 
 function newWaiter() {
   const began = Date.now();
-  return { began, unexplained: 0, checked: 0, spinning: began };
+  const text = JSON.stringify({ pid: process.pid, started: PROCESS_STARTED_AT, token: randomUUID() });
+  return { text, began, unexplained: 0, checked: 0, spinning: began };
 }
 
 // One try at the lock: true when this process now holds it, false to try
 // again. Throws when waiting should stop.
 function tryLock(lockPath, path, waitMs, waiter) {
-  const refused = createLockFile(lockPath);
+  const refused = createLockFile(lockPath, waiter.text);
   if (!refused) return true;
   const time = Date.now();
   if (refused.code === "EEXIST") waiter.unexplained = 0;
@@ -156,7 +160,7 @@ function tryLock(lockPath, path, waitMs, waiter) {
     waiter.checked = time;
     // Reclaim a dead writer's lock immediately, even for a caller that
     // cannot wait (waitMs = 0). A live writer can still win the race.
-    if (clearAbandonedLock(lockPath, refused, waiter) && !createLockFile(lockPath)) return true;
+    if (clearAbandonedLock(lockPath, refused, waiter) && !createLockFile(lockPath, waiter.text)) return true;
   }
   if (time - waiter.began >= waitMs) {
     throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });
@@ -169,14 +173,26 @@ function waitForLock(lockPath, path, waitMs) {
   while (!tryLock(lockPath, path, waitMs, waiter)) {
     if (Date.now() - waiter.spinning >= LOCK_SPIN_MS) { pauseSync(LOCK_REST_MS); waiter.spinning = Date.now(); }
   }
+  return waiter.text;
 }
 
 // Between tries the asynchronous waiter gives the event loop back.
 const ASYNC_LOCK_REST_MS = 4;
 const rest = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-function releaseLock(lockPath) {
-  try { retryWhileBusy(() => unlinkSync(lockPath)); } catch { /* taken over as this process's own next time */ }
+function runLocked(lockPath, text, work) {
+  heldHere.add(text);
+  try { return work(); }
+  finally {
+    // A writer that stalled past the stale limit may no longer own the
+    // lock. Check its token again on each retry, including on Windows.
+    try {
+      retryWhileBusy(() => {
+        if (readFileSync(lockPath, "utf8") === text) unlinkSync(lockPath);
+      });
+    } catch { /* taken over as this process's own next time */ }
+    heldHere.delete(text);
+  }
 }
 
 // Runs `work` while this process holds the lock file `<path>.lock`, and
@@ -190,9 +206,7 @@ function releaseLock(lockPath) {
 export function withStoreLock(path, work, { waitMs = 5_000 } = {}) {
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  waitForLock(lockPath, path, waitMs);
-  try { return work(); }
-  finally { releaseLock(lockPath); }
+  return runLocked(lockPath, waitForLock(lockPath, path, waitMs), work);
 }
 
 // withStoreLock for the desktop's main process: while another process holds
@@ -209,6 +223,5 @@ export async function withStoreLockAsync(path, work, { waitMs = 5_000 } = {}) {
   await Promise.resolve();
   const waiter = newWaiter();
   while (!tryLock(lockPath, path, waitMs, waiter)) await rest(ASYNC_LOCK_REST_MS);
-  try { return work(); }
-  finally { releaseLock(lockPath); }
+  return runLocked(lockPath, waiter.text, work);
 }

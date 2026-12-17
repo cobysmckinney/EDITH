@@ -118,6 +118,16 @@ test("a same-size edit with an older timestamp becomes the last good copy", asyn
   assert.equal(store.read().mode, "plan", "repair must not silently restore an older setting");
 });
 
+test("reading a changed file can refresh its backup after a writer died", () => {
+  const file = join(fixture, "policy", "abandoned-refresh.json");
+  const store = defineStore({ name: "abandoned-refresh", path: file });
+  store.replace({ n: 1 });
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: 1, started: 0, token: "old" }));
+  writeFileSync(file, '{"n":2}');
+  assert.equal(store.read().n, 2);
+  assert.equal(JSON.parse(readFileSync(`${file}.bak`, "utf8")).n, 2);
+});
+
 test("reading a good file leaves its backup alone while another writer holds the lock", () => {
   const file = join(fixture, "policy", "copy-during-save.json");
   const store = defineStore({ name: "copy-during-save", path: file });
