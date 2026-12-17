@@ -35,6 +35,7 @@ export function createBackgroundHandoff({
   // while that process still runs or once this window has closed (#498).
   let draining = null, watchTimer = null;
   const consumed = new Set();
+  const pending = new Map();
 
   const working = (chat) => isWorking(chat) || chat.ui.prompting;
 
@@ -139,6 +140,7 @@ export function createBackgroundHandoff({
 
   // What a finished (or ended) background task leaves for the next start.
   function noteHandoff(chat, handoff) {
+    pending.set(chat.id, handoff.pid);
     chat.backgroundNote = handoff.reason && BACKGROUND_NOTES[handoff.reason] ? handoff.reason : !handoff.done ? "exited" : null;
     chat.unseen = chat.id !== activeChatId();
     chat.lastOutcome = chat.backgroundNote && chat.backgroundNote !== "stopped" ? NEEDS_ATTENTION : null;
@@ -147,41 +149,48 @@ export function createBackgroundHandoff({
   // This window: open each chat another process finished.
   function checkBackground() {
     const records = background.others();
+    const ready = [];
     for (const chat of chats.values()) {
       if (!chat.background || chat.closing) continue;
       const record = records.find((item) => item.pid === chat.background.pid);
       const entry = record?.chats.find((item) => item.id === chat.id);
       if (record?.alive && entry && !entry.done) continue;
       chat.background = null;
-      if (record?.alive && entry) take(record.pid, chat.id);
-      else if (record?.alive) consumed.add(record.pid);
       chat.restoreSessionId = handoffSession(entry, chat.restoreSessionId);
-      noteHandoff(chat, entry ? { ...entry, done: entry.done } : { done: false });
+      noteHandoff(chat, entry ? { ...entry, pid: record.pid } : { done: false });
       chat.lastActivity = now();
+      ready.push(chat);
+    }
+    commitHandoffs(records);
+    for (const chat of ready) {
       if (chat.agent.ready) run(chat, () => restoreConversation(chat));
       else if (isConfigured()) ensureStarted(chat).catch(() => {});
-      persistList();
-    }
-    for (const pid of consumed) {
-      const record = records.find((item) => item.pid === pid);
-      const waiting = [...chats.values()].some((chat) => chat.background?.pid === pid);
-      if (!record || (!record.alive && !waiting)) { if (record) background.remove(pid); consumed.delete(pid); }
-    }
-    for (const record of records) {
-      const waiting = [...chats.values()].some((chat) => chat.background?.pid === record.pid);
-      if (!record.alive && !waiting) background.remove(record.pid);
     }
     emitStatus();
     if (!watching()) { clearInterval(watchTimer); watchTimer = null; }
   }
 
-  // This window opened chatId, whose task the live process pid finished.
-  function take(pid, chatId) {
-    consumed.add(pid);
-    try { background?.markTaken(pid, chatId); } catch { /* applied again by a later window at worst */ }
+  // The owner's record may be the only link to a completed task, especially
+  // with recovery off. Save all its results in the open list first. Leave
+  // failed writes for another poll, even if the owner has already exited.
+  function commitHandoffs(records) {
+    if (pending.size && !persistList()) return;
+    const live = new Set(records.filter(record => record.alive).map(record => record.pid));
+    for (const [chatId, pid] of pending) {
+      if (live.has(pid)) {
+        consumed.add(pid);
+        try { background.markTaken(pid, chatId); } catch { continue; }
+      }
+      pending.delete(chatId);
+    }
+    for (const pid of consumed) if (!live.has(pid)) consumed.delete(pid);
+    for (const record of records) {
+      if (record.alive || [...chats.values()].some(chat => chat.background?.pid === record.pid)) continue;
+      try { background.remove(record.pid); } catch { consumed.add(record.pid); } // Retry a busy file.
+    }
   }
 
-  const watching = () => consumed.size > 0 || [...chats.values()].some((chat) => chat.background);
+  const watching = () => pending.size > 0 || consumed.size > 0 || [...chats.values()].some((chat) => chat.background);
 
   function watchBackground() {
     if (watchTimer || !background || !watching()) return;
@@ -193,8 +202,7 @@ export function createBackgroundHandoff({
     drain, stopInBackground, handoffSession, noteHandoff, watchBackground,
     // This window took the results of a process still running (restoreList).
     consume: (pid) => { consumed.add(pid); },
-    // This window took a finished chat's result from a process still running.
-    take,
+    commitHandoffs,
     // Whether this process finishes chats without a window, and that chat.
     get draining() { return Boolean(draining); },
     drainingChat: (chatId) => Boolean(draining?.entries.has(chatId)),

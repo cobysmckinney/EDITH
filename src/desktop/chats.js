@@ -213,7 +213,7 @@ export function createChatManager(options) {
   // the renderer's first `ready`): a window closed before that knows no
   // chats, and saving would replace the user's list with an empty one.
   function persistList() {
-    if (!store || quitting || !restored) return;
+    if (!store || quitting || !restored) return false;
     try {
       store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
@@ -227,7 +227,8 @@ export function createChatManager(options) {
         ...(chat.botId ? { botId: chat.botId } : {}),
         ...(directoryOf(chat) ? { directory: directoryOf(chat) } : {}),
       })) });
-    } catch { /* The list is a convenience; chats keep working without it. */ }
+      return true;
+    } catch { return false; } // Chats keep working; handoffs retry before acknowledging.
   }
 
   // Tracks what the sidebar shows from the chat's own event stream.
@@ -352,7 +353,6 @@ export function createChatManager(options) {
   async function restoreConversation(chat) {
     if (chat.background) { chat.ui.message("SYSTEM", BACKGROUND_BUSY); return; }
     const id = chat.restoreSessionId;
-    chat.restoreSessionId = null;
     let found = Boolean(id);
     if (id) {
       try { loadSession(id); }
@@ -360,10 +360,10 @@ export function createChatManager(options) {
     }
     if (found) {
       await chat.agent.submit(`/resume ${id}`);
-      // A refused resume (Wingman started from another folder, the session is
-      // open elsewhere) must not make the chat forget its conversation.
-      if (!chat.agent.conversation.length) chat.restoreSessionId = id;
     }
+    // Another chat can save the open list while /resume is pending. Keep
+    // the id until the conversation is available, including on refusal.
+    if (!found || chat.agent.conversation.length) chat.restoreSessionId = null;
     if (chat.backgroundNote) { chat.ui.message("SYSTEM", BACKGROUND_NOTES[chat.backgroundNote]); chat.backgroundNote = null; }
     applySavedDirectory(chat);
   }
@@ -473,17 +473,15 @@ export function createChatManager(options) {
         // What the task left arrives in the chat now, as it does in a window
         // that was open when the task ended (checkBackground).
         if (handoff && !chat.background) { handoffs.noteHandoff(chat, handoff); chat.lastActivity = now(); }
-        // Applied here once: later windows no longer see it (#498).
-        if (ended && handoff.alive) handoffs.take(handoff.pid, chat.id);
       } catch { /* Skip an entry that cannot be restored. */ }
     }
-    for (const record of records) if (!record.alive) background.remove(record.pid);
-    handoffs.watchBackground();
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
     if (!activeChatId) activeChatId = createChat().id;
     // The handoffs above were noted before the active chat was known. The
     // window opens on that chat, so what it finished is not unseen.
     chats.get(activeChatId).unseen = false;
+    handoffs.commitHandoffs(records);
+    handoffs.watchBackground();
   }
 
   // Renderer start (and restart after a reload or finished setup). Returns
