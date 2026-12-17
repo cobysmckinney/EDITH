@@ -12,8 +12,8 @@
 import { lstatSync, readFileSync, existsSync } from "node:fs";
 import { basename, dirname, extname } from "node:path";
 import { resolveAbsPath, describeProtection } from "../paths.js";
-import { atomicWriteFile, fileRevision } from "../file-writes.js";
-import { destinationRefusal, rememberDestination, replaceableFile, writeFailureMessage } from "../file-destination.js";
+import { fileRevision } from "../file-writes.js";
+import { destinationRefusal, rememberDestination, replaceableFile, writeDocumentBytes, writeFailureMessage } from "../file-destination.js";
 import { parseDocx } from "../docx-extraction.js";
 import { MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
 import { parseXlsx } from "../xlsx-extraction.js";
@@ -180,7 +180,7 @@ function writeFailure(error, path, replacing) {
     busy: `Could not replace ${path}: it may be open in Word or Excel. Ask the user to close it, then try again.` });
 }
 
-function writeDocument(args = {}, context = {}) {
+async function writeDocument(args = {}, context = {}) {
   let planned;
   try { planned = plan(args); } catch (error) { return { path: args.path, error: error.message }; }
   // The call is being carried out: its document is not kept after it.
@@ -196,8 +196,11 @@ function writeDocument(args = {}, context = {}) {
   let readBack;
   try { readBack = planned.readBack(check); check(); } catch (error) { return { path, error: error.message, not_executed: true }; }
   const target = existing?.writePath ?? path;
-  try { atomicWriteFile(target, bytes, existing?.previous ?? null); }
-  catch (error) { return { path, error: writeFailure(error, path, Boolean(existing)) }; }
+  try { await writeDocumentBytes(target, bytes, existing?.previous ?? null, context.signal); }
+  catch (error) {
+    if (context.signal?.aborted) throw error;
+    return { path, error: writeFailure(error, path, Boolean(existing)) };
+  }
   const sha256 = fileRevision(bytes);
   let onDisk = "";
   try { onDisk = fileRevision(readFileSync(target)); } catch { /* reported below */ }

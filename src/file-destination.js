@@ -5,8 +5,9 @@
 // file with several hard links are never replaced. The write itself is
 // atomicWriteFile's (src/file-writes.js), given `previous` from here.
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { fileRevision } from "./file-writes.js";
+import { atomicWriteFile, fileRevision } from "./file-writes.js";
 import { canonicalPath } from "./paths.js";
 
 // ownToolArgs gives an approval and its handler the same object. Remember
@@ -44,11 +45,28 @@ export function replaceableFile(path, { protectionOf, isKind, extension, refuse 
     revision: fileRevision(readFileSync(writePath)) } };
 }
 
+const BUSY_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+const RETRY_MS = [50, 100, 200, 400, 800, 1000];
+
+// A Windows indexer can hold a recently created document open for a second
+// or two. Leave no temporary file during the wait. Each new attempt checks
+// the original revision, and a cancellation stops the wait immediately.
+export async function writeDocumentBytes(target, bytes, previous, signal) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try { return atomicWriteFile(target, bytes, previous); }
+    catch (error) {
+      if (!previous || !BUSY_CODES.has(error.code) || attempt >= RETRY_MS.length) throw error;
+      await delay(RETRY_MS[attempt], undefined, { signal });
+    }
+  }
+}
+
 // What to tell the model when writing a built file failed. `busy` is the
 // message for a file that could not be replaced, perhaps because a program
 // holds it open.
 export function writeFailureMessage(error, { path, replacing, busy }) {
   if (error.code === "EEXIST") return `${path} appeared while the document was being saved; nothing was written.`;
-  if (replacing && ["EBUSY", "EPERM", "EACCES"].includes(error.code)) return busy;
+  if (replacing && BUSY_CODES.has(error.code)) return busy;
   return error.message;
 }

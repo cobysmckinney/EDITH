@@ -62,9 +62,9 @@ total	= 42
 ---
 Closing line.`;
 
-test("a Markdown report saves as a .docx that extract_document reads back with the same text", () => {
+test("a Markdown report saves as a .docx that extract_document reads back with the same text", async () => {
   const path = target(".docx");
-  const result = write({ path, markdown: REPORT });
+  const result = await write({ path, markdown: REPORT });
   assert.equal(result.error, undefined);
   assert.equal(result.action, "document_created");
   assert.equal(result.format, "docx");
@@ -91,13 +91,13 @@ test("a Markdown report saves as a .docx that extract_document reads back with t
   assert.match(zip.read("word/numbering.xml"), /<w:startOverride w:val="1"\/>/);
 });
 
-test("a table of rows saves as an .xlsx whose values and text-typed IDs survive", () => {
+test("a table of rows saves as an .xlsx whose values and text-typed IDs survive", async () => {
   const path = target(".xlsx");
   const sheets = [
     { name: "Invoices", header: true, rows: [["ID", "Amount", "Paid", "Note"], ["00123", 12.5, true, null], ["4471", -3, false, "line one\r\nline two"], [], ["0", 1e21, 0.1, " padded "]] },
     { rows: [["only"]] },
   ];
-  const result = write({ path, sheets });
+  const result = await write({ path, sheets });
   assert.equal(result.error, undefined);
   assert.equal(result.read_back.cells, 16);
   const page = TOOL_REGISTRY.extract_document({ path });
@@ -144,10 +144,10 @@ test("the document is built once for the checks and the write, and the destinati
   definition.approvalDetail(args);
   // The file appeared after the approval: the write still refuses to replace it.
   writeFileSync(path, "someone else's");
-  assert.match(write(args).error, /already exists/);
+  assert.match((await write(args)).error, /already exists/);
   assert.equal(readFileSync(path, "utf8"), "someone else's");
   const fresh = target(".docx");
-  assert.equal(write({ path: fresh, markdown: REPORT }).action, "document_created");
+  assert.equal((await write({ path: fresh, markdown: REPORT })).action, "document_created");
   assert.ok(texts(fresh).includes("Vendor review"));
 });
 
@@ -161,7 +161,7 @@ test("headings with long runs of blanks are read in linear time, with the closin
   assert.deepEqual(["# Title ##", "# C#", "## ##", "#\tTabbed\t", "# a # b #"].map(heading), ["Title", "C#", "", "Tabbed", "a # b"]);
 });
 
-test("a long line that is almost a table separator is read in linear time (#655)", () => {
+test("a long line that is almost a table separator is read in linear time (#655)", async () => {
   // Blanks, a dash, more blanks and one other character under a line with "|":
   // one such pair took the pattern this replaced about a minute.
   const almost = `a | b\n${" ".repeat(2_600)}-${" ".repeat(5_390)}x`;
@@ -178,9 +178,9 @@ test("a long line that is almost a table separator is read in linear time (#655)
   assert.ok(Date.now() - started < 2_000, `the document took ${Date.now() - started} ms`);
   // The feature's own checks, which run before any approval is asked.
   started = Date.now();
-  const refused = write({ path: join(workspace, "missing", "slow.docx"), markdown: almost });
+  const refused = await write({ path: join(workspace, "missing", "slow.docx"), markdown: almost });
   assert.match(refused.error, /does not exist/);
-  assert.equal(write({ path: target(".docx"), markdown: almost }).action, "document_created");
+  assert.equal((await write({ path: target(".docx"), markdown: almost })).action, "document_created");
   assert.ok(Date.now() - started < 2_000, `write_document took ${Date.now() - started} ms`);
 });
 
@@ -212,25 +212,25 @@ test("many [ before one link target that is not an address are read in linear ti
     [["[a", "https://e.test/x"], [" [b](nope) [](https://e.test/y) [c] (https://e.test/z)", null]]);
 });
 
-test("an existing file is replaced only with overwrite, and never one with several hard links", () => {
+test("an existing file is replaced only with overwrite, and never one with several hard links", async () => {
   const path = target(".docx");
   writeFileSync(path, "keep me");
-  assert.match(write({ path, markdown: "# Replacement" }).error, /already exists\. Pass overwrite: true only if the user asked/);
+  assert.match((await write({ path, markdown: "# Replacement" })).error, /already exists\. Pass overwrite: true only if the user asked/);
   assert.equal(readFileSync(path, "utf8"), "keep me");
-  const replaced = write({ path, markdown: "# Replacement", overwrite: true });
+  const replaced = await write({ path, markdown: "# Replacement", overwrite: true });
   assert.equal(replaced.action, "document_replaced");
   assert.deepEqual(texts(path), ["Replacement"]);
   const linked = target(".docx");
   writeFileSync(linked, "shared");
   linkSync(linked, `${linked}.link.docx`);
-  assert.match(write({ path: linked, markdown: "# X", overwrite: true }).error, /several hard links/);
+  assert.match((await write({ path: linked, markdown: "# X", overwrite: true })).error, /several hard links/);
   assert.equal(readFileSync(linked, "utf8"), "shared");
 });
 
-test("Wingman's protected paths, other formats and malformed content are refused without writing", () => {
+test("Wingman's protected paths, other formats and malformed content are refused without writing", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   const protectedPath = join(CONFIG_DIR, "skills", "report.docx");
-  assert.match(write({ path: protectedPath, markdown: "# X" }).error, /user-managed|private configuration/);
+  assert.match((await write({ path: protectedPath, markdown: "# X" })).error, /user-managed|private configuration/);
   assert.equal(existsSync(protectedPath), false);
   const cases = [
     [{ path: target(".pdf"), markdown: "# X" }, /must end in \.docx \(Word\) or \.xlsx/],
@@ -249,29 +249,29 @@ test("Wingman's protected paths, other formats and malformed content are refused
     [{ path: target(".docx"), markdown: "# X", overwrite: "yes" }, /overwrite must be true or false/],
   ];
   for (const [args, expected] of cases) {
-    const result = write(args);
+    const result = await write(args);
     assert.match(result.error ?? "", expected, JSON.stringify(args).slice(0, 120));
     if (args.path) assert.equal(existsSync(args.path), false);
   }
 });
 
-test("a sheet name with a tab or a line break is refused as a name, not reported as a fault (#658)", () => {
+test("a sheet name with a tab or a line break is refused as a name, not reported as a fault (#658)", async () => {
   for (const name of ["Q1\tplan", "Q1\nplan", "Q1\rplan", "Q1\r\nplan"]) {
     const path = target(".xlsx");
-    const result = write({ path, sheets: [{ name, rows: [["x"]] }] });
+    const result = await write({ path, sheets: [{ name, rows: [["x"]] }] });
     assert.match(result.error ?? "", /Sheet 1 needs a name of 1 to 31 characters on one line, without tabs/, JSON.stringify(name));
     assert.doesNotMatch(result.error, /fault in Wingman/);
     assert.equal(existsSync(path), false);
   }
   const path = target(".xlsx");
-  assert.equal(write({ path, sheets: [{ name: " Q1  plan & <more> \"x\" ", rows: [["x"]] }] }).action, "document_created");
+  assert.equal((await write({ path, sheets: [{ name: " Q1  plan & <more> \"x\" ", rows: [["x"]] }] })).action, "document_created");
   assert.deepEqual(TOOL_REGISTRY.extract_document({ path }).items, [{ sheet: " Q1  plan & <more> \"x\" ", row: 1, cells: { A: "x" } }]);
 });
 
-test("cell text that looks like a workbook's _xHHHH_ escape is written so Excel shows it as typed (#658)", () => {
+test("cell text that looks like a workbook's _xHHHH_ escape is written so Excel shows it as typed (#658)", async () => {
   const path = target(".xlsx");
   const values = ["_x0041_ part", "_x000D_", "a_x005F_b", "_x0041_x0042_", "__x00e9__", "_xZZZZ_ _x41_ _X0041_ x0041_", "plain_text"];
-  const result = write({ path, sheets: [{ name: "S", rows: [values] }] });
+  const result = await write({ path, sheets: [{ name: "S", rows: [values] }] });
   assert.equal(result.error, undefined);
   assert.equal(result.read_back.same_text, true);
   const sheet = zipParts(readFileSync(path), () => {}, "XLSX").read("xl/worksheets/sheet1.xml");
@@ -283,7 +283,7 @@ test("cell text that looks like a workbook's _xHHHH_ escape is written so Excel 
   assert.deepEqual(parseWorkbook(readFileSync(path)).sheets[0].rows[0].cells.map((cell) => cell.text), values);
 });
 
-test("a workbook's _xHHHH_ escapes are written and read as each other's inverse", () => {
+test("a workbook's _xHHHH_ escapes are written and read as each other's inverse", async () => {
   assert.equal(decodeCellText("line one_x000D_\nline two _x0041__x00E9_ _x005F_x0041_"), "line one\r\nline two A\u00e9 _x0041_");
   // An escape for a character XML cannot hold stays as written: text read from a workbook holds only what its XML could.
   for (const kept of ["_x0000_", "_x0007_", "_x001B_[2J", "_xD83D__xDE00_", "_xFFFF_", "_x004_", "_x0041", "x0041_"]) assert.equal(decodeCellText(kept), kept);
@@ -296,17 +296,17 @@ test("a workbook's _xHHHH_ escapes are written and read as each other's inverse"
   }
   // Escaping is refused when it would take a cell past what the reader reads back.
   const long = "_x0041_".repeat(1_000);
-  assert.match(write({ path: target(".xlsx"), sheets: [{ rows: [[long]] }] }).error, /Cell A1 of sheet "Sheet1" holds more than 8000 characters as a workbook stores it/);
+  assert.match((await write({ path: target(".xlsx"), sheets: [{ rows: [[long]] }] })).error, /Cell A1 of sheet "Sheet1" holds more than 8000 characters as a workbook stores it/);
   const fits = target(".xlsx");
-  assert.equal(write({ path: fits, sheets: [{ rows: [["_x0041_".repeat(600)]] }] }).action, "document_created");
+  assert.equal((await write({ path: fits, sheets: [{ rows: [["_x0041_".repeat(600)]] }] })).action, "document_created");
   assert.equal(TOOL_REGISTRY.extract_document({ path: fits }).items[0].cells.A, "_x0041_".repeat(600));
 });
 
-test("two tables in a row are written with a paragraph between them, so Word keeps them apart (#658)", () => {
+test("two tables in a row are written with a paragraph between them, so Word keeps them apart (#658)", async () => {
   const path = target(".docx");
   const markdown = "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c |\n|---|\n| 3 |\n\n| d |\n|---|\n\nText\n\n| e |\n|---|\n| 5 |";
   assert.deepEqual(parseMarkdown(markdown).map((block) => block.type), ["table", "table", "table", "paragraph", "table"]);
-  assert.equal(write({ path, markdown }).action, "document_created");
+  assert.equal((await write({ path, markdown })).action, "document_created");
   assert.deepEqual(texts(path), ["a", "b", "1", "2", "c", "3", "d", "Text", "e", "5"]);
   const document = zipParts(readFileSync(path), () => {}).read("word/document.xml");
   assert.doesNotMatch(document, /<\/w:tbl><w:tbl>/);

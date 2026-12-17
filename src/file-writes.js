@@ -1,6 +1,6 @@
 import {
   openSync, writeFileSync, closeSync, fsyncSync, fchmodSync, renameSync,
-  linkSync, unlinkSync, readFileSync, statSync, fstatSync, fchownSync,
+  linkSync, unlinkSync, readFileSync, lstatSync, fstatSync, fchownSync,
 } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -50,14 +50,28 @@ function installNewFile(temporary, target, content) {
   }
 }
 
+// Windows can briefly refuse a rename just after a file was read. Check
+// identity and contents on each attempt, including after a busy wait.
+function replaceUnchangedFile(temporary, target, previous) {
+  const current = lstatSync(target);
+  if (!current.isFile() || current.nlink > 1 || current.ino !== previous.ino || current.dev !== previous.dev ||
+      current.mode !== previous.mode || current.uid !== previous.uid || current.gid !== previous.gid ||
+      fileRevision(readFileSync(target)) !== previous.revision) {
+    throw new Error("File changed during edit. Read it again before retrying.");
+  }
+  renameSync(temporary, target);
+}
+
 export function atomicWriteFile(target, content, previous = null) {
   // Beside the user's own file: a neutral name, so one an interrupted write
   // leaves behind names no program (#768).
   const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
   let fd;
   let succeeded = false;
+  let cleanTemporary = false;
   try {
     fd = openSync(temporary, "wx", 0o600);
+    cleanTemporary = true;
     writeFileSync(fd, content, "utf8");
     if (previous) {
       if (process.platform !== "win32") {
@@ -74,13 +88,8 @@ export function atomicWriteFile(target, content, previous = null) {
     closeSync(fd);
     fd = undefined;
     if (previous) {
-      const current = statSync(target);
-      if (!current.isFile() || current.nlink > 1 || current.ino !== previous.ino || current.dev !== previous.dev ||
-          current.mode !== previous.mode || current.uid !== previous.uid || current.gid !== previous.gid ||
-          fileRevision(readFileSync(target)) !== previous.revision) {
-        throw new Error("File changed during edit. Read it again before retrying.");
-      }
-      renameSync(temporary, target);
+      replaceUnchangedFile(temporary, target, previous);
+      cleanTemporary = false;
     } else {
       installNewFile(temporary, target, content);
     }
@@ -88,6 +97,7 @@ export function atomicWriteFile(target, content, previous = null) {
   } finally {
     // Cleanup failures must not hide the error that is already propagating.
     if (fd !== undefined) try { closeSync(fd); } catch (err) { if (succeeded) throw err; }
-    try { unlinkSync(temporary); } catch (err) { if (succeeded && err.code !== "ENOENT") throw err; }
+    if (cleanTemporary) try { unlinkSync(temporary); }
+    catch (err) { if (succeeded && err.code !== "ENOENT") throw err; }
   }
 }

@@ -39,6 +39,7 @@ const { readAgentsContext } = await import("../src/config.js");
 const { isHostRequestStart } = await import("../src/host-requests.js");
 const { finishReply } = await import("../src/api.js");
 const { atomicWriteFile, fileRevision } = await import("../src/file-writes.js");
+const { writeDocumentBytes } = await import("../src/file-destination.js");
 const { canonicalPath, describeDestructivePath } = await import("../src/paths.js");
 assert.equal(constants.CONFIG_DIR, join(home, ".edith"));
 mkdirSync(constants.CONFIG_DIR);
@@ -586,6 +587,46 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
+
+test("a brief file lock retries the rename only while the reviewed file still matches", async (t) => {
+  const rename = fs.renameSync;
+  for (const edited of [false, true]) {
+    const path = file(`brief-lock-${edited}.txt`, "reviewed");
+    const previous = { ...statSync(path), revision: fileRevision("reviewed") };
+    let attempts = 0;
+    const mocked = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to !== path || attempts++ > 0) return rename(from, to);
+      if (edited) writeFileSync(path, "someone else's edit");
+      throw Object.assign(new Error("brief file lock"), { code: "EPERM" });
+    });
+    syncBuiltinESMExports();
+    try {
+      const save = () => writeDocumentBytes(path, "replacement", previous);
+      if (edited) await assert.rejects(save, /changed during edit/);
+      else await save();
+      assert.equal(readFileSync(path, "utf8"), edited ? "someone else's edit" : "replacement");
+      if (edited) assert.equal(attempts, 1);
+      else assert.ok(attempts >= 2);
+    } finally { mocked.mock.restore(); syncBuiltinESMExports(); }
+  }
+});
+
+test("cancelling a save while the document is busy leaves the original and no temporary file", async (t) => {
+  const path = file("cancel-busy.txt", "original");
+  const previous = { ...statSync(path), revision: fileRevision("original") };
+  const controller = new AbortController();
+  const mocked = t.mock.method(fs, "renameSync", () => {
+    queueMicrotask(() => controller.abort());
+    throw Object.assign(new Error("busy"), { code: "EBUSY" });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(writeDocumentBytes(path, "new", previous, controller.signal), { name: "AbortError" });
+    assert.equal(mocked.mock.callCount(), 1);
+    assert.equal(readFileSync(path, "utf8"), "original");
+    assert.deepEqual(readdirSync(workspace).filter((name) => name.startsWith(".cancel-busy.txt.")), []);
+  } finally { mocked.mock.restore(); syncBuiltinESMExports(); }
+});
 
 test("mocked ownership/rename failures leave originals and no temporary files", (t) => {
   const path = file("failure-cleanup.txt");
