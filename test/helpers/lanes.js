@@ -1,6 +1,6 @@
 // The test files that start processes (PowerShell, elevation, installers,
-// agents running shell commands) run in their own lane, two files at a time,
-// beside the main lane (scripts/run-tests.js). On a 4-vCPU Windows runner,
+// agents running shell commands) run in their own lane, two files at a time
+// (scripts/run-tests.js). On a 4-vCPU Windows runner,
 // several of them at once starve each other: a timeout fires, or a file a
 // child still holds stops the cleanup. A new file of that kind adds itself
 // here; every other file runs in the main lane, at the runner's default

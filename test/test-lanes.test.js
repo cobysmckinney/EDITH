@@ -5,11 +5,27 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { laneArguments, MACHINE_GUARD, mergeReports, parseArguments, powershellLane, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
+import { laneArguments, MACHINE_GUARD, mergeReports, parseArguments, powershellLane, runLanes, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
 import { POWERSHELL_LANE, PROCESS_LANE, PROCESS_LANE_CONCURRENCY } from "./helpers/lanes.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const TEST_FOLDER = new URL("./", import.meta.url);
+
+test("small Windows runners finish one lane before starting the next, including after failure", async () => {
+  for (const [platform, cpus, serial] of [["win32", 4, true], ["win32", 8, false], ["linux", 4, false]]) {
+    const order = [];
+    const results = await runLanes(["main", "process"], async (lane) => {
+      order.push(lane);
+      await Promise.resolve();
+      order.push(lane + " done");
+      return lane === "process";
+    }, { platform, cpus });
+    assert.deepEqual(results, [false, true]);
+    assert.deepEqual(order, serial
+      ? ["main", "main done", "process", "process done"]
+      : ["main", "process", "main done", "process done"]);
+  }
+});
 
 test("every process-lane name is a test file here, once", () => {
   const files = new Set(readdirSync(TEST_FOLDER));
