@@ -15,7 +15,7 @@
 // reads it and written through the store; one that is not usable is left
 // out, and the import says so.
 import { readEnv } from "./env-names.js";
-import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -218,6 +218,13 @@ function folderIsEmpty(folder) {
   try { return readdirSync(folder).length === 0; } catch (error) { return error.code === "ENOENT"; }
 }
 
+function removeExportEntry(path, created) {
+  const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!current) return;
+  if (current.dev !== created.dev || current.ino !== created.ino) throw new Error("Export entry changed.");
+  removeTreeSync(path, { maxRetries: 3 });
+}
+
 // Writes an export of home's ~/.edith into folder (new or empty). Returns
 // { folder, manifest, removedKeys }.
 export function exportData(folder, { home = homedir(), withKeys = false, version = currentRelease(installRoot(fileURLToPath(new URL("../", import.meta.url)))).version, now = new Date() } = {}) {
@@ -228,38 +235,66 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   if (!existsSync(source)) throw new Error(`There is no Wingman data to export (${source} does not exist).`);
   if (isWithin(source, target)) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
-  mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  // Only this export owns the new data folder. A failed export may
+  // already contain plain-text keys, so clean it up before reporting it.
+  const payload = join(target, DATA_FOLDER);
+  mkdirSync(payload, { mode: 0o700 });
+  const created = lstatSync(payload, { bigint: true });
+  const path = join(target, MANIFEST_NAME);
+  let createdManifest;
+  try {
+    const { manifest, removedKeys } = writeExport(source, payload, { withKeys, version, now });
+    const fd = openSync(path, "wx", 0o600);
+    try {
+      createdManifest = fstatSync(fd, { bigint: true });
+      writeFileSync(fd, `${JSON.stringify(manifest, null, 2)}\n`);
+      fsyncSync(fd);
+    }
+    finally { closeSync(fd); }
+    return { folder: target, manifest, removedKeys };
+  } catch (error) {
+    try {
+      removeExportEntry(payload, created);
+      if (createdManifest) removeExportEntry(path, createdManifest);
+    } catch {
+      throw new Error(`The export failed and could not be fully cleaned up. Check ${target} for partial files.${withKeys ? " They may include plain-text API keys." : ""}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
+function writeExport(source, payload, { withKeys, version, now }) {
   const included = [], removedKeys = [], leftOut = [];
   for (const category of CATEGORIES) {
     const from = join(source, category.path);
     if (isLink(from)) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
     const files = listFiles(from);
     if (!files.length) continue;
-    const to = join(target, DATA_FOLDER, category.path);
+    const to = join(payload, category.path);
     if (category.portable) {
       let value;
       try { value = category.portable(readText(from), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
-      writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+      writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     } else if (category.keys && !withKeys) {
       let stripped;
       // A file that cannot be read cannot have its keys removed: it stays here.
       try { stripped = category.keys(readText(from)); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       const { text, removed } = stripped;
-      writeFileSync(to, text, { mode: 0o600 });
+      writeFileSync(to, text, { mode: 0o600, flag: "wx" });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
     } else if (category.withKeys) {
       let result;
       try { result = category.withKeys(readText(from), keyStore({ directory: join(source, "keys") })); }
       catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
       if (result.unavailable && !leftOut.includes(KEYS_UNAVAILABLE)) leftOut.push(KEYS_UNAVAILABLE);
-      writeFileSync(to, result.text, { mode: 0o600 });
+      writeFileSync(to, result.text, { mode: 0o600, flag: "wx" });
     } else copyTree(from, to);
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
     categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, AI model"])] };
-  writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  return { folder: target, manifest, removedKeys };
+  return { manifest, removedKeys };
 }
 
 // The export's manifest, checked. Categories are taken from the known list

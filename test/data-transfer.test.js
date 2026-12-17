@@ -137,6 +137,61 @@ test("only explicit boolean options include keys or replace existing data", () =
   assert.ok(!readdirSync(join(home, ".edith")).some((name) => name.startsWith("import-backup")));
 });
 
+test("an interrupted export removes the partial copy of settings with keys", (t) => {
+  const home = machineA(), folder = fresh("incomplete-keys");
+  const write = fs.writeFileSync;
+  let copiedSettings = false;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(folder, DATA_FOLDER, "providers.json")) {
+      copiedSettings = existsSync(join(folder, DATA_FOLDER, "config"));
+      throw new Error("disk full");
+    }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => exportData(folder, { home, withKeys: true }), /disk full/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.ok(copiedSettings);
+  assert.deepEqual(readdirSync(folder), []);
+  assert.ok(existsSync(join(home, ".edith", "config")));
+});
+
+test("an export that cannot clean up warns about keys and leaves a replacement folder alone", (t) => {
+  const home = machineA(), folder = fresh("changed-payload");
+  const payload = join(folder, DATA_FOLDER);
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(payload, "providers.json")) {
+      fs.renameSync(payload, join(folder, "moved"));
+      mkdirSync(payload);
+      write(join(payload, "other.txt"), "unrelated");
+      throw new Error("disk full");
+    }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => exportData(folder, { home, withKeys: true }), (error) =>
+      error.message.includes(folder) && /plain-text API keys/.test(error.message) && !/sk-secret/.test(error.message));
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(join(payload, "other.txt"), "utf8"), "unrelated");
+});
+
+test("a file that appeared at the manifest path during export is left alone", (t) => {
+  const home = machineA(), folder = fresh("manifest-race");
+  const manifest = join(folder, MANIFEST_NAME);
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (path === join(folder, DATA_FOLDER, "config")) write(manifest, "other file");
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => exportData(folder, { home }), { code: "EEXIST" }); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(manifest, "utf8"), "other file");
+  assert.deepEqual(readdirSync(folder), [MANIFEST_NAME]);
+});
+
 test("--with-keys keeps the keys, and an export refuses a folder that is not empty", () => {
   const home = machineA();
   const { folder } = exportData(join(base, "export-keys"), { home, withKeys: true, version: "5.4.0" });
