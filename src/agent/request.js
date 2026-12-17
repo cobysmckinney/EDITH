@@ -191,6 +191,9 @@ export function installRequests(ctx) {
       if (isCurrent(current)) {
         // Whether the chat's next plain message continues this task.
         if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
+        // A host with a follow-up composer hands unread text back when the
+        // run ends. Other hosts keep it for /continue, as after a crash.
+        if (outcome !== "Paused" && current.pendingUpdate && typeof ui.followUp === "function") ctx.cancelUnreadFollowUp();
         if (request.checkpointAfter) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");

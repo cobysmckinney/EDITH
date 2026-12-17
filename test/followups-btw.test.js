@@ -195,6 +195,43 @@ test("stopping the task hands an unread follow-up back as cancelled", async () =
   agent.quit();
 });
 
+for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
+  const ending = paused ? "stopping a paused task" : "a failed request";
+  test(`${ending} returns an unread follow-up without replaying it (recovery ${recovery ? "on" : "off"})`, async (t) => {
+    config(`RECOVERY_ENABLED=${recovery ? 1 : 0}\n`);
+    const entered = deferred(), release = deferred(), followUps = [], outcomes = [];
+    const ui = mockUi({ followUp: (event) => followUps.push(event), endRun: (outcome) => outcomes.push(outcome) });
+    let calls = 0;
+    const { agent } = await agentWith(async () => {
+      if (++calls > 1) return final();
+      entered.resolve();
+      await release.promise;
+      const error = new Error("Provider unavailable");
+      if (paused) Object.assign(error, { usageLimit: true, resumeAt: new Date(Date.now() + 60_000) });
+      throw error;
+    }, ui);
+    t.after(() => agent.quit());
+    const run = agent.submit("Original");
+    await entered.promise;
+    await agent.submit(`/update ${agent.sessionSnapshot().taskEvidence.taskId} Never read`);
+    release.resolve();
+    await run;
+    assert.deepEqual(outcomes, [paused ? "Paused" : "Needs attention"]);
+    if (paused) {
+      const waiting = recovery ? agent.recoveryId : agent.persistConversation();
+      assert.equal(sessions.loadSession(waiting).taskUpdate.status, "received");
+      assert.deepEqual(followUps.map(({ status }) => status), ["queued"]);
+      await agent.submit("/stop");
+    }
+    const saved = recovery ? agent.recoveryId : agent.persistConversation({ unsavedOnly: true });
+    assert.equal(sessions.loadSession(saved).taskUpdate.status, "cancelled");
+    assert.deepEqual(followUps, [{ status: "queued", text: "Never read" }, { status: "cancelled", text: "Never read" }]);
+    await agent.submit("Different instructions");
+    assert.deepEqual(messagesOf(ui, "YOU"), ["Original", "Different instructions"]);
+    assert.ok(!agent.conversation.some((message) => message.content === "Never read"));
+  });
+}
+
 // --- /btw ----------------------------------------------------------------------
 
 for (const mode of ["native", "bridge"]) {

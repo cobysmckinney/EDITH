@@ -136,7 +136,7 @@ export function installRecovery(ctx) {
   // knows which session reopens it (reopenSessionId).
   let kept = null;
   const detailsKey = () => JSON.stringify({ ...conversationDetails(ctx.conversationTitle, ctx.conversationKept),
-    approvalMode: ctx.approvalMode });
+    approvalMode: ctx.approvalMode, updateStatus: ctx.latestTaskUpdate?.status });
   function noteConversationSaved(id) {
     kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1), details: detailsKey() } : null;
   }

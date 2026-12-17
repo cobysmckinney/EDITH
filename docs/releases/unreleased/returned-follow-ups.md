@@ -1,0 +1,1 @@
+If a request fails before Wingman reads your follow-up, you can edit or discard the returned text without the old instructions being applied on your next message. Stopping a task paused for a usage limit also returns its unread follow-up.
