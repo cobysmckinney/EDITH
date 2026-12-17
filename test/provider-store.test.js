@@ -20,7 +20,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const providers = await import("../src/providers.js");
 const usage = await import("../src/usage.js");
-const { withStoreLock, replaceStoreFile } = await import("../src/store-file.js");
+const { withStoreLock, withStoreLockAsync, replaceStoreFile } = await import("../src/store-file.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 const LEDGER_PATH = join(CONFIG_DIR, "usage-test.json");
 const source = (name) => pathToFileURL(join(import.meta.dirname, "..", "src", name)).href;
@@ -117,6 +117,19 @@ test("a providers write that cannot be renamed into place reports it and leaves 
   withRename((real, ...args) => { if (failures-- > 0) throw busy("EBUSY"); return real(...args); },
     () => providers.saveProvider({ name: "Retried", apiUrl: "https://retried.example/v1", apiKey: "retried-key" }));
   assert.ok(providers.readProviders().providers.some((entry) => entry.name === "Retried"));
+});
+
+test("a second save in the same turn cannot take over an async writer's lock before it does its work", async () => {
+  const target = join(CONFIG_DIR, "same-turn.json");
+  const order = [];
+  const first = withStoreLockAsync(target, () => {
+    assert.ok(fs.existsSync(`${target}.lock`), "the file is still locked while the first save runs");
+    order.push("first");
+  });
+  withStoreLock(target, () => order.push("second"));
+  await first;
+  assert.deepEqual(order, ["first", "second"]);
+  assert.deepEqual(leftovers(), []);
 });
 
 test("the store lock is released after a failure, taken over from a process that exited, and respected while its holder runs", async () => {

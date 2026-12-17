@@ -173,11 +173,6 @@ function waitForLock(lockPath, path, waitMs) {
 const ASYNC_LOCK_REST_MS = 4;
 const rest = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-async function waitForLockAsync(lockPath, path, waitMs) {
-  const waiter = newWaiter();
-  while (!tryLock(lockPath, path, waitMs, waiter)) await rest(ASYNC_LOCK_REST_MS);
-}
-
 function releaseLock(lockPath) {
   try { retryWhileBusy(() => unlinkSync(lockPath)); } catch { /* taken over as this process's own next time */ }
 }
@@ -206,7 +201,11 @@ export function withStoreLock(path, work, { waitMs = 5_000 } = {}) {
 export async function withStoreLockAsync(path, work, { waitMs = 5_000 } = {}) {
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  await waitForLockAsync(lockPath, path, waitMs);
+  // Await only a failed try. Even awaiting an already resolved promise
+  // between taking the lock and doing the work lets another save in this
+  // process treat the first writer's lock as abandoned.
+  const waiter = newWaiter();
+  while (!tryLock(lockPath, path, waitMs, waiter)) await rest(ASYNC_LOCK_REST_MS);
   try { return work(); }
   finally { releaseLock(lockPath); }
 }
