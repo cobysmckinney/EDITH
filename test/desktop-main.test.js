@@ -3,7 +3,7 @@
 // real agents, mock model clients, and everything under an isolated home.
 import test, { after, afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -16,10 +16,18 @@ mkdirSync(home); mkdirSync(workspace);
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
-const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
+// Finish loading before registering any tests. With a name filter, a gap
+// between groups can otherwise run the fixture's after hook too early.
+const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, ATTACHMENTS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
+const { createChatManager, createChatListStore, createReplayBuffer } = await import("../src/desktop/chats.js");
+const { createBackgroundRegistry } = await import("../src/desktop/background.js");
+const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
+const { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment, MAX_ATTACHMENTS } = await import("../src/attachments.js");
+const sessions = await import("../src/sessions.js");
+const { searchSessions, refreshSessionIndex } = await import("../src/learning/session-index.js");
+const { storeIncidents } = await import("../src/core/store.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
@@ -103,9 +111,6 @@ test("closing the window before the renderer is ready leaves the saved chat list
 
 // --- Recovery turned off (#104) ---------------------------------------------
 
-const { SESSION_DIR } = await import("../src/constants.js");
-const { createBackgroundRegistry } = await import("../src/desktop/background.js");
-const { readdirSync, existsSync } = await import("node:fs");
 const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")) : []);
 const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
 const notFound = (events) => events.filter((event) => event.type === "message" && /could not be found/.test(event.entry.text));
@@ -457,8 +462,6 @@ test("a process finishing chats keeps refreshing its record, and a refreshed rec
 
 // --- The replay buffer when it trims (#34) ------------------------------------
 
-const { createReplayBuffer } = await import("../src/desktop/chats.js");
-const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
 // A buffer that keeps few events, fed like a chat feeds it (seq from 1).
 function smallBuffer(events = 8) {
   const buffer = createReplayBuffer({ events, chars: 1_000_000 });
@@ -565,8 +568,6 @@ test("steps that never finish cannot make the kept state grow without limit (#34
 
 // --- Attaching several files (#32) ---------------------------------------------
 
-const { ATTACHMENTS_DIR } = await import("../src/constants.js");
-const { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS } = await import("../src/attachments.js");
 const storedCopies = () => (existsSync(ATTACHMENTS_DIR) ? readdirSync(ATTACHMENTS_DIR, { recursive: true }).filter((name) => /\.txt$/.test(String(name))).length : 0);
 function sourceFiles(count, label) {
   return Array.from({ length: count }, (_, index) => {
@@ -652,8 +653,6 @@ test("files attached together are staged together or not at all (#32)", () => {
 
 // --- The session index after a session is removed (#190) ----------------------
 
-const sessions = await import("../src/sessions.js");
-const { searchSessions, refreshSessionIndex } = await import("../src/learning/session-index.js");
 const indexPath = join(CONFIG_DIR, "index", "sessions.json");
 const indexText = () => (existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "");
 const indexedIds = () => Object.keys(JSON.parse(indexText()).docs);
@@ -743,7 +742,6 @@ test("a streamed reply rebuilt from the replay buffer shows once, and the buffer
 
 // --- An open-chat list that cannot be read (#497) -------------------------------
 
-const { storeIncidents } = await import("../src/core/store.js");
 // The damaged lists set aside beside the list (desktop-chats.json.unreadable-<time>), oldest first.
 const setAsideLists = (path) => readdirSync(dirname(path)).filter((name) => name.startsWith(`${basename(path)}.unreadable-`)).sort()
   .map((name) => readFileSync(join(dirname(path), name), "utf8"));
@@ -796,8 +794,6 @@ test("an open-chat list path that is not a readable file is left alone (#497)", 
 });
 
 // --- Staged attachments that are removed or never sent (#501) ----------------------
-
-const { unstageAttachment } = await import("../src/attachments.js");
 
 test("a removed attachment's copy is deleted, and closing a chat deletes the copies it never sent (#501)", async () => {
   const staged = new Map();
