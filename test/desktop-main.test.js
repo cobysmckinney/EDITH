@@ -605,6 +605,21 @@ test("the file picker refuses an oversized selection before copying and ignores 
   assert.equal(storedCopies(), copies);
 });
 
+for (const command of ["/skills run ticket-triage Classify this queue", "/author-skill sort-queue Sort these messages"]) {
+  test(`${command.split(" ")[0]} includes the files submitted with the command`, async () => {
+    let request;
+    const { manager, first } = await started(setup().listPath, { reply: async messages => {
+      request = JSON.stringify(messages);
+      return final("Ready");
+    } });
+    const file = stageAttachmentFromBytes(manager.get(first).staged, "queue.txt", Buffer.from("Request number 9124"));
+    await manager.submit(first, command, [file]).done;
+    const [message] = manager.get(first).agent.conversation;
+    assert.deepEqual(message.attachments?.map(item => item.name), ["queue.txt"]);
+    assert.match(request, /Request number 9124/);
+  });
+}
+
 test("files attached together are staged together or not at all (#32)", () => {
   const staged = new Map();
   const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));

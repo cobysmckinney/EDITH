@@ -216,13 +216,13 @@ export function installCommands(ctx) {
     return ui.toggleCollapsed();
   }
 
-  function runSkillCommand(argument) {
+  function runSkillCommand(argument, offered) {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a workflow.");
     const [, name, task] = /^run\s+(\S+)\s*([\s\S]*)$/i.exec(argument) || [];
     const skill = ctx.userSkills.find((s) => s.name.toLowerCase() === name?.toLowerCase());
     if (!skill) return display("Skills", `Unknown workflow: ${name || ""}. Use /skills to list workflows.`);
     if (!task?.trim()) return display("Skills", `Usage: /skills run ${skill.name} <task>\n${skill.example || "Describe the outcome and application or files to use."}`);
-    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`);
+    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`, { attachments: offered });
   }
 
   // The learning curator on demand: merge near-duplicate learned skills and
@@ -248,11 +248,11 @@ export function installCommands(ctx) {
     } catch (err) { return display("Skills", err.message); }
   }
 
-  async function skillsCommand(argument, { raw = argument } = {}) {
+  async function skillsCommand(argument, { raw = argument, offered = [] } = {}) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
     if (arg === "path") return display("Skills Path", `Built-in skills ship with Wingman. User skills: ${SKILLS_DIR}`);
-    if (arg.startsWith("run ")) return runSkillCommand(argument);
+    if (/^run\s/.test(arg)) return runSkillCommand(argument, offered);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
     // Files in ~/.edith/skills that did not load, with the reason.
@@ -315,7 +315,7 @@ export function installCommands(ctx) {
     } catch (err) { return display("Tools", err.message); }
   }
 
-  function startAuthorSkill(argument, { raw }) {
+  function startAuthorSkill(argument, { raw, offered }) {
     const skillName = argument.trim().split(/\s+/)[0];
     if (!skillName) return display("Author skill", "Usage: /author-skill <name> [description]");
     // The names save_skill accepts: those of every learned skill.
@@ -327,7 +327,7 @@ export function installCommands(ctx) {
     }
     if (ctx.refuseWhenBusy(raw, true)) return;
     return ctx.startRequest({ kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
-      run: (current) => ctx.authorSkillCommand(argument, current) });
+      run: (current) => ctx.authorSkillCommand(argument, current, takeAttachments(offered)) });
   }
 
   // /learn <source>: read a folder, document, page or described workflow and

@@ -430,7 +430,7 @@ export function installCommandHandlers(ctx) {
     return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Wingman listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
-  async function authorSkillCommand(argument, current) {
+  async function authorSkillCommand(argument, current, attachments = []) {
     // Presence and the name pattern are validated synchronously by the /author-skill handler (commands.js)
     // before this ever runs.
     const trimmed = argument.trim();
@@ -462,7 +462,7 @@ export function installCommandHandlers(ctx) {
       `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
       "me the result and ask if it looks right.";
 
-    await ctx.runTurn(seedMessage, current);
+    await ctx.runTurn(seedMessage, current, attachments);
   }
 
   // What the running /learn task learns from, or "". The authority to save
