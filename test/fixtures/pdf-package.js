@@ -1,12 +1,23 @@
 import { deflateSync } from 'node:zlib';
 
 // Generate genuine cross-referenced PDF files with a text page and an image-only page.
-export function pdfFixture({ pages = ['First page', 'Second page'], imageOnly = false, width = 200 } = {}) {
+export function pdfFixture({ pages = ['First page', 'Second page'], imageOnly = false, width = 200, unicode } = {}) {
   const objects = [];
   const add = value => { objects.push(value); return objects.length; };
   const catalog = add('');
   const pageTree = add('');
-  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let mapping = '';
+  if (unicode) {
+    // A glyph can stand for more than one Unicode character in the text layer.
+    const entries = Object.entries(unicode).map(([glyph, text]) =>
+      `<${Buffer.from(glyph).toString('hex')}> <${Buffer.from(text, 'utf16le').swap16().toString('hex')}>`);
+    const cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Glyphs def\n/CMapType 2 def\n' +
+      `1 begincodespacerange\n<00> <FF>\nendcodespacerange\n${entries.length} beginbfchar\n${entries.join('\n')}\nendbfchar\n` +
+      'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+    const id = add(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`);
+    mapping = ` /ToUnicode ${id} 0 R`;
+  }
+  const font = add(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica${mapping} >>`);
   const pageIds = [];
   for (const [index, text] of pages.entries()) {
     const onlyImage = imageOnly || text === null;
@@ -15,7 +26,7 @@ export function pdfFixture({ pages = ['First page', 'Second page'], imageOnly = 
       const pixels = deflateSync(Buffer.from([255, 0, 0]));
       image = add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`), pixels, Buffer.from('\nendstream')]));
     }
-    const safe = (text || '').replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
+    const safe = (text || '').replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)').replaceAll('\n', ') Tj 0 -24 Td (');
     const commands = onlyImage ? 'q 50 0 0 50 20 20 cm /Im1 Do Q' : `BT /F1 12 Tf 40 100 Td (${safe}) Tj ET`;
     const stream = add(`<< /Length ${Buffer.byteLength(commands)} >>\nstream\n${commands}\nendstream`);
     const resource = onlyImage ? `/XObject << /Im1 ${image} 0 R >>` : `/Font << /F1 ${font} 0 R >>`;

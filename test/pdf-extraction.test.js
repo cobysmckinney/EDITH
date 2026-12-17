@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 import { runPdfWorker } from '../src/pdf-extraction.js';
 
-const root = mkdtempSync(join(tmpdir(), 'edith-pdf-'));
-test.after(() => rmSync(root, { recursive: true, force: true }));
+const root = temporaryFolder('wingman-pdf-');
 const source = (name, bytes) => { const path = join(root, name); writeFileSync(path, bytes); return path; };
 
 test('PDF text pages retain physical page, SHA-256 and bounded excerpt without invented cells', async () => {
@@ -80,6 +79,21 @@ test('PDF reads up to the page limit and truncates oversized decoded page text, 
   assert.equal(tooLong.complete, false);
   assert.equal(tooLong.items[0].text, 'x'.repeat(8_000));
   assert(tooLong.warnings.some(w => /page 1 text truncated/i.test(w)));
+});
+
+test('PDF text limits account for later lines, leading and trailing whitespace and whole characters', async () => {
+  const padding = ' '.repeat(17_000);
+  const bytes = pdfFixture({
+    pages: ['X\nVisible', 'X', 'Y\nHere', 'Z'],
+    unicode: { X: 'A' + padding, Y: padding + 'Ready', Z: 'a'.repeat(7_999) + '😀!' },
+  });
+  const result = await runPdfWorker(bytes, undefined, 10_000);
+  assert.equal(result.complete, false);
+  assert.equal(result.items[0].text.trimEnd(), 'A');
+  assert.equal(result.items[1].text, 'A');
+  assert.equal(result.items[2].text, 'Ready\nHere');
+  assert.equal(result.items[3].text, 'a'.repeat(7_999));
+  assert.deepEqual(result.warnings.map(w => w.match(/^Page (\d+) text truncated/)?.[1]), ['1', '4']);
 });
 
 test('PDF asynchronous parse observes in-flight cancellation', async () => {
