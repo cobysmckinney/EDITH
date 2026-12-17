@@ -94,15 +94,15 @@ export function installCommandHandlers(ctx) {
       ctx.skillLearning = null;
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
-      // The conversation is, so far, what that session holds. A scheduled
-      // run's session does not count: those are pruned per job.
-      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.requestNumber = 0;
       // The totals belong to the conversation that was just replaced.
       usage.reset();
       ctx.publishUsage();
       const previousToolMode = ctx.toolMode;
       ctx.toolMode = saved.toolMode;
+      // The conversation is, so far, what that session holds. A scheduled
+      // run's session does not count: those are pruned per job.
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();

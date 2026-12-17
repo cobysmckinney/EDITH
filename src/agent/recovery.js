@@ -88,10 +88,15 @@ export function installRecovery(ctx) {
     return dependencies.scheduledJob ? { ...state, scheduled: dependencies.scheduledJob } : state;
   }
 
+  // Only a successful, complete checkpoint can stand in for a save at quit.
+  // The file can still exist after recovery was switched off or a write failed.
+  let recorded = null;
   function checkpoint(tunables, messages = ctx.conversation) {
+    recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
       (dependencies.saveRecovery ?? saveRecovery)(recoveryState(messages), ctx.recoveryId, recoveryOwner);
+      recorded = saveMark(ctx.recoveryId, messages);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -102,6 +107,9 @@ export function installRecovery(ctx) {
   // is on disk, false when it could not be saved. A saveRecovery supplied by
   // the host (dependencies) is used as it is.
   async function checkpointAsync(tunables, messages = ctx.conversation) {
+    // A tool-round snapshot can include pending results. The end of the
+    // request records the full conversation synchronously.
+    recorded = null;
     if (!tunables.recoveryEnabled) return true;
     try {
       const state = recoveryState(messages);
@@ -135,10 +143,17 @@ export function installRecovery(ctx) {
   // then: an unchanged conversation is not saved a second time, and a host
   // knows which session reopens it (reopenSessionId).
   let kept = null;
+  // These can change between turns, without adding a message: in particular
+  // /task new closes a task and /scope-drop changes its open actions.
   const detailsKey = () => JSON.stringify({ ...conversationDetails(ctx.conversationTitle, ctx.conversationKept),
+    directory: ctx.workspace.directory, toolMode: ctx.toolMode, openTask: ctx.openTask,
+    unresolved: ctx.activeTaskEvidence?.unresolved().map(action => action.id),
     approvalMode: ctx.approvalMode, updateStatus: ctx.latestTaskUpdate?.status });
+  function saveMark(id, messages) {
+    return { id, conversationId: ctx.conversationId, count: messages.length, last: messages.at(-1), details: detailsKey() };
+  }
   function noteConversationSaved(id) {
-    kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1), details: detailsKey() } : null;
+    kept = id ? saveMark(id, ctx.conversation) : null;
   }
   const keptSave = () => (kept?.conversationId === ctx.conversationId && sessionExists(kept.id) ? kept : null);
   const unchangedSince = (save) => save.count === ctx.conversation.length && save.last === ctx.conversation.at(-1) && save.details === detailsKey();
@@ -153,8 +168,9 @@ export function installRecovery(ctx) {
     if (!ctx.conversation.length || ctx.operation) return null;
     const tunables = readTunables().tunables;
     if (tunables.recoveryEnabled) {
-      const recorded = unsavedOnly && sessionExists(ctx.recoveryId);
-      return (recorded || checkpoint(tunables)) ? ctx.recoveryId : null;
+      if (unsavedOnly && recorded?.id === ctx.recoveryId && recorded?.conversationId === ctx.conversationId &&
+          unchangedSince(recorded) && sessionExists(ctx.recoveryId)) return ctx.recoveryId;
+      return checkpoint(tunables) ? ctx.recoveryId : null;
     }
     const save = keptSave();
     if (save && unchangedSince(save)) return save.id;
