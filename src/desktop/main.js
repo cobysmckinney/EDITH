@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, session, Tray, nativeImage, nativeTheme } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
@@ -62,6 +62,7 @@ import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
+import { requireArtifactFile, saveArtifactCopy } from './artifact-files.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
@@ -855,9 +856,10 @@ function installArtifactHandlers() {
     // A record names a file of its own kind, and nothing else is ever opened.
     return found && artifactKindOf(found.path) === found.kind ? found : null;
   };
-  const required = (chatId, id) => {
+  const required = async (chatId, id) => {
     const found = record(chatId, id);
     if (!found) throw new Error('That artifact is no longer listed in this chat.');
+    await requireArtifactFile(found.path);
     return found;
   };
   artifacts = createArtifactManager({ send: sendEvent, lookup: record });
@@ -870,26 +872,26 @@ function installArtifactHandlers() {
   handle('artifacts:bounds', value => artifacts.user.setBounds(panelBounds(value, 'artifact')));
   // A copy where the user chooses: the save dialog is shown here.
   handle('artifacts:save-as', async (chatId, id) => {
-    const found = required(chatId, id);
+    const found = await required(chatId, id);
+    if (window.isDestroyed()) return null;
     const kind = ARTIFACT_KINDS[found.kind];
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       title: `Save a copy of ${found.title}`, defaultPath: join(app.getPath('documents'), basename(found.path)),
       filters: [{ name: kind.label, extensions: kind.extensions.map(extension => extension.slice(1)) }],
     });
     if (canceled || !filePath) return null;
-    copyFileSync(found.path, filePath);
-    return basename(filePath);
+    return saveArtifactCopy(found.path, filePath);
   });
   // The file in its own app (PowerPoint, Excel, the PDF reader). Never an
   // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
-    const found = required(chatId, id);
+    const found = await required(chatId, id);
     if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Files panel. Use Show in its folder or Save a copy instead.');
     const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;
   });
-  handle('artifacts:reveal', (chatId, id) => { shell.showItemInFolder(required(chatId, id).path); return true; });
+  handle('artifacts:reveal', async (chatId, id) => { shell.showItemInFolder((await required(chatId, id)).path); return true; });
 }
 
 // Dictation (the composer's microphone): the model download in Settings and

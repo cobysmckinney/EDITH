@@ -22,6 +22,7 @@ after(() => {
 });
 
 const { ARTIFACTS_DIR } = await import("../src/constants.js");
+const { requireArtifactFile, saveArtifactCopy } = await import("../src/desktop/artifact-files.js");
 const { formatNumber, isDateFormat } = await import("../src/artifacts/number-formats.js");
 const { buildXlsx, normalizeSheets } = await import("../src/documents/xlsx-writer.js");
 const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
@@ -49,6 +50,25 @@ const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js"
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
 const { filesArtifact, pickedKey } = await import("../src/desktop/renderer/panel-view.js");
 const { default: JSZip } = await import("jszip");
+
+test("the Files panel reports missing and replaced documents before opening or revealing them", async () => {
+  const missing = join(fixture, "missing.pdf");
+  await assert.rejects(requireArtifactFile(missing), /moved or deleted/);
+  await assert.rejects(requireArtifactFile(fixture), /no longer a file/);
+  await assert.rejects(saveArtifactCopy(missing, join(fixture, "elsewhere.pdf")), /moved or deleted/);
+});
+
+test("Save a copy needs a different file, including when the original has a second name", async () => {
+  const original = join(fixture, "original.html"), alias = join(fixture, "alias.html"), copy = join(fixture, "copy.html");
+  writeFileSync(original, "original");
+  linkSync(original, alias);
+  await assert.rejects(saveArtifactCopy(original, original), /original file/);
+  await assert.rejects(saveArtifactCopy(original, alias), /original file/);
+  assert.equal(await saveArtifactCopy(original, copy), "copy.html");
+  assert.equal(readFileSync(copy, "utf8"), "original");
+  assert.equal(readFileSync(original, "utf8"), "original");
+  await assert.rejects(saveArtifactCopy(original, fixture), error => !error.message.includes(fixture) && /could not be saved/.test(error.message));
+});
 
 // A small solid PNG, built by hand.
 function png(width, height) {
@@ -664,7 +684,7 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
 
   // A revision is the same artifact, one version on.
   const revised = await createArtifactTool({ type: "html", title: "Page", path: page.path, overwrite: true, html: "<p>again</p>" }, context);
-  assert.deepEqual([revised.action, revised.id, revised.not_loaded], ["artifact_updated", "a1", undefined]);
+  assert.deepEqual([revised.action, revised.id, revised.not_loaded], ["artifact_updated", "a1", undefined], revised.error);
   assert.equal(readFileSync(page.path, "utf8"), "<p>again</p>");
   assert.deepEqual(shown, [["a1", "html", 1, true, true], ["a2", "xlsx", 1, true, true], ["a3", "pptx", 1, true, true], ["a3", "pptx", 2, true, true], ["a1", "html", 2, true, true]]);
   // Replacing the workbook is a new version of the same artifact.
