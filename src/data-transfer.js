@@ -26,6 +26,8 @@ import { psQuote } from "./powershell-quote.js";
 import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
 import { SETTINGS, settingDefinition } from "./settings-registry.js";
+import { parseConfig } from "./config.js";
+import { parseProviders } from "./providers.js";
 import { keyStore } from "./key-store.js";
 import { sameAddress } from "./provider-presets.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
@@ -55,6 +57,8 @@ function isSecretSetting(key) {
 }
 
 function stripConfigKeys(text) {
+  // Only a valid settings file can be stripped line by line.
+  parseConfig(text, "config");
   const removed = [];
   const lines = text.split(/\r?\n/).filter((line) => {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
@@ -65,9 +69,9 @@ function stripConfigKeys(text) {
 }
 
 function stripProviderKeys(text) {
-  const saved = JSON.parse(text);
+  const saved = parseProviders(text);
   const removed = [];
-  for (const provider of Array.isArray(saved?.providers) ? saved.providers : []) {
+  for (const provider of saved.providers ?? []) {
     if (provider && typeof provider.apiKey === "string" && provider.apiKey) { provider.apiKey = ""; removed.push(String(provider.name ?? provider.id ?? "provider")); }
   }
   return { text: `${JSON.stringify(saved, null, 2)}\n`, removed };
@@ -77,11 +81,7 @@ function stripProviderKeys(text) {
 // where the file no longer holds them, from the protected store
 // (src/key-store.js; read here, never written to the export's own store).
 function configWithKeys(text, store) {
-  const values = {};
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
-    if (match && !line.trim().startsWith("#")) values[match[1]] = match[2].trim();
-  }
+  const values = parseConfig(text, "config");
   const secrets = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
   const { values: keys, unavailable } = store.readForExport(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
     binding: key === "API_KEY" ? values.API_URL ?? "" : null })), { sameBinding: sameAddress });
@@ -90,8 +90,8 @@ function configWithKeys(text, store) {
 }
 
 function providersWithKeys(text, store) {
-  const saved = JSON.parse(text);
-  const providers = (Array.isArray(saved?.providers) ? saved.providers : [])
+  const saved = parseProviders(text);
+  const providers = (saved.providers ?? [])
     .filter((provider) => provider && typeof provider.id === "string" && typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
   const { values, unavailable } = store.readForExport(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
     binding: provider.apiUrl })), { sameBinding: sameAddress });
@@ -221,6 +221,7 @@ function folderIsEmpty(folder) {
 // Writes an export of home's ~/.edith into folder (new or empty). Returns
 // { folder, manifest, removedKeys }.
 export function exportData(folder, { home = homedir(), withKeys = false, version = currentRelease(installRoot(fileURLToPath(new URL("../", import.meta.url)))).version, now = new Date() } = {}) {
+  if (typeof withKeys !== "boolean") throw new Error("Choose whether to include API keys.");
   if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
   const target = resolve(folder);
   const source = edithFolder(home);
@@ -299,7 +300,9 @@ function checkImportSource(exported, category, now, values) {
     if (category.portable) {
       const value = category.portable(readText(from), now.getTime());
       values?.set(category.id, value);
-    } else if (category.path.endsWith(".json")) JSON.parse(readText(from));
+    } else if (category.id === "config") parseConfig(readText(from), from);
+    else if (category.id === "providers") parseProviders(readText(from));
+    else if (category.path.endsWith(".json")) JSON.parse(readText(from));
   }
 }
 
@@ -388,6 +391,7 @@ function undoImport(target, backup, copied, movedAside) {
 // cannot be done either, the error names the backup folder that holds what
 // was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
+  if (typeof replace !== "boolean") throw new Error("Choose whether to replace existing data.");
   const values = new Map();
   const preview = planImport(folder, home, now, values);
   const { categories, unusable } = preview;

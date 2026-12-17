@@ -108,6 +108,35 @@ test("a damaged provider file is a skipped category in both export modes and bot
   }
 });
 
+test("a transfer rejects invalid settings and provider structures before copying them", () => {
+  const source = fresh("invalid-settings");
+  const config = "MODEL=one\nAPI_KEY missing-equals-sign\n";
+  const providers = '{"providers":{"apiKey":"private-fixture"}}';
+  write(join(source, ".edith", "config"), config);
+  write(join(source, ".edith", "providers.json"), providers);
+  write(join(source, ".edith", "notes.md"), "keep this");
+  for (const withKeys of [false, true]) {
+    const { folder, manifest } = exportData(fresh("invalid-export"), { home: source, withKeys });
+    assert.deepEqual(manifest.categories.map((entry) => entry.id), ["notes"]);
+    assert.doesNotMatch(allText(folder), /missing-equals-sign|private-fixture/);
+    for (const label of ["Settings", "Model providers"]) assert.ok(manifest.not_moved.some((line) => line.startsWith(label)));
+  }
+  const { folder } = exportData(fresh("invalid-import"), { home: machineA() });
+  write(join(folder, DATA_FOLDER, "config"), config);
+  write(join(folder, DATA_FOLDER, "providers.json"), providers);
+  const { imported } = importData(folder, { home: fresh("invalid-settings-target") });
+  assert.ok(!imported.some((entry) => ["config", "providers"].includes(entry.id)));
+});
+
+test("only explicit boolean options include keys or replace existing data", () => {
+  const home = machineA(), target = fresh("ambiguous");
+  assert.throws(() => exportData(target, { home, withKeys: "false" }), /include API keys/);
+  assert.deepEqual(readdirSync(target), []);
+  exportData(target, { home });
+  assert.throws(() => importData(target, { home, replace: "false" }), /replace/);
+  assert.ok(!readdirSync(join(home, ".edith")).some((name) => name.startsWith("import-backup")));
+});
+
 test("--with-keys keeps the keys, and an export refuses a folder that is not empty", () => {
   const home = machineA();
   const { folder } = exportData(join(base, "export-keys"), { home, withKeys: true, version: "5.4.0" });

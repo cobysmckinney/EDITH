@@ -142,7 +142,7 @@ function providerFromConfig(config) {
 // It is never read as "no providers" and then written over: the next change
 // would have replaced it with the one provider from the config file (#79).
 // The parser's own message quotes the file, which holds keys: it goes nowhere.
-function parseProviders(text) {
+export function parseProviders(text) {
   const stored = JSON.parse(text);
   if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) throw new Error("Not a provider list.");
   return stored;
