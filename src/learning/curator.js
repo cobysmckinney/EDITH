@@ -144,33 +144,41 @@ async function writeMerge(group, callModel, signal) {
 }
 
 // callModel(prompt, signal) -> { text }. Returns a summary of what happened.
-export async function runCurator({ skills, callModel, signal, mode = "auto", now = Date.now() }) {
+export async function runCurator({ skills, callModel, signal, mode = "auto", readMode = () => mode, now = Date.now() }) {
   const records = learnedSkillRecords(skills);
   const unused = unusedSkills(records, now);
+  // Learning can be turned off or switched to suggestions while the model
+  // is answering. Re-check before another call, merge or archive.
+  let currentMode = mode;
   let groups = [];
   if (records.length >= 2 && mode !== "off") {
     const reply = await callModel(curatorPrompt(records), signal);
     signal?.throwIfAborted?.();
+    currentMode = readMode();
     groups = parseCuratorReply(reply?.text, records.map((record) => record.name));
   }
   const results = { merged: [], archived: [], suggested: 0, rejected: 0, unused };
   const held = new Set();
   for (const group of groups) {
+    if (currentMode === "off") break;
     const written = await writeMerge(group, callModel, signal);
+    currentMode = readMode();
+    if (currentMode === "off") break;
     if (!written.held) continue;
     [group.into, ...group.from].forEach((name) => held.add(name));
     if (!written.merge) { results.rejected++; continue; }
     // A merge written from part of the text is the user's to check.
-    if (mode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
+    if (currentMode === "suggest" || !written.complete) { queueSuggestion({ kind: "merge", ...written.merge }); results.suggested++; continue; }
     const result = applyMerge(written.merge);
     if (result.status === "applied") results.merged.push(`${group.from.join(", ")} -> ${group.into}`);
     else results.rejected++;
   }
   for (const name of unused.filter((name) => !held.has(name))) {
+    if (currentMode === "off") break;
     // /learn may have given it a source while the model was answering.
     if (skillHasSource(name)) continue;
-    if (mode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
-    if (mode === "auto") { archiveSkill(name); results.archived.push(name); }
+    if (currentMode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
+    if (currentMode === "auto") { archiveSkill(name); results.archived.push(name); }
   }
   results.text = curatorSummary(results, records.length);
   return results;

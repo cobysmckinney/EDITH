@@ -481,6 +481,62 @@ test("the Memory page's data shows provenance, scope, replacements and the conve
   assert.deepEqual([approved.provenance, approved.learnedFrom.sessionId], ["inferred", sessionId]);
 });
 
+test("turning learning off during a reflection stops the follow-on weekly review", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  let mode = "auto", calls = 0;
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode, dailyLimit: 10, curateWeekly: true }) });
+  const receipt = learner.onRequestFinished({ kind: "turn", outcome: "Finished", skills: readUserSkills(),
+    info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    callModel: async () => { calls++; mode = "off"; return { text: '{"action":"none"}' }; } });
+  assert.equal(receipt.started, true);
+  await learningIdle();
+  assert.equal(calls, 1);
+  assert.equal(lastCurated(), 0);
+});
+
+test("turning off weekly reviews between curator calls leaves both skills alone", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  let weekly = true, calls = 0;
+  const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode: "auto", dailyLimit: 10, curateWeekly: weekly }) });
+  const model = curatorModel({ merges: [{ into: "printer-first", from: ["printer-second"], reason: "same" }], skill: skill() });
+  learner.onRequestFinished({ kind: "turn", outcome: "Finished", skills: readUserSkills(),
+    info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    callModel: async (prompt) => {
+      if (++calls === 1) return { text: '{"action":"none"}' };
+      weekly = false;
+      return model.callModel(prompt);
+    } });
+  await learningIdle();
+  assert.equal(calls, 2);
+  assert.equal(readSkillFile("printer-first").meta.version, 1);
+  assert.equal(readSkillFile("printer-second").meta.version, 1);
+});
+
+test("a curator rechecks learning settings after each reply, before the next call or save", async () => {
+  for (const name of ["printer-first", "printer-second"]) {
+    applyProposal({ action: "create_skill", skill: skill({ name }) }, { mode: "auto" });
+  }
+  for (const [stopAfter, changed] of [[1, "off"], [2, "off"], [2, "suggest"]]) {
+    let mode = "auto";
+    const learner = createLearner({ readConfig: () => ({ ...learningConfig, mode, dailyLimit: 10 }) });
+    const model = curatorModel({ merges: [{ into: "printer-first", from: ["printer-second"], reason: "same" }], skill: skill() });
+    const result = await learner.curateNow({ skills: readUserSkills(), callModel: async (prompt) => {
+      const reply = await model.callModel(prompt);
+      if (model.prompts.length === stopAfter) mode = changed;
+      return reply;
+    } });
+    assert.equal(model.prompts.length, stopAfter);
+    assert.deepEqual(result.merged, []);
+    assert.equal(result.suggested, changed === "suggest" ? 1 : 0);
+    assert.equal(readSkillFile("printer-first").meta.version, 1);
+    assert.equal(readSkillFile("printer-second").meta.version, 1);
+  }
+});
+
 test("curator passes take a daily slot first, curateNow counts against the limit, and cancel aborts it", async () => {
   const learnerConfig = (extra = {}) => () => ({ mode: "auto", dailyLimit: 1, scheduled: false, minToolCalls: 5, nudgeEvery: 0, curateWeekly: true, ...extra });
   // The reflection uses the only slot: the weekly pass must not be marked done.
