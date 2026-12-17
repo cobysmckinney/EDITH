@@ -195,6 +195,27 @@ test("plan mode refuses a subagent that can make changes; a researcher may still
   agent.quit();
 });
 
+for (const change of ["switching to Ask", "a follow-up"]) {
+  test(`an old plan approval cannot switch the chat to Auto after ${change}`, async (t) => {
+    const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+    const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+    let round = 0;
+    const { agent } = await agentWith(async () => round++ === 0
+      ? calls(["propose_plan", { plan: "Make a folder" }]) : final(), ui);
+    t.after(() => agent.quit());
+    agent.setApprovalMode("plan");
+    const running = agent.submit("Organize these files");
+    await shown.promise;
+    if (change === "a follow-up") await agent.submit("/update Only list the files for now");
+    else agent.setApprovalMode("ask");
+    answer.resolve(true);
+    await running;
+    assert.equal(agent.approvalMode, change === "a follow-up" ? "plan" : "ask");
+    assert.equal(results(agent.conversation)[0].action, "plan_not_approved");
+    assert.equal(ui.events.some(event => event[0] === "message" && /Plan approved/.test(event[2])), false);
+  });
+}
+
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
@@ -208,4 +229,49 @@ test("the mode is saved with the conversation and restored by /resume; /mode rep
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(agent.approvalMode, "plan");
   agent.quit();
+});
+
+test("a superseded tool proposal cannot save a lasting Always allow rule", async (t) => {
+  const { loadApprovalRules } = await import("../src/approvals.js");
+  const before = loadApprovalRules().rules;
+  const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+  const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+  let round = 0;
+  const { agent } = await agentWith(async () => round++ === 0
+    ? calls(["make_directory", { path: "withdrawn" }]) : final(), ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Make a folder");
+  await shown.promise;
+  await agent.submit("/update Stop creating folders");
+  answer.resolve("always");
+  await running;
+  assert.equal(existsSync(join(workspace, "withdrawn")), false);
+  assert.deepEqual(loadApprovalRules().rules, before);
+});
+
+test("a mode change while Always allow waits for the rules lock cancels the save", async (t) => {
+  const { APPROVALS_PATH } = await import("../src/constants.js");
+  const { loadApprovalRules } = await import("../src/approvals.js");
+  const lock = `${APPROVALS_PATH}.lock`;
+  const before = loadApprovalRules().rules;
+  const shown = Promise.withResolvers();
+  const ui = mockUi({ approve: () => {
+    writeFileSync(lock, "", { flag: "wx" });
+    shown.resolve();
+    return "always";
+  } });
+  let round = 0;
+  const { agent } = await agentWith(async () => round++ === 0
+    ? calls(["make_directory", { path: "waiting-for-lock" }]) : final(), ui);
+  t.after(() => agent.quit());
+  agent.setApprovalMode("ask");
+  const running = agent.submit("Make a folder");
+  await shown.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  agent.setApprovalMode("plan");
+  rmSync(lock);
+  await running;
+  assert.equal(existsSync(join(workspace, "waiting-for-lock")), false);
+  assert.deepEqual(loadApprovalRules().rules, before);
 });

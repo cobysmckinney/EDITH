@@ -119,8 +119,13 @@ export function installModes(ctx) {
     }
     if (steps.length) ctx.agentToolHandlers.update_plan({ items: steps });
     ui.setState(WAITING_FOR_ANSWER, true);
+    const current = ctx.operation, revision = current?.steeringRevision;
     const answer = await ctx.confirmSerially({ name: PROPOSE_PLAN_NAME, args: { steps: steps.length }, approval_text: plan, plan: true },
       { signal: context.signal, allowAlways: false, plan: true });
+    context.signal?.throwIfAborted();
+    if (currentMode() !== "plan" || ctx.operation !== current || current?.pendingUpdate || current?.steeringRevision !== revision) {
+      return { action: "plan_not_approved", note: "The task or approval mode changed during review. Follow the current instructions and approval mode." };
+    }
     if (answer !== true && answer !== "always") {
       return { action: "plan_not_approved", note: "The user did not approve the plan. Stop here and wait for their feedback; stay in plan mode." };
     }
