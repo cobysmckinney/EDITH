@@ -126,8 +126,11 @@ test("a second save in the same turn cannot take over an async writer's lock bef
     assert.ok(fs.existsSync(`${target}.lock`), "the file is still locked while the first save runs");
     order.push("first");
   });
-  withStoreLock(target, () => order.push("second"));
-  await first;
+  const second = withStoreLockAsync(target, () => {
+    assert.ok(fs.existsSync(`${target}.lock`), "the second writer owns its lock too");
+    order.push("second");
+  });
+  await Promise.all([first, second]);
   assert.deepEqual(order, ["first", "second"]);
   assert.deepEqual(leftovers(), []);
 });
