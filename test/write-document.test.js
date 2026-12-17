@@ -380,13 +380,31 @@ async function saveInChat(args, decision) {
   };
   const ui = mockUi();
   const approvals = [];
-  ui.confirmTool = async (tool) => { approvals.push(formatToolApproval(tool)); return decision; };
+  ui.confirmTool = async (tool) => { approvals.push(formatToolApproval(tool)); return typeof decision === "function" ? decision() : decision; };
   const agent = quitAfter(createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] }));
   await agent.start();
   await agent.submit("Save the review as a Word document.");
   await agent.quit();
   return { approvals, result: toolResults(last)[0] };
 }
+
+test("a document approval cannot overwrite changes made while the prompt was open", async () => {
+  for (const existing of [false, true]) {
+    const path = target(".docx");
+    if (existing) writeFileSync(path, "reviewed version");
+    const args = { path, markdown: REPORT, overwrite: true };
+    const { approvals, result } = await saveInChat(args, () => {
+      writeFileSync(path, "saved by someone else");
+      return true;
+    });
+    assert.equal(approvals.length, 1);
+    assert.equal(result.not_executed, true);
+    assert.equal(readFileSync(path, "utf8"), "saved by someone else");
+    assert.match(result.error, /changed.*approval/);
+    const retried = await saveInChat(args, true);
+    assert.equal(retried.result.action, "document_replaced", retried.result.error);
+  }
+});
 
 test("in ask mode the approval shows the destination and outline, and a denial writes nothing", async () => {
   const path = target(".docx");

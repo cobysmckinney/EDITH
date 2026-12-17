@@ -5,7 +5,29 @@
 // file with several hard links are never replaced. The write itself is
 // atomicWriteFile's (src/file-writes.js), given `previous` from here.
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { fileRevision } from "./file-writes.js";
+import { canonicalPath } from "./paths.js";
+
+// ownToolArgs gives an approval and its handler the same object. Remember
+// the resolved destination and the revision shown at review time, including
+// the absence of a file. An automatic name may still take a free suffix in
+// the same folder. An unavailable review (null) cannot authorize a write.
+const reviewed = new WeakMap();
+function snapshot(target) {
+  if (target.named) return { folder: canonicalPath(target.named.folder), name: target.named.name };
+  return { path: canonicalPath(target.writePath), previous: target.previous };
+}
+
+export function rememberDestination(args, target) {
+  reviewed.set(args, target && snapshot(target));
+}
+
+export function destinationRefusal(args, target) {
+  if (!reviewed.has(args)) return "";
+  if (isDeepStrictEqual(reviewed.get(args), snapshot(target))) return "";
+  return "The destination changed or could not be checked during approval. Review the file again. Nothing was saved.";
+}
 
 // { writePath, previous } for an existing `path`, or throws through `refuse`.
 // protectionOf(writePath): why it is protected, or "". isKind(writePath):

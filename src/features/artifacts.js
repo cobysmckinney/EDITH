@@ -7,6 +7,7 @@
 // them is the desktop app's part (src/desktop/artifact-view.js): the terminal
 // and scheduled runs create the same files and report their paths.
 import { readFileSync } from "node:fs";
+import { rememberDestination } from "../file-destination.js";
 import {
   ArtifactRefusal, checkCreateRequest, checkShowRequest, createArtifactFile, describeCreateRequest, resolveTarget,
 } from "../artifacts/create.js";
@@ -134,7 +135,7 @@ export async function createArtifactTool(args = {}, context = {}) {
   try { request = checkCreateRequest(args); }
   catch (error) { return refusal(error); }
   let written;
-  try { written = await createArtifactFile(request, { signal: context.signal }); }
+  try { written = await createArtifactFile(request, { signal: context.signal, reviewArgs: args }); }
   catch (error) {
     if (context.signal?.aborted) throw error;
     if (error instanceof ArtifactRefusal) return refusal(error);
@@ -186,6 +187,7 @@ createDefinition.approvalDetail = (args = {}) => {
   const request = checkCreateRequest(args);
   let target = null;
   try { target = resolveTarget(request); } catch { /* the call itself reports it */ }
+  rememberDestination(args, target);
   return { approval_text: describeCreateRequest(request, target) };
 };
 

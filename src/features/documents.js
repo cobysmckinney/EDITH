@@ -13,7 +13,7 @@ import { lstatSync, readFileSync, existsSync } from "node:fs";
 import { basename, dirname, extname } from "node:path";
 import { resolveAbsPath, describeProtection } from "../paths.js";
 import { atomicWriteFile, fileRevision } from "../file-writes.js";
-import { replaceableFile, writeFailureMessage } from "../file-destination.js";
+import { destinationRefusal, rememberDestination, replaceableFile, writeFailureMessage } from "../file-destination.js";
 import { parseDocx } from "../docx-extraction.js";
 import { MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
 import { parseXlsx } from "../xlsx-extraction.js";
@@ -156,8 +156,12 @@ function preflight(args = {}) {
   catch (error) { return { blocked: true, message: `Not executed: ${error.message}`, errors: [], diagnostic: "write_document_refused" }; }
 }
 
+const destination = ({ path, existing }) => existing ?? { writePath: path, previous: null };
+
 function approvalDetail(args = {}) {
+  rememberDestination(args, null);
   const { path, format, existing, outline } = plan(args);
+  rememberDestination(args, destination({ path, existing }));
   return { approval_text: `Save ${FORMAT_NAMES[format]} to ${path}${existing ? " (replaces the existing file)" : ""}.\n\n${outline}`,
     effect: saveEffect(path, format, existing) };
 }
@@ -182,6 +186,8 @@ function writeDocument(args = {}, context = {}) {
   // The call is being carried out: its document is not kept after it.
   forgetContent();
   const { path, format, existing, bytes } = planned;
+  const refusal = destinationRefusal(args, destination(planned));
+  if (refusal) return { path, error: refusal, not_executed: true };
   const deadline = Date.now() + READ_BACK_MS;
   const check = () => {
     if (context.signal?.aborted) throw new Error("Cancelled before the document was saved.");

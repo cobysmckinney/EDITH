@@ -733,6 +733,26 @@ test("the artifacts feature is an on-demand group with one mutating and one read
     { blocked: true, message: "Slide 1 chart.series[1].values has 2 numbers for 1 categories; they must match. Nothing was created.", errors: [], diagnostic: "artifact_request_invalid" });
 });
 
+test("an artifact approval covers only the file that was reviewed", async () => {
+  const state = feature.createState({ ui: {} });
+  const approve = feature.definitions.find((item) => item.function.name === "create_artifact").approvalDetail;
+  for (const existing of [false, true]) {
+    const path = join(fixture, `approved-${existing}.html`);
+    const args = { type: "html", title: "Page", html: "<p>New</p>", path, overwrite: true };
+    if (existing) writeFileSync(path, "original");
+    approve(args);
+    writeFileSync(path, "a later save");
+    const refused = await createArtifactTool(args, { state });
+    assert.equal(readFileSync(path, "utf8"), "a later save");
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /changed.*approval/);
+    const fresh = { ...args };
+    approve(fresh);
+    const saved = await createArtifactTool(fresh, { state });
+    assert.equal(saved.action, "artifact_updated", saved.error);
+  }
+});
+
 test("create_artifact writes the file, lists it and tells the interface; a refusal changes nothing", async () => {
   const shown = [];
   const ui = { artifact: (view, options) => shown.push([view.id, view.kind, view.version, options.show, options.card]) };
@@ -793,7 +813,7 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   assert.deepEqual(shown, [["a1", "html", 1, true, true], ["a2", "xlsx", 1, true, true], ["a3", "pptx", 1, true, true], ["a3", "pptx", 2, true, true], ["a1", "html", 2, true, true]]);
   // Replacing the workbook is a new version of the same artifact.
   const replaced = await documents.handlers.write_document({ path: book.path, overwrite: true, sheets: [{ name: "Data", rows: [["B", 4]] }] }, { featureStates: { artifacts: state }, ui });
-  assert.deepEqual([replaced.action, shown.at(-1)], ["document_replaced", ["a2", "xlsx", 2, true, true]]);
+  assert.deepEqual([replaced.action, shown.at(-1)], ["document_replaced", ["a2", "xlsx", 2, true, true]], replaced.error);
 
   // show_artifact lists an existing file; it never changes one.
   const viewed = showArtifactTool({ path: book.path }, context);

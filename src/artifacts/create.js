@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { ARTIFACTS_DIR } from "../constants.js";
 import { canonicalPath, describeProtection, isPrivateConfigFile, resolveAbsPath } from "../paths.js";
 import { atomicWriteFile } from "../file-writes.js";
-import { replaceableFile, writeFailureMessage } from "../file-destination.js";
+import { destinationRefusal, replaceableFile, writeFailureMessage } from "../file-destination.js";
 import { hasChosenDirectory, workspaceDirectory } from "../workspace.js";
 import { ARTIFACT_KINDS, ARTIFACT_TYPES, CREATABLE_TYPES, MAX_VIEW_BYTES, artifactKindOf } from "./kinds.js";
 import { cleanTitle } from "./store.js";
@@ -226,8 +226,10 @@ async function build(request, { signal }) {
 // Builds and writes the file. Resolves { path, bytes, replaced, facts,
 // external }; throws ArtifactRefusal when the request cannot be carried out
 // (nothing was written).
-export async function createArtifactFile(request, { signal } = {}) {
+export async function createArtifactFile(request, { signal, reviewArgs } = {}) {
   let target = resolveTarget(request);
+  const refusal = destinationRefusal(reviewArgs, target);
+  if (refusal) refuse(refusal);
   const built = await build(request, { signal });
   signal?.throwIfAborted();
   target = writeNewFile(target, built.bytes);
