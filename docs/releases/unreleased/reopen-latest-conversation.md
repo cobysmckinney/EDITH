@@ -1,4 +1,3 @@
-Reopened chats keep your latest messages, folder, approval mode and task
-choices even if you changed recovery settings. After an error or a stop,
-you can edit or discard an unread follow-up without it returning on the
-next turn.
+Chats keep recent messages, folder, mode and task state across recovery
+changes. You can edit or discard returned follow-ups without them
+reappearing on the next turn.

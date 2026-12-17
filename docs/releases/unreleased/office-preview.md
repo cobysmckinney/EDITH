@@ -1,5 +1,4 @@
-Excel previews use the workbook’s date system, keep merged headings on
-large sheets and flag missing formula results. PowerPoint previews show
-more charts and handle negative stacked values and large scatter plots.
-PDF extraction keeps text after long gaps, and document search matches
+Excel previews honor workbook dates, keep merged headings and flag
+missing formula results. PowerPoint previews handle more chart types
+and large plots. PDFs retain text after long gaps. Search recognizes
 words split by soft hyphens.

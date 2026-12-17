@@ -1,4 +1,2 @@
-Cancelling a Microsoft 365 sign-in keeps your previous account. Signing
-out in another window stays in effect even if a renewal was underway.
-Wingman retries with the latest sign-in when two processes renew the same
-account at once.
+Cancelling Microsoft 365 sign-in keeps the previous account. A renewal
+can’t undo a sign-out, and simultaneous renewals use the latest sign-in.

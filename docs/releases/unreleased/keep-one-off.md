@@ -1,5 +1,3 @@
-Run now keeps a future one-time reminder and won’t queue a second run
-while a task is working. Pausing the scheduler also holds tasks waiting
-for a network connection. History keeps pinned and open runs and protects
-chats with matching names. Old runs of deleted jobs can make room when
-History fills up.
+Run now keeps future one-time reminders and avoids duplicate runs.
+Pausing holds jobs waiting for a connection. History protects open and
+pinned runs and can reclaim space from deleted jobs.

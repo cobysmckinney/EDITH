@@ -1,4 +1,4 @@
-You can cancel dictation while the microphone starts or Wingman finishes
-transcribing. Switching chats, closing to the tray or choosing a starter
-stops recording. If a follow-up comes back while you dictate, finishing
-keeps your words and cancelling restores the follow-up.
+Cancel dictation during startup or transcription. Switching chats,
+closing to the tray or choosing a starter stops recording. When a
+follow-up returns mid-dictation, finish to keep your words or cancel
+to recover the follow-up.

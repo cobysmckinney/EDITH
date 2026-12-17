@@ -1,3 +1,2 @@
-Remote Desktop recognizes computer names regardless of capitalization,
-accepts a trailing dot and explains when a policy or an existing
-connection stops you from signing in.
+Remote Desktop accepts mixed-case names and trailing dots and explains
+sign-in blocks from policy or an existing connection.

@@ -1,4 +1,3 @@
-Undo works after your first notebook entry. An older bot run, chat review
-or Undo notice can no longer overwrite your later edits. Bots keep
-messages that arrive together and save reports before marking them
-delivered, even with recovery off.
+Undo works on the first notebook entry and respects newer edits, as do
+bot runs and chat reviews. Bots keep simultaneous messages and save
+reports before marking them delivered, even with recovery off.
