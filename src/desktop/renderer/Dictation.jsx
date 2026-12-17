@@ -124,7 +124,8 @@ function cancelSession(active) {
 }
 
 // The composer's microphone. Click to start: the words appear in the message
-// box while the user speaks (onStart, then onText with all the text so far).
+// box while the user speaks (onStart receives a way to discard the recording,
+// then onText receives all the text so far).
 // Click again, press Enter, or pause (Settings, Dictation) to stop: onEnd
 // gets the final text. Escape throws the recording away: onEnd(null).
 // Before the model is downloaded, a click offers the download instead.
@@ -228,7 +229,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     session.current = active;
     setLevels(silentWave());
     setPauseSeconds(prefs.autoStopSeconds);
-    props.current.onStart();
+    props.current.onStart(discard);
     try {
       const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
       if (!current()) return;

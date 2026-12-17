@@ -149,7 +149,11 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     if (!draft) return;
     if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
     if (draft.ifEmpty) { restoreIfEmpty(draft.text); return; }
-    if (dictationBase.current) dictationBase.current = null;
+    // A starter or a panel explicitly replaces this draft. Release the
+    // microphone as well as the preview before putting the new text in.
+    const recording = dictationBase.current;
+    dictationBase.current = null;
+    recording?.discard();
     setText(draft.text);
     requestAnimationFrame(() => {
       input.current?.focus();
@@ -196,10 +200,10 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // replace the selection), and appear there while the user speaks. The
   // message box is read-only meanwhile, so nothing typed is overwritten.
   const dictation = {
-    start() {
+    start(discard) {
       const field = input.current;
       const value = field?.value ?? text;
-      dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length };
+      dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length, discard };
       setPreview(value);
     },
     show(words) {

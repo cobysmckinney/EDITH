@@ -11,7 +11,7 @@
     "site/demo/index.html": "4748ed3f47909913835857393fe64298b1ca7edc2c2df203c85edb81c701a57c",
     "site/demo/install.js": "9469917d1073287fcf3f10809f77dc63159bed26f1547f039579deb4e101f5d7",
     "site/demo/main.jsx": "9ebbe36b4d7ecbf3806bd9f51f87e8b7c3e878b893af974c003bf8f8b84ae77b",
-    "site/demo/recorded.json": "38ff80909db45db5594ea7d87b95c4c53d1b5f64487c8ff63b1be57095e7d03b",
+    "site/demo/recorded.json": "164cb0e8c4e6d4e4966722b53fba7bbcf7d1adf50819161d467bf6c8ad0e9e25",
     "site/demo/scenarios.js": "1584248823b9cb8f322c5f52c16bae66cbd4fd1f5eec1de9c377236e0fe3ce05",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
@@ -27,12 +27,12 @@
     "src/desktop/renderer/BrowserPanel.jsx": "0fa465a858551b8ce421cdcc2871c1548cd6391dcd73e5526c4914f912bdcfc0",
     "src/desktop/renderer/ChangesPage.jsx": "590e1ab0b254529eb4b719cfd16d591fd8a2dceceb53e5bdf818f2272961801e",
     "src/desktop/renderer/ChatView.jsx": "7b7da60d18cb33e21d5870ef1206358688e59354c42e627770ff7a9784c4aa29",
-    "src/desktop/renderer/Composer.jsx": "5d481694d6bd6f74dbb6188a34c3fa026e7a4ab3134e4ac5f5c2839feae8bfd0",
+    "src/desktop/renderer/Composer.jsx": "e6098ca384fb73b959f700dd80602062ec2e8a66ebea630d8a7d80c9ea8bceeb",
     "src/desktop/renderer/ConnectionsSettings.jsx": "18312a070d421bca9a37193e45fb989d2d7886abe2dae2886f2bf70f4e787684",
     "src/desktop/renderer/CustomToolsSettings.jsx": "4a2d3ccbbedd757de16aad569ec842aa5576b9a0c376fbf1d96a591a0484990e",
     "src/desktop/renderer/DataTransferSettings.jsx": "f92868d8b514461bdc12c6a040eec81b8cb4ad86a83dce393666743dbc9d0eff",
     "src/desktop/renderer/Dialogs.jsx": "3afa3a5c07b218537fc5c3c48d699ff42fb6d9bdb3ec4284667619a3b28c76aa",
-    "src/desktop/renderer/Dictation.jsx": "05cd358d2012f6214faceaaa1dfbb11e2a080f7fba285e496dae3fb53d307544",
+    "src/desktop/renderer/Dictation.jsx": "a22c6d038d62d65d36de7cc57555cfdc63d9b8abd31ddc26b42f877f423d7deb",
     "src/desktop/renderer/ErrorBoundary.jsx": "e6c2d77a75ed3496434e56092f99b9dd88014789b04876378764e08492858ad5",
     "src/desktop/renderer/FirstRun.jsx": "229aa803bd2a988a2c60824018a8ebe256e495a3d38971b0ef1a2495035ae149",
     "src/desktop/renderer/HelpPage.jsx": "fb77a9f40d5ed0afd5894140e8a9e42ddff13ff2299c4a4cb524c2e20db6a3f9",
@@ -140,8 +140,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-CCKpDs-A.js": "c7d5b49cde81a773c994f6b7ce1dc14e5879c486427369a52cb3519784fb74bd",
+    "assets/index-BzruhS0j.js": "888c862df252fca4c202172034a0f0bd4eb227005442e86f676f106d5b9a98f5",
     "assets/index-D4PsYBmn.css": "7652fdb1d6864f612b94b5761ee58f9ccc1b40502662ec72bac4551bb4b37d89",
-    "index.html": "2da462eee1b2a5fd69e249a4db8b1adbb48f0b437014edd4e85a9cf47247803b"
+    "index.html": "930cc7d61d818891fb772f21dcb5f516850bcfab0b5efadd1fd660882e4cf015"
   }
 }

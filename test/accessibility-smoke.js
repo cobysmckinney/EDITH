@@ -248,6 +248,10 @@ async function checkDictation() {
   await speak();
   await js(`${button}.click()`);
   await until(`!${input}.readOnly && ${input}.value === 'Email Ana.' && ${mic}.opens === 4`, 'finished dictation keeps the final words');
+  await speak();
+  await js("document.querySelector('#welcome .starter').click()");
+  await until(`${mic}.stops === 5 && !${input}.readOnly && ${input}.value === 'Research ' &&
+    ${button}.getAttribute('aria-pressed') === 'false'`, 'a starter replaces the preview and stops recording');
   await js(`${mic}.restore()`);
   await select(previous);
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
