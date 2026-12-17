@@ -681,6 +681,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .model-check { margin-left: auto; color: var(--success); }
 .model-typed { color: var(--attention); }
 .model-empty { display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--faint); font-size: var(--t-small); }
+.model-group-note { margin: 0; padding: 0 8px 4px; color: var(--faint); font-size: var(--t-small); }
 .model-group .text-button { margin: 2px 0 2px 2px; }
 .model-manage { margin: 0; justify-content: flex-start; border-top: 1px solid var(--line); border-radius: 0; height: 38px; padding: 0 14px; }
 
@@ -869,6 +870,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .model-choices button:hover { background: var(--hover); }
 .model-choices button[aria-selected="true"] { background: var(--hover); font-weight: 600; }
 .model-choices-note { padding: 7px 9px; color: var(--faint); font-size: var(--t-small); }
+.envision-models { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+.envision-models .tag { display: inline-flex; align-items: center; gap: 6px; }
 .check-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .check-row .check-result { flex: 1 1 260px; margin: 0; color: var(--faint); font-size: var(--t-ui); line-height: 1.45; }
 .check-row .check-result.form-ok { color: var(--success); }

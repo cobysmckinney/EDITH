@@ -1,4 +1,4 @@
-import { normalizeConfigValue, readTunables } from '../config.js';
+import { normalizeConfigValue, normalizeModelId, readTunables } from '../config.js';
 import { SETTINGS, readSettings, settingSource, validateSettingText } from '../settings-registry.js';
 import { searchKeyConfigured } from '../search-key.js';
 import { configWarningList } from './config-warnings.js';
@@ -64,7 +64,7 @@ export function desktopSettingsChanges(values) {
     }
   }
   const changes = {};
-  if (values.model !== undefined) changes.MODEL = normalizeConfigValue('MODEL', values.model);
+  if (values.model !== undefined) changes.MODEL = normalizeModelId(values.model, process.env.API_DIALECT);
   if (values.searchKey) changes.SEARCH_API_KEY = normalizeConfigValue('SEARCH_API_KEY', values.searchKey);
   if (values.searchUrl !== undefined) changes.SEARCH_URL = values.searchUrl.trim() ? normalizeConfigValue('API_URL', values.searchUrl.trim()) : '';
   for (const entry of CHOICE_FIELDS) {

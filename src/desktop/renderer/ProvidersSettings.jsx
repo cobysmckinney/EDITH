@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
-import { ENVISION_TIMEOUT_SECONDS, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
 const api = window.wingman;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
-const BLANK = { timeoutSeconds: String(ENVISION_TIMEOUT_SECONDS), kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
+const BLANK = { timeoutSeconds: String(ENVISION_TIMEOUT_SECONDS), envisionModels: [], kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
@@ -15,7 +15,7 @@ function initialValues(provider) {
   const model = provider.models[0] ?? '';
   const service = (provider.kind ?? 'api') === 'api' ? provider.dialect === 'envision' ? 'envision' : presetForUrl(provider.apiUrl) : OTHER_PRESET;
   return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
-    apiKey: '', timeoutSeconds: String(provider.timeoutSeconds ?? ENVISION_TIMEOUT_SECONDS), model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
+    apiKey: '', timeoutSeconds: String(provider.timeoutSeconds ?? ENVISION_TIMEOUT_SECONDS), envisionModels: provider.addedModels ?? [], model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
 }
 
 function windowOf(provider, model) {
@@ -23,11 +23,50 @@ function windowOf(provider, model) {
   return Number.isInteger(tokens) ? String(tokens) : '';
 }
 
+const checkFailed = check => Boolean(check.error || check.reachable === false || check.auth === 'rejected');
+
+// An Envision provider's models: the built-in ones, then the names added to
+// it. A name is added only once a query with it answers (Wingman checks it
+// again on save unless this check just did).
+function EnvisionModels({ preset, values, provider, checking, onChange, onCheck }) {
+  const [name, setName] = useState('');
+  const [problem, setProblem] = useState('');
+  const added = values.envisionModels;
+  const add = async () => {
+    const typed = name.trim().replace(/ +/g, ' ');
+    setProblem('');
+    if (!isEnvisionModelName(typed)) { setProblem('Use up to 64 letters and digits, with single spaces, periods, hyphens, underscores or parentheses.'); return; }
+    if (preset.models.includes(typed) || added.includes(typed)) { onChange({ model: typed }); setName(''); return; }
+    if (added.length >= ENVISION_ADDED_MODELS) { setProblem(`Remove a model first: at most ${ENVISION_ADDED_MODELS} can be added.`); return; }
+    const result = await onCheck(typed);
+    if (!result || checkFailed(result)) return;
+    onChange({ envisionModels: [...added, typed], model: typed, contextTokens: windowOf(provider, typed) }, true);
+    setName('');
+  };
+  const remove = model => onChange({ envisionModels: added.filter(entry => entry !== model), ...(values.model === model ? { model: preset.models[0] } : {}) });
+  return <>
+    <select id="provider-model" value={values.model} onChange={event => onChange({ model: event.target.value, contextTokens: windowOf(provider, event.target.value) })}>
+      {[...preset.models, ...added].map(model => <option key={model}>{model}</option>)}
+    </select>
+    <div className="model-row">
+      <input value={name} onChange={event => setName(event.target.value)} placeholder="Another model's exact name" aria-label="Model to add" autoComplete="off" spellCheck={false}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} />
+      <button type="button" className="outline-button" disabled={checking || !name.trim()} onClick={add}>Add model</button>
+    </div>
+    {problem && <p className="form-error" role="alert">{problem}</p>}
+    {added.length > 0 && <div className="envision-models" aria-label="Added models">
+      {added.map(model => <span key={model} className="tag">{model}
+        <button type="button" className="text-button small-button" aria-label={`Remove ${model}`} onClick={() => remove(model)}>Remove</button></span>)}
+    </div>}
+    <small>Text only. Replies arrive all at once. Tools use the text bridge. Up to 256 KiB of conversation per request: Wingman shortens longer chats to fit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
+  </>;
+}
+
 // What the connection check found, in one line.
 export function CheckResult({ check }) {
   if (!check) return null;
   if (check.running) return <p className="check-result" role="status">{check.running}</p>;
-  const failed = check.error || check.reachable === false || check.auth === 'rejected';
+  const failed = checkFailed(check);
   return <p className={failed ? 'form-error check-result' : 'form-ok check-result'} role={failed ? 'alert' : 'status'}>{check.error || check.message}</p>;
 }
 
@@ -76,7 +115,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     checks.current++;
     const next = findPreset(service);
     setValues(previous => ({ ...previous, service, apiUrl: next ? presetAddress(next, previous.resource) : previous.service === OTHER_PRESET ? previous.apiUrl : '',
-      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: next?.models?.[0] ?? '', apiKey: '', profile: '', contextTokens: '' }));
+      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: next?.models?.[0] ?? '', apiKey: '', profile: '', contextTokens: '',
+      envisionModels: provider?.addedModels ?? [] }));
     setCheck(null); setModels(null); setModeChosen(false);
   };
   const chooseKind = kind => {
@@ -135,6 +175,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       }
       const fields = { ...connectionFields(values.model.trim()), toolMode };
       if (values.kind === 'api') fields.dialect = preset?.dialect ?? 'openai';
+      if (envision) fields.envisionModels = values.envisionModels.join('\n');
       if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
       if (values.kind === 'api' && typeof checked?.instructionRole === 'string') fields.instructionRole = checked.instructionRole;
       if (!fields.model) delete fields.model;
@@ -191,14 +232,14 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
         <CheckResult check={check} />
       </div>
       <div className="field wide"><label htmlFor="provider-model">Model</label>
-        {envision ? <>
-          <select id="provider-model" value={values.model} onChange={event => {
-            const model = event.target.value;
-            changeConnection('model', model);
-            change('contextTokens', windowOf(provider, model));
-          }}>{preset.models.map(model => <option key={model}>{model}</option>)}</select>
-          <small>Text only. Replies arrive all at once. Tools use the text bridge. Sampling settings and output limits do not apply.</small>
-        </> : <>
+        {envision ? <EnvisionModels preset={preset} values={values} provider={provider} checking={checking}
+          onCheck={model => runCheck(model)}
+          onChange={(changes, checked = false) => {
+            // A newly chosen model voids the last check, except the one that just added it.
+            if (changes.model !== undefined && !checked) { checks.current++; setCheck(null); }
+            setValues(previous => ({ ...previous, ...changes }));
+          }} />
+        : <>
         <div className="model-row">
           <input id="provider-model" value={values.model} onChange={event => { change('model', event.target.value); change('contextTokens', windowOf(provider, event.target.value)); }}
             placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" />
@@ -214,7 +255,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
       </Field>}
-      <Field label="Context window" hint="Tokens this model takes. Blank: what the server reports, else 32,000 assumed.">
+      <Field label="Context window" hint={envision ? 'Tokens this model takes. Blank: Envision’s 256 KiB request limit decides.' : 'Tokens this model takes. Blank: what the server reports, else 32,000 assumed.'}>
         <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
       </Field>
       {!envision && <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>

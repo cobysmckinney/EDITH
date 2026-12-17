@@ -372,7 +372,8 @@ export function installCommandHandlers(ctx) {
     // A chat with its own provider lists that provider's models, not the
     // process-wide endpoint's.
     const provider = ctx.selectedProvider();
-    const models = provider
+    // An Envision provider's models are its catalog: the query lists none.
+    const models = provider?.dialect === "envision" ? [...provider.catalog] : provider
       ? await getModels(current.controller.signal, provider.apiUrl, provider.apiKey, undefined, provider.kind ?? "api", provider.dialect)
       : await getModels(current.controller.signal);
     checkCurrent(current);

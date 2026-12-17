@@ -18,9 +18,23 @@ export const DEFAULT_TOOL_MODE = "bridge";
 // What a keyless local server is sent as its key: the SDK requires one.
 export const PLACEHOLDER_KEY = "not-needed";
 
+// Envision's built-in models. A provider may add up to
+// ENVISION_ADDED_MODELS more, each saved only after a query with it answered.
 export const ENVISION_MODELS = Object.freeze(["GPT-5.6 Sol", "Gemini 4 Argon"]);
+export const ENVISION_ADDED_MODELS = 16;
 export const ENVISION_TOKEN_LIMIT = 32_768;
 export const ENVISION_TIMEOUT_SECONDS = 90;
+// The query refuses a userMessage (the whole conversation, JSON-encoded)
+// larger than this, in UTF-8 bytes.
+export const ENVISION_MESSAGE_BYTES = 256 * 1024;
+
+// An Envision model name as the query's modelChoice takes it: letters and
+// digits, with single spaces, periods, hyphens, underscores or parentheses
+// between them, up to 64 characters. Built-in names have spaces, so this is
+// the only model name Wingman accepts with one.
+export function isEnvisionModelName(name) {
+  return typeof name === "string" && name.length <= 64 && /^[A-Za-z0-9(](?:[A-Za-z0-9._()-]| (?! ))*$/.test(name) && !name.endsWith(" ");
+}
 
 export const PROVIDER_PRESETS = Object.freeze([
   Object.freeze({ id: "openai", name: "OpenAI", apiUrl: "https://api.openai.com/v1", toolMode: "native", keyless: false,

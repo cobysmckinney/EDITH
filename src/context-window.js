@@ -10,6 +10,13 @@
 //      below a model's trained maximum and silently drop the start of an
 //      oversized prompt, which is where Wingman's instructions are.
 import { DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT } from "./constants.js";
+import { ENVISION_MESSAGE_BYTES } from "./provider-presets.js";
+
+// The characters an Envision request may take, whatever the model's window:
+// its query refuses a conversation over 256 KiB of UTF-8 JSON. Escaped
+// quotes and line breaks and non-ASCII text take more bytes than characters,
+// so a quarter is kept free; src/envision.js fits any request still over.
+export const ENVISION_REQUEST_CHARS = Math.floor(ENVISION_MESSAGE_BYTES * 0.75);
 
 export const UNKNOWN_WINDOW_TOKENS = 32_000;
 // Characters per token when nothing was measured yet. Prose is about four,
@@ -117,7 +124,16 @@ export function windowBudgetChars(windowTokens, { charsPerToken = null, maxToken
 // (the model listing), "provider" (a vendor's own API) or "unknown".
 //   configured: the window saved for the request's endpoint(s), or null.
 //   detected: { tokens, source } from the window detector, or null.
-export function resolveContextBudget(tunables, { configured = null, detected = null, charsPerToken = null, runtime = "api" } = {}) {
+//   requestLimit: characters the endpoint takes per request whatever the
+//     window (ENVISION_REQUEST_CHARS), or null. A larger budget, or an
+//     unknown window, gives way to it as source "request-limit".
+export function resolveContextBudget(tunables, { requestLimit = null, ...options } = {}) {
+  const budget = windowBudget(tunables, options);
+  if (!requestLimit || (budget.chars <= requestLimit && budget.source !== "unknown")) return budget;
+  return { chars: requestLimit, tokens: null, source: "request-limit" };
+}
+
+function windowBudget(tunables, { configured = null, detected = null, charsPerToken = null, runtime = "api" } = {}) {
   const fromWindow = (tokens, source) => ({
     chars: windowBudgetChars(tokens, { charsPerToken, maxTokens: tunables.maxTokens }), tokens, source,
   });
@@ -137,6 +153,7 @@ export function describeContextBudget(budget, model = "") {
     case "CONTEXT_TOKENS": return `Context window ${tokens} (CONTEXT_TOKENS); ${chars}.`;
     case "MAX_CONTEXT_CHARS": return `Request budget ${chars} (MAX_CONTEXT_CHARS).`;
     case "runtime": return `Request budget ${chars} (local model runtime default).`;
+    case "request-limit": return `Request budget ${chars}${model ? ` for ${model}` : ""} (Envision takes at most 256 KiB per request).`;
     case "detected": return `Context window ${tokens}${model ? ` for ${model}` : ""} (reported by the endpoint); ${chars}.`;
     case "provider": return `Context window ${tokens}${model ? ` for ${model}` : ""} (assumed for this provider's API); ${chars}.`;
     default: return `Context window unknown${model ? ` for ${model}` : ""}; assuming ${tokens} (${chars}). ` +

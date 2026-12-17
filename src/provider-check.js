@@ -15,7 +15,7 @@ import { probeToolCalls, probeRequestOptions, probeDefinitions } from "./tool-pr
 import { classifyRequestFailure, explainRequestFailure, providerLabel, redactKey, refusesInstructionRole } from "./request-failure.js";
 import { modelProfile } from "./model-profiles.js";
 import { readProviders, sameEndpoint, keyNeededMessage } from "./providers.js";
-import { normalizeConfigValue } from "./config.js";
+import { normalizeConfigValue, normalizeModelId } from "./config.js";
 
 const LIST_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 20_000;
@@ -220,7 +220,7 @@ export async function checkProviderFields(fields, { read = readProviders, signal
   if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
   const kind = runtimeKind(fields.kind || "api");
   const model = typeof fields.model === "string" ? fields.model.trim() : "";
-  if (model) normalizeConfigValue("MODEL", model);
+  if (model) normalizeModelId(model, fields.dialect);
   if (kind !== "api") return checkProvider({ kind, name: fields.name, model }, { ...clients, signal });
   const address = String(fields.apiUrl ?? "").trim();
   apiDialect(address, fields.dialect);

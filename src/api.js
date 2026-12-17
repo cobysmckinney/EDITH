@@ -1,4 +1,4 @@
-import { isEnvisionAddress, apiDialect, executeEnvision, envisionModel, envisionTimeout } from "./envision.js";
+import { isEnvisionAddress, apiDialect, executeEnvision, envisionTimeout } from "./envision.js";
 import { ENVISION_MODELS } from "./provider-presets.js";
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
@@ -8,7 +8,7 @@ import {
   RETRY_BASE_DELAY_MS, RETRY_MAX_DELAY_MS, MAX_RETRY_AFTER_MS, DEFAULT_REQUEST_RETRIES,
 } from "./constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
-import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
+import { normalizeToolMode, normalizeModelId, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
 import { abortableSleep } from "./abortable-sleep.js";
@@ -369,6 +369,14 @@ function providerLabel(target) {
   try { return new URL(target?.apiUrl || OPENAI_API_URL).host; } catch { return "the provider"; }
 }
 
+// What the last fit before an Envision request (src/envision.js) left out.
+function envisionFitNotice(dropped, shortened) {
+  const parts = [];
+  if (dropped) parts.push(`left out ${dropped} earlier message${dropped === 1 ? "" : "s"}`);
+  if (shortened) parts.push(`shortened ${shortened} long message${shortened === 1 ? "" : "s"}`);
+  return `To stay within Envision's 256 KiB request limit, Wingman ${parts.join(" and ")} in this request. The saved conversation is unchanged.`;
+}
+
 function isRetryableNetworkError(error) {
   return error.transient === true || (isSdkError(error, "APIConnectionError") && !isSdkError(error, "APIConnectionTimeoutError"));
 }
@@ -588,8 +596,10 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     const promise = (async () => {
       try {
         if (envision) {
-          const { response, text } = await executeEnvision(target, messages, deadline.signal);
-          const reply = finishReply({ role: "assistant", content: text }, "stop");
+          const { response, text, dropped, shortened, usage } = await executeEnvision(target, messages, deadline.signal);
+          if (dropped || shortened) onNotice(envisionFitNotice(dropped, shortened));
+          onUsage(usage);
+          const reply = { ...finishReply({ role: "assistant", content: text }, "stop"), usage };
           deadline.touch(true);
           balancer?.responded(target, Date.now() - started, response.headers);
           return { target, reply, response, deadline, release };
@@ -751,9 +761,8 @@ export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000
 }
 
 export function changeModel(modelId) {
-  const model = normalizeConfigValue("MODEL", modelId.trim());
-  if (process.env.API_DIALECT === "envision") envisionModel(model);
-  else if (!model || /[\s\x00-\x1f\x7f]/.test(model)) {
+  const model = normalizeModelId(modelId.trim(), process.env.API_DIALECT);
+  if (process.env.API_DIALECT !== "envision" && (!model || /[\s\x00-\x1f\x7f]/.test(model))) {
     throw new Error("Usage: /model <model-id> (no spaces or control characters).");
   }
 

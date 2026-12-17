@@ -101,7 +101,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
   const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
   return <div id="settings-usage">
-    <p className="settings-intro">Tokens used by every chat, helper and scheduled run, as reported by your providers.</p>
+    <p className="settings-intro">Tokens used by every chat, helper and scheduled run, as reported by your providers, or estimated where a provider reports none.</p>
     <div className="page-toolbar">
       <div className="segmented" role="group" aria-label="Period">
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
@@ -113,6 +113,9 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         <StatTiles report={report} />
         <UsageChart report={report} />
         <ModelTable report={report} />
+        {report.totals.estimated > 0 && <p className="page-note">
+          {report.totals.estimated === 1 ? 'One request' : `${report.totals.estimated.toLocaleString('en-US')} requests`} went to a provider that reports no token counts, such as Envision. Their tokens are estimated from the text, at about four characters a token.
+        </p>}
         {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="model-details" />, to see cost estimates.</p>}
         {report.unit === 'hour' && <p className="page-note">Hourly totals are kept for the last four days.</p>}
       </>

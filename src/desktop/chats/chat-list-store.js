@@ -1,6 +1,6 @@
 // The open-chat list (src/desktop/chats.js) as saved in
 // ~/.edith/desktop-chats.json. Independent of Electron.
-import { ENVISION_MODELS } from "../../provider-presets.js";
+import { isEnvisionModelName } from "../../provider-presets.js";
 import { defineStore } from "../../core/store.js";
 import { normalizeDirectory } from "../../workspace.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "../ids.js";
@@ -13,7 +13,7 @@ export const NEW_CHAT_TITLE = "New chat";
 export function validSelection(value) {
   if (!value || typeof value !== "object" || !PROVIDER_ID_PATTERN.test(value.providerId ?? "")) return null;
   const model = typeof value.model === "string" ? value.model.trim() : "";
-  return model && model.length <= 200 && (ENVISION_MODELS.includes(model) || !/[\s\x00-\x1f\x7f]/.test(model)) ? { providerId: value.providerId, model } : null;
+  return model && model.length <= 200 && (isEnvisionModelName(model) || !/[\s\x00-\x1f\x7f]/.test(model)) ? { providerId: value.providerId, model } : null;
 }
 
 // The list through the store layer (src/core/store.js, #909): a list that
