@@ -179,8 +179,13 @@ function transferTree(source, destination = null, copied = null) {
           if (error.code !== "EEXIST" || !lstatSync(to).isDirectory()) throw error;
         }
       }
-      for (const name of readdirSync(from)) visit(join(from, name), to && join(to, name));
-    } else if (stats.isFile() && !SKIPPED_FILE.test(from)) {
+      // A writer can release a lock or rename a temporary file between
+      // listing this folder and statting it. Skip those files by name.
+      for (const entry of readdirSync(from, { withFileTypes: true })) {
+        if (!entry.isDirectory() && SKIPPED_FILE.test(entry.name)) continue;
+        visit(join(from, entry.name), to && join(to, entry.name));
+      }
+    } else if (stats.isFile()) {
       if (to) {
         copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
         bytes += copied ? rememberCopy(to, copied) : lstatSync(to).size;

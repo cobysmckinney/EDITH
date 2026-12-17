@@ -339,6 +339,30 @@ test("a linked category here is a conflict, and --replace moves the link aside, 
   assert.equal(readFileSync(join(home, ".edith", "skills", "invoice.md"), "utf8"), "# Send the invoice\n");
 });
 
+test("an export ignores a session's temporary files even when they disappear during the copy", (t) => {
+  const home = machineA();
+  const sessions = join(home, ".edith", "sessions");
+  const temporary = [join(sessions, "state.lock"), join(sessions, "save.tmp")];
+  write(temporary[1], "transient");
+  const read = fs.readdirSync;
+  let released = false;
+  const mock = t.mock.method(fs, "readdirSync", (path, ...args) => {
+    const entries = read(path, ...args);
+    if (path === sessions && !released) {
+      released = true;
+      for (const file of temporary) rmSync(file);
+    }
+    return entries;
+  });
+  syncBuiltinESMExports();
+  try {
+    const { folder, manifest } = exportData(fresh("vanishing"), { home });
+    assert.equal(released, true);
+    assert.equal(manifest.categories.find((entry) => entry.id === "sessions").files, 1);
+    assert.deepEqual(readdirSync(join(folder, DATA_FOLDER, "sessions")), ["2026-11-01-chat.json"]);
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+});
+
 test("the manifest measures exported bytes and reports skipped links inside copied folders", () => {
   const home = machineA();
   const elsewhere = fresh("shared-skill");
