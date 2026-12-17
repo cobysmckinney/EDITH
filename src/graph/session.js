@@ -181,14 +181,14 @@ export function createGraphSession({
   }
 
   // Renews the sign-in this process holds. When the record is replaced while
-  // the renewal is in flight (another Wingman process saved its rotated refresh
-  // token and sync() loaded it), the sign-in is still valid: renew once more
-  // against the record that replaced it.
+  // the renewal is in flight, even a lone caller must pick up another
+  // process's rotated token. Retry once against the replacement record.
   async function renewCurrent() {
     const first = record;
     try { await renew(first); } catch (error) {
-      if (!record || record === first) throw error;
+      if (!record || stillCurrent(first)) throw error;
     }
+    if (record && !stillCurrent(record)) await sync();
     const replacement = record;
     // Unchanged, signed out, or replaced by a sign-in that brought its own token.
     if (!replacement || replacement === first || access) return;

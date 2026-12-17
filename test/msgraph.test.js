@@ -1086,7 +1086,7 @@ test("a renewal finishing after another process signed out does not save the sig
   const refreshing = session.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
   store.replace(null);
-  await refreshing;
+  assert.equal((await refreshing).state, "signed_out");
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(store.saved, null, "the rotated refresh token is not written back");
   assert.equal(session.status().signedIn, false);
@@ -1096,14 +1096,59 @@ test("a renewal finishing after another process signed out does not save the sig
   const other = fakeStore();
   const second = sessionWith({ store: other });
   await second.session.signIn({ cloud: "USGov" });
+  const writes = [], save = other.save;
+  other.save = (record, options) => { writes.push(record.refresh_token); return save(record, options); };
   second.clock.now += 56 * 60_000;
   second.identity.state.delay = 30;
   const renewing = second.session.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
   other.replace({ ...other.saved, refresh_token: "refresh-other-process" });
-  await renewing;
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(other.saved.refresh_token, "refresh-other-process");
+  assert.equal((await renewing).state, "ok");
+  assert.equal(second.identity.requests.at(-1).form.refresh_token, "refresh-other-process");
+  assert.deepEqual(writes, ["refresh-3"], "only the retry against the current record can save");
+  assert.equal(second.session.status().renewedAt, second.clock.now);
+});
+
+test("a lone caller picks up a rotated sign-in when the old renewal is rejected", async () => {
+  const store = fakeStore();
+  const identity = fakeIdentity();
+  const requested = [];
+  const fetch = async (url, init) => {
+    const token = new URLSearchParams(init.body).get("refresh_token");
+    if (token) requested.push(token);
+    if (token === "refresh-1") {
+      store.replace({ ...store.saved, refresh_token: "other-process" });
+      return json({ error: "invalid_grant", error_description: "The old token was already used." }, 400);
+    }
+    return identity.fetch(url, init);
+  };
+  const { session } = sessionWith({ store, identity, fetch });
+  await session.signIn({ cloud: "Global" });
+  const expectedAccount = session.status().account;
+  const renewed = await session.accessToken({ force: true, expectedAccount });
+  assert.equal(renewed.token, "access-2");
+  assert.deepEqual(requested, ["refresh-1", "other-process"]);
+  assert.equal(session.status().problem, "");
+});
+
+test("a lone renewal retries at most once if the saved sign-in keeps changing", async () => {
+  const store = fakeStore();
+  const identity = fakeIdentity();
+  let attempts = 0;
+  const fetch = async (url, init) => {
+    if (new URLSearchParams(init.body).has("refresh_token")) {
+      attempts++;
+      assert.ok(attempts <= 2);
+      store.replace({ ...store.saved, refresh_token: `other-${attempts}` });
+    }
+    return identity.fetch(url, init);
+  };
+  const { session } = sessionWith({ store, identity, fetch });
+  await session.signIn({ cloud: "Global" });
+  await assert.rejects(session.accessToken({ force: true }), /being updated by another/);
+  assert.equal(attempts, 2);
+  assert.equal(store.saved.refresh_token, "other-2");
+  assert.equal(session.status().signedIn, true);
 });
 
 test("a renewal that overlaps another process's save renews again instead of asking for a sign-in", async () => {
