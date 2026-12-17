@@ -435,6 +435,9 @@ test("the desktop's schedule, bot, memory, provider and setting writes wait for 
   const botsData = await import("../src/desktop/bots-data.js");
   const providers = await import("../src/providers.js");
   const { saveConfigAsync } = await import("../src/config.js");
+  // The desktop reads machine policy at startup. Do the same before timing
+  // a lock wait: the first lookup on Windows starts two registry queries.
+  data.schedulerView();
   const workspace = join(fixture, "workspace-915");
   mkdirSync(workspace, { recursive: true });
   const task = { name: "Tea reminder", schedule: "every 1h", prompt: "Remind me to drink tea." };
