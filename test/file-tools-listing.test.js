@@ -3,9 +3,10 @@
 // `next_start` wherever a result has a next page.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, utimesSync, linkSync, symlinkSync, readlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, utimesSync, linkSync, symlinkSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 
 // Isolate the home folder and the start directory before any module reads them.
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-listing-")));
@@ -33,7 +34,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
+  removeTreeSync(fixture, { maxRetries: 5 });
 });
 
 const windows = process.platform === "win32";
@@ -230,6 +231,24 @@ test("copy_path follows the read rules for its source and the write rules for it
   assert.match((await copyPathTool({ source: join(tree, "sub", "settings-link"), destination: out })).error, /private configuration/);
   assert.equal(existsSync(out), false);
 });
+
+for (const directory of [false, true]) for (const started of [false, true]) {
+  test(`copy_path honours cancellation ${started ? "during" : "before"} copying ${directory ? "an empty directory" : "a single file"}`, async () => {
+    const root = folder("cancel-copy");
+    const source = join(root, "original"), destination = join(root, "copy");
+    if (directory) mkdirSync(source);
+    else writeFileSync(source, "important");
+    const stop = new AbortController();
+    if (!started) stop.abort();
+    const pending = copyPathTool({ source, destination }, { signal: stop.signal });
+    if (started) stop.abort();
+    const result = await pending;
+    assert.match(result.error ?? "", /Copy cancelled\. Nothing was copied\./);
+    assert.equal(existsSync(destination), false);
+    assert.ok(existsSync(source));
+    if (!directory) assert.equal(readFileSync(source, "utf8"), "important");
+  });
+}
 
 test("stopping the request stops a folder copy and removes what it had copied", async () => {
   const root = folder("copy");

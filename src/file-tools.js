@@ -3,7 +3,7 @@ import {
   rmdirSync, mkdirSync, renameSync, cpSync, copyFileSync, readlinkSync, symlinkSync,
   chmodSync, utimesSync, constants as fsConstants,
 } from "node:fs";
-import { copyFile, cp, mkdir, readdir } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, unlink } from "node:fs/promises";
 import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { join, basename, dirname, relative } from "node:path";
 import {
@@ -593,6 +593,7 @@ function copyThenRemove(source, destination) {
 // --- Copying -------------------------------------------------------------------
 
 const PRIVATE_SOURCE = "Wingman private configuration is not exposed to the model.";
+const COPY_CANCELLED = "Copy cancelled. Nothing was copied.";
 
 // A folder is copied entry by entry without blocking other chats. Each entry
 // is checked first: a private file anywhere in the tree (also one reached by a
@@ -612,8 +613,11 @@ async function copyTree(source, destination, { isPrivate, signal }) {
   };
   try {
     for (const name of await readdir(source)) await cp(join(source, name), join(destination, name), options);
+    // The filter never runs for an empty folder or after the last entry.
+    if (signal?.aborted) throw new Error("Copy cancelled.");
   } catch (err) {
-    await removeTree(destination);
+    try { await removeTree(destination); }
+    catch { throw new Error(`${err.message} A partial copy may remain at ${destination}.`); }
     throw new Error(`${err.message} Nothing was copied.`);
   }
 }
@@ -626,6 +630,7 @@ export async function copyPathTool(args = {}, context = {}) {
   const source = resolveAbsPath(args.source);
   const destination = resolveAbsPath(args.destination);
   try {
+    if (context.signal?.aborted) return { source, destination, error: COPY_CANCELLED };
     const isPrivate = createPrivateFileChecker();
     if (isPrivate(source)) return { source, destination, error: PRIVATE_SOURCE };
     const protection = describeProtection(destination);
@@ -638,6 +643,15 @@ export async function copyPathTool(args = {}, context = {}) {
     const stats = statSync(source);
     if (!stats.isDirectory()) {
       await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+      // copyFile itself cannot be interrupted. Only a successful exclusive
+      // copy created the file we can remove on a late cancellation.
+      if (context.signal?.aborted) {
+        try { await unlink(destination); }
+        catch (error) {
+          if (error.code !== "ENOENT") return { source, destination, error: `Copy cancelled. The copy may remain at ${destination}.` };
+        }
+        return { source, destination, error: COPY_CANCELLED };
+      }
       return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
     }
     if (holdsConfigDirectory(source)) {
