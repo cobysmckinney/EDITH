@@ -584,6 +584,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     tab.view = viewInstance;
     tab.host = null;
     const contents = viewInstance.webContents;
+    // Waking a tab or signing out of sites reloads a page on Wingman's
+    // initiative. Follow that one navigation through server redirects,
+    // without re-adding a cleared visit or changing who made it.
+    let restoring = null;
+    tab.restorePage = (url) => {
+      restoring = { url: url ?? contents.getURL(), started: false };
+      return url ? contents.loadURL(url) : contents.reload();
+    };
     tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, saveTable, onDialogChange: () => dialogChanged(tab),
       waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
     // The page connection needs a document to attach to. A new tab waits for
@@ -631,6 +639,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // and the message about one that failed.
     contents.on("did-start-navigation", (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
+      if (restoring && details.url !== BLANK) {
+        if (restoring.started || details.url !== restoring.url) restoring = null;
+        else restoring.started = true;
+      }
       if (details.url !== BLANK) tab.opening = false;
       dropCertificateRequests(tab);
       tab.link = null;
@@ -666,6 +678,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // The page could not be loaded (no such site, no connection, a bad
     // certificate): the panel says so instead of showing an empty page.
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame && restoring?.url === url) restoring = null;
       if (!isMainFrame || code === LOAD_ABORTED) return;
       tab.opening = false;
       tab.crashed = false;
@@ -679,7 +692,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
     contents.on("did-navigate", (_event, url, status) => {
       tab.loads++; tab.lastStatus = status; tab.crashed = false;
-      visited(tab, url);
+      if (url !== BLANK) {
+        if (!restoring?.started && restoring?.url !== url) visited(tab, url);
+        restoring = null;
+      }
       if (tab.loadStage) tab.loadStage = "response";
       publishSoon();
     });
@@ -786,7 +802,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.loadURL(BLANK).catch(() => {});
     if (url !== BLANK) {
       tab.opening = true;
-      const landed = tab.ready.then(() => (contents.isDestroyed() ? undefined : contents.loadURL(url).catch(() => {})));
+      const landed = tab.ready.then(() => (contents.isDestroyed() ? undefined : tab.restorePage(url).catch(() => {})));
       // Until it lands the tab's page is the blank one (#995).
       const reloading = { url, title, landed };
       tab.reloading = reloading;
@@ -1196,7 +1212,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       await active.clearCache();
       timelines.clear();
       await visits.clear();
-      for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+      for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.restorePage();
       return true;
     },
     showDownload(id) {
