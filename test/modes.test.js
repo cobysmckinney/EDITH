@@ -216,6 +216,28 @@ for (const change of ["switching to Ask", "a follow-up"]) {
   });
 }
 
+for (const mode of ["ask", "auto"]) {
+  test(`rejecting an open plan still tells the model to stop after switching to ${mode}`, async (t) => {
+    const shown = Promise.withResolvers(), answer = Promise.withResolvers();
+    const ui = mockUi({ approve: () => { shown.resolve(); return answer.promise; } });
+    let round = 0;
+    const { agent } = await agentWith(async () => round++ === 0
+      ? calls(["propose_plan", { plan: "Make a folder" }]) : final(), ui);
+    t.after(() => agent.quit());
+    agent.setApprovalMode("plan");
+    const running = agent.submit("Organize these files");
+    await shown.promise;
+    agent.setApprovalMode(mode);
+    answer.resolve(false);
+    await running;
+    const [reply] = results(agent.conversation);
+    assert.equal(reply.action, "plan_not_approved");
+    assert.match(reply.note, /Stop here and wait for their feedback/);
+    assert.doesNotMatch(reply.note, /stay in plan mode/);
+    assert.equal(agent.approvalMode, mode);
+  });
+}
+
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
