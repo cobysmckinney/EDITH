@@ -1,6 +1,8 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,13 +20,13 @@ const { parseLearnedSkill, formatLearnedSkill } = await import("../src/learning/
 const { learningView, unarchiveFromDesktop } = await import("../src/desktop/learning-data.js");
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTreeSync(CONFIG_DIR);
   mkdirSync(SKILLS_DIR, { recursive: true });
 });
 after(() => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture);
 });
 
 const skill = (steps, name = "demo") => ({ name, description: "A demonstration procedure.", steps });
@@ -37,6 +39,52 @@ function keptTexts(name) {
   const active = readSkillFile(name);
   return [...texts, active?.raw ?? ""].join("\n=====\n");
 }
+
+// Another writer completes just before this process acquires the file lock.
+function beforeNextSave(t, change) {
+  const lock = join(SKILLS_DIR, "demo.md.lock");
+  const write = fs.writeFileSync;
+  let pending = true;
+  const mock = t.mock.method(fs, "writeFileSync", (path, ...args) => {
+    if (pending && path === lock) { pending = false; change(); }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test("two overlapping skill saves keep both texts and allocate distinct versions", (t) => {
+  create("1. original");
+  beforeNextSave(t, () => update("1. from the other window"));
+  assert.equal(update("1. from here").version, 3);
+  assert.match(readSkillFile("demo").body, /from here/);
+  assert.match(historyText("demo", 2), /other window/);
+  assert.match(historyText("demo", 1), /original/);
+});
+
+test("an undo overtaken by an edit checks the notice's version again under the lock", (t) => {
+  create("1. original");
+  update("1. second");
+  beforeNextSave(t, () => update("1. newer edit"));
+  assert.throws(() => undoSkillChange("demo", 2), /changed since/);
+  assert.match(readSkillFile("demo").body, /newer edit/);
+  assert.match(historyText("demo", 2), /second/);
+});
+
+test("a failed conversion to Markdown leaves the original text file active", (t) => {
+  const original = join(SKILLS_DIR, "demo.txt");
+  writeFileSync(original, "Keep my procedure.");
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(SKILLS_DIR, "demo.md")) throw new Error("cannot write the replacement");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => update("1. revised"), /cannot write the replacement/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(original, "utf8"), "Keep my procedure.");
+  assert.equal(readSkillFile("demo").path, original);
+});
 
 // --- #41: version numbers after an undo ------------------------------------------------------
 
