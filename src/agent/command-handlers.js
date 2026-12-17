@@ -430,7 +430,7 @@ export function installCommandHandlers(ctx) {
     return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Wingman listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
-  async function authorSkillCommand(argument, current, attachments = []) {
+  async function authorSkillCommand(argument, current, files) {
     // Presence and the name pattern are validated synchronously by the /author-skill handler (commands.js)
     // before this ever runs.
     const trimmed = argument.trim();
@@ -462,7 +462,7 @@ export function installCommandHandlers(ctx) {
       `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
       "me the result and ask if it looks right.";
 
-    await ctx.runTurn(seedMessage, current, attachments);
+    await ctx.runTurn(seedMessage, current, files);
   }
 
   // What the running /learn task learns from, or "". The authority to save
@@ -476,11 +476,11 @@ export function installCommandHandlers(ctx) {
   // /learn <source>: an ordinary turn whose message is what the user typed.
   // The standards for reading the source and writing its skills travel in
   // WINGMAN TURN CONTEXT while the task runs (src/learning/from-source.js).
-  async function learnCommand(source, current, attachments = []) {
+  async function learnCommand(source, current, files) {
     ctx.skillAuthoringName = "";
     ctx.skillLearning = null;
     const previousTaskId = ctx.activeTaskEvidence?.taskId;
-    const turn = ctx.runTurn(`/learn ${source}`, current, attachments);
+    const turn = ctx.runTurn(`/learn ${source}`, current, files);
     // runTurn starts the new task before its first await. Only that task
     // learns: if none started, nothing is authorized.
     const taskId = ctx.activeTaskEvidence?.taskId;

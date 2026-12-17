@@ -670,6 +670,22 @@ test("the desktop releases files only once the agent accepts them, before the re
   await assert.rejects(manager.submitDraft(first, "Again", [file.id]), /no longer available/);
 });
 
+test("a file that disappears before the user message is recorded cannot take a note or draft with it", async () => {
+  const { manager, first } = await started(setup().listPath);
+  const chat = manager.get(first);
+  await manager.submit(first, "Earlier task").done;
+  const previousCount = chat.agent.conversation.length;
+  assert.equal(chat.agent.sessionSnapshot().openTask, null);
+  const file = stageAttachmentFromBytes(chat.staged, "late.txt", Buffer.from("Meeting notes"));
+  await manager.handBackNote(first, "The schedule changed");
+  rmSync(file.path);
+  await assert.rejects(manager.submitDraft(first, "Read this", [file.id]), /files|attachment/i);
+  assert.deepEqual(chat.heldNotes, ["The schedule changed"]);
+  assert.equal(chat.staged.get(file.id), file);
+  assert.equal(chat.agent.conversation.length, previousCount);
+  assert.equal(chat.agent.sessionSnapshot().openTask, null, "the missing file cannot reopen a completed task");
+});
+
 test("files attached together are staged together or not at all (#32)", () => {
   const staged = new Map();
   const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));

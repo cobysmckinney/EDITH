@@ -617,12 +617,19 @@ export function createChatManager(options) {
   function submit(chatId, text, attachments = [], onAttachmentsTaken) {
     const chat = get(chatId);
     assertCanSubmit(chat);
-    const message = withHeldNotes(chat, text);
+    const { message, notes } = withHeldNotes(chat, text);
+    const onMessageAccepted = () => {
+      if (notes) {
+        chat.heldNotes = [];
+        chat.ui.followUp({ status: "applied", text: notes, next: true });
+      }
+      onAttachmentsTaken?.();
+    };
     // Writing in a settled chat picks its work back up; a new message
     // cancels a Done Wingman marked and that is still to happen.
     if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
     modelDoneRule.cancel(chat);
-    return { done: run(chat, () => chat.agent.submit(message, { attachments, onAttachmentsTaken })) };
+    return { done: run(chat, () => chat.agent.submit(message, { attachments, onMessageAccepted, plainText: Boolean(notes) })) };
   }
 
   // --- Hand-back notes (#848) ------------------------------------------------
@@ -666,16 +673,13 @@ export function createChatManager(options) {
   // The user's message with the notes held for it in front, each a paragraph
   // of its own. A slash command leaves them held for the next message.
   function withHeldNotes(chat, text) {
-    if (typeof text !== "string" || text.trimStart().startsWith("/")) return text;
+    if (typeof text !== "string" || text.trimStart().startsWith("/")) return { message: text };
     const notes = chat.heldNotes.join("\n\n");
     const message = !notes ? text : text.trim() ? `${notes}\n\n${text}` : notes;
     if (message.trim().length > MAX_TASK_TEXT_CHARS) {
       throw new Error("A message, including any queued browser notes, can be at most 50,000 characters. Shorten it and try again.");
     }
-    if (!notes) return text;
-    chat.heldNotes = [];
-    chat.ui.followUp({ status: "applied", text: notes, next: true });
-    return message;
+    return { message, notes };
   }
 
   // The chat to show when the active one is closed: the most recently used

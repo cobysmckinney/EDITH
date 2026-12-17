@@ -15,7 +15,7 @@ import { looksLikeDetachedToolRefusal, stripStoredReasoning } from "../protocol.
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { isHostRequestStart } from "../host-requests.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
-import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
+import { attachmentRecord, imagePartsFor } from "../attachments.js";
 import { applyFeatureMessage, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
@@ -91,7 +91,7 @@ export function installRootFrame(ctx) {
     return turn;
   }
 
-  async function runTurn(text, current, attachments = [], linkedTaskId = null) {
+  async function runTurn(text, current, { attachments, attachmentText, accepted }, linkedTaskId = null) {
     // Only an explicit host-validated link carries obligations across turns.
     // New tasks retain conversation history, but never inherit prior effects.
     if (!linkedTaskId) {
@@ -130,8 +130,9 @@ export function installRootFrame(ctx) {
       ui.enterConversation();
     }
 
-    turn.history.push({ role: "user", content: text + describeAttachments(attachments), sent_at: new Date().toISOString(),
+    turn.history.push({ role: "user", content: text + attachmentText, sent_at: new Date().toISOString(),
       ...(attachments.length ? { attachments: attachments.map(attachmentRecord) } : {}) });
+    accepted();
     // Where "earlier turns" end for this request: the task's first message,
     // so a continued (or automatically resumed) task keeps its own results
     // whole and only older tasks' results are shortened.

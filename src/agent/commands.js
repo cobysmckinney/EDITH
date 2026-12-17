@@ -8,7 +8,7 @@ import { findProfile, profileLine } from "../subagents/profiles.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
-import { MAX_ATTACHMENTS } from "../attachments.js";
+import { checkAttachmentFiles, describeAttachments, MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
 import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
@@ -156,21 +156,31 @@ export function installCommands(ctx) {
       "an action whose effect is unknown still is not repeated automatically.");
   }
 
-  // The staged attachments and those offered with this message, within the
-  // limit; staging is emptied, since they now belong to this request.
-  function takeAttachments(offered) {
+  // Check every file before starting a request. A failed read must not
+  // change the outcome of the previous task or consume a draft.
+  function startMessage(offered, request) {
     const attachments = [...ctx.stagedAttachments, ...offered.attachments];
-    ctx.stagedAttachments = [];
-    offered.onAttachmentsTaken?.();
-    return attachments;
+    if (attachments.length > MAX_ATTACHMENTS) {
+      return display("Attach", `At most ${MAX_ATTACHMENTS} attachments per message. Remove some files and try again.`);
+    }
+    let attachmentText;
+    try {
+      checkAttachmentFiles(attachments);
+      attachmentText = describeAttachments(attachments);
+    } catch (error) { return display("Attach", error.message); }
+    const accepted = () => {
+      ctx.stagedAttachments = [];
+      offered.onMessageAccepted?.();
+    };
+    return ctx.startRequest({ ...request, run: current => request.run(current, { attachments, attachmentText, accepted }) });
   }
 
   // Runs text as a turn. linkedTaskId continues the active task (/continue);
   // without it the text starts a new task.
   function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
-    return ctx.startRequest({
+    return startMessage(offered, {
       kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage,
-      run: (current) => ctx.runTurn(text, current, takeAttachments(offered), linkedTaskId),
+      run: (current, files) => ctx.runTurn(text, current, files, linkedTaskId),
     });
   }
 
@@ -317,8 +327,8 @@ export function installCommands(ctx) {
       return display("Author skill", "That name belongs to a built-in skill. Choose a different name.");
     }
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return ctx.startRequest({ kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
-      run: (current) => ctx.authorSkillCommand(argument, current, takeAttachments(offered)) });
+    return startMessage(offered, { kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
+      run: (current, files) => ctx.authorSkillCommand(argument, current, files) });
   }
 
   // /learn <source>: read a folder, document, page or described workflow and
@@ -336,8 +346,8 @@ export function installCommands(ctx) {
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return ctx.startRequest({ kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
-      run: (current) => ctx.learnCommand(source, current, takeAttachments(offered)) });
+    return startMessage(offered, { kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
+      run: (current, files) => ctx.learnCommand(source, current, files) });
   }
 
   // /exit ends this agent, unless its host decides whether Wingman closes
@@ -413,12 +423,11 @@ export function installCommands(ctx) {
     const attachments = Array.isArray(options.attachments) ? options.attachments : [];
     const input = raw.trim() || (attachments.length ? "Please look at the attached files." : "");
     if (!input || ctx.closed) return;
-    if (ctx.stagedAttachments.length + attachments.length > MAX_ATTACHMENTS) {
-      return display("Attach", `At most ${MAX_ATTACHMENTS} attachments per message. Remove some files and try again.`);
-    }
-    const offered = { attachments, onAttachmentsTaken: options.onAttachmentsTaken };
+    const offered = { attachments, onMessageAccepted: options.onMessageAccepted };
 
-    const { isCommand, command, argument } = parseInput(input);
+    // A browser note prefixed to plain text can start with a slash. Only
+    // the command the user actually typed in the composer is a command.
+    const { isCommand, command, argument } = options.plainText ? { isCommand: false } : parseInput(input);
     const handler = isCommand ? commandTable.get(command) : null;
     // The user acting replaces a paused task's automatic continuation
     // (/stop reports it itself). options.housekeeping: a host button that

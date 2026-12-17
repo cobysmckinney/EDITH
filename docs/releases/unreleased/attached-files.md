@@ -1,7 +1,5 @@
-If you select more than ten files, Wingman now tells you the limit and
-leaves your draft unchanged. Closing a chat while the file picker is open
-no longer leaves behind copies of the files you chose.
-Files you attach when running or creating a workflow now reach the chat
-with /skills run and /author-skill.
-Commands that do not use files leave them in the message box. An overlong
-message stays in your draft, and any queued browser notes wait for your retry.
+You can attach files to /skills run and /author-skill. Other commands that
+don’t use files leave them in the message box. Wingman warns you if you pick
+too many files and skips copying them if the chat has closed. An overlong
+message or a missing file leaves your draft and queued browser notes ready
+for a retry. Notes that start with a slash arrive as text.

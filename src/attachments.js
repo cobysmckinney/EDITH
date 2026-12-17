@@ -169,6 +169,17 @@ function sizeLabel(bytes) {
   return bytes < 1024 ? `${bytes} B` : bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
+// A draft may have been open when an old copy was pruned. Images and
+// non-text files also have to exist, even when no text is read from them.
+export function checkAttachmentFiles(attachments) {
+  for (const { path, name } of attachments) {
+    const file = statSync(path, { throwIfNoEntry: false });
+    if (!file?.isFile() || file.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`The copy of ${name} is no longer available. Remove it and attach the file again.`);
+    }
+  }
+}
+
 // The text added to the user's message: every attachment by saved path,
 // small text files inline, and a note for images (sent as image parts).
 export function describeAttachments(attachments) {
