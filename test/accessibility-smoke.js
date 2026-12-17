@@ -301,7 +301,10 @@ async function run() {
   await js("document.querySelector('.rdp-hidden button').click()");
   await until(visible, 'reopening the same remote desktop');
   await showDesktop('ended');
-  await until("window.a11yDemo.surface?.bounds === null", 'disconnect removes the desktop');
+  // The native surface can disappear before the sign-in form and panel
+  // controls have returned after reflow. Wait for both before closing.
+  await until("window.a11yDemo.surface?.bounds === null && !!document.getElementById('rdp-connect') && !!document.getElementById('panel-close')",
+    'disconnect returns to the Remote Desktop sign-in form');
   await js(`document.getElementById('panel-close').click();
     window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
       disableRemoteDesktop: true, disableCustomTools: true, disableScheduledRuns: true };
