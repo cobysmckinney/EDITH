@@ -343,7 +343,8 @@ const sessionEvents = new EventEmitter();
 const standInSession = {
   getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
   setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), webRequest: { onBeforeRequest() {} },
+  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
+  webRequest: { onBeforeRequest() {} },
 };
 const created = [];
 // The native menus the manager pops up: their templates.

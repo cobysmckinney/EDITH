@@ -131,6 +131,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const downloads = [];
   // The downloads still in progress, by id: what Cancel stops.
   const downloadItems = new Map();
+  // A late response from a page being torn down must not start an
+  // unowned download after the chat or run is gone.
+  const retiredSources = new WeakSet();
   // Addresses of the tabs closed lately, for reopen: { url, scope }.
   const closedTabs = [];
   // Each scope's active tab: the one its panel shows (#809 builds on it).
@@ -161,7 +164,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
     refuseDevicePermissions(browserSession);
-    browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
+    browserSession.on("will-download", trackDownload);
     browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["mainFrame"] }, holdFirstLoad);
     return browserSession;
   }
@@ -179,12 +182,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // Downloads go straight to the Downloads folder under a name no file has;
   // no dialog interrupts the user or stalls the agent.
-  function trackDownload(item, contents) {
+  function trackDownload(event, item, contents) {
+    if (disposed) return;
+    if (retiredSources.has(contents)) { event.preventDefault(); return; }
     // Not the path of a download still in progress either: its file is not there yet.
     const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()), (candidate) => downloadPathTaken(candidate, downloads));
     item.setSavePath(path);
     const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
-    const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
+    const sequence = nextDownload++;
+    const entry = { id: `d${sequence}`, sequence, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
       tab: from?.id ?? null, scope: from?.scope ?? "",
       // Where it came from (the site, for the panel's list), and whether
       // Wingman's action started it.
@@ -720,6 +726,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   const loadedCount = () => [...tabs.values()].filter((tab) => !tab.unloaded && !tab.view.webContents.isDestroyed()).length;
   const downloading = (tab) => downloads.some((entry) => entry.state === "progressing" && (entry.tab === tab.id || entry.via === tab.id));
+
+  function stopDownloads(scope) {
+    for (const tab of tabs.values()) {
+      if (tab.scope === scope) retiredSources.add(tab.view.webContents);
+    }
+    for (const entry of downloads) {
+      if (entry.scope !== scope || entry.state !== "progressing") continue;
+      try { downloadItems.get(entry.id)?.cancel(); } catch { /* the item ended meanwhile */ }
+    }
+  }
   // A tab that may be unloaded: of a chat out of view that is not working,
   // and with nothing waiting in it. A run's tabs and the chat in view's never are.
   function unloadable(tab) {
@@ -1449,7 +1465,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       const paused = await whileTakenOver(tab, signal, holdDeadline);
       if (paused?.refused) return paused.refused;
       tab.agentRunning++;
-      if (acts) tab.acting++;
+      if (acts) {
+        tab.acting++;
+        // The response headers that start a download can come after the
+        // action returns. A later wait must not pick up an earlier file.
+        tab.firstDownload = nextDownload;
+      }
       try { return withHandBack(withRefusedRequests(tab, await work()), paused); }
       catch (error) {
         // Failed after the user handed the tab back: the note still reaches Wingman (run).
@@ -1504,7 +1525,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // cancelled or interrupted) within the time limit.
   async function waitForDownload(tab, { timeout_ms: timeoutMs = MAX_WAIT_MS }, signal) {
     const started = Date.now();
-    const newest = () => downloads.find((entry) => entry.tab === tab.id || entry.via === tab.id);
+    const newest = () => downloads.find((entry) => entry.sequence >= (tab.firstDownload ?? 1) &&
+      (entry.tab === tab.id || entry.via === tab.id));
     for (;;) {
       const entry = newest();
       if (entry && entry.state !== "progressing") {
@@ -1702,13 +1724,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // A run ended (src/browser/run-channel.js): the tabs it opened close.
     endRun(run) {
       if (!run || disposed) return;
+      stopDownloads(scopeKey({ run }));
       for (const tab of [...tabs.values()]) if (tab.run === run && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
     },
     // A chat was settled (Done) or closed (src/desktop/chats.js): its tabs
     // close, loaded or not, and are not offered to reopen (#810).
-    endChat(chatId) {
+    endChat(chatId, { closed = true } = {}) {
       if (typeof chatId !== "string" || !chatId || disposed) return;
       const scope = scopeKey({ chat: chatId });
+      // A Done chat can reopen with its downloads. A closed chat cannot.
+      if (closed) stopDownloads(scope);
       for (const tab of [...tabs.values()]) if (tab.scope === scope && present(tab)) closeTab(tab.id, { remember: false });
       for (let index = closedTabs.length - 1; index >= 0; index--) if (closedTabs[index].scope === scope) closedTabs.splice(index, 1);
       activeTabs.delete(scope);
@@ -1732,6 +1757,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     dispose() {
       if (disposed) return;
       disposed = true;
+      browserSession?.off?.("will-download", trackDownload);
+      for (const item of downloadItems.values()) {
+        try { item.cancel(); } catch { /* the item ended meanwhile */ }
+      }
       clearTimeout(stateTimer);
       for (const tab of [...tabs.values()]) {
         tab.handoff?.answer?.("closed");

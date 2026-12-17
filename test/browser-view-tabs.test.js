@@ -56,7 +56,8 @@ const sessionEvents = new EventEmitter();
 const standInSession = {
   getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
   setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), webRequest: { onBeforeRequest() {} },
+  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
+  webRequest: { onBeforeRequest() {} },
 };
 const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
@@ -128,8 +129,9 @@ test("a window a run's page opens long after its last action is still the run's 
 function downloadFrom(contents, name) {
   const item = Object.assign(new EventEmitter(), {
     getFilename: () => name, getTotalBytes: () => 10, getReceivedBytes: () => 10, setSavePath(path) { this.path = path; },
+    cancels: 0, cancel() { this.cancels++; this.emit("done", {}, "cancelled"); },
   });
-  sessionEvents.emit("will-download", {}, item, contents);
+  sessionEvents.emit("will-download", { preventDefault() { item.prevented = true; } }, item, contents);
   return item;
 }
 
@@ -155,6 +157,59 @@ test("only downloads from the operation's own tab, or a tab it opened, are its o
     const waited = await browser.run("wait_for", { tab: mine, download: true, timeout_ms: 300 }, {});
     assert.equal(waited.download.name, "statement.pdf");
     assert.ok(users);
+  } finally { browser.dispose(); }
+});
+
+test("wait_for download after a second action cannot return the first action's file", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "download-wait") });
+  const caller = { chat: "export" };
+  try {
+    const url = "https://export.example/";
+    const { tab } = await browser.run("open", { url }, caller);
+    const contents = contentsOf(url);
+    const wait = () => browser.run("wait_for", { tab, download: true, timeout_ms: 300 }, caller);
+    downloadFrom(contents, "first.csv").emit("done", {}, "completed");
+    assert.equal((await wait()).download.name, "first.csv");
+    await browser.run("press", { tab, key: "Enter" }, caller);
+    const pending = await wait();
+    assert.equal(pending.timed_out, true);
+    assert.equal(pending.download, undefined);
+    const second = downloadFrom(contents, "second.csv");
+    const progressing = await wait();
+    assert.equal(progressing.download.name, "second.csv");
+    assert.equal(progressing.satisfied, false);
+    second.emit("done", {}, "completed");
+    await browser.run("tabs", {}, caller);
+    assert.equal((await wait()).download.name, "second.csv");
+    assert.deepEqual((await browser.run("downloads", {}, caller)).downloads.map(item => item.name), ["second.csv", "first.csv"]);
+  } finally { browser.dispose(); }
+});
+
+test("closing a chat or ending a run stops only its unfinished downloads, including a late start", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "download-lifetime") });
+  try {
+    const start = async (label, caller) => {
+      const url = `https://${label}.example/file`;
+      await browser.run("open", { url }, caller);
+      return downloadFrom(contentsOf(url), `${label}.pdf`);
+    };
+    const finished = await start("ready", { chat: "a" });
+    finished.emit("done", {}, "completed");
+    const first = await start("first", { chat: "a" });
+    const second = await start("second", { chat: "b" });
+    const run = await start("run", { run: "work" });
+    const source = contentsOf("https://run.example/file");
+    browser.endRun("work");
+    assert.deepEqual([first.cancels, second.cancels, run.cancels], [0, 0, 1]);
+    const late = downloadFrom(source, "late.pdf");
+    assert.equal(late.prevented, true);
+    assert.equal(late.path, undefined);
+    browser.endChat("a", { closed: false });
+    assert.equal(first.cancels, 0, "Done chats can reopen");
+    browser.endChat("a");
+    assert.deepEqual([first.cancels, second.cancels, finished.cancels], [1, 0, 0]);
+    browser.endChat("b");
+    assert.equal(second.cancels, 1);
   } finally { browser.dispose(); }
 });
 

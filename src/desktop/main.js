@@ -429,7 +429,7 @@ function createChats() {
     // that is comes from here, never from the renderer's browser calls.
     onStatus: view => { attention.status(view); remoteDesktop.showChat(view.activeChatId); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
-    onChatEnd: chatId => { remoteDesktop.endChat(chatId); browser?.endChat(chatId); },
+    onChatEnd: (chatId, options) => { remoteDesktop.endChat(chatId); browser?.endChat(chatId, options); },
     // Done by Wingman (./chats/model-done.js): the setting, whether the
     // window is on screen (visible, not minimized, and focused), and the
     // chats whose browser waits on the user:

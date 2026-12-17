@@ -82,7 +82,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
-//   onChatEnd(chatId)              a chat was made Done (settled) or closed: what it
+//   onChatEnd(chatId, { closed })  a chat was made Done (settled) or closed: what it
 //                                  kept open for itself (its browser tabs) closes
 //   modelDone()                    whether Wingman may mark finished chats Done
 //                                  (Settings, General; ./chats/model-done.js)
@@ -128,7 +128,7 @@ export function createChatManager(options) {
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
   // A chat ended: its listeners must not break the settle or close.
-  const endChat = (chat) => { try { onChatEnd(chat.id); } catch { /* best effort */ } };
+  const endChat = (chat, closed) => { try { onChatEnd(chat.id, { closed }); } catch { /* best effort */ } };
 
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
@@ -738,7 +738,7 @@ export function createChatManager(options) {
     chat.doneSignal = null;
     chat.unseen = false;
     // Done: the tabs it opened close, and are not opened again if it is reopened.
-    if (settled) endChat(chat);
+    if (settled) endChat(chat, false);
     if (settled && activeChatId === chat.id) showNewChat(chat);
     recordChat(settled ? (chat.settledAuto ? "auto_done" : chat.settledByModel ? "model_done" : "settle") : "unsettle");
     persistList();
@@ -990,7 +990,7 @@ export function createChatManager(options) {
       await bounded(chat.agent.quit(), timeoutMs);
       discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
-      endChat(chat);
+      endChat(chat, true);
       recordChat("close");
       if (activeChatId === chat.id) {
         // A chat opened while this one was closing.

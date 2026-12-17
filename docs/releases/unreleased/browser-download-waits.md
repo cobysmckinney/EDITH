@@ -1,0 +1,1 @@
+When a site takes a while to start a download, Wingman waits for the new file instead of returning an earlier download from the same tab. Ending a scheduled run or closing a chat stops its unfinished downloads. Marking a chat Done leaves its downloads available when you reopen it.
