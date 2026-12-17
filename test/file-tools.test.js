@@ -9,6 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 
 // Isolate the home folder and the start directory before any module reads them.
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-tools-")));
@@ -43,7 +44,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
+  removeTree(fixture);
 });
 
 const windows = process.platform === "win32";
@@ -870,7 +871,7 @@ test("a cross-volume move_path copies links as written, so relative ones do not 
   assert.equal(options.verbatimSymlinks, true);
   // Creating a link needs a privilege on Windows; where it worked, the moved link is unchanged.
   if (linked) assert.equal(fs.readlinkSync(join(destination, "link.txt")), "target.txt");
-  rmSync(destination, { recursive: true, force: true });
+  removeTree(destination);
 });
 
 // 19. New files on filesystems without hard links.
@@ -914,7 +915,7 @@ test("a pathological search regex can be cancelled without blocking the agent ev
     assert.equal(result.complete, false);
     assert.match(result.error, /cancelled/i);
     assert.ok(Date.now() - started < 2_000);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTree(root); }
 });
 
 test("missing search roots and large paged reads report explicit limits", () => {
@@ -925,7 +926,7 @@ test("missing search roots and large paged reads report explicit limits", () => 
     const huge = join(root, "huge.txt");
     writeFileSync(huge, "x"); truncateSync(huge, 33_000_000);
     assert.match(readFileTool({ filename: huge, max_lines: 1 }).error, /32 MB/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTree(root); }
 });
 
 // Removes a link or junction, never what it points to. rmSync on a junction
