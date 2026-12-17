@@ -36,6 +36,7 @@ class StandInContents extends EventEmitter {
   }
   once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
   loadURL(url) { this.url = url; return this.slow.has(url) ? new Promise(() => {}) : Promise.resolve(); }
+  stop() {}
   setWindowOpenHandler(handler) { this.openHandler = handler; }
   setBackgroundThrottling() {}
   setAudioMuted(muted) { this.muted = muted; }
@@ -125,7 +126,35 @@ test("closing a tab before its first document is ready cancels pending navigatio
   } finally { browser.dispose(); }
 });
 
-test("unloading a tab before its first document is ready leaves the other chat usable", { skip }, async () => {
+test("Reopen keeps a pending address even if the first attempt hits the loaded tab limit", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-reopen"), maxLoadedTabs: 1 });
+  try {
+    browser.user.close(browser.user.open("https://reopen.example/"));
+    const blank = browser.user.open("");
+    assert.throws(() => browser.user.reopen(), /Close a tab first/);
+    browser.user.close(blank);
+    assert.ok(browser.user.reopen());
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "https://reopen.example/");
+    assert.equal(browser.user.reopen(), null);
+  } finally { browser.dispose(); }
+});
+
+test("Stop cancels even a navigation still waiting for its first document", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-stop") });
+  try {
+    const tab = browser.user.open("https://stopped.example/");
+    browser.user.stop(tab);
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "about:blank");
+    assert.equal(browser.view().tabs[0].loading, false);
+    browser.user.navigate(tab, "https://later.example/");
+    await settle();
+    assert.equal(browser.view().tabs[0].url, "https://later.example/");
+  } finally { browser.dispose(); }
+});
+
+test("unloading a tab before its first document is ready keeps its address for the right chat", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-early-unload"), maxLoadedTabs: 1 });
   try {
     browser.showChat("chat-aaaaaaaaaaaa");
@@ -135,6 +164,12 @@ test("unloading a tab before its first document is ready leaves the other chat u
     const other = browser.user.open("https://other.example/");
     await settle(); await settle();
     assert.equal(page.isDestroyed(), true);
+    assert.equal(downloadFrom(page, "late.csv").prevented, true);
+    browser.showChat("chat-aaaaaaaaaaaa");
+    await settle(); await settle();
+    assert.equal(browser.view().tabs[0].url, "https://early.example/");
+    browser.showChat("chat-bbbbbbbbbbbb");
+    await settle(); await settle();
     browser.endChat("chat-aaaaaaaaaaaa");
     assert.equal(browser.view().activeTabId, other);
     assert.equal(browser.view().tabs[0].url, "https://other.example/");

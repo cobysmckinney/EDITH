@@ -188,7 +188,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Not the path of a download still in progress either: its file is not there yet.
     const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()), (candidate) => downloadPathTaken(candidate, downloads));
     item.setSavePath(path);
-    const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
+    const from = contents && [...tabs.values()].find((tab) => tab.view.webContents === contents);
     const sequence = nextDownload++;
     const entry = { id: `d${sequence}`, sequence, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
       tab: from?.id ?? null, scope: from?.scope ?? "",
@@ -745,12 +745,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // was requested. A tab woken after unloading has a different page.
   async function loadWhenReady(tab, url, { restore = false } = {}) {
     const view = tab.view;
-    await tab.ready;
-    if (!livePage(tab, view)) return;
+    const pending = { url };
+    tab.pendingAddress = pending;
     try {
+      await tab.ready;
+      if (tab.pendingAddress !== pending || !livePage(tab, view)) return;
       if (restore) await tab.restorePage(url);
       else await view.webContents.loadURL(url);
     } catch { /* a navigation can be cancelled; did-fail-load reports errors */ }
+    finally { if (tab.pendingAddress === pending) tab.pendingAddress = null; }
   }
 
   // The tabs of a chat or run that Wingman opened: what its limit counts.
@@ -800,7 +803,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // chats' tabs with nothing waiting in them are unloaded.
   function unload(tab) {
     const contents = tab.view.webContents;
-    const url = tab.loadError?.url || contents.getURL();
+    const url = tab.pendingAddress?.url || tab.loadError?.url || contents.getURL();
+    tab.pendingAddress = null;
+    retiredSources.add(contents);
     tab.unloaded = { url: isWebUrl(url) ? url : BLANK, title: String(contents.getTitle() || "").slice(0, 200) };
     tab.loadError = null; tab.crashed = false; tab.opening = false;
     tab.driver.dispose();
@@ -960,9 +965,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // by: who closed it, "user" or "agent", for the chat's timeline.
   function closeTab(id, { remember: reopenable = true, by = "user" } = {}) {
     const tab = requireTab(id);
-    if (reopenable) rememberClosed(tab);
     if (reopenable) {
-      const url = tab.unloaded?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      const url = tab.unloaded?.url || tab.pendingAddress?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      rememberClosed(tab, url);
       remember(tab, "closed", by, { url, title: tab.unloaded?.title || safeCall(() => tab.view.webContents.getTitle()) });
     }
     detachView(tab);
@@ -982,9 +987,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // A tab the user can see is closed: its page can be opened again, in the
   // same chat. A run's tabs were never the user's to see.
-  function rememberClosed(tab) {
+  function rememberClosed(tab, url) {
     if (disposed || tab.run || !present(tab)) return;
-    const url = tab.unloaded?.url || tab.loadError?.url || tab.view.webContents.getURL();
     if (!isWebUrl(url) || url === BLANK) return;
     closedTabs.push({ url, scope: tab.scope });
     if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.shift();
@@ -1142,10 +1146,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     reopen() {
       const index = closedTabs.findLastIndex((closed) => closed.scope === viewScope());
       if (index < 0) return null;
-      const [{ url }] = closedTabs.splice(index, 1);
-      return user.open(url);
+      const id = user.open(closedTabs[index].url);
+      closedTabs.splice(index, 1);
+      return id;
     },
-    stop: (id) => { const tab = userTab(id); tab.view.webContents.stop(); dropCertificateRequests(tab); return true; },
+    stop(id) {
+      const tab = userTab(id);
+      tab.pendingAddress = null;
+      tab.opening = false;
+      tab.view.webContents.stop();
+      dropCertificateRequests(tab);
+      publishSoon();
+      return true;
+    },
     close: (id) => closeTab(userTab(id, { wake: false }).id),
     activate: (id) => activate(userTab(id).id),
     // The user's answer to a page dialog: OK or Cancel, with a prompt's text.
