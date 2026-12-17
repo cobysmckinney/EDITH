@@ -17,6 +17,7 @@ import { parseWorkbook } from "../artifacts/xlsx-preview.js";
 import { PREVIEW_CSP, renderMessageHtml, renderPresentationHtml, renderWorkbookHtml } from "../artifacts/preview-html.js";
 import { HTML_ARTIFACT_CSP, artifactWebPreferences, createArtifactSession, lockPage } from "./artifact-session.js";
 import { printHtmlToPdf } from "./pdf-print.js";
+import { validPanelBounds } from "./zoom.js";
 import { recordDiagnostic } from "../diagnostics.js";
 
 const PREVIEW_TIME_MS = 20_000;
@@ -24,12 +25,6 @@ const LINK_INTERVAL_MS = 800;
 const ZOOM_LIMITS = Object.freeze({ min: -3, max: 4 });
 const HTML_TYPE = "text/html; charset=utf-8";
 const PDF_TYPE = "application/pdf";
-
-function validBounds(bounds) {
-  if (bounds === null) return true;
-  return Boolean(bounds) && typeof bounds === "object" && ["x", "y", "width", "height"].every((key) => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20_000)
-    && bounds.width >= 50 && bounds.height >= 50;
-}
 
 // A check for the preview parsers: stops a file that takes too long to read.
 function deadline(ms) {
@@ -179,7 +174,7 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     // Where the panel shows the page (in the main window's content area), or
     // null while the panel is closed or covered.
     setBounds(next) {
-      if (!validBounds(next)) throw new Error("Invalid artifact bounds.");
+      if (!validPanelBounds(next)) throw new Error("Invalid artifact bounds.");
       bounds = next === null ? null : { x: next.x, y: next.y, width: next.width, height: next.height };
       place();
       return true;

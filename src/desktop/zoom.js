@@ -48,6 +48,16 @@ export function textSizeLevel(id) {
   return step.level;
 }
 
+// The 50-pixel minimum applies in the renderer's CSS pixels. A legitimate
+// native view can be smaller when the window is zoomed out.
+export function validPanelBounds(bounds, minimum = 1) {
+  if (bounds === null) return true;
+  const keys = ["x", "y", "width", "height"];
+  return Boolean(bounds) && typeof bounds === "object" && !Array.isArray(bounds) && Object.keys(bounds).length === keys.length
+    && keys.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20_000)
+    && bounds.width >= minimum && bounds.height >= minimum;
+}
+
 // The browser panel reports its area in the page's CSS pixels; the native
 // page is placed in window pixels, which are CSS pixels times the zoom factor.
 export function scaleBounds(bounds, factor) {

@@ -41,6 +41,7 @@ import { parseBookmarksHtml, looksLikeBookmarksFile, MAX_IMPORT_BYTES } from "..
 import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
+import { validPanelBounds } from "./zoom.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { uploadApprovalText } from "../browser/upload-approval.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
@@ -112,12 +113,6 @@ const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, n
 // caller that is neither (no desktop chat names it). A run never sees a
 // chat's tabs, nor a chat another chat's.
 const scopeKey = ({ run = null, chat = null } = {}) => (run ? `run:${run}` : typeof chat === "string" && chat ? `chat:${chat}` : "");
-
-function validBounds(bounds) {
-  if (bounds === null) return true;
-  return Boolean(bounds) && typeof bounds === "object" && ["x", "y", "width", "height"].every((key) => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20_000)
-    && bounds.width >= 50 && bounds.height >= 50;
-}
 
 // options: profilePath (the browser's own profile folder), send(event) to the
 // renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
@@ -1145,7 +1140,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Where the panel shows the active tab (in the main window's content
     // area), or null while the panel is closed or covered.
     setBounds(bounds) {
-      if (!validBounds(bounds)) throw new Error("Invalid browser bounds.");
+      if (!validPanelBounds(bounds)) throw new Error("Invalid browser bounds.");
       panelBounds = bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
       placeAll();
       return true;

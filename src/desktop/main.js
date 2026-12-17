@@ -73,7 +73,7 @@ import { createDictationController, microphonePermissions, workerEnvironment } f
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 import { isExistingDirectory } from '../workspace.js';
 import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
-import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView } from './zoom.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView, validPanelBounds } from './zoom.js';
 import { applyTheme, windowBackground } from './theme.js';
 import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
@@ -803,9 +803,7 @@ function installConnectionHandlers() {
 // pixels, which the text size (zoom) scales.
 function panelBounds(input, panel) {
   if (input === null) return null;
-  const keys = ['x', 'y', 'width', 'height'];
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
-      keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error(`Invalid ${panel} bounds.`);
+  if (!validPanelBounds(input, 50)) throw new Error(`Invalid ${panel} bounds.`);
   const value = scaleBounds(input, window.webContents.getZoomFactor());
   const [contentWidth, contentHeight] = window.getContentSize();
   // Rounding at a zoom level may reach one pixel past the edge.
