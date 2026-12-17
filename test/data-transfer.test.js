@@ -490,6 +490,52 @@ test("rollback restores preferences and keeps the correct backup of every store"
   assert.equal(readFileSync(untouched, "utf8"), "not a copy made by this import");
 });
 
+test("a failed import removes only its own files, including inside a folder it created", (t) => {
+  const source = fresh("concurrent-source"), home = fresh("concurrent-target");
+  write(join(source, ".edith", "memory", "first.md"), "a note");
+  write(join(source, ".edith", "memory", "second.md"), "a second note");
+  write(join(source, ".edith", "notes.md"), "notes");
+  const { folder } = exportData(fresh("concurrent-copy"), { home: source });
+  const local = join(home, ".edith");
+  const copy = fs.copyFileSync;
+  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
+    if (to === join(local, "notes.md")) {
+      write(join(local, "memory", "first.md"), "local edit made during import");
+      write(join(local, "memory", "third.md"), "new note");
+      write(to, "existing notes");
+    }
+    return copy(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => importData(folder, { home }), /import/i); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(join(local, "notes.md"), "utf8"), "existing notes");
+  assert.equal(readFileSync(join(local, "memory", "first.md"), "utf8"), "local edit made during import");
+  assert.equal(readFileSync(join(local, "memory", "third.md"), "utf8"), "new note");
+  assert.equal(existsSync(join(local, "memory", "second.md")), false);
+});
+
+test("rollback leaves a late arrival in place and identifies the backup that could not be restored", (t) => {
+  const source = fresh("late-source"), home = fresh("late-target");
+  write(join(source, ".edith", "notes.md"), "from export");
+  const notes = join(home, ".edith", "notes.md");
+  write(notes, "original");
+  const { folder } = exportData(fresh("late-copy"), { home: source });
+  const copy = fs.copyFileSync;
+  const mock = t.mock.method(fs, "copyFileSync", (from, to, ...rest) => {
+    write(to, "new file");
+    return copy(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  let failure;
+  try { importData(folder, { home, replace: true }); }
+  catch (error) { failure = error; }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(notes, "utf8"), "new file");
+  assert.ok(failure.backup && failure.message.includes(failure.backup));
+  assert.equal(readFileSync(join(failure.backup, "notes.md"), "utf8"), "original");
+});
+
 test("an import that fails partway puts the data back as it was", () => {
   const { folder } = exportData(join(base, "export-fail"), { home: machineA(), version: "5.4.0" });
   const home = fresh("fail");

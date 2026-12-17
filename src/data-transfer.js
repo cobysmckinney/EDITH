@@ -15,7 +15,7 @@
 // reads it and written through the store; one that is not usable is left
 // out, and the import says so.
 import { readEnv } from "./env-names.js";
-import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -165,18 +165,27 @@ function localPaths(category) {
 
 // Count the files we actually copy. With no destination this is the same
 // walk for an import preview. Never follow a link in either direction.
-function transferTree(source, destination = null) {
+function transferTree(source, destination = null, copied = null) {
   let files = 0, bytes = 0, links = 0;
   function visit(from, to) {
     const stats = lstatSync(from);
     if (stats.isSymbolicLink()) { links++; return; }
     if (stats.isDirectory()) {
-      if (to) mkdirSync(to, { recursive: true, mode: 0o700 });
+      if (to) {
+        try {
+          mkdirSync(to, { mode: 0o700 });
+          if (copied) rememberCopy(to, copied);
+        } catch (error) {
+          if (error.code !== "EEXIST" || !lstatSync(to).isDirectory()) throw error;
+        }
+      }
       for (const name of readdirSync(from)) visit(join(from, name), to && join(to, name));
     } else if (stats.isFile() && !SKIPPED_FILE.test(from)) {
-      if (to) copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
+      if (to) {
+        copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
+        bytes += copied ? rememberCopy(to, copied) : lstatSync(to).size;
+      } else bytes += stats.size;
       files++;
-      bytes += to ? lstatSync(to).size : stats.size;
     }
   }
   visit(source, destination);
@@ -399,24 +408,56 @@ function newImportBackup(target, now) {
   }
 }
 
-// Puts ~/.edith back as it was after an import failed partway: removes what
-// was copied in and moves what was moved aside back. Returns false when it
-// could not, and the backup folder then still holds the user's data.
+// Record only entries the import actually created. Another program can
+// add files even to a new folder or change a copy before a later failure.
+function rememberCopy(path, copied) {
+  const stats = lstatSync(path, { bigint: true });
+  const { dev, ino, size, mtimeNs } = stats;
+  copied.push({ path, dev, ino, size, mtimeNs, directory: stats.isDirectory() });
+  return Number(size);
+}
+
 function undoImport(target, backup, copied, movedAside) {
-  try {
-    // A category that was copied into held no files and no link (or it was
-    // moved aside first), so removing it removes only what the import wrote.
-    for (const category of copied) {
-      removeTreeSync(join(target, category.path));
-      // Only a config store restored through its writer made a new .bak.
-      if (CONFIG_STORES.has(category.id) && CATEGORIES.find((entry) => entry.id === category.id)?.restore) {
-        rmSync(join(target, `${category.path}.bak`), { force: true });
+  let undone = true;
+  for (const entry of copied.reverse()) {
+    try {
+      const current = lstatSync(entry.path, { bigint: true, throwIfNoEntry: false });
+      if (!current) continue;
+      if (current.dev !== entry.dev || current.ino !== entry.ino ||
+          (!entry.directory && (current.size !== entry.size || current.mtimeNs !== entry.mtimeNs))) {
+        undone = false;
+        continue;
       }
-    }
-    for (const path of [...movedAside].reverse()) renameSync(join(backup, path), join(target, path));
-    if (backup) removeTreeSync(backup);
-    return true;
-  } catch { return false; }
+      // Only remove a folder if all its children were ours and are gone.
+      if (entry.directory) rmdirSync(entry.path);
+      else removeTreeSync(entry.path);
+    } catch { undone = false; }
+  }
+  let remaining = null;
+  for (const path of movedAside.reverse()) {
+    const to = join(target, path);
+    try {
+      if (lstatSync(to, { throwIfNoEntry: false })) { remaining = backup; continue; }
+      renameSync(join(backup, path), to);
+    } catch { remaining = backup; }
+  }
+  if (backup && !remaining) {
+    try { rmdirSync(backup); } catch { /* keep an unexpected file */ }
+  }
+  return { undone: undone && !remaining, remaining };
+}
+
+function importCategory(preview, category, target, values, copied) {
+  const to = join(target, category.path);
+  if (!values.has(category.id)) {
+    const from = join(preview.folder, preview.contentFolder, category.path);
+    checkTransferred(preview, category, transferTree(from, to, copied));
+    return;
+  }
+  const paths = localPaths(category).map((path) => join(target, path));
+  if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) throw new Error(`${category.label} changed during import.`);
+  CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), to);
+  for (const path of paths) if (existsSync(path)) rememberCopy(path, copied);
 }
 
 // Imports folder into home's ~/.edith. Throws, changing nothing, when data is
@@ -446,17 +487,13 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
       renameSync(from, join(backup, path));
       movedAside.push(path);
     }
-    for (const category of categories) {
-      copied.push(category);
-      if (values.has(category.id)) CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), join(target, category.path));
-      else checkTransferred(preview, category, transferTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path)));
-    }
+    for (const category of categories) importCategory(preview, category, target, values, copied);
   } catch (error) {
-    const undone = undoImport(target, backup, copied, movedAside);
+    const { undone, remaining } = undoImport(target, backup, copied, movedAside);
     const outcome = undone ? "Nothing was imported; your data here is as it was."
-      : backup ? `The import is incomplete. What it replaced is in ${backup}: move it back into ${target} to restore it.`
-        : `The import is incomplete: remove what it copied into ${target} (${copied.map((category) => category.path).join(", ")}) and import again.`;
-    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: undone ? null : backup });
+      : remaining ? `The import is incomplete. What it replaced is in ${remaining}. Check the files in ${target} before restoring them.`
+        : `The import is incomplete. Check for changed files in ${target} before importing again.`;
+    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: remaining });
   }
   return { imported: categories, backup, redo: redoList(categories, preview.keysIncluded, home, unusable) };
 }
