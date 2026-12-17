@@ -27,7 +27,7 @@ import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
 import { SETTINGS, settingDefinition } from "./settings-registry.js";
 import { parseConfig } from "./config.js";
-import { parseProviders } from "./providers.js";
+import { parseProviders, providerKeyIds } from "./providers.js";
 import { keyStore } from "./key-store.js";
 import { sameAddress } from "./provider-presets.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
@@ -91,9 +91,10 @@ function configWithKeys(text, store) {
 
 function providersWithKeys(text, store) {
   const saved = parseProviders(text);
-  const providers = (saved.providers ?? [])
-    .filter((provider) => provider && typeof provider.id === "string" && typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
-  const { values, unavailable } = store.readForExport(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
+  const ids = providerKeyIds(saved);
+  const providers = [...ids.keys()]
+    .filter((provider) => typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
+  const { values, unavailable } = store.readForExport(providers.map((provider) => ({ name: `provider:${ids.get(provider)}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
     binding: provider.apiUrl })), { sameBinding: sameAddress });
   providers.forEach((provider, index) => { if (values[index]) provider.apiKey = values[index]; });
   return { text: `${JSON.stringify(saved, null, 2)}\n`, unavailable };

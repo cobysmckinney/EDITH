@@ -294,6 +294,37 @@ test("the keyring fills only the matching address when exported provider ids rep
   assert.equal(saved.providers[1].apiKey, "");
 });
 
+test("an export resolves copied provider ids the same way as Settings, even at the same address", () => {
+  useStore({ keepPlainCopies: false });
+  const first = provider();
+  const second = provider({ id: first.id + "-3", apiKey: "second-fixture" });
+  const reserved = provider({ id: first.id + "-2", apiKey: "reserved-fixture" });
+  writeProvidersFile([first, second, reserved]);
+  providers.readProviders();
+  // An imported or hand-edited file repeats an id. A second copy has no key.
+  const blank = provider({ apiKey: "" });
+  writeProvidersFile([blank, { ...blank, name: "Duplicate", extra: true }, blank, { ...reserved, apiKey: "" }]);
+  const before = providersFile();
+  const shown = providers.readProviders().providers;
+  assert.deepEqual(shown.map(p => p.apiKey), [first.apiKey, second.apiKey, "", reserved.apiKey]);
+  const { folder } = exportData(join(fixture, "export-copied-ids"), { home, withKeys: true });
+  const saved = JSON.parse(readFileSync(join(folder, "edith-data", "providers.json"), "utf8"));
+  assert.deepEqual(saved.providers.map(p => p.apiKey), shown.map(p => p.apiKey));
+  assert.equal(saved.providers[1].extra, true);
+  assert.deepEqual(providersFile(), before);
+});
+
+test("an unrecognized provider cannot borrow a recognized provider's key on export", () => {
+  useStore({ keepPlainCopies: false });
+  writeProvidersFile([provider()]);
+  providers.readProviders();
+  writeProvidersFile([provider({ apiKey: "", toolMode: "future-mode" }), provider({ apiKey: "" })]);
+  const { folder } = exportData(join(fixture, "export-unknown-copy"), { home, withKeys: true });
+  const saved = JSON.parse(readFileSync(join(folder, "edith-data", "providers.json"), "utf8"));
+  assert.equal(saved.providers[0].toolMode, "future-mode");
+  assert.deepEqual(saved.providers.map(p => p.apiKey), ["", provider().apiKey]);
+});
+
 test("an export carries keys from the store only when asked, in plain text", () => {
   useStore({ keepPlainCopies: false });
   writeProvidersFile([provider()]);

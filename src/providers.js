@@ -153,7 +153,7 @@ const providersStore = (path) => defineStore({ name: "providers", path, parse: p
 // The file's provider entries: the ones this version shows, and the rest (an
 // entry it cannot read, such as a newer version's or a hand edit gone wrong,
 // and any past the limit), which every write puts back as they were.
-function storedEntries(stored) {
+function storedEntries(stored, resolvedIds = null) {
   const shown = [], kept = [];
   const entries = stored?.providers ?? [];
   const ids = new Set(entries.map((entry) => entry?.id));
@@ -173,9 +173,26 @@ function storedEntries(stored) {
         break;
       }
     }
+    resolvedIds?.set(entry, provider.id);
     shown.push(provider);
   }
   return { shown, kept };
+}
+
+// Match each raw entry to the id Settings uses for its key. An export must
+// preserve unknown fields and never trigger key migration in the source.
+// Entries this version cannot show can keep a key of their own, but must
+// never borrow the key of another entry with the same id.
+export function providerKeyIds(stored) {
+  const ids = new Map();
+  const { kept } = storedEntries(stored, ids);
+  const taken = new Set(ids.values());
+  for (const entry of kept) {
+    if (typeof entry?.id !== "string" || taken.has(entry.id)) continue;
+    ids.set(entry, entry.id);
+    taken.add(entry.id);
+  }
+  return ids;
 }
 
 // Provider keys are kept in the protected store (src/key-store.js) under
