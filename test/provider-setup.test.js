@@ -80,10 +80,10 @@ function addProvider(fields) {
 // ------------------------------------------------------------- presets --
 
 test("service presets name a base URL, a starting tool mode and where to get a key", () => {
-  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "google", "envision", "ollama", "lmstudio", "google-other"]);
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "google", "palantir", "envision-google", "envision", "ollama", "lmstudio", "google-other"]);
   for (const preset of PROVIDER_PRESETS) {
     if (preset.id === "envision" || preset.customAddress) assert.equal(preset.apiUrl, "");
-    else assert.match(preset.apiUrl, preset.dialect === "google" ? /^https:\/\/[^/]+\/v1beta$/ : /^https?:\/\/[^/]+.*\/v1$/);
+    else assert.match(preset.apiUrl, preset.id === "google" ? /^https:\/\/[^/]+\/v1beta$/ : /^https?:\/\/[^/]+.*\/v1$/);
     assert.ok(["native", "bridge"].includes(preset.toolMode));
     assert.ok(preset.keyHint.length > 10);
   }
@@ -291,6 +291,42 @@ test("a turn that failed after a tool ran still says earlier edits are not undon
   assert.match(messages(ui, "ERROR")[0], /Earlier completed edits are not undone/);
 });
 
+test("a Wingman chat on the Palantir Google proxy streams text and uses the result of a real read-only call", async () => {
+  const preset = findPreset("envision-google");
+  const provider = addProvider({ name: preset.name, dialect: preset.dialect, apiUrl: preset.apiUrl, model: preset.defaultModel });
+  const marker = "foundry-" + crypto.randomUUID() + ".txt";
+  writeFileSync(join(workspace, marker), "");
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), body: JSON.parse(init.body) });
+    const parts = requests.length === 1
+      ? [{ functionCall: { name: "list_files", args: { path: "." }, id: "listing" }, thoughtSignature: "c2ln" }]
+      : [{ text: "Fixture found." }];
+    const data = { candidates: [{ content: { parts }, finishReason: "STOP" }] };
+    return new Response("data: " + JSON.stringify(data) + "\n\n", { headers: { "content-type": "text/event-stream" } });
+  };
+  const { agent, ui } = await agentWith();
+  try {
+    agent.useChatModel({ providerId: provider.id, model: preset.defaultModel });
+    await agent.submit("List the files here.");
+    assert.deepEqual(messages(ui, "ERROR"), []);
+    assert.equal(requests.length, 2);
+    for (const request of requests) {
+      assert.equal(request.url, preset.apiUrl + "/models/" + preset.defaultModel + ":streamGenerateContent?alt=sse");
+    }
+    const parts = requests[1].body.contents.flatMap(turn => turn.parts);
+    assert.equal(parts.find(part => part.functionCall)?.thoughtSignature, "c2ln");
+    const result = parts.find(part => part.functionResponse)?.functionResponse;
+    assert.equal(result?.id, "listing");
+    assert.ok(JSON.stringify(result.response).includes(marker));
+    assert.ok(JSON.stringify(ui.events).includes("Fixture found."));
+    assert.ok(!JSON.stringify(ui.events).includes(provider.apiKey));
+  } finally {
+    await agent.quit();
+    rmSync(join(workspace, marker), { force: true });
+  }
+});
+
 // ------------------------------------------------------ the tool probe --
 
 test("the tool probe passes when the call comes back and its result is answered in text", async () => {
@@ -462,6 +498,23 @@ test("terminal setup takes a service name, and the connection check chooses the 
   answers.push("https://gateway.invalid/v1", "gw-key");
   const kept = await interactiveSetup(ui, { check: async () => assert.fail("no check with a configured tool mode") });
   assert.equal(kept.TOOL_MODE, "native");
+});
+
+test("terminal setup saves the Palantir route and accepts the editable Envision default", async () => {
+  for (const [answers, dialect, model] of [
+    [["palantir", "https://tenant.invalid", "fixture", "my-rid"], "google", "my-rid"],
+    [["palantir", "https://tenant.invalid/api/v2/llm/proxy/openai/v1", "fixture", "rid"], "openai", "rid"],
+    [["envision-google", "fixture", ""], "google", "ri.language-model-service..language-model.gemini-4-neon"],
+  ]) {
+    for (const key of ["API_URL", "API_DIALECT", "API_KEY", "MODEL", "TOOL_MODE", "MODEL_RUNTIME"]) delete process.env[key];
+    writeFileSync(CONFIG_PATH, "");
+    const ui = { pickSetting: async () => "api", ask: async () => answers.shift(), setState() {}, activity() {}, message() {} };
+    const config = await interactiveSetup(ui, { check: async () => ({ toolMode: "bridge", message: "OK" }) });
+    assert.equal(config.API_DIALECT, dialect);
+    assert.equal(config.MODEL, model);
+    assert.ok(config.API_URL.endsWith("/api/v2/llm/proxy/" + dialect + "/v1"));
+    assert.equal(answers.length, 0);
+  }
 });
 
 // ------------------------------------------- context window per model --

@@ -1,7 +1,7 @@
 // First run in three screens (#755, board M5): Welcome, Connect, and how
 // much Wingman should ask. What the screens offer and send, apart from
 // React. Pure; unit-tested in Node.
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, formKey } from '../../provider-presets.js';
+import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, presetConnection, formKey } from '../../provider-presets.js';
 import { MODE_NAMES } from '../../approval-wording.js';
 
 export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ask']);
@@ -41,7 +41,7 @@ export function missingForCheck(values) {
   if (hasResource(preset) && !connectionAddress(values)) return 'Enter the resource name.';
   if (service.id === 'envision' && !connectionAddress(values)) return 'Enter the complete Envision query URL.';
   if ((service.id === OTHER_PRESET || preset?.customAddress) && !connectionAddress(values)) return 'Enter the server address.';
-  if (!preset?.keyless && !String(values.apiKey ?? '').trim()) return 'Paste the key.';
+  if (!preset?.keyless && !String(values.apiKey ?? '').trim()) return service.id === 'palantir' || service.id === 'envision-google' ? 'Paste the Foundry token.' : 'Paste the key.';
   return '';
 }
 
@@ -53,9 +53,8 @@ export function checkFields(values, model = '') {
   const fields = { kind: service.kind, name: providerName(service), model: String(model ?? '').trim() };
   if (service.kind === 'api') {
     const preset = findPreset(service.id);
-    if (preset?.dialect) fields.dialect = preset.dialect;
     const apiUrl = connectionAddress(values);
-    Object.assign(fields, { apiUrl, apiKey: formKey(String(values.apiKey ?? ''), { preset, provider: null, apiUrl }) });
+    Object.assign(fields, presetConnection(preset, apiUrl), { apiKey: formKey(String(values.apiKey ?? ''), { preset, provider: null, apiUrl }) });
   }
   return fields;
 }

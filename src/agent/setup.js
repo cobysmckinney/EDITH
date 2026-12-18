@@ -9,7 +9,7 @@ import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
 import { keySavedNote } from "../key-store.js";
-import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForProvider, hasResource, presetAddress } from "../provider-presets.js";
+import { presetConnection, palantirAddress, PALANTIR_HINT, palantirDialect, PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForProvider, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
 const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
@@ -35,6 +35,7 @@ async function askApiUrl(ui, defaultUrl) {
       continue;
     }
     try {
+      if (preset?.id === "palantir") return { url: palantirAddress(await ui.ask(PALANTIR_HINT, false)), presetId: preset.id };
       const address = hasResource(preset) ? await askResourceAddress(ui, preset)
         : preset?.customAddress ? (await ui.ask(`${preset.name} base URL (without /models)`, false, { title: "Wingman Setup (1/3)" })).trim()
         : preset?.apiUrl ?? answer;
@@ -47,7 +48,9 @@ async function askApiUrl(ui, defaultUrl) {
 // dialect it was configured with when it is the configured address.
 function typedPreset(url, configuredUrl, configuredDialect) {
   if (isEnvisionAddress(url)) return "envision";
-  return presetForProvider({ dialect: configuredUrl && sameEndpoint(configuredUrl, url) && configuredDialect === "google" ? "google" : "openai", apiUrl: url });
+  const dialect = configuredUrl && sameEndpoint(configuredUrl, url)
+    ? configuredDialect ?? "openai" : palantirDialect(url) ?? "openai";
+  return presetForProvider({ dialect, apiUrl: url });
 }
 
 // An Azure service's address holds the resource's name.
@@ -125,7 +128,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   const answer = await askApiUrl(ui, defaultUrl);
   config.API_URL = answer.url;
   const preset = findPreset(answer.presetId ?? typedPreset(answer.url, configuredUrl, process.env.API_DIALECT?.trim() || saved.API_DIALECT));
-  config.API_DIALECT = preset?.dialect ?? "openai";
+  config.API_DIALECT = presetConnection(preset, answer.url).dialect ?? "openai";
   process.env.API_URL = config.API_URL;
 
   // A key that is already configured was entered for the configured address.
@@ -142,10 +145,17 @@ async function setupApiRuntime(ui, saved, { check }) {
     keyless ? "API key (this local server needs none: press Enter)" : `API key (masked here; ${keySavedNote()})`, {
       secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
-  if (config.API_DIALECT === "envision") checkEnvisionToken(config.API_KEY);
+  if (config.API_DIALECT === "envision" || palantirDialect(config.API_URL)) checkEnvisionToken(config.API_KEY);
   process.env.API_KEY = config.API_KEY;
 
   let model = process.env.MODEL?.trim() || saved.MODEL || "";
+  if (preset?.defaultModel || preset?.id === "palantir") {
+    const initial = (keyKept && model) || preset.defaultModel || "";
+    model = await promptConfigValue(ui, "MODEL", "Model RID", {
+      askOptions: { title: "Wingman Setup (3/3)", initial },
+      fallback: initial, emptyMessage: "Enter the full model RID.",
+    });
+  }
   if (preset?.models && !preset.models.includes(model)) model = "";
   if (!model) {
     model = await pickListedModel(ui, { dialect: config.API_DIALECT, state: "Fetching models for setup", notice: (error) => `Model listing: ${explainRequestFailure(error, { apiUrl: config.API_URL, apiKey: config.API_KEY })}`,
@@ -160,7 +170,8 @@ async function setupApiRuntime(ui, saved, { check }) {
   config.MODEL = model;
   process.env.MODEL = model;
 
-  config.TOOL_MODE = await chooseToolMode(ui, config, process.env.TOOL_MODE?.trim() || saved.TOOL_MODE, check);
+  const configuredMode = process.env.TOOL_MODE?.trim() || saved.TOOL_MODE;
+  config.TOOL_MODE = await chooseToolMode(ui, config, !keyKept && palantirDialect(config.API_URL) ? "" : configuredMode, check);
 
   // An environment-supplied key stays in the environment, never on disk.
   const { API_KEY: _key, ...persisted } = config;

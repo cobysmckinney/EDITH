@@ -8,7 +8,7 @@
 // executeLlmCall), with no retries: a check reports what happened.
 import { fetchAvailableModels, executeLlmCall } from "./api.js";
 import { apiDialect, checkEnvisionToken, envisionModel, envisionTimeout, envisionHttpError } from "./envision.js";
-import { ENVISION_MODELS } from "./provider-presets.js";
+import { palantirDialect, ENVISION_MODELS } from "./provider-presets.js";
 import { runtimeKind } from "./model-runtimes/common.js";
 import { bridgeProtocolText, BridgeProtocolError } from "./protocol.js";
 import { probeToolCalls, probeRequestOptions, probeDefinitions } from "./tool-probe.js";
@@ -169,6 +169,33 @@ async function checkEnvision(endpoint, { callModel, signal, capabilities }) {
   }
 }
 
+// A gateway may allow generation without granting access to the model list.
+// Test the entered ID directly and keep the tool verdict independent.
+async function checkGeneration(endpoint, { callModel, signal }) {
+  const result = { models: [], nativeTools: "unknown", toolMode: "bridge" };
+  try {
+    const reply = await callModel([{ role: "user", content: "Reply with OK." }], () => {}, signal, {
+      endpoint, mode: "bridge", retries: 0, timeoutMs: PROBE_TIMEOUT_MS, requireStream: true,
+    });
+    if (!reply.text?.trim() || reply.message?.tool_calls?.length) throw new Error("Expected a text reply.");
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    const failure = failureOf(error);
+    const kind = failure.kind === "other" && !failure.status ? "malformed_stream" : failure.kind;
+    const message = kind === "malformed_stream"
+      ? `${providerLabel(endpoint)} did not return a complete text stream. Check the proxy address and model ID.`
+      : describe(failure, error, endpoint);
+    const safe = redactKey(message, endpoint.apiKey);
+    return { ...result, generation: "fail", kind, message: safe, error: safe,
+      reachable: !UNREACHABLE.has(kind), auth: REJECTED.has(kind) ? "rejected" : "unknown" };
+  }
+  const tools = await toolStep(endpoint, { callModel, signal });
+  const note = tools.nativeTools === "unknown" ? "Native tool support is unconfirmed. " : "";
+  return { ...result, ...tools, generation: "pass", reachable: true, auth: "ok",
+    toolMode: tools.nativeTools === "pass" ? "native" : "bridge",
+    message: redactKey(`${endpoint.model} streamed text. ${note}${tools.message}`, endpoint.apiKey) };
+}
+
 // fields: { kind, name, apiUrl, apiKey, model } (the key already resolved by
 //   the caller: entered, or the saved one for the same address).
 // Returns { reachable, auth, models, nativeTools, toolMode, kind, message,
@@ -189,6 +216,12 @@ export async function checkProvider(fields, { listModels = fetchAvailableModels,
   };
   const dialect = kind === "api" ? apiDialect(endpoint.apiUrl, fields.dialect) : "openai";
   if (dialect === "google") endpoint.dialect = dialect;
+  const foundry = palantirDialect(endpoint.apiUrl);
+  if (foundry) checkEnvisionToken(endpoint.apiKey);
+  if (foundry && !endpoint.model) throw new Error("Enter the full Foundry model RID to test this connection.");
+  if (endpoint.model && (dialect === "google" || foundry)) {
+    return checkGeneration(endpoint, { callModel, signal });
+  }
   if (dialect === "envision") {
     return checkEnvision({ ...endpoint, dialect: "envision", toolMode: "bridge", timeoutSeconds: envisionTimeout(fields.timeoutSeconds) },
       { callModel, signal, capabilities: fields.probe === "capabilities" });
@@ -196,6 +229,7 @@ export async function checkProvider(fields, { listModels = fetchAvailableModels,
   const listed = await listStep(endpoint, { listModels, signal });
   const result = { reachable: listed.reachable, auth: listed.auth, models: listed.models, nativeTools: "unknown", toolMode: kind === "api" ? null : "bridge", kind: listed.kind };
   const notes = [listed.message || listedSummary(endpoint, listed.models)];
+  if (dialect === "google") notes.push("Enter a model ID to test streamed text and tools.");
   const stop = listed.reachable === false || listed.auth === "rejected";
   if (!stop && endpoint.model && listed.models.length && !listed.models.includes(endpoint.model)) {
     notes.push(`${endpoint.model} is not in its model list.`);

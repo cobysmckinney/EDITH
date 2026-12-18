@@ -1527,6 +1527,12 @@ try {
     assert.equal(await js("document.querySelector('.first-run-service[aria-pressed=true]')?.dataset.service"), 'openai');
     assert.equal(await js("!!document.getElementById('first-run-url')"), false, 'a preset needs no address');
     assert.equal(await js("!!document.getElementById('first-run-key')"), true, 'a preset asks for its key');
+    await js("document.querySelector('.first-run-service[data-service=palantir]').click()");
+    await until("!!document.getElementById('first-run-url')");
+    assert.equal(await js("document.getElementById('first-run-model').value"), '');
+    await js("document.querySelector('.first-run-service[data-service=envision-google]').click()");
+    await until("document.getElementById('first-run-model').value === 'ri.language-model-service..language-model.gemini-4-neon'");
+    assert.equal(await js("!!document.getElementById('first-run-url')"), false);
     // Envision offers a fixed model list even before a key or any request.
     await js("document.querySelector('.first-run-service[data-service=envision]').click()");
     await until("!!document.querySelector('select#first-run-model')");
@@ -1548,6 +1554,9 @@ try {
     await js("document.getElementById('first-run-settings').click()");
     await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
     assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
+    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision-google'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('input#provider-model')?.value === 'ri.language-model-service..language-model.gemini-4-neon'");
+    assert.equal(await js("document.querySelector('#settings-providers input[type=password]').value"), '');
     await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await until("!!document.querySelector('select#provider-model')");
     assert.equal(await js("document.querySelector('#settings-providers input[type=url]').value"), '');

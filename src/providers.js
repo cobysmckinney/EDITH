@@ -11,7 +11,7 @@ import { readSavedConfig, normalizeConfigValue, normalizeModelId, normalizeToolM
 import { isRecord } from "./is-record.js";
 import { keyStore } from "./key-store.js";
 import { apiDialect, checkEnvisionToken, envisionModel, envisionTimeout } from "./envision.js";
-import { DEFAULT_TOOL_MODE, sameAddress, ENVISION_MODELS, ENVISION_ADDED_MODELS, isEnvisionModelName } from "./provider-presets.js";
+import { DEFAULT_TOOL_MODE, palantirDialect, sameAddress, ENVISION_MODELS, ENVISION_ADDED_MODELS, isEnvisionModelName } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
 import { claudeCodeStatus, CLAUDE_CODE_SETUP_URL } from "./model-runtimes/claude-code.js";
@@ -427,6 +427,7 @@ function editedProvider(fields, state) {
     const entered = typeof fields.apiKey === 'string' ? fields.apiKey.trim() : '';
     const kept = existing && sameEndpoint(existing.apiUrl, apiUrl) ? existing.apiKey : '';
     apiKey = entered ? normalizeConfigValue('API_KEY', entered) : kept;
+    if (palantirDialect(apiUrl)) checkEnvisionToken(apiKey);
     if (dialect === "envision") {
       checkEnvisionToken(apiKey);
       if (fields.model !== undefined) envisionModel(fields.model.trim());

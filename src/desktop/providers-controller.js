@@ -21,7 +21,7 @@ import * as providerStore from "../providers.js";
 import { fetchAvailableModels } from "../api.js";
 import { checkProviderFields } from "../provider-check.js";
 import { saveConfigAsync as saveConfigFile } from "../config.js";
-import { ENVISION_TOKEN_LIMIT } from "../provider-presets.js";
+import { ENVISION_TOKEN_LIMIT, palantirDialect } from "../provider-presets.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
 // contextTokens: the chosen model's context window ('' clears it);
@@ -37,9 +37,10 @@ const VERIFIED_MS = 15 * 60_000;
 
 function validateFields(fields, checking = false) {
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Invalid provider.");
+  const foundry = fields.dialect === "envision" || palantirDialect(fields.apiUrl);
   for (const [key, value] of Object.entries(fields)) {
     if (checking && key === "probe" && value === "capabilities" && fields.kind === "api" && fields.dialect === "envision") continue;
-    const max = key === "apiKey" && fields.dialect === "envision" ? ENVISION_TOKEN_LIMIT : 4096;
+    const max = key === "apiKey" && foundry ? ENVISION_TOKEN_LIMIT : 4096;
     if (!PROVIDER_FIELDS.has(key) || (checking && SAVE_ONLY_FIELDS.has(key)) || typeof value !== "string" || value.length > max) {
       throw new Error("Invalid provider.");
     }

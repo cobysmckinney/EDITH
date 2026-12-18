@@ -1,5 +1,5 @@
-// Foundry Ontology v2 Logic query. Only this pinned operation can receive
-// an Envision token. The caller owns the deadline, routing and retry budget.
+// Foundry Ontology v2 Logic query. Only this pinned operation receives
+// the token saved for this query. The caller owns the deadline, routing and retry budget.
 import crypto from "node:crypto";
 import { API_DIALECTS, ENVISION_MESSAGE_BYTES, ENVISION_TOKEN_LIMIT, ENVISION_TIMEOUT_SECONDS, isEnvisionModelName } from "./provider-presets.js";
 import { classifyRequestFailure } from "./request-failure.js";
@@ -47,7 +47,7 @@ export function envisionModel(model) {
 
 export function checkEnvisionToken(token) {
   if (typeof token !== "string" || token.length > ENVISION_TOKEN_LIMIT || !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
-    throw new Error("Enter one Envision token without spaces or the Bearer prefix (up to 32,768 characters).");
+    throw new Error("Enter one Foundry token without spaces or the Bearer prefix (up to 32,768 characters).");
   }
 }
 

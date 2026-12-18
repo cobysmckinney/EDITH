@@ -58,7 +58,7 @@ test("the provider and account settings are in the forms their tabs show", () =>
   const accounts = readFileSync(new URL("../src/desktop/renderer/ConnectionsSettings.jsx", import.meta.url), "utf8");
   assert.match(panel, /id === 'models' && <ProvidersSettings/);
   assert.match(panel, /id === 'connections' && <ConnectionsSettings/);
-  const formOf = { API_DIALECT: /preset\.dialect/, MODEL_RUNTIME: /kind === 'codex'|values\.kind/, API_URL: /values\.apiUrl/, API_KEY: /apiKey/, TOOL_MODE: /values\.toolMode/ };
+  const formOf = { API_DIALECT: /presetConnection\(preset, values\.apiUrl\)/, MODEL_RUNTIME: /kind === 'codex'|values\.kind/, API_URL: /values\.apiUrl/, API_KEY: /apiKey/, TOOL_MODE: /values\.toolMode/ };
   for (const setting of SETTINGS.filter((entry) => !entry.field && entry.changedIn?.startsWith("Settings, "))) {
     const tab = tabNamed(setting.changedIn);
     if (tab === "models") assert.match(providers, formOf[setting.key] ?? /^$/, setting.key);
