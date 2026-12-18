@@ -1,9 +1,14 @@
 // The services the provider editor offers by name, so a provider can be added
 // by choosing one and pasting a key instead of typing a base URL. Pure data
 // and lookups: the desktop renderer and the main process both import it.
-//   apiUrl:    blank for a locally supplied query, otherwise the OpenAI-compatible base URL (without /chat/completions);
-//              {resource} in it stands for the name of the user's own
-//              resource (Azure), which the form asks for;
+//   apiUrl:    blank for an address the person supplies (customAddress, or
+//              Envision's query), otherwise the base URL: OpenAI-compatible
+//              (without /chat/completions), or for the Google dialect the
+//              Gemini API's (without /models); {resource} in it stands for
+//              the name of the user's own resource (Azure), which the form
+//              asks for;
+//   dialect:   the request format, when it is not OpenAI's (API_DIALECTS);
+//   customAddress: the form asks for the address (any server of the dialect);
 //   toolMode:  the tool mode to start with until a connection check says
 //              otherwise (src/provider-check.js);
 //   keyless:   a local server that takes no key (Wingman saves a placeholder);
@@ -17,6 +22,16 @@ export const DEFAULT_TOOL_MODE = "bridge";
 
 // What a keyless local server is sent as its key: the SDK requires one.
 export const PLACEHOLDER_KEY = "not-needed";
+
+// The request formats a provider's API may speak (apiDialect, src/envision.js):
+// OpenAI's chat completions, Google's Gemini API (src/google-api.js), and the
+// Envision query. A provider saved without one is OpenAI-compatible.
+export const API_DIALECTS = Object.freeze(["openai", "google", "envision"]);
+
+// Google's own Gemini API. Any server that speaks the same API is added as
+// "Other (Google-compatible)" with its own address.
+export const GOOGLE_API_URL = "https://generativelanguage.googleapis.com/v1beta";
+export const OTHER_GOOGLE_PRESET = "google-other";
 
 // Envision's built-in models. A provider may add up to
 // ENVISION_ADDED_MODELS more, each saved only after a query with it answered.
@@ -49,12 +64,16 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "In the Azure Government portal (portal.azure.us), open the Azure OpenAI resource, Keys and Endpoint. The model ID is your deployment's name." }),
   Object.freeze({ id: "anthropic", name: "Anthropic", apiUrl: "https://api.anthropic.com/v1", toolMode: "native", keyless: false,
     keyHint: "Create a key in the Claude Console (platform.claude.com), under API keys. Reached through its OpenAI-compatible endpoint." }),
+  Object.freeze({ id: "google", name: "Google Gemini", apiUrl: GOOGLE_API_URL, dialect: "google", toolMode: "native", keyless: false,
+    keyHint: "Create a key in Google AI Studio (aistudio.google.com), under Get API key. Reached through Google's own Gemini API." }),
   Object.freeze({ id: "envision", name: "Envision", apiUrl: "", dialect: "envision", models: ENVISION_MODELS,
     toolMode: "bridge", keyless: false, keyHint: "Enter your Envision query URL and bearer token. Leave out the Bearer prefix." }),
   Object.freeze({ id: "ollama", name: "Ollama", apiUrl: "http://localhost:11434/v1", toolMode: "bridge", keyless: true,
     keyHint: "Runs on this computer and needs no key. Start Ollama and pull a model first." }),
   Object.freeze({ id: "lmstudio", name: "LM Studio", apiUrl: "http://localhost:1234/v1", toolMode: "bridge", keyless: true,
     keyHint: "Runs on this computer and needs no key. Start LM Studio's local server and load a model first." }),
+  Object.freeze({ id: OTHER_GOOGLE_PRESET, name: "Other (Google-compatible)", apiUrl: "", dialect: "google", customAddress: true, toolMode: "native", keyless: false,
+    keyHint: "Any server that speaks Google's Gemini API (generateContent): its base address, without /models, and its key, sent as x-goog-api-key." }),
 ]);
 
 // "Other (OpenAI-compatible)": the plain address and key fields.
@@ -89,7 +108,20 @@ export function formKey(entered, { preset, provider, apiUrl }) {
 
 // The preset a saved address belongs to, or OTHER_PRESET.
 export function presetForUrl(apiUrl) {
-  return PROVIDER_PRESETS.find((preset) => hasResource(preset) ? Boolean(resourceOf(preset, apiUrl)) : sameAddress(preset.apiUrl, apiUrl))?.id ?? OTHER_PRESET;
+  return PROVIDER_PRESETS.find((preset) => presetReaches(preset, apiUrl))?.id ?? OTHER_PRESET;
+}
+
+function presetReaches(preset, apiUrl) {
+  return hasResource(preset) ? Boolean(resourceOf(preset, apiUrl)) : Boolean(preset.apiUrl) && sameAddress(preset.apiUrl, apiUrl);
+}
+
+// The editor's service for a saved API provider: the preset of its dialect
+// that reaches its address, else that dialect's choice for any other server.
+//   provider: { dialect, apiUrl } (no dialect: OpenAI-compatible).
+export function presetForProvider({ dialect = "openai", apiUrl = "" } = {}) {
+  if (dialect === "envision") return "envision";
+  const preset = PROVIDER_PRESETS.find((entry) => (entry.dialect ?? "openai") === dialect && presetReaches(entry, apiUrl));
+  return preset?.id ?? (dialect === "google" ? OTHER_GOOGLE_PRESET : OTHER_PRESET);
 }
 
 // ------------------------------------------------ resource addresses --

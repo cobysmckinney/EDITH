@@ -3,13 +3,15 @@
 // can do about it. Pure: it reads the SDK error's status, its code and the
 // codes in its cause chain (ECONNREFUSED, ENOTFOUND, certificate errors), and
 // the provider's reply only to recognise a context-window overflow and the
-// limit it states. The provider's text is never part of the kind, which is
+// limit it states, and a key Google refuses with HTTP 400. The provider's text is never part of the kind, which is
 // all diagnostics and incident packs keep (src/diagnostics.js).
 import { validWindowTokens } from "./context-window.js";
 
 const TLS_CODES = /^(?:CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT|ERR_TLS_|ERR_SSL_)/;
 const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_FAIL"]);
 const REFUSED_CODES = new Set(["ECONNREFUSED"]);
+// Google's Gemini API answers a key it does not accept with 400, not 401.
+const KEY_REJECTED_TEXT = /\bAPI_KEY_INVALID\b|\bAPI key not valid\b/i;
 const OVERFLOW_TEXT = /context[_ ]length[_ ]exceeded|maximum context length|context (?:window|size|length)|prompt is too long|too many (?:input )?tokens|maximum number of tokens|exceeds? the (?:model's )?(?:available )?context/i;
 // Where the common servers state their limit: OpenAI, vLLM and OpenRouter
 // ("maximum context length is N tokens"), llama.cpp ("context size (N
@@ -91,7 +93,7 @@ export function classifyRequestFailure(error) {
     return result("other");
   }
   if ([400, 413, 422].includes(status) && OVERFLOW_TEXT.test(text)) return result("context_overflow", { limit: statedContextLimit(text) });
-  if (status === 401) return result("authentication");
+  if (status === 401 || (status === 400 && KEY_REJECTED_TEXT.test(text))) return result("authentication");
   if (status === 402) return result("payment_required");
   if (status === 403) return result("permission_denied");
   if (status === 404) return result(/model/i.test(text) ? "model_not_found" : "not_found");

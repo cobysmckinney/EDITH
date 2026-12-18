@@ -41,7 +41,7 @@ function describe(failure, error, endpoint) {
 // The listing step: { reachable, auth, models, kind, message }.
 async function listStep(endpoint, { listModels, signal }) {
   try {
-    const listed = await listModels(signal, endpoint.apiUrl, endpoint.apiKey, LIST_TIMEOUT_MS, endpoint.kind);
+    const listed = await listModels(signal, endpoint.apiUrl, endpoint.apiKey, LIST_TIMEOUT_MS, endpoint.kind, endpoint.dialect);
     const models = (Array.isArray(listed) ? listed : []).filter((id) => typeof id === "string" && id.length > 0 && id.length <= 200).slice(0, MAX_MODELS);
     return { reachable: true, auth: "ok", models, kind: "", message: "" };
   } catch (error) {
@@ -58,7 +58,7 @@ async function listStep(endpoint, { listModels, signal }) {
     }
     if (failure.kind === "not_found") {
       return { reachable: true, auth: "unknown", models: [], kind: failure.kind,
-        message: `${name} answered, but has no model list at this address${failure.status ? ` (HTTP ${failure.status})` : ""}. Check the address; most servers expect it to end in /v1. You can still type a model ID.` };
+        message: `${name} answered, but has no model list at this address${failure.status ? ` (HTTP ${failure.status})` : ""}. Check the address; ${endpoint.dialect === "google" ? "a Google-compatible one usually ends in /v1beta" : "most servers expect it to end in /v1"}. You can still type a model ID.` };
     }
     return { reachable: endpoint.kind === "api" ? "unknown" : false, auth: "unknown", models: [], kind: failure.kind,
       message: endpoint.kind === "api" ? describe(failure, error, endpoint) : String(error?.message ?? error) };
@@ -74,7 +74,7 @@ const CHECK_INSTRUCTIONS = "You are Wingman, a general-purpose AI agent. This re
 // without, and instructionRole "user" says Wingman should send its
 // instructions as user text ("" when the message was taken).
 async function toolStep(endpoint, { callModel, signal }) {
-  const { role } = modelProfile({ kind: "api", apiUrl: endpoint.apiUrl, model: endpoint.model }, { toolMode: "native" }).layout;
+  const { role } = modelProfile({ kind: "api", dialect: endpoint.dialect, apiUrl: endpoint.apiUrl, model: endpoint.model }, { toolMode: "native" }).layout;
   if (role === "user") return probeStep(endpoint, { callModel, signal, instructions: [] });
   try {
     const step = await probeStep(endpoint, { callModel, signal, instructions: [{ role, content: CHECK_INSTRUCTIONS }], rethrowRefusal: true });
@@ -187,7 +187,9 @@ export async function checkProvider(fields, { listModels = fetchAvailableModels,
     apiUrl: kind === "api" ? String(fields?.apiUrl ?? "") : "", apiKey: kind === "api" ? String(fields?.apiKey ?? "") : "",
     model: typeof fields?.model === "string" ? fields.model.trim() : "",
   };
-  if (kind === "api" && apiDialect(endpoint.apiUrl, fields.dialect) === "envision") {
+  const dialect = kind === "api" ? apiDialect(endpoint.apiUrl, fields.dialect) : "openai";
+  if (dialect === "google") endpoint.dialect = dialect;
+  if (dialect === "envision") {
     return checkEnvision({ ...endpoint, dialect: "envision", toolMode: "bridge", timeoutSeconds: envisionTimeout(fields.timeoutSeconds) },
       { callModel, signal, capabilities: fields.probe === "capabilities" });
   }

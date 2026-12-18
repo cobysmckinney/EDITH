@@ -1,6 +1,6 @@
 # Providers and models
 
-Wingman uses the official `openai` JavaScript SDK for OpenAI and OpenAI-compatible endpoints (OpenRouter, Open WebUI, vLLM, a gateway at work). It also supports the Envision Foundry query and local Codex or Claude Code sign-ins. Credentials stay in Wingman's main process, outside the desktop window. The SDK handles HTTP and streaming; Wingman checks each reply and its tool calls before running anything.
+Wingman uses the official `openai` JavaScript SDK for OpenAI and OpenAI-compatible endpoints (OpenRouter, Open WebUI, vLLM, a gateway at work), and for Google's Gemini API and servers compatible with it. It also supports the Envision Foundry query and local Codex or Claude Code sign-ins. Credentials stay in Wingman's main process, outside the desktop window. The SDK handles HTTP and streaming; Wingman checks each reply and its tool calls before running anything.
 
 ## Adding a provider
 
@@ -15,14 +15,23 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 | Azure OpenAI (`azure`) | `https://<resource>.openai.azure.com/openai/v1` | The resource's Keys and Endpoint page in the Azure portal. |
 | Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
 | Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
+| Google Gemini (`google`) | `https://generativelanguage.googleapis.com/v1beta` | From Google AI Studio (aistudio.google.com), Get API key. |
 | Envision (`envision`) | Approved Foundry query URL, supplied locally | Envision bearer token, without the `Bearer` prefix. |
 | Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
 | LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
+| Other (Google-compatible) (`google-other`) | The server's Gemini API base address, without `/models` | The server's key. |
 
 - **Azure OpenAI** asks for the resource's name and builds the address of its v1 API from it. The model ID is the name of a deployment in that resource, not the model's own name. Choose the Government service for a resource in Azure Government (`openai.azure.us`).
 - **Anthropic** is reached through its OpenAI-compatible endpoint, which takes native tool calls.
 - **Ollama and LM Studio** run on this computer and need no key: leave it blank and Wingman sends a placeholder. They start in the text bridge; when one is added with a model, Wingman first checks whether native tool calls get through and uses native mode if they do (unless you chose a tool mode yourself).
 - **Other (OpenAI-compatible)** takes any address and key. For a server there that needs no key, enter any placeholder.
+- **Google Gemini** and **Other (Google-compatible)** speak Google's Gemini API instead of OpenAI's; see [Google Gemini API](#google-gemini-api).
+
+## Google Gemini API
+
+Choose **Google Gemini** under Service to use Google's own API with a key from Google AI Studio, or **Other (Google-compatible)** for any other server that speaks the same API (a company gateway or proxy in front of Gemini), with its base address, which usually ends in `/v1beta`. Wingman sends the key in the `x-goog-api-key` header, never in the address, lists the models that offer `generateContent` (with their context windows) from `GET /models`, and streams replies from `streamGenerateContent`. Requests go through the same client as OpenAI's, with the same timeouts, retries and reply checks.
+
+Native tool calls are on by default: Wingman sends each tool's JSON Schema as `parametersJsonSchema`, and **Check connection** confirms that a tool call and its result get through. A server that does not take them is switched to the text bridge. Gemini's thought signatures are kept with each reply and sent back with its tool calls, as Gemini 3 models require. Thought summaries are shown while the model works, but not saved. Images are sent inline. Temperature, top-p and the output cap apply as set; reasoning effort is sent as Gemini's thinking level, which Gemini 3 models take. Vertex AI, which signs in with Google Cloud credentials instead of a key, is not supported directly; reach it through a gateway that takes a key.
 
 ## Envision
 
@@ -50,7 +59,7 @@ A 401 means the token was rejected. For a 403, check access to the query. A 404 
 
 ## Provider profiles
 
-Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic), **Envision** (fixed text bridge), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider.
+Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic, Google Gemini), **Envision** (fixed text bridge), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider.
 
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.wingman/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 

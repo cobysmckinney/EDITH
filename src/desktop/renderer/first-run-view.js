@@ -6,8 +6,9 @@ import { MODE_NAMES } from '../../approval-wording.js';
 
 export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ask']);
 
-// The services Connect offers, in order: the API presets, any other
-// OpenAI-compatible server, then the two local sign-ins.
+// The services Connect offers, in order: the API presets (Google-compatible
+// servers among them), any other OpenAI-compatible server, then the two
+// local sign-ins.
 //   kind: the provider's connection ('api', 'codex' or 'claude').
 export const FIRST_RUN_SERVICES = Object.freeze([
   ...PROVIDER_PRESETS.map(preset => Object.freeze({ id: preset.id, name: preset.name, kind: 'api' })),
@@ -26,8 +27,9 @@ export const BLANK_CONNECTION = Object.freeze({ service: FIRST_RUN_SERVICES[0].i
 export function connectionAddress(values) {
   const service = serviceOf(values.service);
   if (service.kind !== 'api') return '';
-  if (service.id === OTHER_PRESET || service.id === 'envision') return String(values.apiUrl ?? '').trim();
-  return presetAddress(findPreset(service.id), values.resource);
+  const preset = findPreset(service.id);
+  if (service.id === OTHER_PRESET || service.id === 'envision' || preset?.customAddress) return String(values.apiUrl ?? '').trim();
+  return presetAddress(preset, values.resource);
 }
 
 // What still has to be filled before Test can run, in words, or '' when
@@ -38,7 +40,7 @@ export function missingForCheck(values) {
   const preset = findPreset(service.id);
   if (hasResource(preset) && !connectionAddress(values)) return 'Enter the resource name.';
   if (service.id === 'envision' && !connectionAddress(values)) return 'Enter the complete Envision query URL.';
-  if (service.id === OTHER_PRESET && !connectionAddress(values)) return 'Enter the server address.';
+  if ((service.id === OTHER_PRESET || preset?.customAddress) && !connectionAddress(values)) return 'Enter the server address.';
   if (!preset?.keyless && !String(values.apiKey ?? '').trim()) return 'Paste the key.';
   return '';
 }
@@ -81,7 +83,7 @@ export function saveFields(values, check) {
 function providerName(service) {
   if (service.kind === 'codex') return 'Codex';
   if (service.kind === 'claude') return 'Claude Code';
-  return service.id === OTHER_PRESET ? '' : service.name;
+  return service.id === OTHER_PRESET || findPreset(service.id)?.customAddress ? '' : service.name;
 }
 
 // Whether a check result lets Continue go on: the address answered and the

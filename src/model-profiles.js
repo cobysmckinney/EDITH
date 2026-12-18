@@ -8,10 +8,11 @@
 //   runtime-claude  the Claude Code sign-in runtime (src/model-runtimes/claude.js)
 //   runtime-codex   the Codex sign-in runtime (src/model-runtimes/codex.js)
 //   openai-api      the API of a cloud service Wingman knows (OpenAI, Azure
-//                   OpenAI, OpenRouter, Anthropic): system and developer
-//                   messages work as documented
-//   gateway         an OpenAI-compatible address Wingman does not know, which
-//                   may drop history or system messages
+//                   OpenAI, OpenRouter, Anthropic, Google's Gemini API):
+//                   system and developer messages work as documented
+//   gateway         an address Wingman does not know (OpenAI- or
+//                   Google-compatible), which may drop history or system
+//                   messages
 //   local           a model server on this computer or this network (Ollama,
 //                   LM Studio, an Open WebUI on the LAN)
 // detected from the preset or address (detectProfileId), unless the person
@@ -95,14 +96,14 @@ const PROFILES = Object.freeze({
 // What each preset of the provider editor (src/provider-presets.js) is.
 const PRESET_PROFILES = Object.freeze({
   openai: "openai-api", azure: "openai-api", "azure-government": "openai-api", openrouter: "openai-api", anthropic: "openai-api",
-  envision: "envision", ollama: "local", lmstudio: "local",
+  google: "openai-api", envision: "envision", ollama: "local", lmstudio: "local",
 });
 
 // One line per profile for Settings, AI model.
 export const PROFILE_DESCRIPTIONS = Object.freeze({
   "runtime-claude": "The Claude Code sign-in on this computer.",
   "runtime-codex": "The Codex sign-in on this computer.",
-  "openai-api": "A cloud service's own API, such as OpenAI, Azure OpenAI, OpenRouter or Anthropic.",
+  "openai-api": "A cloud service's own API, such as OpenAI, Azure OpenAI, OpenRouter, Anthropic or Google Gemini.",
   "envision": "Text only. Wingman sends a self-contained request and receives one complete reply.",
   "gateway": "An address Wingman does not know, such as a company gateway. Wingman keeps each request self-contained.",
   "local": "A model server on this computer or your network, such as Ollama, LM Studio or Open WebUI.",

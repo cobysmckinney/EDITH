@@ -80,10 +80,10 @@ function addProvider(fields) {
 // ------------------------------------------------------------- presets --
 
 test("service presets name a base URL, a starting tool mode and where to get a key", () => {
-  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "envision", "ollama", "lmstudio"]);
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "google", "envision", "ollama", "lmstudio", "google-other"]);
   for (const preset of PROVIDER_PRESETS) {
-    if (preset.id === "envision") assert.equal(preset.apiUrl, "");
-    else assert.match(preset.apiUrl, /^https?:\/\/[^/]+.*\/v1$/);
+    if (preset.id === "envision" || preset.customAddress) assert.equal(preset.apiUrl, "");
+    else assert.match(preset.apiUrl, preset.dialect === "google" ? /^https:\/\/[^/]+\/v1beta$/ : /^https?:\/\/[^/]+.*\/v1$/);
     assert.ok(["native", "bridge"].includes(preset.toolMode));
     assert.ok(preset.keyHint.length > 10);
   }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
-import { ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
 const api = window.wingman;
@@ -13,7 +13,7 @@ const SHOWN_MODELS = 200;
 function initialValues(provider) {
   if (!provider) return BLANK;
   const model = provider.models[0] ?? '';
-  const service = (provider.kind ?? 'api') === 'api' ? provider.dialect === 'envision' ? 'envision' : presetForUrl(provider.apiUrl) : OTHER_PRESET;
+  const service = (provider.kind ?? 'api') === 'api' ? presetForProvider(provider) : OTHER_PRESET;
   return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
     apiKey: '', timeoutSeconds: String(provider.timeoutSeconds ?? ENVISION_TIMEOUT_SECONDS), envisionModels: provider.addedModels ?? [], model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
 }
@@ -103,6 +103,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const checks = useRef(0);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const envision = preset?.dialect === 'envision';
+  const google = preset?.dialect === 'google';
+  // An address the person types: any OpenAI- or Google-compatible server.
+  const typedAddress = !preset || preset.customAddress;
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => { checks.current++; change(key, value); setCheck(null); setModels(null); };
@@ -114,7 +117,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const chooseService = service => {
     checks.current++;
     const next = findPreset(service);
-    setValues(previous => ({ ...previous, service, apiUrl: next ? presetAddress(next, previous.resource) : previous.service === OTHER_PRESET ? previous.apiUrl : '',
+    // A typed address stays while the choice is still one for a typed address.
+    const typed = id => !findPreset(id) || findPreset(id).customAddress;
+    setValues(previous => ({ ...previous, service, apiUrl: !typed(service) ? presetAddress(next, previous.resource) : typed(previous.service) ? previous.apiUrl : '',
       toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: next?.models?.[0] ?? '', apiKey: '', profile: '', contextTokens: '',
       envisionModels: provider?.addedModels ?? [] }));
     setCheck(null); setModels(null); setModeChosen(false);
@@ -130,7 +135,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const connectionFields = model => {
     const fields = { kind: values.kind, name: values.name || preset?.name || '', model: model ?? '' };
     if (values.kind === 'api') Object.assign(fields, { apiUrl: values.apiUrl, apiKey: keyToSend() });
-    if (envision) Object.assign(fields, { dialect: preset.dialect, timeoutSeconds: values.timeoutSeconds });
+    if (preset?.dialect) fields.dialect = preset.dialect;
+    if (envision) fields.timeoutSeconds = values.timeoutSeconds;
     if (provider) fields.id = provider.id;
     return fields;
   };
@@ -188,7 +194,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const checking = Boolean(check?.running);
   // The model profile (src/model-profiles.js): detected from the address
   // as typed, unless one is chosen.
-  const profiles = profileView({ kind: values.kind, apiUrl: values.apiUrl, profile: values.profile || null });
+  const profiles = profileView({ kind: values.kind, dialect: preset?.dialect, apiUrl: values.apiUrl, profile: values.profile || null });
   const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
   return <form className="editor" onSubmit={submit} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}>
     <h2>{provider ? `Edit ${provider.name}` : 'Add a provider'}</h2>
@@ -213,8 +219,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       {envision && <div className="wide"><Field label="Envision query URL" hint="Paste the complete HTTPS address, including the version. Wingman verifies the address before sending your token.">
         <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} autoComplete="off" spellCheck={false} required />
       </Field></div>}
-      {!preset && <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions. Most end in /v1.">
-        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" required />
+      {typedAddress && <div className="wide"><Field label="API endpoint" hint={google ? 'Google-compatible base URL, without /models. Most end in /v1beta.' : 'OpenAI-compatible base URL, without /chat/completions. Most end in /v1.'}>
+        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder={google ? 'https://example.com/v1beta' : 'https://example.com/v1'} required />
       </Field></div>}
       {hasResource(preset) && <div className="wide"><Field label="Resource name" hint={values.apiUrl ? `Endpoint: ${values.apiUrl}` : `The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
         <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
@@ -340,7 +346,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.kind === 'claude' && view.claudeCode && !view.claudeCode.installed && <span className="tag tag-rose" title={view.claudeCode.problem}>Claude Code not installed</span>}
               {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
-            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.dialect === 'envision' ? `Envision · ${provider.timeoutSeconds}s timeout` : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
+            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.dialect === 'envision' ? `Envision · ${provider.timeoutSeconds}s timeout` : provider.dialect === 'google' ? `Google API · ${provider.apiUrl}` : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
             {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"
