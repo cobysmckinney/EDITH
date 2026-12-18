@@ -1,0 +1,1 @@
+In this beta’s Claude Code checks, all three research runs read every page. One reply lacked a complete set of source addresses and another missed the expected “first Tuesday” wording for the pickup day. Double-check dates and links against the sources.
