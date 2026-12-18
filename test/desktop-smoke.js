@@ -1686,6 +1686,21 @@ try {
       assert.equal(confirmation.defaultId, 0);
       assert.match(confirmation.message, /desktop\.example\.invalid.*3389/);
       await until("document.getElementById('rdp-address')?.value === 'desktop.example.invalid'");
+      confirmation = null;
+      await fill('#rdp-address', '[2001:db8::1]:3392');
+      await until("document.getElementById('rdp-port').value === '3392'");
+      await fill('#rdp-port', '3393');
+      await until("document.getElementById('rdp-address').value === '2001:db8::1'");
+      await fill('#rdp-port', '65536');
+      await js("document.getElementById('rdp-connect').click()");
+      await until("document.querySelector('#rdp-panel [role=alert]')?.textContent.includes('65535')");
+      assert.equal(confirmation, null);
+      await fill('#rdp-address', 'desktop.example.invalid:3391');
+      await until("document.querySelector('#rdp-panel .rdp-policy')?.textContent.includes('Production')");
+      await js("document.querySelector('#rdp-panel form').requestSubmit()");
+      await waitFor(() => Boolean(confirmation));
+      assert.match(confirmation.message, /desktop\.example\.invalid on port 3391/);
+      await until("document.getElementById('rdp-address')?.value === 'desktop.example.invalid' && document.getElementById('rdp-port')?.value === '3391'");
     } finally { dialog.showMessageBox = previous; }
     const chatId = await selectedChat();
     const simulate = (phase, overrides) => window.webContents.send('wingman:event', { type: 'rdp-state', chatId,
@@ -1710,6 +1725,7 @@ try {
     await fill('#input', '');
     simulate('ended', { reason: 8711 });
     await until("document.querySelector('#rdp-panel [role=alert]')?.textContent.includes('smart card is blocked')");
+    assert.equal(await js("document.getElementById('rdp-connect').textContent.trim()"), 'Connect');
     await fill('#rdp-address', 'new.example.invalid');
     await until("!document.querySelector('#rdp-panel [role=alert]')");
     simulate('signed-in', { id: 1000, address: 'new.example.invalid' });
@@ -1717,12 +1733,19 @@ try {
     await js("document.querySelector('#rdp-panel .rdp-work button').click()");
     await until("document.getElementById('input').value.includes('new.example.invalid')");
     await fill('#input', '');
-    simulate('ended', { id: 1000, address: 'new.example.invalid' });
     removeHost(host.name);
     await js("document.getElementById('panel-browser').click()");
     await until("!!document.getElementById('browser-panel')");
+    simulate('ended', { id: 1000, address: 'new.example.invalid', port: 3391, reason: 264 });
+    await until("document.querySelector('.toast')?.textContent.includes('Remote Desktop disconnected')");
+    assert.doesNotMatch(await js("document.querySelector('.toast').textContent"), /new\.example|264/);
     await js("document.getElementById('panel-rdp').click()");
-    await until("!!document.getElementById('rdp-panel')");
+    await until("document.querySelector('#rdp-panel [role=alert]')?.textContent.includes('Windows code 264')");
+    assert.equal(await js("document.getElementById('rdp-connect').textContent.trim()"), 'Try again');
+    assert.equal(await js("document.getElementById('rdp-port').value"), '3391');
+    simulate('ended', { id: 1001, port: 3392 });
+    await until("document.getElementById('rdp-connect')?.textContent.trim() === 'Reconnect'");
+    assert.equal(await js("document.getElementById('rdp-port').value"), '3392');
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('rdp-panel')");
   }

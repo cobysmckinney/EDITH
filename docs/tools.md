@@ -128,7 +128,9 @@ Windows only; the tool groups load on demand: scripts (the script library and `c
 
 ### Remote Desktop and CAC sign-in
 
-On Windows, open **RDP** beside the chat. Choose a saved Windows host or enter its DNS name and RDP port (normally 3389). Prefer the full name on its server certificate. Wingman can also request this panel for an inventory host with `open_remote_desktop` in the foreground chat. It waits up to five minutes for sign-in. Scheduled runs and subagents cannot request a session.
+On Windows, open **RDP** beside the chat. Choose a saved Windows host or enter its DNS name. Prefer the full name on its server certificate. The default port is 3389. An inline port in `pc.example.org:3391` or `[2001:db8::1]:3391` overrides the port field. Without brackets, an IPv6 address is always treated as the entire computer address.
+
+Wingman can also request this panel for an inventory host with `open_remote_desktop` in the foreground chat. It waits up to five minutes for sign-in. Scheduled runs and subagents cannot request a session.
 
 Check the destination in the confirmation window. Connecting redirects your smart card to that computer. Select the CAC sign-in certificate in Windows Security and enter the PIN there. The Windows client controls the available sign-in methods. Enforcing smart-card-only sign-in requires host policy. Wingman does not collect the PIN, read the desktop or type into it.
 

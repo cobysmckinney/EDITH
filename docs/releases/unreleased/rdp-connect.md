@@ -1,0 +1,1 @@
+On Windows, paste a computer and port together in Remote Desktop, such as `pc.example.org:3391`. If a connection drops, you can reconnect from the same panel without retyping the destination. Windows still handles sign-in.
