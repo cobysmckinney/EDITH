@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+export { relatedMemories } from '../memory.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';

@@ -340,6 +340,7 @@ const METHODS = [
   {"path":"subagents.remove","channel":"subagent-delete","params":[{"name":"name","check":["string"]}],"invalid":"Invalid subagent."},
   {"path":"customTools","channel":"custom-tools","params":[]},
   {"path":"memories","channel":"memories","params":[]},
+  {"path":"relatedMemories","channel":"memory-related","params":[{"name":"query","check":["string",{"nonBlank":true,"max":512}]}],"invalid":"Invalid memory query."},
   {"path":"saveMemory","channel":"memory-save","params":[{"name":"fields","check":["plainObject"]}],"invalid":"Invalid memory."},
   {"path":"deleteMemory","channel":"memory-delete","params":[{"name":"name","check":["string",{"min":1,"max":64}]},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid memory."},
   {"path":"undoMemory","channel":"memory-undo","params":[{"name":"name","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid memory."},

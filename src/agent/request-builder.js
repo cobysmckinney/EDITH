@@ -11,7 +11,7 @@ import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPro
 import { describeContextBudget } from "../context-window.js";
 import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
-import { memorySnapshot, memoryChangesText, memoryView } from "../memory.js";
+import { memorySnapshot, memoryChangesText, memoryView, prepareMemorySearch } from "../memory.js";
 import { featureContextCategories, featureTurnNotes, featureMemoryNotes, featureObservationKey } from "../features/index.js";
 import { stubStaleObservations } from "../stale-observations.js";
 import { imageMessagePath } from "../agent-tools.js";
@@ -152,6 +152,10 @@ export function installRequestBuilder(ctx) {
   // history is never compacted to make room for one.
   async function buildTurnRequest(turn) {
     const { history, mode, tunables } = turn;
+    if (turn.depth === 0 && !turn.memoryGeneration) {
+      await prepareMemorySearch(turn.userText, turn.signal);
+      ctx.checkTurn(turn);
+    }
     const { build } = turn.requestContext();
     // Loaded tool groups can change between rounds, so this is per request.
     const providerTools = turn.toolset.requestTools().provider;

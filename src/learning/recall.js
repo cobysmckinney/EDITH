@@ -1,5 +1,5 @@
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
-import { memoryDate, memoryPassage, recallQuery, recallTerms } from "../memory-recall.js";
+import { matchesOnlyScope, memoryDate, memoryPassage, recallQuery } from "../memory-recall.js";
 import { redactText } from "./redact.js";
 import { oneLine } from "../plain-text.js";
 
@@ -21,20 +21,20 @@ function chooseMemories(userText, memories, needed) {
   const chosen = new Map();
   const bodies = new Set();
   const byName = new Map(memories.map(memory => [memory.name, memory]));
-  for (const { memory, matched, matches, coverage, partner } of rankMemories(userText, memories)) {
-    if (coverage < needed || chosen.has(memory.name)) continue;
-    // A multi-word scope alone says nothing about the topic.
-    const scopeTerms = recallTerms([memory.project, memory.application].join(" "));
-    if (matches.every(term => scopeTerms.includes(term))) continue;
+  for (const hit of rankMemories(userText, memories)) {
+    const { memory, matched, coverage, partner, focus, recall } = hit;
+    if (chosen.has(memory.name)) continue;
+    // A scope restricts the search. The topic needs its own evidence.
+    if (focus ? !recall || chosen.size : coverage < needed || matchesOnlyScope(hit)) continue;
     // If it only qualifies through a link, include the evidence together.
-    const group = matched < needed && !chosen.has(partner) ? [memory, byName.get(partner)] : [memory];
+    const group = partner && matched < needed && !chosen.has(partner) ? [memory, byName.get(partner)] : [memory];
     if (chosen.size + group.length > RECALL_COUNT) continue;
     for (const item of group) {
       const body = oneLine(redactText(item.content));
       const key = scopeLabel(item) + "\n" + body;
       if (!body || bodies.has(key)) continue;
       bodies.add(key);
-      chosen.set(item.name, { item, body });
+      chosen.set(item.name, { item, body, focus });
     }
     if (chosen.size === RECALL_COUNT) break;
   }
@@ -50,15 +50,16 @@ export function recalledMemoriesNote(userText, saved) {
   if (!chosen.length) return "";
   const lines = [];
   let remaining = RECALL_CHARS;
-  for (const { item, body } of chosen) {
+  for (const { item, body, focus } of chosen) {
     const scope = scopeLabel(item);
     const label = `- ${item.name}${scope ? ` [${scope}]` : ""}: `;
     const source = [item.provenance];
+    if (focus) source.push("similar meaning");
     const date = memoryDate(item);
     if (date && (item.observed_at || direction)) source.push((item.observed_at ? "observed " : "updated ") + date.slice(0, 10));
     const suffix = " [" + source.join(", ") + "]";
     const room = Math.floor(remaining / (chosen.length - lines.length)) - label.length - suffix.length - 1;
-    const line = label + memoryPassage(body, terms, Math.min(room, RECALL_ITEM_CHARS)) + suffix;
+    const line = label + memoryPassage(body, terms, Math.min(room, RECALL_ITEM_CHARS), focus) + suffix;
     lines.push(line);
     remaining -= line.length + 1;
   }

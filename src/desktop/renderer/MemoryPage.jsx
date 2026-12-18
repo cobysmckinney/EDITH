@@ -4,7 +4,7 @@ import { PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, Sea
 import {
   MEMORY_SOURCES, MEMORY_SORTS, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_CONTENT,
   memorySlug, provenanceTag, scopeTags, memoryFacts, sourcesOf, scopesOf,
-  visibleMemories, countInferredMemories, relatedMemory, willReactivateOnDelete,
+  visibleMemories, relatedRows, countInferredMemories, relatedMemory, willReactivateOnDelete,
   reactivatedAfterDelete, canConfirmMemory, confirmMemoryPayload, prepareMemorySave,
 } from './memory-view.js';
 
@@ -227,6 +227,27 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
   </>;
 }
 
+// Literal filtering remains immediate. Only ask for related results after
+// typing stops. A previous search or a refresh cannot replace a newer one.
+function useRelatedMemories(query, data) {
+  const [result, setResult] = useState(null);
+  const request = useMemo(() => data?.length && query && query.length <= 512 ? { query } : null, [data, query]);
+  useEffect(() => {
+    if (!request) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      api.relatedMemories(request.query).then(hits => {
+        if (active) setResult({ request, hits });
+      }, () => {
+        if (active) setResult({ request, hits: [] });
+      });
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [request]);
+  if (!request) return [];
+  return result?.request === request ? result.hits : null;
+}
+
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
 export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }) {
   const { data, error, setData, reload } = useLoader(api.memories, refresh);
@@ -251,10 +272,12 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
   const inferredCount = useMemo(() => countInferredMemories(data), [data]);
   const hasFilters = Boolean(query.trim()) || type !== 'all' || Boolean(source) || Boolean(scope);
 
-  const { current, replaced } = useMemo(
+  const { current: literal, replaced } = useMemo(
     () => visibleMemories(data, { query, type, source, scope, sort }),
     [data, query, type, source, scope, sort],
   );
+  const hits = useRelatedMemories(literal.length ? '' : query.trim(), data);
+  const current = literal.length || !hits?.length ? literal : relatedRows(data, hits, { type, source, scope, sort });
 
   const clearFilters = () => {
     setQuery('');
@@ -449,7 +472,9 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
         <button type="button" className="text-button small-button" onClick={() => setEditing(null)}>Cancel edit</button>
       </div>
     </div>}
-    {data && (current.length
+    {!literal.length && current.length > 0 && <h2 className="section-title">Related by meaning</h2>}
+    {hits === null && <p className="page-note" role="status">Looking for related memories…</p>}
+    {data && hits !== null && (current.length
       ? <div className="rows">{current.map(rowFor)}</div>
       : !replaced.length && <Empty title={data.length ? 'Nothing matches' : 'Nothing remembered yet'}>
           {data.length

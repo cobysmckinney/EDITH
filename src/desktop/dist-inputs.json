@@ -32,7 +32,7 @@
     "src/desktop/renderer/Logo.jsx": "a3864106e93984eb5e6262779b803149f102291cf80a4c3e4ceec52d1eb33c31",
     "src/desktop/renderer/ManagedNotice.jsx": "42d1d033ef0044d25b4e2788ba62206bada35aa243a7661a638ac2b58284d6b2",
     "src/desktop/renderer/Markdown.jsx": "976c6c20fbf99a7a18fbaaa2d5b70f81837cd86f3b4876944fc307dd1b1ccf40",
-    "src/desktop/renderer/MemoryPage.jsx": "cb28d6673fd71d15a708ef123d32065f12d3be1ec7f67164ddae0c4224d4f58b",
+    "src/desktop/renderer/MemoryPage.jsx": "ed8a27fe1ffb78ebeac1bea494052e4cb78623f51fc6f660becff7904633cc3b",
     "src/desktop/renderer/Message.jsx": "4e39445d633caa4ce34fe14dd87e67a0bfa737b3b253be290ec119be7c5b4187",
     "src/desktop/renderer/ModelPicker.jsx": "912595c3fff9979ad68dfb7e9e500e610c64ba221dd339f2760655a3b34eba08",
     "src/desktop/renderer/PanelHead.jsx": "a148d8483daba0e137586170e26e23473f062f9d27e54fec5b6b4c75fb99194a",
@@ -83,7 +83,7 @@
     "src/desktop/renderer/latest-only.js": "2caba71e80533f427d1f17728dd67fc91d63bcf2132ae232963c2583b35fe717",
     "src/desktop/renderer/learning-view.js": "8253f6e894c534dfe6f3a974deab9014b7ccc84b701054300f0852eef09f577d",
     "src/desktop/renderer/main.jsx": "58b330b5133ee1e1603213fd97183a6870c56d1adefd97f04452ca82a1132b5f",
-    "src/desktop/renderer/memory-view.js": "7d54cfbfb9bd6e350408140117416390daa6efa87776a759e32336dfc2847888",
+    "src/desktop/renderer/memory-view.js": "ad91bd1e2e8c2c55a632aed43b898314b7f0465951a7055b71943dc00c11541d",
     "src/desktop/renderer/model-picker-view.js": "4c0a7db892f4e7a3bf05a078f9e3a6ed050eb2a8950a413d6797ed506dd7fcdb",
     "src/desktop/renderer/nav-view.js": "677b5892cc3450cbb6bbe2631a74954b425804942f7e5ef4b7d2b63369b3ba89",
     "src/desktop/renderer/outcome-tags.js": "24bea28b79837ecfaaa8886fdd5c6f6a94d35f5324ade819b2bde05047b61649",
@@ -134,7 +134,7 @@
   },
   "outputs": {
     "assets/index.css": "d0a5b7284f48200d2a6384fbae3ea832fca20bc10d6580c9a03f322f2ca8889e",
-    "assets/index.js": "7a4739607f721fb385bb548e96ef1b793fda232b2714bbd3909ce23b63829023",
+    "assets/index.js": "1dbefe1e4199ee86b3c26752de9e0944a360262182675e28cc4ce926e458136b",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }

@@ -1,8 +1,9 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const home = mkdtempSync(join(tmpdir(), "wingman-recall-"));
@@ -10,7 +11,9 @@ process.env.HOME = process.env.USERPROFILE = home;
 process.env.WINGMAN_HOME = join(home, "data");
 const { MEMORY_DIR } = await import("../src/constants.js");
 assert.equal(MEMORY_DIR, join(home, "data", "memory"));
-const { saveMemory, deleteMemory, memorySearchTool, rankMemories, listMemories } = await import("../src/memory.js");
+const { saveMemory, deleteMemory, memorySearchTool, rankMemories, listMemories, relatedMemories, memoryRevision } = await import("../src/memory.js");
+const { embed, similarity, loadEmbeddings } = await import("../src/memory-embedding.js");
+const { recallTerms } = await import("../src/memory-recall.js");
 const { recalledMemoriesNote: recall } = await import("../src/learning/recall.js");
 const { applyProposal } = await import("../src/learning/apply.js");
 const { buildDigest } = await import("../src/learning/digest.js");
@@ -20,6 +23,144 @@ after(() => removeTreeSync(home, { maxRetries: 5 }));
 const record = (name, content, fields = {}) => ({ name, description: name, type: "fact", content, ...fields });
 const save = (...args) => saveMemory(record(...args));
 const search = (query, options) => memorySearchTool({ query, ...options }).memories.map(m => m.name);
+
+test("the pinned neural model normalizes embeddings, handles accents and rejects damaged weights", () => {
+  assert.throws(() => loadEmbeddings(Buffer.alloc(20)), /Invalid memory embedding model/);
+  assert.equal(embed("..."), null);
+  assert.deepEqual(embed("CAFÉ"), embed("cafe"));
+  const car = embed("automobile");
+  assert.equal(car.length, 256);
+  assert.ok(Math.abs(similarity(car, car) - 1) < 1e-6);
+  assert.ok(similarity(car, embed("car")) > 0.7);
+  assert.ok(similarity(car, embed("cinnamon")) < 0.3);
+});
+
+test("missing weights disable embeddings without throwing on startup or search", async () => {
+  const copy = join(home, "memory-embedding.mjs");
+  copyFileSync(new URL("../src/memory-embedding.js", import.meta.url), copy);
+  const missing = await import(pathToFileURL(copy));
+  assert.equal(await missing.prepareEmbeddingModel(), false);
+  assert.equal(missing.embed("automobile"), null);
+  const direct = join(home, "direct-embedding.mjs");
+  copyFileSync(new URL("../src/memory-embedding.js", import.meta.url), direct);
+  assert.equal((await import(pathToFileURL(direct))).embed("automobile"), null);
+});
+
+test("real local embeddings find natural questions with no shared search terms", async () => {
+  const cases = [
+    ["When is the garbage collected?", "Trash pickup", "Waste removal happens every Wednesday."],
+    ["Where can I buy medicine?", "Pharmacy", "Prescriptions are filled at the neighborhood drugstore."],
+    ["My laptop is broken", "Computer repair", "Call the IT help desk for hardware failures."],
+    ["What's my usual morning beverage?", "Coffee order", "I drink a double espresso before breakfast."],
+    ["Where is the nearest hospital?", "Medical emergency", "The closest clinic is on Elm Avenue."],
+  ];
+  cases.forEach(([, description, body], i) => save("entry-" + i, body, { description }));
+  for (const [i, [query, description, body]] of cases.entries()) {
+    const indexed = recallTerms("entry-" + i + " " + description + " " + body);
+    assert.ok(!recallTerms(query).some(word => indexed.includes(word)), "no keyword shortcut");
+    const result = await memorySearchTool({ query, max_results: 1 }, { signal: new AbortController().signal });
+    assert.equal(result.memories[0]?.name, "entry-" + i, query);
+    assert.equal(result.memories[0].match, "semantic");
+    assert.ok(recall(query).includes(body), query);
+    assert.doesNotMatch(JSON.stringify(result), /"vector"|"score"|"path"|"focus"/);
+  }
+  for (const query of ["train timetable", "summer sports", "weather forecast", "briefly summarize this"]) {
+    assert.equal(recall(query), "", query);
+  }
+});
+
+test("a shared term alone cannot promote the wrong topic, but a related second term can", () => {
+  save("policy", "Car insurance costs forty dollars.");
+  save("garage", "Sam is my car mechanic.", { description: "Vehicle maintenance" });
+  assert.match(recall("car repair"), /Sam is my car mechanic/);
+  assert.doesNotMatch(recall("car repair"), /insurance/);
+  assert.equal(memorySearchTool({ query: "car repair" }).memories[0].match, "hybrid");
+  save("manual", "Car repair manual on shelf two.");
+  assert.equal(search("car repair")[0], "manual");
+  assert.equal(recall("car repair HW-92").includes("Sam"), false);
+});
+
+test("the Memory page also requires evidence beyond a single shared word", async () => {
+  save("river", "I love sitting on the river bank.");
+  save("living-room", "The coffee table is made of wood.");
+  assert.deepEqual(await relatedMemories("bank account"), []);
+  assert.deepEqual(await relatedMemories("coffee order"), []);
+  save("exact", "Garbage collected on Mondays.");
+  save("weekly", "Waste removal happens every Wednesday.", { description: "Trash pickup" });
+  const hits = await relatedMemories("garbage collected");
+  assert.ok(hits.some(hit => hit.name === "weekly"), "a literal hit in another filter cannot suppress alternatives");
+});
+
+test("semantic evidence stays inside scopes and follows replacements and edits", async () => {
+  const query = "When is the garbage collected?";
+  const content = "Trash pickup is on Wednesdays.";
+  save("weekly", content, { project: "north" });
+  assert.equal(recall(query), "");
+  assert.deepEqual(search(query, { project: "south" }), []);
+  assert.deepEqual(search(query, { project: "north" }), ["weekly"]);
+  const [memory] = listMemories();
+  assert.deepEqual(await relatedMemories(query), [{ name: "weekly", revision: memoryRevision(memory) }]);
+  save("current", "The team meets on Fridays.", { project: "north", replaces: "weekly" });
+  assert.deepEqual(await relatedMemories(query), []);
+  assert.deepEqual(search(query), []);
+  assert.equal(memorySearchTool({ name: "weekly" }).memories[0].content, content);
+  deleteMemory("current");
+  assert.deepEqual(search(query), ["weekly"]);
+  save("weekly", "The office is blue.");
+  assert.deepEqual(search(query), []);
+  deleteMemory("weekly");
+  assert.deepEqual(await relatedMemories(query), []);
+  await assert.rejects(relatedMemories(" "), /Invalid memory query/);
+  await assert.rejects(relatedMemories("w".repeat(513)), /Invalid memory query/);
+});
+
+test("a named project and application permit a paraphrase but provide no topic evidence", () => {
+  save("weekly", "Waste removal happens every Wednesday.", {
+    project: "north-star", application: "portal", description: "Trash pickup",
+  });
+  assert.equal(recall("When is the garbage collected in North Star?"), "");
+  assert.equal(recall("North Star portal summer sports"), "");
+  assert.match(recall("North Star portal, when is the garbage collected?"), /Wednesday.*similar meaning/);
+});
+
+test("a semantic excerpt can come from the last paragraph of a long memory", () => {
+  const answer = "The pharmacy on Oak Street sells prescription drugs.";
+  // An uneven number of lines would mix the answer with three filler
+  // lines if the final paragraph were simply packed into the last chunk.
+  save("directory", "Stationery and office equipment.\n".repeat(199) + answer);
+  const query = "Where can I buy medicine?";
+  const note = recall(query);
+  assert.ok(note.includes(answer));
+  assert.match(note, /similar meaning/);
+  assert.ok(note.length < 800);
+  // Six stronger word matches fill the tool budget. A shortened semantic
+  // hit must still show the answer, even with no query words to center on.
+  for (let i = 0; i < 6; i++) save("literal-" + i, "How to buy medicine. ".repeat(370));
+  const { memories } = memorySearchTool({ query: "Where can I buy medicine locally?" });
+  const preview = memories.at(-1);
+  assert.equal(preview.name, "directory");
+  assert.equal(preview.match, "semantic");
+  assert.equal(preview.content_truncated, true);
+  assert.ok(preview.content.includes(answer));
+  assert.ok(preview.content.length <= 300);
+});
+
+test("near-tied semantic alternatives are searchable without volunteering either one", () => {
+  save("east", "Trash pickup is on Wednesdays.");
+  save("west", "Trash pickup is on Tuesdays.");
+  const query = "When is the garbage collected?";
+  assert.deepEqual(search(query).sort(), ["east", "west"]);
+  assert.equal(recall(query), "");
+});
+
+test("a stopped agent search cannot return stale memory results", async () => {
+  save("car", "Automobile.");
+  await assert.rejects(memorySearchTool({ query: "vehicle" }, { signal: AbortSignal.abort() }), { name: "AbortError" });
+  const controller = new AbortController();
+  const pending = memorySearchTool({ query: "vehicle" }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});
 
 test("a question can span two records, even among stronger single-word hits", () => {
   save("toner", "Toner for a different device.");

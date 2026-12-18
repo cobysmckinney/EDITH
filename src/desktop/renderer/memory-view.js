@@ -147,6 +147,15 @@ export function visibleMemories(memories, { query = '', type = 'all', source = '
   return { current: sortMemories(current, sort), replaced: sortMemories(replaced, sort) };
 }
 
+// Semantic hits refer to the exact version that matched in the main
+// process. Never show a changed note under an earlier version's match.
+export function relatedRows(memories, hits, filters) {
+  const { current } = visibleMemories(memories, filters);
+  const eligible = new Map(current.map(memory => [memory.name, memory.revision]));
+  const best = hits.filter(hit => hit.revision && eligible.get(hit.name) === hit.revision).slice(0, 3);
+  return current.filter(memory => best.some(hit => hit.name === memory.name));
+}
+
 // The related memory in a replacement chain, for one-click navigation between them.
 export function relatedMemory(memory, memories = []) {
   const list = listOf(memories);

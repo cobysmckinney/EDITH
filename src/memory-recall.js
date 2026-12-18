@@ -43,6 +43,12 @@ export function memoryFeatures({ name, description, content }) {
     entities: entities(title + "\n" + content) };
 }
 
+export function matchesOnlyScope({ memory, matches }) {
+  if (!matches.length || !(memory.project || memory.application)) return false;
+  const scope = recallTerms([memory.project, memory.application].join(" "));
+  return matches.every(term => scope.includes(term));
+}
+
 export function memoryDate(memory) {
   const date = memory.observed_at || memory.updated;
   // The updated field in a hand-written note can be arbitrary text.
@@ -100,15 +106,16 @@ export function rankRecall({ terms, direction }, documents) {
 
 // Slide overlapping windows across long records. Count distinct query words,
 // so repetition in the introduction cannot bury the answer near the end.
-export function memoryPassage(content, terms, limit) {
+export function memoryPassage(content, terms, limit, focus) {
   const text = oneLine(content);
   if (limit < 4) return text.slice(0, Math.max(0, limit)).toWellFormed();
   if (text.length <= limit) return text;
   const width = limit - 2;
   const margin = Math.floor(width / 5);
   const count = words => terms.filter(term => words.some(word => termMatches(term, word))).length;
-  let best = 0, most = -1;
-  for (let offset = 0; ; offset += Math.floor(width / 2)) {
+  let best = focus ? Math.max(0, Math.min(text.length - width, Math.floor((focus.start + focus.end - width) / 2))) : 0;
+  let most = -1;
+  for (let offset = 0; !focus; offset += Math.floor(width / 2)) {
     const start = Math.min(offset, text.length - width);
     const end = start + width;
     const hits = count(recallTerms(text.slice(start, end)));
