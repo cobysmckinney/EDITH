@@ -11,7 +11,7 @@
     "site/demo/index.html": "4748ed3f47909913835857393fe64298b1ca7edc2c2df203c85edb81c701a57c",
     "site/demo/install.js": "9469917d1073287fcf3f10809f77dc63159bed26f1547f039579deb4e101f5d7",
     "site/demo/main.jsx": "9ebbe36b4d7ecbf3806bd9f51f87e8b7c3e878b893af974c003bf8f8b84ae77b",
-    "site/demo/recorded.json": "a6c45917dacee5021ae15e3bc05696ffb03f4726e0e2caf458a7e873232e9811",
+    "site/demo/recorded.json": "d787a10d1f7fab6ce368eb4aa22b36166a84316e984ae5903c4d3a618c4322c3",
     "site/demo/scenarios.js": "1584248823b9cb8f322c5f52c16bae66cbd4fd1f5eec1de9c377236e0fe3ce05",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
@@ -124,7 +124,7 @@
     "src/desktop/style.css": "dfc7a832284fcfe766dad1f0122106263dbbd2f6162f1db5a19b7ed4dcafb57d",
     "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
     "src/message-input.js": "03fede8bf7431c7199a899d1a8085b16e233fa6d7929d0b59bf9c13dc67914b0",
-    "src/model-profiles.js": "f4fe5bed6cdfb1e68b1094043e9a8a234c5a8eb2421e2adf5e087bc4f47d777d",
+    "src/model-profiles.js": "39ab1baa11f5a0de5d5a9e02c53933065366017458d3340f8e31d5a1005e175c",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "b4ec3c68c2aa3b588134f65b53b30b40682ec9c0fb2d74bc4b6ac841ca1d4b4a",
     "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
@@ -141,7 +141,7 @@
   },
   "outputs": {
     "assets/index-BFNvPUsx.css": "1d019353f18a7f86ef1145f5b91feb2f9d65c55148dd3a144deb24a83927054b",
-    "assets/index-BadQ52px.js": "544deed7772bf6c2a8772d11141a702d3bf9693aaf472e496b08f5ed948546b9",
-    "index.html": "a01e4ec4f0638e78ec96b3c98c856807380fd78324ab1c37915a7c1126a095f2"
+    "assets/index-Bb9lfqX4.js": "5374471b88ac703332fbc7e37ee9a3db98ccee4cc051ca0015a2964b5aff5f06",
+    "index.html": "8ce74c5518c17007f5f7da43e77df9eec198e10808005e5b0d264baf9a9706db"
   }
 }

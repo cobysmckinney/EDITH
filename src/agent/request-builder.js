@@ -9,7 +9,7 @@
 // A subagent brings its own request context (src/agent/subagents.js).
 import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
-import { buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
+import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories, featureTurnNotes, featureObservationKey } from "../features/index.js";
@@ -163,17 +163,16 @@ export function installRequestBuilder(ctx) {
       const pending = latestImageOnly(turn.pendingImages);
       const extra = measureRequest(pending).chars;
       if (measured.chars + extra <= tunables.maxContextChars) {
-        // In bridge mode a screenshot joins the final user message instead of
-        // following it, keeping roles alternating.
-        const withImages = [...messages, ...pending];
-        messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
+        messages = addRequestExtras(messages, pending, turn.modelProfile);
         images += 1;
       } else {
         // The model was told the image is attached, so the request says it is not.
         const note = { role: "user", content: OMITTED_IMAGE_NOTE };
-        messages = mode === "bridge" ? mergeConsecutiveUserMessages([...messages, note]) : [...messages, note];
+        messages = addRequestExtras(messages, [note], turn.modelProfile);
         turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
       }
+      // Keep roles alternating in the bridge, even for an omission note.
+      if (mode === "bridge") messages = mergeConsecutiveUserMessages(messages);
     }
     ctx.recordContextRequest(turn, build, measuredTools, measured.chars);
     // Images cost tokens unrelated to their characters, so only text-only
