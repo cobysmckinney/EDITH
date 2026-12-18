@@ -34,7 +34,7 @@
     "src/desktop/renderer/Dialogs.jsx": "3afa3a5c07b218537fc5c3c48d699ff42fb6d9bdb3ec4284667619a3b28c76aa",
     "src/desktop/renderer/Dictation.jsx": "a22c6d038d62d65d36de7cc57555cfdc63d9b8abd31ddc26b42f877f423d7deb",
     "src/desktop/renderer/ErrorBoundary.jsx": "e6c2d77a75ed3496434e56092f99b9dd88014789b04876378764e08492858ad5",
-    "src/desktop/renderer/FirstRun.jsx": "b5f03baef1406b08fd18c484e51a85723d2e8f534e6dfeb757f7030590e98c48",
+    "src/desktop/renderer/FirstRun.jsx": "ace577aff19c3056ca275ef4bbad5566f303527a11c2cc1a5d5732ca0f0e7151",
     "src/desktop/renderer/HelpPage.jsx": "fb77a9f40d5ed0afd5894140e8a9e42ddff13ff2299c4a4cb524c2e20db6a3f9",
     "src/desktop/renderer/HistoryPage.jsx": "497b871918bda2ff4f9da6edb3d6dbccd14a3d8fbf6071616a70503b2f8ce379",
     "src/desktop/renderer/Icons.jsx": "00cf5987443f9733eb76073a08ff8787ae49e92555fe2267e9b8b823e0732466",
@@ -45,7 +45,7 @@
     "src/desktop/renderer/Message.jsx": "4e39445d633caa4ce34fe14dd87e67a0bfa737b3b253be290ec119be7c5b4187",
     "src/desktop/renderer/ModelPicker.jsx": "912595c3fff9979ad68dfb7e9e500e610c64ba221dd339f2760655a3b34eba08",
     "src/desktop/renderer/PanelHead.jsx": "a148d8483daba0e137586170e26e23473f062f9d27e54fec5b6b4c75fb99194a",
-    "src/desktop/renderer/ProvidersSettings.jsx": "651acc365cb5f6a218675cf56fc630f5899436b0f08779cf6e63dcd2275b5799",
+    "src/desktop/renderer/ProvidersSettings.jsx": "5b4408ab877b76dc40c76d7e97409cbd1d3cd62899fbbb3c8a5cf3994c5f36ae",
     "src/desktop/renderer/RemoteDesktopPanel.jsx": "6eb8acf6dbbaaa7150116f55c59c9ececafb3d53b337cdb22bbd6b64d9f83b37",
     "src/desktop/renderer/ScheduleParts.jsx": "80808763a7655f61dcd6c4898e7f84e0bc7c23902e23a95ff1f16f97991f7477",
     "src/desktop/renderer/ScriptsPage.jsx": "ec261d8a35642fcbbd39827eff6075b30cc532f810c700aaf650635bd35cec22",
@@ -84,7 +84,7 @@
     "src/desktop/renderer/dictation-stream.js": "d5913b893536a0ba541939087652b7445b7004469e9d03a20b80bbf05eec92f7",
     "src/desktop/renderer/dictation-text.js": "870dca54479d6072fd76fdfbef89f63d154594eba77a5a8247b40d784f68cb61",
     "src/desktop/renderer/error-report.js": "9aa51f3ec73ccc672260675a32b9d7d975b39dd24073398c37d467a55c492373",
-    "src/desktop/renderer/first-run-view.js": "7743f9b47148459637c9479d837841805ea3fb018c103a6b8ecde7f5a0b0305d",
+    "src/desktop/renderer/first-run-view.js": "6c889aa96ea06e397fa0d879e596762ae27d0c60413ff08b192066761aa4eee0",
     "src/desktop/renderer/focus-policy.js": "83789085e6fcfab8daf9e45f45200e4a0d4f287abe5283f9bed9160790d1e31c",
     "src/desktop/renderer/help-view.js": "d81ff092c7cf282ff44d91d8dd8ea55ee6ab4674d5edfed6ac0c878f5347d4d9",
     "src/desktop/renderer/history-search.js": "60a40aff85de730df20c558cb80cef01d1e1691789636dda1e9fac34ffbb18c2",
@@ -124,9 +124,9 @@
     "src/desktop/style.css": "dfc7a832284fcfe766dad1f0122106263dbbd2f6162f1db5a19b7ed4dcafb57d",
     "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
     "src/message-input.js": "03fede8bf7431c7199a899d1a8085b16e233fa6d7929d0b59bf9c13dc67914b0",
-    "src/model-profiles.js": "c19c64c1d7f5eb56df0b28f75ea8e5b68698071e3b12a11b5a9a97af6aff30f9",
+    "src/model-profiles.js": "f4fe5bed6cdfb1e68b1094043e9a8a234c5a8eb2421e2adf5e087bc4f47d777d",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
-    "src/provider-presets.js": "12c44b7a9910910a0e6b65f43fc4db81a3c40323330f87300ca4a278f90f7254",
+    "src/provider-presets.js": "2823dfd83ae98eebd6dce220c0780fb0c507dac7e8ce23b00f168dbcd5171f1e",
     "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
     "src/ui-roles.js": "e82a4541c301f4ccf6573fd9a5ef25ac4ffd457bd81e6f81c07860f16c6fedd0",
     "src/unreadable-sessions.js": "61cfd1c77bf5771de8468b7d4e8b7320af0dbf81d75775ff38d07ef850248d99",
@@ -141,7 +141,7 @@
   },
   "outputs": {
     "assets/index-BFNvPUsx.css": "1d019353f18a7f86ef1145f5b91feb2f9d65c55148dd3a144deb24a83927054b",
-    "assets/index-keWwHk1f.js": "14d6339d82d7c8de61dd847fc419de785b4b12222e9028dcfcd00c51fde8554e",
-    "index.html": "5e1eb57c4453419598cc994b52dd87e99ec0f6388ad2d4b24dec29d0c95b361e"
+    "assets/index-RIwdu6QI.js": "a815445aff2299e719b4f04afdd8595d37750f84ddb1cb289ce1a301bfcc7d1f",
+    "index.html": "3cc8edbb14d7cee0728c2857d0f63a696ae86ba45ac4c13aeeec22d87d600dcd"
   }
 }

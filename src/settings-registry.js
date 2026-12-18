@@ -51,6 +51,7 @@ import {
   MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, TOOL_NAME_PATTERN, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
+import { API_DIALECTS } from "./provider-presets.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { envNames } from "./env-names.js";
 
@@ -87,10 +88,10 @@ export const SETTINGS = Object.freeze([
     label: "Model runtime", description: "api (an API endpoint), codex or claude (a local CLI).",
     group: "Model and provider", changedIn: "Settings, AI model (Connection)",
     docs: "api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on this computer instead, with MODEL naming one of their models; see [Providers and models](providers.md)." },
-  { key: "API_DIALECT", type: "enum", values: ["openai", "envision"], default: "openai", scope: "provider", env: "API_DIALECT",
-    label: "API dialect", description: "The request format for the selected service.",
+  { key: "API_DIALECT", type: "enum", values: API_DIALECTS, default: "openai", scope: "provider", env: "API_DIALECT",
+    label: "API dialect", description: "The request format for the selected service: OpenAI-compatible, Google's Gemini API, or Envision.",
     group: "Model and provider", changedIn: "Settings, AI model (Service)",
-    docs: "OpenAI-compatible by default. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
+    docs: "OpenAI-compatible by default. `google` speaks Google's Gemini API (the Google Gemini and Other (Google-compatible) services), with its key in x-goog-api-key. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
   { key: "API_URL", type: "url", default: null, scope: "provider", env: "API_URL",
     label: "Endpoint", description: "Base URL of the OpenAI-compatible endpoint, without /chat/completions.",
     group: "Model and provider", changedIn: "Settings, AI model",

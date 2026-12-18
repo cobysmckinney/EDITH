@@ -9,7 +9,7 @@ import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
 import { keySavedNote } from "../key-store.js";
-import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, hasResource, presetAddress } from "../provider-presets.js";
+import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForProvider, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
 const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
@@ -20,7 +20,9 @@ function setupElsewhere() {
   return Object.assign(new Error("Add a model provider in Settings, AI model, to start."), { setupInSettings: true });
 }
 
-// The base URL, or a service name (openai, openrouter, ...) for its URL.
+// The base URL and its service: a service name (openai, google, ...) for
+// its URL, or a typed URL. { url, presetId }: presetId is the service named,
+// or null for a typed URL.
 async function askApiUrl(ui, defaultUrl) {
   for (;;) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
@@ -28,13 +30,24 @@ async function askApiUrl(ui, defaultUrl) {
     const preset = findPreset(answer.toLowerCase());
     if (preset?.dialect === "envision") {
       const url = (await ui.ask("Complete Envision query URL including version", false)).trim();
-      if (isEnvisionAddress(url)) return url;
+      if (isEnvisionAddress(url)) return { url, presetId: preset.id };
       ui.message("SETUP", "Enter the complete approved Envision query URL, including its version.");
       continue;
     }
-    try { return normalizeConfigValue("API_URL", hasResource(preset) ? await askResourceAddress(ui, preset) : preset?.apiUrl ?? answer); }
-    catch (error) { ui.message("SETUP", error.message); }
+    try {
+      const address = hasResource(preset) ? await askResourceAddress(ui, preset)
+        : preset?.customAddress ? (await ui.ask(`${preset.name} base URL (without /models)`, false, { title: "Wingman Setup (1/3)" })).trim()
+        : preset?.apiUrl ?? answer;
+      return { url: normalizeConfigValue("API_URL", address), presetId: preset?.id ?? null };
+    } catch (error) { ui.message("SETUP", error.message); }
   }
+}
+
+// The service of a typed URL: Envision's query, a preset's address, or the
+// dialect it was configured with when it is the configured address.
+function typedPreset(url, configuredUrl, configuredDialect) {
+  if (isEnvisionAddress(url)) return "envision";
+  return presetForProvider({ dialect: configuredUrl && sameEndpoint(configuredUrl, url) && configuredDialect === "google" ? "google" : "openai", apiUrl: url });
 }
 
 // An Azure service's address holds the resource's name.
@@ -59,7 +72,7 @@ async function chooseToolMode(ui, config, configured, check) {
   } catch (error) {
     ui.activity(`Connection check: ${error.message}`, "warning");
   }
-  return findPreset(presetForUrl(config.API_URL))?.toolMode ?? DEFAULT_TOOL_MODE;
+  return findPreset(presetForProvider({ dialect: config.API_DIALECT, apiUrl: config.API_URL }))?.toolMode ?? DEFAULT_TOOL_MODE;
 }
 
 async function pickRuntimeKind(ui, saved) {
@@ -109,8 +122,9 @@ async function setupApiRuntime(ui, saved, { check }) {
 
   const configuredUrl = process.env.API_URL?.trim() || saved.API_URL || "";
   const defaultUrl = configuredUrl || DEFAULT_API_URL;
-  config.API_URL = await askApiUrl(ui, defaultUrl);
-  const preset = findPreset(isEnvisionAddress(config.API_URL) ? "envision" : presetForUrl(config.API_URL));
+  const answer = await askApiUrl(ui, defaultUrl);
+  config.API_URL = answer.url;
+  const preset = findPreset(answer.presetId ?? typedPreset(answer.url, configuredUrl, process.env.API_DIALECT?.trim() || saved.API_DIALECT));
   config.API_DIALECT = preset?.dialect ?? "openai";
   process.env.API_URL = config.API_URL;
 

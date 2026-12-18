@@ -134,7 +134,7 @@ test("a provider that refuses system messages gets the instructions as user text
 
 test("each preset of the provider editor is detected as its profile", () => {
   const expected = { openai: "openai-api", openrouter: "openai-api", azure: "openai-api", "azure-government": "openai-api", anthropic: "openai-api",
-    envision: "envision", ollama: "local", lmstudio: "local" };
+    google: "openai-api", envision: "envision", ollama: "local", lmstudio: "local", "google-other": "gateway" };
   assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id).sort(), Object.keys(expected).sort(), "a new preset needs its profile here");
   for (const preset of PROVIDER_PRESETS) {
     const apiUrl = presetAddress(preset, "my-resource");

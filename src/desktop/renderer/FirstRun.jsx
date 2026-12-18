@@ -139,6 +139,9 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       {service.id === OTHER_PRESET && <Field label="Server address" hint="Its OpenAI-compatible base address. Most end in /v1.">
         <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" autoComplete="off" spellCheck={false} />
       </Field>}
+      {preset?.customAddress && <Field label="Server address" hint="Its Google-compatible base address, without /models. Most end in /v1beta.">
+        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1beta" autoComplete="off" spellCheck={false} />
+      </Field>}
       {service.kind === 'api' && !preset?.keyless && <Field label="Key" hint="Kept on this computer, readable only by you. Sent only to this service.">
         <input id="first-run-key" type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off" placeholder="Paste the key" />
       </Field>}

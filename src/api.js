@@ -1,5 +1,6 @@
 import { isEnvisionAddress, apiDialect, executeEnvision, envisionTimeout } from "./envision.js";
-import { ENVISION_MODELS } from "./provider-presets.js";
+import { googleHeaders, googleModelPath, googleRequest, googleChunks, googleReplyResponses, googleModelEntries } from "./google-api.js";
+import { ENVISION_MODELS, GOOGLE_API_URL } from "./provider-presets.js";
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind, TURN_TAIL } from "./model-runtimes/common.js";
@@ -384,10 +385,15 @@ function isRetryableNetworkError(error) {
 // Where a request goes when no endpoint is configured.
 const OPENAI_API_URL = "https://api.openai.com/v1";
 
-function createClient(apiUrl, apiKey, timeoutMs) {
+// The one model client, for either dialect it carries: OpenAI's, or Google's
+// Gemini API (src/google-api.js), whose key goes in its own header in place
+// of the bearer token.
+function createClient(apiUrl, apiKey, timeoutMs, dialect = "openai") {
+  const google = dialect === "google";
   return new OpenAI({
-    baseURL: apiUrl || OPENAI_API_URL,
+    baseURL: apiUrl || (google ? GOOGLE_API_URL : OPENAI_API_URL),
     apiKey,
+    ...(google ? { defaultHeaders: googleHeaders(apiKey) } : {}),
     // Do not inherit unrelated SDK environment settings when switching endpoints.
     organization: null,
     project: null,
@@ -454,6 +460,15 @@ function withoutRuntimeMarks(messages) {
       return plain;
     }) }
     : message);
+}
+
+// The generateContent body for a Google-dialect request: the same messages,
+// tools and tuning as buildCompletionRequest, in Gemini's format.
+export function buildGoogleRequest(messages, mode, options = {}) {
+  return googleRequest(withoutRuntimeMarks(messages), mode, {
+    tools: mode === "native" ? providerToolDefinitions(options.tools ?? TOOL_DEFINITIONS) : [],
+    toolChoice: options.toolChoice, tuning: options.tuning,
+  });
 }
 
 // options.apiUrl: the endpoint the request is sent to.
@@ -573,6 +588,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const dialect = apiDialect(targets[0].apiUrl, targets[0].dialect);
   if (targets.some((target) => apiDialect(target.apiUrl, target.dialect) !== dialect)) throw new Error("Cannot mix API dialects.");
   const envision = dialect === "envision";
+  const google = dialect === "google";
   if (!envision) await loadModelSdk();
   // Keep target credentials off errors that may leave the model client.
   const failedTargets = new WeakMap();
@@ -580,9 +596,20 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const balanced = targets.length > 1;
   const clients = new Map();
   const clientFor = (target) => {
-    if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs));
+    if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs, dialect));
     return clients.get(target);
   };
+  // Opens the streamed reply: chat completions, or Gemini's
+  // streamGenerateContent through the same client (SSE, errors, no retries).
+  const request = (target, signal) => google
+    ? clientFor(target).post(googleModelPath(target.model, "streamGenerateContent"), {
+      body: buildGoogleRequest(messages, mode, options), query: { alt: "sse" }, stream: true,
+      signal, headers: { Accept: "text/event-stream, application/json" },
+    })
+    : clientFor(target).chat.completions.create(
+      buildCompletionRequest(messages, mode, { ...options, model: target.model, apiUrl: target.apiUrl }),
+      { signal, headers: { Accept: "text/event-stream, application/json" } },
+    );
 
   // Sends the request to one provider; resolves once its response starts.
   // A failure is recorded for the balancer here, so a hedged attempt that
@@ -604,10 +631,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
           balancer?.responded(target, Date.now() - started, response.headers);
           return { target, reply, response, deadline, release };
         }
-        const { data: stream, response } = await clientFor(target).chat.completions.create(
-          buildCompletionRequest(messages, mode, { ...options, model: target.model, apiUrl: target.apiUrl }),
-          { signal: deadline.signal, headers: { Accept: "text/event-stream, application/json" } },
-        ).withResponse();
+        const { data: stream, response } = await request(target, deadline.signal).withResponse();
         balancer?.responded(target, Date.now() - started, response.headers);
         return { target, stream, response, deadline, release };
       } catch (error) {
@@ -665,10 +689,14 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const format = detectResponseFormat(contentType);
       // Some compatible gateways return JSON even when stream:true is sent.
       // withResponse exposes the same response without a second model request.
+      // A Google reply becomes chat-completion chunks first, so both dialects
+      // pass the same checks.
       const reply = handle.reply ?? (format === "json"
-        ? readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
+        ? google
+          ? await readChatStream(googleChunks(googleReplyResponses(await response.json())), textSink, reasoningSink, onUsage)
+          : readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
         : format === "sse"
-          ? await readChatStream(touchEach(stream, deadline.touch), textSink, reasoningSink, onUsage)
+          ? await readChatStream(touchEach(google ? googleChunks(stream) : stream, deadline.touch), textSink, reasoningSink, onUsage)
           : null);
       deadline.signal.throwIfAborted();
       if (handle.reply) textSink(reply.text);
@@ -723,14 +751,18 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
   kind = process.env.MODEL_RUNTIME || 'api', dialect = apiUrl === process.env.API_URL ? process.env.API_DIALECT : undefined) {
   kind = runtimeKind(kind);
   if (kind !== 'api') return localModels(kind, requestSignal(signal, timeoutMs));
-  if (apiDialect(apiUrl, dialect) === "envision") {
+  const transport = apiDialect(apiUrl, dialect);
+  if (transport === "envision") {
     signal?.throwIfAborted();
     return [...ENVISION_MODELS];
   }
   const combinedSignal = requestSignal(signal, timeoutMs);
   try {
     await loadModelSdk();
-    const client = createClient(apiUrl, apiKey, timeoutMs);
+    const client = createClient(apiUrl, apiKey, timeoutMs, transport);
+    if (transport === "google") {
+      return [...new Set((await googleModels(client, combinedSignal)).map((entry) => entry.id))].sort();
+    }
     const page = await client.models.list({ signal: combinedSignal });
     if (!Array.isArray(page.data) || page.data.some(entry => typeof entry?.id !== "string" || !entry.id.trim())) {
       throw new Error('Unexpected /models response: expected {"data":[{"id":"..."}]}. Use /model <model-id> to switch manually.');
@@ -752,12 +784,20 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
 // The raw entries of an endpoint's model listing, with whatever fields it adds
 // (context windows: src/context-window.js). Short timeout: this only refines
 // the request budget and must not hold up a request for long.
-export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000) {
+//   dialect: the endpoint's API dialect (a Google listing gives each model's
+//   window as max_input_tokens).
+export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000, dialect = "openai") {
   if (isEnvisionAddress(apiUrl)) { signal?.throwIfAborted(); return []; }
   await loadModelSdk();
-  const client = createClient(apiUrl, apiKey, timeoutMs);
+  const client = createClient(apiUrl, apiKey, timeoutMs, dialect);
+  if (dialect === "google") return googleModels(client, requestSignal(signal, timeoutMs));
   const page = await client.models.list({ signal: requestSignal(signal, timeoutMs) });
   return Array.isArray(page.data) ? page.data : [];
+}
+
+// A Google-dialect endpoint's models, every page of GET /models.
+function googleModels(client, signal) {
+  return googleModelEntries((query) => client.get("/models", { query, signal }));
 }
 
 export function changeModel(modelId) {

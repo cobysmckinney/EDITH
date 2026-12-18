@@ -200,7 +200,7 @@ export function createWindowDetector({ list, now = Date.now, ttlMs = 30 * 60_000
       .filter((endpoint) => !fresh(listings.get(endpoint.apiUrl ?? "")));
     await Promise.all(pending.map(async (endpoint) => {
       let windows = null;
-      try { windows = contextWindowsFromListing(await list(endpoint.apiUrl, endpoint.apiKey, signal)); }
+      try { windows = contextWindowsFromListing(await list(endpoint.apiUrl, endpoint.apiKey, signal, undefined, endpoint.dialect)); }
       catch (error) { if (signal?.aborted) throw signal.reason ?? error; }
       listings.set(endpoint.apiUrl ?? "", { windows, at: now() });
     }));

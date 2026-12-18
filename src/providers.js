@@ -370,8 +370,11 @@ export function balanceRoutes(state, { model, toolMode, kind = "api", now = Date
   return routes.length > 1 ? routes : [];
 }
 
+// What a request to the provider needs besides its address, key and model:
+// its dialect when it is not OpenAI's, and Envision's own timeout.
 export function providerTransport(provider) {
-  return provider?.dialect === "envision" ? { dialect: "envision", timeoutSeconds: provider.timeoutSeconds } : {};
+  if (provider?.dialect === "envision") return { dialect: "envision", timeoutSeconds: provider.timeoutSeconds };
+  return provider?.dialect === "google" ? { dialect: "google" } : {};
 }
 
 // What a UI may see: everything except the keys and full model catalogs.

@@ -1,7 +1,7 @@
 // Foundry Ontology v2 Logic query. Only this pinned operation can receive
 // an Envision token. The caller owns the deadline, routing and retry budget.
 import crypto from "node:crypto";
-import { ENVISION_MESSAGE_BYTES, ENVISION_TOKEN_LIMIT, ENVISION_TIMEOUT_SECONDS, isEnvisionModelName } from "./provider-presets.js";
+import { API_DIALECTS, ENVISION_MESSAGE_BYTES, ENVISION_TOKEN_LIMIT, ENVISION_TIMEOUT_SECONDS, isEnvisionModelName } from "./provider-presets.js";
 import { classifyRequestFailure } from "./request-failure.js";
 
 const BODY_BYTES = 512 * 1024;
@@ -18,10 +18,12 @@ export function isEnvisionAddress(url) {
   return typeof url === "string" && url.startsWith("https://") && url.includes("?") && crypto.hash("sha256", url) === QUERY_SHA256;
 }
 
+// The request format for an address (API_DIALECTS): Envision's pinned query
+// takes only the Envision dialect, and no other address takes it.
 export function apiDialect(apiUrl, dialect = "openai") {
   if (dialect === "envision") {
     if (!isEnvisionAddress(apiUrl)) throw new Error("Enter the complete approved Envision query URL, including its version.");
-  } else if (dialect !== "openai" || isEnvisionAddress(apiUrl)) {
+  } else if (!API_DIALECTS.includes(dialect) || isEnvisionAddress(apiUrl)) {
     throw new Error("Choose the correct API service for this address.");
   }
   return dialect;
