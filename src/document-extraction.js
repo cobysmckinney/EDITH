@@ -8,7 +8,7 @@ import { itemSliceNote } from './tool-results.js';
 import { parseDocx } from './docx-extraction.js';
 import { parseXlsx } from './xlsx-extraction.js';
 import { parsePptx } from './pptx-extraction.js';
-import { parsePdf } from './pdf-extraction.js';
+import { parsePdf, withPdfSlot } from './pdf-extraction.js';
 import { MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { searchQuery, searchItems, searchNote } from './document-search.js';
 import { MAX_DOCUMENT_BYTES as MAX_BYTES } from './constants.js';
@@ -294,19 +294,23 @@ function readDocument(args, context, excerpt) {
     const start = excerpt ? bound(args.start, 1, MAX_RECORDS, 'start') : 1;
     const count = itemCap(args.max_items);
     if (!excerpt) checkArguments(args);
-    const deadline = Date.now() + (document.format === 'pdf' ? PDF_TIME_MS : TIME_MS);
-    const { bytes, sha } = load(document.path, context.signal, deadline);
-    if (excerpt && sha !== document.sha) throw new Error('Source changed since extraction; extract again.');
-    const finish = (parsed) => {
-      if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
-      check(context.signal, deadline);
-      return excerpt ? laterPage(args.handle, document.path, sha, document.format, parsed, start, count, itemOffset(args.offset))
-        : openedResult(args, document.path, sha, document.format, parsed, context.signal, deadline);
-    };
-    const parsed = cachedParse(sha, document.format, () => parse(bytes, document.format, context.signal, deadline));
-    if (typeof parsed?.then === 'function') return parsed.then(finish).catch((error) => unavailable(error, excerpt));
-    return finish(parsed);
+    const read = () => readSource(document, args, context.signal, excerpt, start, count);
+    if (document.format === 'pdf') return withPdfSlot(context.signal, read).catch(error => unavailable(error, excerpt));
+    return read();
   } catch (error) { return unavailable(error, excerpt); }
+}
+function readSource(document, args, signal, excerpt, start, count) {
+  const deadline = Date.now() + (document.format === 'pdf' ? PDF_TIME_MS : TIME_MS);
+  const { bytes, sha } = load(document.path, signal, deadline);
+  if (excerpt && sha !== document.sha) throw new Error('Source changed since extraction; extract again.');
+  const finish = parsed => {
+    if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
+    check(signal, deadline);
+    return excerpt ? laterPage(args.handle, document.path, sha, document.format, parsed, start, count, itemOffset(args.offset))
+      : openedResult(args, document.path, sha, document.format, parsed, signal, deadline);
+  };
+  const parsed = cachedParse(sha, document.format, () => parse(bytes, document.format, signal, deadline));
+  return typeof parsed?.then === 'function' ? parsed.then(finish) : finish(parsed);
 }
 // A PDF's result is always a promise, its refusals too.
 const settled = (result, pdf) => (pdf ? Promise.resolve(result) : result);
