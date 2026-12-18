@@ -11,7 +11,7 @@
     "site/demo/index.html": "4748ed3f47909913835857393fe64298b1ca7edc2c2df203c85edb81c701a57c",
     "site/demo/install.js": "9469917d1073287fcf3f10809f77dc63159bed26f1547f039579deb4e101f5d7",
     "site/demo/main.jsx": "9ebbe36b4d7ecbf3806bd9f51f87e8b7c3e878b893af974c003bf8f8b84ae77b",
-    "site/demo/recorded.json": "d787a10d1f7fab6ce368eb4aa22b36166a84316e984ae5903c4d3a618c4322c3",
+    "site/demo/recorded.json": "77953e6258ada76bc095a5be3c3af16616ea5daf6473d6d177b5781db8be48cd",
     "site/demo/scenarios.js": "1584248823b9cb8f322c5f52c16bae66cbd4fd1f5eec1de9c377236e0fe3ce05",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
@@ -127,7 +127,7 @@
     "src/model-profiles.js": "39ab1baa11f5a0de5d5a9e02c53933065366017458d3340f8e31d5a1005e175c",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "b4ec3c68c2aa3b588134f65b53b30b40682ec9c0fb2d74bc4b6ac841ca1d4b4a",
-    "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
+    "src/search-terms.js": "a165fff79ca8c555867f3f6b810a8b4c910c49ac929cc5ec7c4a5b6eacc719fd",
     "src/ui-roles.js": "e82a4541c301f4ccf6573fd9a5ef25ac4ffd457bd81e6f81c07860f16c6fedd0",
     "src/unreadable-sessions.js": "61cfd1c77bf5771de8468b7d4e8b7320af0dbf81d75775ff38d07ef850248d99",
     "src/update/version-scheme.js": "13b8a5353af0d7ea4df7478f9b60e581226704260a5aab40f594ed4c18b17cf1"
@@ -141,7 +141,7 @@
   },
   "outputs": {
     "assets/index-BFNvPUsx.css": "1d019353f18a7f86ef1145f5b91feb2f9d65c55148dd3a144deb24a83927054b",
-    "assets/index-Bb9lfqX4.js": "5374471b88ac703332fbc7e37ee9a3db98ccee4cc051ca0015a2964b5aff5f06",
-    "index.html": "8ce74c5518c17007f5f7da43e77df9eec198e10808005e5b0d264baf9a9706db"
+    "assets/index-DA6Ab5JA.js": "0997ee84c90a34252d0d3ed4074ea981595de181f34d277238c7d233a0e17647",
+    "index.html": "e5c040bb1870e7a51205fd2c03764e80ee7c9a87abff2342a9adac6aa746bc33"
   }
 }

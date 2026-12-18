@@ -12,7 +12,15 @@ Sites that need a sign-in or interaction go to Wingman's own browser (the `brows
 
 ## Memory
 
-Memory lives in `~/.wingman/memory` as private Markdown, one file per memory; it is searched by keyword, not a semantic index. The default index includes active memories without a scope (their names and descriptions); memories scoped to a project or application need that exact scope in `memory_search`. Provenance and observation dates are declarations, not checked by Wingman. Use `memory_search` for details, `memory_save` to add or edit and `memory_delete` to remove. Text resembling credentials is refused.
+Memory lives in `~/.wingman/memory` as private Markdown, one file per memory. Wingman includes names and summaries of active general memories in the conversation index. It lists scoped memories by project or application and count. Use `memory_search` for details, `memory_save` to add or edit and `memory_delete` to remove. Wingman refuses text that matches known credential patterns.
+
+When you ask a question, Wingman can bring up to three relevant excerpts into the turn. For example, one memory might say that the Harbor office uses printer PRN01. Another might say that PRN01 takes violet toner. Asking “Which toner do we use at Harbor?” can bring back both. Each must match part of the question and share a distinctive identifier or two-word name in the same scope. A shared name is a clue, not proof. Wingman looks for the matching passage even in a long note.
+
+For automatic recall, mention the project or application by name (both if the memory has both). A keyword query with `memory_search` can explore all scopes. Giving project or application filters narrows the search to matching and general memories. An exact memory name can still open a replaced record.
+
+Use “latest” or “earliest” to order equally complete matches by observation date, falling back to the edit date. A date such as `2026-03` or `2026-03-12` matches the observation date or text in a note. Wingman shows the recorded source and any observation date alongside recalled text. These are declarations that Wingman has not independently verified.
+
+Retrieval runs locally, with no additional model request or index on disk. As with the memory index, the selected excerpts go to your configured chat model. Search uses words and prefixes, so a paraphrase without common terms may miss. See [the design comparison](memory-recall.md) for the tradeoffs.
 
 A memory can replace another: an entry stays hidden while the one that replaced it exists, however long the chain. Deleting the current end of a chain makes the entry it replaced current again, and `memory_delete` says so; deleting an entry from the middle keeps the older ones hidden. Memories that contradict a new observation are not invalidated automatically.
 

@@ -58,6 +58,7 @@ Wingman saves a debug pack to `~/.wingman/debug` whenever something fails. Packs
 - [Bots and scheduled tasks](docs/bots-and-schedules.md): scheduling work, bots that learn their job
 - [Skills and subagents](docs/skills-and-subagents.md): workflows, learning from your work and documents, subagents, AGENTS.md
 - [Web, memory and plans](docs/web-and-memory.md): web search and pages, memory, plans and notes
+- [How Wingman recalls related memories](docs/memory-recall.md) and the designs considered
 - [Microsoft 365](docs/microsoft-365.md): mail, calendar, contacts, To Do and OneDrive through Microsoft Graph
 - [Tools](docs/tools.md): every built-in tool, tool modes, custom tools
 - [Context and recovery](docs/context-and-recovery.md): the request budget, compaction, recovery, saved conversations

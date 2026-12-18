@@ -1,7 +1,8 @@
 // Turns a validated reflection proposal into a change: dedupes against
 // existing skills, runs the safety checks, then writes the skill (auto mode)
 // or queues it for review (suggest mode).
-import { saveMemory, readMemory } from "../memory.js";
+import { saveMemory, listMemories } from "../memory.js";
+import { oneLine } from "../plain-text.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
 import { saveLearnedSkill, readSkillFile, archiveSkill, skillHasSource, skillMatches, SKILL_FILE_NAME } from "./skill-store.js";
@@ -85,7 +86,15 @@ function noticeText(result) {
 // that memory (saveMemory checks it). Returns { memory } or { rejected }.
 function memoryToSave(proposed) {
   const { replaces, ...memory } = proposed;
-  if (readMemory(memory.name) && replaces !== memory.name) return { rejected: "memory_exists" };
+  const stored = listMemories();
+  if (stored.some(item => item.name === memory.name) && replaces !== memory.name) return { rejected: "memory_exists" };
+  // A reflection can invent a fresh slug for the same fact. Only drop
+  // exact repeats. A shared body ("Tuesday") alone isn't evidence.
+  if (!replaces && stored.some(item => item.status === "active" && item.project === memory.project &&
+      item.application === memory.application && item.type === memory.type &&
+      oneLine(item.description) === oneLine(memory.description) && oneLine(item.content) === oneLine(memory.content))) {
+    return { rejected: "memory_duplicate" };
+  }
   return { memory: replaces && replaces !== memory.name ? { ...memory, replaces } : memory };
 }
 

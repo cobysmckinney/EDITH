@@ -1,0 +1,1 @@
+Wingman can connect related memories when a question spans two notes, find a relevant passage deep in a long note and use observation dates for “latest” or “earliest” questions. Mention the project or app to bring its scoped memories into a reply. Background learning also skips exact repeats of saved facts.

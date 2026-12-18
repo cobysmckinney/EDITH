@@ -210,6 +210,34 @@ test("a memory saved mid-conversation leaves the request prefix unchanged and is
   agent.quit();
 });
 
+test("a linked excerpt disappears in the next tool round after forgetting either end", async () => {
+  const { saveMemory, deleteMemory } = await import("../src/memory.js");
+  saveMemory({ name: "office", description: "Assigned device", content: "Harbor uses PRN01." });
+  saveMemory({ name: "stock", description: "Supplies", content: "PRN01 takes violet toner." });
+  const sent = [];
+  const api = async messages => {
+    sent.push(messages);
+    if (sent.length === 1) {
+      // A separate window forgets the location while the model is busy.
+      deleteMemory("office");
+      return calls("memory_search", { name: "office" });
+    }
+    return final("ok");
+  };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    await agent.submit("Which toner do we use at Harbor?");
+    assert.match(JSON.stringify(sent[0].at(-1)), /violet toner/);
+    assert.doesNotMatch(JSON.stringify(sent[0][0]), /violet toner/);
+    assert.doesNotMatch(JSON.stringify(sent[1].at(-1)), /violet toner|Harbor uses PRN01/);
+    assert.match(JSON.stringify(sent[1].at(-1)), /office: deleted/);
+  } finally {
+    await agent.quit();
+    deleteMemory("stock");
+  }
+});
+
 test("the context report breaks the request down without content and /context shows it", async () => {
   writeFileSync(join(workspace, "notes.txt"), `SECRET-NOTE ${"n".repeat(5_000)}`);
   let request = 0;

@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
-import { tokenize, rankDocuments } from "./search-terms.js";
+import { tokenize } from "./search-terms.js";
+import { memoryFeatures, memoryPassage, rankRecall, recallQuery, recallTerms } from "./memory-recall.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
@@ -119,7 +120,7 @@ function parsedMemories() {
       if (text !== null) records.push({ ...parseMemory(text, name), name, path });
     } catch {}
   }
-  parsedCache = { key, records };
+  parsedCache = { key, records, generation: Symbol() };
   return records;
 }
 
@@ -152,6 +153,13 @@ export function listMemories() {
 
 export function readMemory(name) {
   return listMemories().find((memory) => memory.name === name) ?? null;
+}
+
+// A request uses one consistent read for its index, changes and excerpts.
+// The opaque token lets a turn reuse its ranking without holding the files.
+export function memoryView() {
+  const memories = listMemories();
+  return { memories, generation: parsedCache.generation };
 }
 
 // A hand edit may leave the timestamp alone. Compare the values in the
@@ -349,17 +357,19 @@ function memoryTerms({ name, description, content }) {
   const cached = termCache.get(name);
   if (cached && cached.description === description && cached.content === content) return cached.terms;
   if (termCache.size >= 2 * MAX_MEMORIES) termCache.clear();
-  const terms = { head: new Set(tokenize(`${name.replace(/-/g, " ")} ${description}`)), body: tokenize(content) };
+  const terms = memoryFeatures({ name, description, content });
   termCache.set(name, { description, content, terms });
   return terms;
 }
 
-// Ranked word matches (rankDocuments: head = name and description), newest
-// first on ties. Returns [{ memory, score, matched }] best first.
+// Scope and observation date can change without an edit to the indexed text.
 export function rankMemories(query, memories) {
-  return rankDocuments(query, memories.map((memory) => ({ item: memory, ...memoryTerms(memory) })))
-    .map(({ item, score, matched }) => ({ memory: item, score, matched }))
-    .sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated));
+  const documents = memories.map(memory => {
+    const { head, body, entities } = memoryTerms(memory);
+    const metadata = recallTerms([memory.project, memory.application, memory.observed_at?.slice(0, 10)].join(" "));
+    return { item: { memory, entities }, head: [...head, ...metadata], body };
+  });
+  return rankRecall(recallQuery(query), documents);
 }
 
 export function searchMemories(query, limit = 8, context = {}) {
@@ -455,12 +465,12 @@ export function memorySearchTool(args = {}) {
   }
   const limit = Math.min(Math.max(Math.floor(Number(args.max_results) || 8), 1), 25);
   const memories = searchMemories(args.query, limit, { project: args.project, application: args.application }).map(publicMemory);
-  return fitSearchResults(memories);
+  return fitSearchResults(memories, recallQuery(args.query).terms);
 }
 
 // Up to 25 memories of 8,000 characters would overflow the tool result
 // budget. Later (lower-ranked) results keep a preview; read one in full by name.
-function fitSearchResults(memories) {
+function fitSearchResults(memories, terms) {
   let used = 0;
   let shortened = 0;
   const fitted = memories.map((memory) => {
@@ -470,7 +480,7 @@ function fitSearchResults(memories) {
       return memory;
     }
     shortened++;
-    const preview = { ...memory, content: memory.content.slice(0, MEMORY_PREVIEW_CHARS), content_truncated: true };
+    const preview = { ...memory, content: memoryPassage(memory.content, terms, MEMORY_PREVIEW_CHARS), content_truncated: true };
     used += JSON.stringify(preview).length;
     return preview;
   });

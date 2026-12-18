@@ -2,6 +2,7 @@
 // record of one that is sent to the reflection model call.
 import { redactText, redactValue } from "./redact.js";
 import { isCompleted } from "../outcomes.js";
+import { rankMemories } from "../memory.js";
 
 // Bookkeeping tools are not work.
 const BOOKKEEPING = new Set(["update_plan", "task_notes", "use_skill"]);
@@ -123,7 +124,10 @@ export function buildDigest(info, { skills = [], usedSkillContents = [], memorie
     lines.push(`- ${skill.name}${skill.builtIn ? " [built in]" : ""}: ${flat(skill.description || "", 160)}`);
   }
   lines.push("EXISTING MEMORIES:");
-  for (const memory of memories.slice(0, 120)) {
+  // When the list overflows, make sure a relevant fact near the end
+  // isn't invisible to the review just because of its file name.
+  const relevant = memories.length > 120 ? rankMemories(info.userText, memories).map(entry => entry.memory) : [];
+  for (const memory of [...new Set([...relevant, ...memories])].slice(0, 120)) {
     const scope = scopeLabel(memory);
     lines.push(`- ${memory.name} (${memory.type})${scope ? ` [${scope}]` : ""}: ${flat(memory.description || "", 160)}`);
   }
