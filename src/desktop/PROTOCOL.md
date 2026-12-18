@@ -174,7 +174,7 @@ Global (not per chat) on `window.wingman`: `sessions()`, `getSettings()`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
-`openFolder(name)`, `overview()`, `memories()`,
+`openFolder(name)`, `overview()`, `memories()`, `relatedMemories(query)`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `reportRendererError(report)`, `learning.*` (see Learning loop) and
@@ -259,9 +259,13 @@ it is rejected, and so is a removal or a move from an out-of-date list. Rules ad
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
+`relatedMemories(query)` returns active semantic matches as `[{ name, revision }]` in
+descending similarity order. The page checks the revision against its loaded
+rows and applies its filters. Vectors stay in the main process.
+
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
-observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
+observedAt, status, replaces, replacedBy, learnedFrom, revision }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
 `legacy` (not recorded); `saveMemory` always stores `user-explicit`, and with
 `create: true` (the Add form) refuses a name that is taken instead of replacing
@@ -1064,6 +1068,7 @@ in main.
 | `subagents.remove(name)` | `subagent-delete` | `name`: text | Invalid subagent. |
 | `customTools()` | `custom-tools` | none | |
 | `memories()` | `memories` | none | |
+| `relatedMemories(query)` | `memory-related` | `query`: text of at most 512 characters, not blank | Invalid memory query. |
 | `saveMemory(fields)` | `memory-save` | `fields`: an object | Invalid memory. |
 | `deleteMemory(name, revision?)` | `memory-delete` | `name`: text of 1 to 64 characters; `revision`: text of 64 to 64 characters (optional) | Invalid memory. |
 | `undoMemory(name, version)` | `memory-undo` | `name`: text; `version`: a safe integer | Invalid memory. |

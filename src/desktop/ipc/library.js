@@ -5,6 +5,10 @@ import { arg, method, v } from './declare.js';
 
 export default [
   method('memories', 'memories'),
+  method('relatedMemories', 'memory-related', {
+    params: [arg('query', v.string({ nonBlank: true, max: 512 }))],
+    invalid: 'Invalid memory query.',
+  }),
   method('saveMemory', 'memory-save', { params: [arg('fields', v.plainObject())], invalid: 'Invalid memory.' }),
   method('deleteMemory', 'memory-delete', {
     params: [arg('name', v.string({ min: 1, max: 64 })), arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],

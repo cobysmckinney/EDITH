@@ -1065,6 +1065,7 @@ function installDataHandlers() {
   // A memory's "learned in" conversation is one History can open: not a bot's.
   const openableSessions = () => bots.withoutBotSessions(listSessions());
   handle('memories', () => data.memoriesView(openableSessions()));
+  handle('memory-related', query => data.relatedMemories(query));
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
   handle('memory-delete', (name, revision) => data.deleteMemoryFromDesktop(name, openableSessions(), revision));
   handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));

@@ -2357,6 +2357,8 @@ try {
   await js(`document.querySelector('${helix} button[type=submit]').click()`);
   await until(`!document.querySelector('${editor}') && document.querySelector('${helix} .tag-sage')?.textContent === 'You told Wingman'`);
   assert.match(await js(`document.querySelector('${helix}').textContent`), /Use Helix for terminal editing/);
+  await fill('main[aria-label=Memory] input[type=search]', 'brief responses');
+  await until(`${memoryRows}.some(row => row.textContent.includes('Prefers short')) && [...document.querySelectorAll('main[aria-label=Memory] h2')].some(h => h.textContent === 'Related by meaning')`);
   await fill('main[aria-label=Memory] input[type=search]', 'no-match-anywhere');
   await until(`${memoryRows}.length === 0`);
   await js("[...document.querySelectorAll('.memory-status-actions button')].find(button => button.textContent.startsWith('Review inferred')).click()");

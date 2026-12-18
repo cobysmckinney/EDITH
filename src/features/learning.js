@@ -3,35 +3,10 @@
 // the background, and an occasional memory note in the turn context.
 import { createLearner } from "../learning/learner.js";
 import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
-import { listMemories, rankMemories, scopeLabel } from "../memory.js";
+import { recalledMemoriesNote } from "../learning/recall.js";
 import { tokenize, rankDocuments } from "../search-terms.js";
 
-// Auto-recall: the few memories most relevant to the current message, with
-// their text, in the per-turn notes (never the cached request prefix).
-const RECALL_COUNT = 3;
-const RECALL_CHARS = 1_500;
-const RECALL_ITEM_CHARS = 600;
-
-export function recalledMemoriesNote(userText) {
-  const terms = new Set(tokenize(userText));
-  if (!terms.size) return "";
-  let memories;
-  try { memories = listMemories().filter((memory) => memory.status === "active"); } catch { return ""; }
-  // One matching word is enough for a one-word message; otherwise two.
-  const needed = Math.min(2, terms.size);
-  const lines = [];
-  let used = 0;
-  for (const { memory } of rankMemories(userText, memories).filter((entry) => entry.matched >= needed).slice(0, RECALL_COUNT)) {
-    const scope = scopeLabel(memory);
-    const body = memory.content.replace(/\s+/g, " ").trim();
-    const text = body.length > RECALL_ITEM_CHARS ? `${body.slice(0, RECALL_ITEM_CHARS)}… (memory_search name for the rest)` : body;
-    const line = `- ${memory.name}${scope ? ` [${scope}]` : ""}: ${text}`;
-    if (used + line.length > RECALL_CHARS) break;
-    used += line.length + 1;
-    lines.push(line);
-  }
-  return lines.length ? `Saved memories that may bear on this message (current instructions win):\n${lines.join("\n")}` : "";
-}
+export { recalledMemoriesNote };
 
 // Skill hints: personal skills are sent in full only when the message names
 // them, so point out the ones whose description or "When to use" section
@@ -66,8 +41,6 @@ export function skillHintsNote(userText, skills = []) {
 
 function turnNotes(state, turn = {}) {
   const notes = { ...(state?.turnNotes?.() ?? {}) };
-  const recalled = recalledMemoriesNote(turn.userText);
-  if (recalled) notes["Recalled memories"] = recalled;
   const hints = skillHintsNote(turn.userText, turn.skills);
   if (hints) notes["Skill hints"] = hints;
   return notes;
@@ -132,6 +105,10 @@ export default {
   settle: (state) => state?.idle?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),
   turnNotes,
+  memoryNotes(_state, { userText, memories }) {
+    const recalled = recalledMemoriesNote(userText, memories);
+    return recalled ? { "Recalled memories": recalled } : {};
+  },
   actions: {
     // The curator on demand (/skills curate): a function that runs one pass
     // (event) => Promise<{ text }>, or null when this chat has no learner.

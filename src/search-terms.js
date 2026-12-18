@@ -28,7 +28,11 @@ export function termMatches(term, word) {
 // documents. Returns [{ item, score, matched }] (matched: distinct query terms
 // found), best first and in input order on ties.
 export function rankDocuments(query, documents) {
-  const terms = [...new Set(tokenize(query))];
+  return rankTerms([...new Set(tokenize(query))], documents);
+}
+
+// Memory recall also needs to know which distinct terms each record covers.
+export function rankTerms(terms, documents) {
   if (!terms.length) return [];
   const hits = (term, { head, body }) => {
     let inHead = false;
@@ -41,12 +45,13 @@ export function rankDocuments(query, documents) {
   const frequency = terms.map((_, index) => scored.filter(({ found }) => found[index].inHead || found[index].inBody).length);
   const idf = frequency.map((count) => Math.log(1 + (documents.length + 1) / (count + 0.5)));
   return scored.map(({ document, found }) => {
-    let score = 0, matched = 0;
+    let score = 0;
+    const matches = [];
     found.forEach(({ inHead, inBody }, index) => {
       if (!inHead && !inBody) return;
-      matched++;
+      matches.push(terms[index]);
       score += idf[index] * ((inHead ? 3 : 0) + inBody);
     });
-    return { item: document.item, score, matched };
+    return { item: document.item, score, matched: matches.length, matches };
   }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score);
 }
