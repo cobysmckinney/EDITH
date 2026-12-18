@@ -108,7 +108,7 @@ api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on 
 
 ### API_DIALECT
 
-OpenAI-compatible by default. `google` speaks Google's Gemini API (the Google Gemini and Other (Google-compatible) services), with its key in x-goog-api-key. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
+OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLMs Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
 
 *Default: openai · Values: one of openai, google, envision · Overridden by the environment variable API_DIALECT · Changed in: Settings, AI model (Service)*
 

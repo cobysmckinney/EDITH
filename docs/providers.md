@@ -16,6 +16,8 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 | Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
 | Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
 | Google Gemini (`google`) | `https://generativelanguage.googleapis.com/v1beta` | From Google AI Studio (aistudio.google.com), Get API key. |
+| Palantir LLMs Proxy (`palantir`) | Foundry HTTPS origin or full proxy base | Foundry token without the `Bearer` prefix. |
+| Envision (Google) (`envision-google`) | `https://envision.af.mil/api/v2/llm/proxy/google/v1` | Foundry token without the `Bearer` prefix. |
 | Envision (`envision`) | Approved Foundry query URL, supplied locally | Envision bearer token, without the `Bearer` prefix. |
 | Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
 | LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
@@ -31,7 +33,19 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 
 Choose **Google Gemini** under Service to use Google's own API with a key from Google AI Studio, or **Other (Google-compatible)** for any other server that speaks the same API (a company gateway or proxy in front of Gemini), with its base address, which usually ends in `/v1beta`. Wingman sends the key in the `x-goog-api-key` header, never in the address, lists the models that offer `generateContent` (with their context windows) from `GET /models`, and streams replies from `streamGenerateContent`. Requests go through the same client as OpenAI's, with the same timeouts, retries and reply checks.
 
-Native tool calls are on by default: Wingman sends each tool's JSON Schema as `parametersJsonSchema`, and **Check connection** confirms that a tool call and its result get through. A server that does not take them is switched to the text bridge. Gemini's thought signatures are kept with each reply and sent back with its tool calls, as Gemini 3 models require. Thought summaries are shown while the model works, but not saved. Images are sent inline. Temperature, top-p and the output cap apply as set; reasoning effort is sent as Gemini's thinking level, which Gemini 3 models take. Vertex AI, which signs in with Google Cloud credentials instead of a key, is not supported directly; reach it through a gateway that takes a key.
+Native tool calls are on by default: Wingman sends each tool's JSON Schema as `parametersJsonSchema`, and **Check connection** confirms that a tool call and its result get through. A server that does not take them is switched to the text bridge. Gemini's thought signatures are kept with each reply and sent back with its tool calls, as Gemini 3 models require. Wingman ignores thought parts. With a model ID, Check connection verifies streamed text before testing tools. Leave the ID blank to request a model list. Images are sent inline. Temperature, top-p and the output cap apply as set; reasoning effort is sent as Gemini's thinking level, which Gemini 3 models take. Vertex AI, which signs in with Google Cloud credentials instead of a key, is not supported directly; reach it through a gateway that takes a key.
+
+## Palantir LLMs Proxy
+
+In Settings → AI model, choose **Palantir LLMs Proxy**. Enter your Foundry URL (for example, `https://foundry.example.com`), a Foundry token, and the full model RID. Wingman appends `/api/v2/llm/proxy/google/v1` to an origin. You can also paste the complete base URL ending in `/api/v2/llm/proxy/google/v1`, `/api/v2/llm/proxy/openai/v1` or `/api/v2/llm/proxy/xai/v1`. Wingman saves the Google protocol for the first route and Chat Completions for the other two. The model name never selects the protocol. See [Palantir's supported endpoints and usage requirements](https://www.palantir.com/docs/foundry/aip/llm-provider-compatible-apis).
+
+**Envision (Google)** fills in the Google proxy and `ri.language-model-service..language-model.gemini-4-neon`. You can change the RID. Wingman sends the token as a Bearer credential to the configured base and refuses redirects.
+
+**Check connection** sends “Reply with OK.” directly to the RID. It then tests native tools with a simulated file listing. A successful text stream and a working tool exchange are reported separately. The preset starts in text bridge mode and the check selects native mode if the exchange succeeds. No model list is required.
+
+### Release verification
+
+Before claiming live support, install the signed release candidate on an authorized network. Add or reopen **Envision (Google)**, save it and restart Wingman. Confirm the saved service and RID. Disable balancing, ensure the provider is enabled, select Neon and run **Check connection**. In a new chat send `Reply with OK.` and confirm a streamed answer from that provider with no fallback. In native mode, ask Wingman to list an empty test folder containing one uniquely named fixture file and report its name. Verify the tool ran and the answer used the actual result. Record only the build and verdicts. Never capture the token or conversation in a report.
 
 ## Envision
 

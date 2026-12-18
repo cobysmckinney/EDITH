@@ -91,7 +91,7 @@ export const SETTINGS = Object.freeze([
   { key: "API_DIALECT", type: "enum", values: API_DIALECTS, default: "openai", scope: "provider", env: "API_DIALECT",
     label: "API dialect", description: "The request format for the selected service: OpenAI-compatible, Google's Gemini API, or Envision.",
     group: "Model and provider", changedIn: "Settings, AI model (Service)",
-    docs: "OpenAI-compatible by default. `google` speaks Google's Gemini API (the Google Gemini and Other (Google-compatible) services), with its key in x-goog-api-key. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
+    docs: "OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLMs Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge." },
   { key: "API_URL", type: "url", default: null, scope: "provider", env: "API_URL",
     label: "Endpoint", description: "Base URL of the OpenAI-compatible endpoint, without /chat/completions.",
     group: "Model and provider", changedIn: "Settings, AI model",

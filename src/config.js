@@ -11,7 +11,7 @@ import {
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
 import { keyStore, keySavedNote } from "./key-store.js";
-import { sameAddress, ENVISION_MODELS } from "./provider-presets.js";
+import { palantirDialect, sameAddress, ENVISION_MODELS } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
 import { fitGuidance } from "./guidance-budget.js";
 import { retryWhileBusy } from "./store-file.js";
@@ -532,7 +532,7 @@ export async function loadConfig(ui) {
   const kind = runtimeKind(process.env.MODEL_RUNTIME || saved.MODEL_RUNTIME || 'api');
   config.MODEL_RUNTIME = kind;
   if (kind === "api" && !process.env.API_KEY?.trim() && saved.API_KEY && saved.API_URL && process.env.API_URL &&
-      !sameAddress(saved.API_URL, process.env.API_URL) && [saved.API_URL, process.env.API_URL].some(isEnvisionAddress)) {
+      !sameAddress(saved.API_URL, process.env.API_URL) && [saved.API_URL, process.env.API_URL].some(url => isEnvisionAddress(url) || palantirDialect(url))) {
     throw new Error("The configured address changed. Enter the API key for the selected service.");
   }
   const prompts = kind !== 'api' ? { MODEL: 'Model' } : {
@@ -557,6 +557,7 @@ export async function loadConfig(ui) {
   }
 
   config.API_DIALECT = kind === "api" ? apiDialect(config.API_URL, process.env.API_DIALECT || saved.API_DIALECT) : "openai";
+  if (palantirDialect(config.API_URL)) checkEnvisionToken(config.API_KEY);
   if (config.API_DIALECT === "envision") {
     checkEnvisionToken(config.API_KEY);
     envisionModel(config.MODEL);

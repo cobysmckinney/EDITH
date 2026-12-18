@@ -1,0 +1,1 @@
+Add Palantir LLMs Proxy with your Foundry address, token and model RID. Envision (Google) fills in the Neon RID and Google streaming endpoint. Check connection reports streamed text and native tool support separately.

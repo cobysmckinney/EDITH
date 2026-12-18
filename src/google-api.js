@@ -6,7 +6,7 @@
 // Gemini's responses become the chat-completion chunks readChatStream
 // assembles and validates, so both dialects keep one set of reply checks.
 //
-// The key goes in x-goog-api-key, never in the URL. Tool schemas go as
+// The client sets authentication headers, never a key in the URL. Tool schemas go as
 // parametersJsonSchema: the tools' own JSON Schema, unchanged, since Gemini's
 // older `parameters` subset cannot express free-form object arguments.
 // Gemini signs its reasoning (thoughtSignature) and wants a function call's
@@ -129,8 +129,8 @@ function pushTurn(contents, role, parts) {
   else contents.push({ role, parts });
 }
 
-// Leading system and developer messages are the system instruction; one
-// later in the conversation goes as user text, the only place Gemini takes it.
+// Gemini has one instruction field. Keep all instructions in order and
+// separate from user input, including those added after earlier turns.
 function googleContents(messages) {
   const system = [];
   const contents = [];
@@ -140,8 +140,7 @@ function googleContents(messages) {
     const { role } = message;
     if (role === "system" || role === "developer") {
       const text = contentText(message.content);
-      if (!contents.length) { if (text) system.push(text); }
-      else pushTurn(contents, "user", text ? [{ text }] : []);
+      if (text) system.push(text);
     } else if (role === "user") {
       pushTurn(contents, "user", userParts(message.content));
     } else if (role === "assistant") {
@@ -223,7 +222,7 @@ function finishReason(reason, calls) {
   if (BAD_CALL.has(reason)) {
     throw new Error(`The model sent a tool call the provider could not accept (${reason}). Try again, or select /tools bridge.`);
   }
-  throw new Error(`The provider stopped the reply (${String(reason).slice(0, 60)}).`);
+  throw new Error("The provider stopped the reply with an unrecognized finish reason.");
 }
 
 const count = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
@@ -244,10 +243,13 @@ export function googleUsage(meta) {
 function responseChunk(response, state) {
   if (!isRecord(response)) throw new Error("Unexpected Google API response: expected an object.");
   if (isRecord(response.error)) {
-    throw new Error(`API stream error: ${typeof response.error.message === "string" ? response.error.message : "Unknown error"}`);
+    throw new Error("The Google API returned an error instead of a reply.");
   }
   const blocked = response.promptFeedback?.blockReason;
-  if (typeof blocked === "string" && blocked) throw new Error(`The provider blocked the request (${blocked.slice(0, 60)}).`);
+  if (typeof blocked === "string" && blocked) {
+    const reason = FILTERED.has(blocked) ? " (" + blocked + ")" : "";
+    throw Object.assign(new Error("The provider blocked the request" + reason + "."), { failureKind: "content_filter" });
+  }
   const chunk = { choices: [] };
   const usage = googleUsage(response.usageMetadata);
   if (usage) chunk.usage = usage;
@@ -258,10 +260,12 @@ function responseChunk(response, state) {
   const parts = Array.isArray(candidate.content?.parts) ? candidate.content.parts : [];
   for (const part of parts) {
     if (!isRecord(part)) throw new Error("Unexpected Google API response part.");
+    if (part.thought === true) continue;
     const signature = typeof part.thoughtSignature === "string" && part.thoughtSignature ? part.thoughtSignature : null;
     if (isRecord(part.functionCall)) {
       const call = part.functionCall;
       if (typeof call.name !== "string" || !call.name) throw new Error("The provider sent a function call without a name.");
+      if (call.args !== undefined && !isRecord(call.args)) throw new Error("Invalid Google function arguments.");
       const given = typeof call.id === "string" && call.id ? call.id : null;
       const google = { ...(signature ? { thought_signature: signature } : {}), ...(given ? { call_id: given } : {}) };
       (delta.tool_calls ??= []).push({
@@ -272,11 +276,9 @@ function responseChunk(response, state) {
       continue;
     }
     if (typeof part.text === "string" && part.text) {
-      // A thought summary is shown, never stored: Gemini takes back only its signature.
-      if (part.thought === true) delta.reasoning = (delta.reasoning ?? "") + part.text;
-      else delta.content = (delta.content ?? "") + part.text;
+      delta.content = (delta.content ?? "") + part.text;
     }
-    if (signature && part.thought !== true) delta.extra_content = { google: { thought_signature: signature } };
+    if (signature) delta.extra_content = { google: { thought_signature: signature } };
   }
   chunk.choices.push({ index: 0, delta, finish_reason: finishReason(candidate.finishReason, state.calls) });
   return chunk;

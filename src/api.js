@@ -1,6 +1,6 @@
-import { isEnvisionAddress, apiDialect, executeEnvision, envisionTimeout } from "./envision.js";
+import { checkEnvisionToken, isEnvisionAddress, apiDialect, executeEnvision, envisionTimeout } from "./envision.js";
 import { googleHeaders, googleModelPath, googleRequest, googleChunks, googleReplyResponses, googleModelEntries } from "./google-api.js";
-import { ENVISION_MODELS, GOOGLE_API_URL } from "./provider-presets.js";
+import { palantirDialect, ENVISION_MODELS, GOOGLE_API_URL } from "./provider-presets.js";
 import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind, TURN_TAIL } from "./model-runtimes/common.js";
@@ -192,7 +192,7 @@ export function checkFinishReason(reason) {
     throw new Error("The model reached its output limit; the reply is incomplete.");
   }
   if (reason === "content_filter") {
-    throw new Error("The provider stopped the reply with a content filter.");
+    throw Object.assign(new Error("The provider stopped the reply with a content filter."), { failureKind: "content_filter" });
   }
   throw new Error(`Unsupported finish_reason: ${JSON.stringify(reason)}.`);
 }
@@ -386,14 +386,17 @@ function isRetryableNetworkError(error) {
 const OPENAI_API_URL = "https://api.openai.com/v1";
 
 // The one model client, for either dialect it carries: OpenAI's, or Google's
-// Gemini API (src/google-api.js), whose key goes in its own header in place
-// of the bearer token.
+// Gemini API (src/google-api.js), with endpoint-specific authentication.
 function createClient(apiUrl, apiKey, timeoutMs, dialect = "openai") {
   const google = dialect === "google";
+  const foundry = palantirDialect(apiUrl);
+  if (foundry) checkEnvisionToken(apiKey);
   return new OpenAI({
     baseURL: apiUrl || (google ? GOOGLE_API_URL : OPENAI_API_URL),
     apiKey,
-    ...(google ? { defaultHeaders: googleHeaders(apiKey) } : {}),
+    // Foundry uses the SDK's Bearer header. Never follow redirects with either credential.
+    ...(google || foundry ? { fetchOptions: { redirect: "error", credentials: "omit" } } : {}),
+    ...(google && !foundry ? { defaultHeaders: googleHeaders(apiKey) } : {}),
     // Do not inherit unrelated SDK environment settings when switching endpoints.
     organization: null,
     project: null,
@@ -412,13 +415,23 @@ function createClient(apiUrl, apiKey, timeoutMs, dialect = "openai") {
 //   target: { name, apiUrl, model } of the endpoint that failed.
 //   usageLimit: the provider reported its usage limit (src/usage-limits.js).
 function apiError(error, mode, target = {}, { usageLimit = false } = {}) {
-  if (!isSdkError(error, "APIError")) return error;
+  const foundry = palantirDialect(target.apiUrl);
+  if (!isSdkError(error, "APIError")) {
+    if (foundry && error instanceof SyntaxError) {
+      return Object.assign(new Error("Foundry returned malformed response data."), { failureKind: "malformed_stream" });
+    }
+    if (foundry && error.message?.includes(target.apiKey)) return new Error("Foundry returned an invalid reply.");
+    return error;
+  }
   const failure = usageLimit ? { ...classifyRequestFailure(error), kind: "usage_limit" } : classifyRequestFailure(error);
   const hint = mode === "native" && [400, 422, 501].includes(error.status) && failure.kind !== "context_overflow"
     ? " Check that the gateway forwards tools/tool_choice and tool-role messages. For gateways that hide provider tools, select /tools bridge."
     : "";
   const named = { name: target.name, apiUrl: target.apiUrl || OPENAI_API_URL, model: target.model };
-  const result = new Error(`${redactKey(describeRequestFailure(failure, error, named), target.apiKey)}${hint}`, { cause: error });
+  // Foundry errors can echo the bearer token. Omit the raw response and
+  // cause, including when the SDK would truncate a long credential.
+  const description = describeRequestFailure(failure, foundry ? {} : error, named);
+  const result = new Error(`${redactKey(description, target.apiKey)}${hint}`, foundry ? {} : { cause: error });
   result.status = error.status;
   result.failureKind = failure.kind;
   if (failure.limit) result.statedLimit = failure.limit;
@@ -687,6 +700,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const { response, stream, deadline } = handle;
       const contentType = response.headers.get("content-type") || "";
       const format = detectResponseFormat(contentType);
+      if (options.requireStream && format !== "sse") {
+        throw new Error("Expected a server-sent event stream.");
+      }
       // Some compatible gateways return JSON even when stream:true is sent.
       // withResponse exposes the same response without a second model request.
       // A Google reply becomes chat-completion chunks first, so both dialects
@@ -709,6 +725,11 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (handle?.deadline.signal.aborted && !handle.deadline.cancelled) throw handle.deadline.signal.reason;
       if (error.name === "TimeoutError") throw error;
       const failed = failedTargets.get(error) ?? handle?.target ?? target;
+      // The SDK wraps SSE error events without an HTTP status. Gemini
+      // includes the equivalent status in the error object.
+      if (google && handle && isSdkError(error, "APIError") && !error.status && Number.isInteger(error.error?.code)) {
+        error.status = error.error.code;
+      }
       // A failure after the response opened was not recorded by open().
       const lateKind = handle ? failureKind(error) : null;
       if (lateKind) balancer?.failed(failed, { kind: lateKind });
@@ -756,6 +777,8 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
     signal?.throwIfAborted();
     return [...ENVISION_MODELS];
   }
+  // Foundry exposes generation by RID, without a provider model list.
+  if (palantirDialect(apiUrl)) { signal?.throwIfAborted(); return []; }
   const combinedSignal = requestSignal(signal, timeoutMs);
   try {
     await loadModelSdk();
@@ -787,7 +810,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
 //   dialect: the endpoint's API dialect (a Google listing gives each model's
 //   window as max_input_tokens).
 export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000, dialect = "openai") {
-  if (isEnvisionAddress(apiUrl)) { signal?.throwIfAborted(); return []; }
+  if (isEnvisionAddress(apiUrl) || palantirDialect(apiUrl)) { signal?.throwIfAborted(); return []; }
   await loadModelSdk();
   const client = createClient(apiUrl, apiKey, timeoutMs, dialect);
   if (dialect === "google") return googleModels(client, requestSignal(signal, timeoutMs));

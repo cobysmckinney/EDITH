@@ -33,6 +33,41 @@ export const API_DIALECTS = Object.freeze(["openai", "google", "envision"]);
 export const GOOGLE_API_URL = "https://generativelanguage.googleapis.com/v1beta";
 export const OTHER_GOOGLE_PRESET = "google-other";
 
+// The Foundry Gemini proxy is separate from the pinned Logic query below.
+// Authentication follows the target address, including on balanced requests.
+const GOOGLE_PROXY_PATH = "/api/v2/llm/proxy/google/v1";
+export const ENVISION_GOOGLE_URL = "https://envision.af.mil" + GOOGLE_PROXY_PATH;
+export const PALANTIR_HINT = "Enter the Foundry HTTPS origin for Google, or a full proxy base ending in /api/v2/llm/proxy/google/v1, /openai/v1 or /xai/v1.";
+
+// Recognize only the documented HTTPS proxy bases. The form saves a
+// dialect explicitly. Execution always uses the saved dialect.
+export function palantirDialect(address) {
+  if (typeof address !== "string" || !/^https:\/\/[^/]/i.test(address) || /[\s?#\\]/.test(address)) return null;
+  try {
+    const url = new URL(address);
+    if (url.username || url.password) return null;
+    const path = url.pathname.replace(/\/+$/, "");
+    if (path === GOOGLE_PROXY_PATH) return "google";
+    if (/^\/api\/v2\/llm\/proxy\/(openai|xai)\/v1$/.test(path)) return "openai";
+  } catch { /* not a URL */ }
+  return null;
+}
+
+export function palantirAddress(address) {
+  const base = String(address ?? "").trim().replace(/\/+$/, "");
+  if (palantirDialect(base)) return base;
+  if (palantirDialect(base + GOOGLE_PROXY_PATH)) return base + GOOGLE_PROXY_PATH;
+  throw new Error(PALANTIR_HINT);
+}
+
+export function presetConnection(preset, address) {
+  if (preset?.id === "palantir") {
+    const apiUrl = palantirAddress(address);
+    return { apiUrl, dialect: palantirDialect(apiUrl) };
+  }
+  return { apiUrl: address, ...(preset?.dialect ? { dialect: preset.dialect } : {}) };
+}
+
 // Envision's built-in models. A provider may add up to
 // ENVISION_ADDED_MODELS more, each saved only after a query with it answered.
 export const ENVISION_MODELS = Object.freeze(["GPT-5.6 Sol", "Gemini 4 Argon"]);
@@ -66,6 +101,11 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "Create a key in the Claude Console (platform.claude.com), under API keys. Reached through its OpenAI-compatible endpoint." }),
   Object.freeze({ id: "google", name: "Google Gemini", apiUrl: GOOGLE_API_URL, dialect: "google", toolMode: "native", keyless: false,
     keyHint: "Create a key in Google AI Studio (aistudio.google.com), under Get API key. Reached through Google's own Gemini API." }),
+  Object.freeze({ id: "palantir", name: "Palantir LLMs Proxy", apiUrl: "", customAddress: true, dialect: "google",
+    toolMode: "bridge", keyless: false, keyHint: "Use a Foundry token without the Bearer prefix and the full model RID." }),
+  Object.freeze({ id: "envision-google", name: "Envision (Google)", apiUrl: ENVISION_GOOGLE_URL, dialect: "google",
+    defaultModel: "ri.language-model-service..language-model.gemini-4-neon", toolMode: "bridge", keyless: false,
+    keyHint: "Paste your Foundry token without the Bearer prefix. Keep the Neon model RID or enter another RID." }),
   Object.freeze({ id: "envision", name: "Envision", apiUrl: "", dialect: "envision", models: ENVISION_MODELS,
     toolMode: "bridge", keyless: false, keyHint: "Enter your Envision query URL and bearer token. Leave out the Bearer prefix." }),
   Object.freeze({ id: "ollama", name: "Ollama", apiUrl: "http://localhost:11434/v1", toolMode: "bridge", keyless: true,
@@ -81,6 +121,11 @@ export const OTHER_PRESET = "other";
 
 export function findPreset(id) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id) ?? null;
+}
+
+// A suggested ID remains editable. Only the Logic query has a fixed list.
+export function presetModel(preset) {
+  return preset?.defaultModel ?? preset?.models?.[0] ?? "";
 }
 
 // Whether two endpoint addresses reach the same place: scheme, host, port
@@ -121,7 +166,9 @@ function presetReaches(preset, apiUrl) {
 export function presetForProvider({ dialect = "openai", apiUrl = "" } = {}) {
   if (dialect === "envision") return "envision";
   const preset = PROVIDER_PRESETS.find((entry) => (entry.dialect ?? "openai") === dialect && presetReaches(entry, apiUrl));
-  return preset?.id ?? (dialect === "google" ? OTHER_GOOGLE_PRESET : OTHER_PRESET);
+  if (preset) return preset.id;
+  if (palantirDialect(apiUrl) === dialect) return "palantir";
+  return dialect === "google" ? OTHER_GOOGLE_PRESET : OTHER_PRESET;
 }
 
 // ------------------------------------------------ resource addresses --

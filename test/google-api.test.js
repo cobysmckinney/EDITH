@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "../src/core/remove-tree.js";
-import { GOOGLE_API_URL, OTHER_GOOGLE_PRESET, findPreset, presetForProvider, presetForUrl } from "../src/provider-presets.js";
+import { presetModel, palantirAddress, GOOGLE_API_URL, OTHER_GOOGLE_PRESET, findPreset, presetForProvider, presetForUrl } from "../src/provider-presets.js";
 import { checkFields, saveFields, checkPassed, missingForCheck } from "../src/desktop/renderer/first-run-view.js";
 
 const home = mkdtempSync(join(tmpdir(), "wingman-google-"));
@@ -16,6 +16,7 @@ process.env.HOME = process.env.USERPROFILE = home;
 process.env.WINGMAN_HOME = join(home, "data");
 for (const key of ["MODEL_RUNTIME", "API_DIALECT", "API_KEY", "API_URL", "MODEL", "TOOL_MODE"]) delete process.env[key];
 const { executeLlmCall, fetchAvailableModels, fetchModelListing, buildGoogleRequest } = await import("../src/api.js");
+const { checkProviderFields } = await import("../src/provider-check.js");
 const { googleRequest } = await import("../src/google-api.js");
 const { apiDialect } = await import("../src/envision.js");
 const { contextWindowsFromListing } = await import("../src/context-window.js");
@@ -55,7 +56,7 @@ function serve(reply) {
   const requests = [];
   globalThis.fetch = async (url, init = {}) => {
     const headers = new Headers(init.headers);
-    const request = { url: new URL(String(url)), method: init.method ?? "GET", headers, body: init.body ? JSON.parse(init.body) : null };
+    const request = { url: new URL(String(url)), method: init.method ?? "GET", redirect: init.redirect, headers, body: init.body ? JSON.parse(init.body) : null };
     requests.push(request);
     return reply(request, requests.length);
   };
@@ -80,7 +81,7 @@ test("a chat becomes a Gemini request: system instruction, turns, images and fun
     { role: "assistant", content: null, tool_calls: [{ id: "call_c", type: "function", function: { name: "list_files", arguments: "{}" } }] },
     { role: "tool", tool_call_id: "call_c", content: "not json" },
   ], "bridge");
-  assert.deepEqual(body.systemInstruction, { parts: [{ text: "Wingman instructions\n\nMore instructions" }] });
+  assert.deepEqual(body.systemInstruction, { parts: [{ text: "Wingman instructions\n\nMore instructions\n\nA later note" }] });
   assert.equal(body.tools, undefined, "the text bridge sends no tools");
   assert.deepEqual(body.contents.map((content) => content.role), ["user", "model", "user", "model", "user"]);
   assert.deepEqual(body.contents[0].parts, [{ text: "What is here?" }, { inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } }]);
@@ -89,12 +90,11 @@ test("a chat becomes a Gemini request: system instruction, turns, images and fun
     { functionCall: { name: "list_files", args: { path: "." }, id: "fc-1" }, thoughtSignature: "c2ln" },
     { functionCall: { name: "read_file", args: { path: "a.txt" } } },
   ]);
-  // One step's results travel together, then the later system note as user text.
+  // Results travel together. Later instructions retain their priority.
   assert.deepEqual(body.contents[2].parts, [
     // Only an ID the server gave goes back; call_b's is Wingman's (or another provider's).
     { functionResponse: { name: "list_files", id: "fc-1", response: { files: ["a.txt"] } } },
     { functionResponse: { name: "read_file", response: { result: "plain" } } },
-    { text: "A later note" },
   ]);
   // A call Gemini never signed (another provider's) is sent with the documented stand-in.
   assert.equal(body.contents[3].parts[0].thoughtSignature, "skip_thought_signature_validator");
@@ -142,9 +142,9 @@ test("one streamed reply: key header, no bearer token, text, thoughts, a signed 
   assert.ok(request.body.tools[0].functionDeclarations.length > 10);
   assert.deepEqual(request.body.toolConfig, { functionCallingConfig: { mode: "AUTO" } });
   assert.equal(reply.text, "Café ready"); assert.equal(texts.join(""), "Café ready");
-  assert.equal(reasoning.join(""), "Planning");
+  assert.deepEqual(reasoning, []);
   assert.equal(reply.finishReason, "tool_calls");
-  assert.equal("reasoning_content" in reply.message, false, "a thought summary is shown, not stored");
+  assert.equal("reasoning_content" in reply.message, false, "thoughts stay private");
   const [call] = reply.message.tool_calls;
   assert.equal(call.function.name, "list_files"); assert.equal(call.function.arguments, '{"path":"."}');
   assert.match(call.id, /^call_[0-9a-f]{24}$/);
@@ -251,16 +251,17 @@ test("presets: Google's own API and any Google-compatible address, never mixed u
 test("check, save, restart and route a Google provider", async () => {
   const controller = createProvidersController({ chats: { afterSettingsChange() {}, providersInUse: () => ({ ids: new Set() }) } });
   const values = { service: OTHER_GOOGLE_PRESET, apiUrl: SERVER, apiKey: KEY, model: "gemini-3-pro" };
-  // The check lists the models, then a native call and its result get through.
+  // The check generates text directly before the native call and result.
   const requests = serve((request) => {
-    if (request.url.pathname.endsWith("/models")) return json({ models: [{ name: "models/gemini-3-pro" }] });
+    if (!request.body.tools) return textReply("OK");
     const last = request.body.contents.at(-1).parts[0];
     return last.functionResponse ? textReply("README.md and notes.txt")
       : sse([candidate([{ functionCall: { name: request.body.toolConfig.functionCallingConfig.allowedFunctionNames[0], args: { path: "." } } }], "STOP")]);
   });
   const result = await controller.check(checkFields(values, values.model));
   assert.equal(checkPassed(result), true, result.message);
-  assert.deepEqual(result.models, ["gemini-3-pro"]);
+  assert.deepEqual(result.models, []);
+  assert.equal(result.generation, "pass");
   assert.equal(result.nativeTools, "pass", result.message);
   assert.equal(result.toolMode, "native");
   assert.ok(requests.every((request) => request.headers.get("x-goog-api-key") === KEY && !request.headers.has("authorization")));
@@ -299,4 +300,222 @@ test("check, save, restart and route a Google provider", async () => {
   assert.equal((await balancedLlmCall([user("hi")], undefined, null, { balancer: createBalancer() })).text, "Balanced");
   assert.ok(balancedRequests[0].url.pathname.endsWith(":streamGenerateContent"));
   store.setBalancing(false);
+});
+
+const neon = "ri.language-model-service..language-model.gemini-4-neon";
+const proxy = "https://envision.af.mil/api/v2/llm/proxy/google/v1";
+const foundry = { ...endpoint, model: neon, apiUrl: proxy, apiKey: "mock-" + crypto.randomUUID() };
+const proxyOptions = { ...options, endpoint: foundry };
+const ask = (settings = {}, signal, sink = () => {}) =>
+  executeLlmCall([user("Reply with OK.")], sink, signal, { ...proxyOptions, ...settings });
+
+test("Palantir bases resolve at setup, and the saved protocol selects the route even for identical RIDs", async () => {
+  const values = { service: "palantir", apiUrl: "https://tenant.invalid/", apiKey: foundry.apiKey, model: neon };
+  const saved = saveFields(values, null);
+  assert.equal(saved.dialect, "google");
+  assert.equal(saved.apiUrl, "https://tenant.invalid/api/v2/llm/proxy/google/v1");
+  assert.equal(presetForProvider(saved), "palantir");
+  for (const bad of ["http://tenant.invalid", "https://abc@tenant.invalid", "https://tenant.invalid/other", proxy + "?token=bad", proxy + "/models", proxy + "#anything"]) {
+    assert.throws(() => palantirAddress(bad), /Foundry HTTPS/);
+  }
+  for (const provider of ["openai", "xai"]) {
+    const apiUrl = "https://tenant.invalid/api/v2/llm/proxy/" + provider + "/v1";
+    const fields = saveFields({ ...values, apiUrl }, null);
+    assert.equal(fields.dialect, "openai");
+    assert.equal(presetForProvider(fields), "palantir");
+    const requests = serve(() => sse([{ choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }]));
+    assert.equal((await ask({ endpoint: fields })).text, "OK");
+    assert.equal(requests[0].url.href, apiUrl + "/chat/completions");
+    assert.equal(requests[0].headers.get("authorization"), "Bearer " + foundry.apiKey);
+    assert.equal(requests[0].redirect, "error");
+  }
+  const old = store.saveProvider({ name: "Legacy", apiUrl: SERVER, apiKey: KEY, model: neon });
+  const loaded = store.findProvider(old.id);
+  assert.equal(loaded.dialect, undefined);
+  const requests = serve(() => sse([{ choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }]));
+  await ask({ endpoint: { ...loaded, model: neon } });
+  assert.equal(requests[0].url.href, SERVER + "/chat/completions");
+});
+
+test("Envision (Google) saves and reopens Neon, checks the exact streamed route and a signed tool exchange", async () => {
+  const preset = findPreset("envision-google");
+  const values = { service: preset.id, apiKey: foundry.apiKey, model: presetModel(preset) };
+  assert.equal(values.model, neon);
+  assert.equal(saveFields(values, null).toolMode, "bridge");
+  const requests = serve((_, index) => {
+    if (index === 1) return sse([candidate([{ thought: true, text: "hidden" }, { text: "O" }]), candidate([{ text: "K" }], "STOP")]);
+    if (index === 2) return sse([candidate([{ functionCall: { id: "first", name: "list_files", args: { path: "." } }, thoughtSignature: "c2ln" }], "STOP")]);
+    return textReply("README.md and notes.txt");
+  });
+  const controller = createProvidersController({ chats: { afterSettingsChange() {}, providersInUse: () => ({ ids: new Set() }) } });
+  const result = await controller.check(checkFields(values, values.model));
+  assert.equal(result.generation, "pass", result.message);
+  assert.equal(result.nativeTools, "pass", result.message);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[0].body, { contents: [{ role: "user", parts: [{ text: "Reply with OK." }] }] });
+  assert.ok(requests[1].body.systemInstruction);
+  assert.equal(requests[1].body.tools[0].functionDeclarations[0].name, "list_files");
+  assert.equal(requests[2].body.contents.at(-2).parts[0].thoughtSignature, "c2ln");
+  assert.deepEqual(requests[2].body.contents.at(-1).parts[0].functionResponse,
+    { id: "first", name: "list_files", response: { path: ".", files: ["README.md", "notes.txt"] } });
+  const view = await controller.save(saveFields(values, result));
+  const saved = store.findProvider(view.providers.at(-1).id);
+  assert.equal(saved.dialect, "google");
+  assert.equal(presetForProvider(saved), values.service);
+  assert.equal(saved.models[0], neon);
+  assert.ok(!JSON.stringify(view).includes(foundry.apiKey));
+  const plan = requestPlan(process.env, store.readProviders, { providerId: saved.id, model: neon });
+  await ask({ endpoint: { ...plan.endpoint, model: "models/" + neon } });
+  assert.deepEqual(await fetchAvailableModels(null, proxy, foundry.apiKey, 5000, "api", "google"), []);
+  assert.deepEqual(await fetchModelListing(proxy, foundry.apiKey, null, 5000, "google"), []);
+  assert.equal(requests.length, 4);
+  for (const request of requests) {
+    assert.equal(request.method, "POST");
+    assert.equal(request.url.href, proxy + "/models/" + neon + ":streamGenerateContent?alt=sse");
+    assert.equal(request.headers.get("authorization"), "Bearer " + foundry.apiKey);
+    assert.equal(request.headers.has("x-goog-api-key"), false);
+    assert.equal(request.redirect, "error");
+    assert.ok(!JSON.stringify(request.body).includes(foundry.apiKey));
+  }
+  await assert.rejects(checkProviderFields({ ...foundry, id: saved.id, apiKey: "", apiUrl: proxy.replace("envision.af.mil", "other.invalid") }), /key/i);
+  assert.equal(requests.length, 4);
+  // The environment cannot silently redirect a saved Foundry credential.
+  const config = store.providerConfigValues({ ...saved, model: neon });
+  const previous = Object.fromEntries(Object.keys(config).map(key => [key, process.env[key]]));
+  try {
+    saveConfig(config);
+    for (const key of Object.keys(config)) delete process.env[key];
+    process.env.API_URL = SERVER;
+    await assert.rejects(loadConfig({}), /configured address changed/);
+    delete process.env.API_URL;
+    await loadConfig({});
+    assert.equal(process.env.API_DIALECT, "google");
+    assert.equal(process.env.MODEL, neon);
+    assert.equal(process.env.API_URL, proxy);
+    assert.equal(process.env.API_KEY, foundry.apiKey);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("multiple Google calls keep separate IDs, arguments, signatures and results through the final answer", async () => {
+  const parts = ["a", "b"].map((id) => ({ functionCall: { name: "list_files", id, args: { path: id } }, thoughtSignature: "sig-" + id }));
+  const requests = serve((_, n) => n === 1 ? sse([candidate([parts[0]]), candidate([parts[1]], "STOP")]) : textReply("Both empty."));
+  const first = await ask();
+  const results = first.message.tool_calls.map(call => ({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ path: call.id, files: [] }) }));
+  const answer = await executeLlmCall([user("List both"), first.message, ...results], () => {}, null, proxyOptions);
+  assert.equal(answer.text, "Both empty.");
+  assert.deepEqual(requests[1].body.contents[1].parts, parts);
+  assert.deepEqual(requests[1].body.contents[2].parts, ["a", "b"].map(id => ({
+    functionResponse: { id, name: "list_files", response: { path: id, files: [] } },
+  })));
+});
+
+test("generation errors are distinct, safe to report, and never pass on HTTP 200 alone", async (t) => {
+  const logs = [];
+  for (const method of ["log", "info", "warn", "error", "debug"]) {
+    t.mock.method(console, method, (...args) => logs.push(args));
+  }
+  const message = "Bearer " + foundry.apiKey;
+  const cases = [
+    ...[[401, "authentication"], [403, "permission_denied"], [404, "not_found"], [429, "rate_limit"], [503, "server_error"]]
+      .map(([status, kind]) => [() => json({ error: { message } }, status), kind]),
+    [() => sse([{ error: { code: 403, message } }]), "permission_denied"],
+    [() => sse([candidate([{ text: "partial" }])]), "malformed_stream"],
+    [() => sse([candidate([{ text: "secret thought", thought: true }], "STOP")]), "malformed_stream"],
+    [() => new Response("data: " + message + "\n\n", { headers: { "content-type": "text/event-stream" } }), "malformed_stream"],
+    [() => json(candidate([{ text: "OK" }], "STOP")), "malformed_stream"],
+    [() => sse([]), "malformed_stream"],
+    [() => sse([candidate([], "SAFETY")]), "content_filter"],
+    [() => sse([{ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }]), "content_filter"],
+  ];
+  for (const [response, kind] of cases) {
+    const requests = serve(response);
+    const result = await checkProviderFields(foundry);
+    assert.equal(checkPassed(result), false);
+    assert.equal(result.kind, kind, result.message);
+    assert.equal(result.generation, "fail");
+    assert.equal(result.nativeTools, "unknown");
+    assert.equal(requests.length, 1);
+    assert.ok(!JSON.stringify(result).includes(foundry.apiKey));
+  }
+  assert.ok(!JSON.stringify(logs).includes(foundry.apiKey));
+});
+
+test("text generation can succeed without tool access", async () => {
+  const requests = serve((_, n) => n === 1 ? textReply("OK") : json({ error: { message: "Tools unavailable" } }, 400));
+  const result = await checkProviderFields(foundry);
+  assert.equal(checkPassed(result), true, result.message);
+  assert.equal(result.generation, "pass");
+  assert.equal(result.nativeTools, "fail");
+  assert.equal(result.toolMode, "bridge");
+  assert.equal(requests.length, 2);
+});
+
+test("a stream error after visible output does not retry or disclose an echoed token", async () => {
+  const requests = serve(() => sse([candidate([{ text: "first" }]), { error: { code: 503, message: foundry.apiKey } }]));
+  const seen = [];
+  await assert.rejects(ask({ retries: 2 }, null, text => seen.push(text)), error => {
+    assert.equal(error.failureKind, "server_error");
+    assert.ok(!error.message.includes(foundry.apiKey));
+    assert.equal(error.cause, undefined);
+    return true;
+  });
+  assert.deepEqual(seen, ["first"]);
+  assert.equal(requests.length, 1);
+});
+
+test("stopping and timing out a pending Foundry generation abort the SDK request", async () => {
+  for (const cancel of [true, false]) {
+    const controller = new AbortController();
+    let attempts = 0;
+    globalThis.fetch = async (_, { signal }) => new Promise((resolve, reject) => {
+      attempts++;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      if (cancel) controller.abort(new DOMException("Stopped", "AbortError"));
+    });
+    const guard = setTimeout(() => controller.abort(), 3000);
+    try {
+      await assert.rejects(ask({ timeoutMs: cancel ? 2000 : 60, retries: 1 }, controller.signal),
+        { name: cancel ? "AbortError" : "TimeoutError" });
+      assert.equal(attempts, 1);
+    } finally { clearTimeout(guard); }
+  }
+});
+
+test("cancelling after the first visible fragment stops the open SSE body", async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  const events = [];
+  globalThis.fetch = async (_, { signal }) => {
+    attempts++;
+    return new Response(new ReadableStream({
+      start(stream) {
+        signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+        const event = "data: " + JSON.stringify(candidate([{ text: "visible" }])) + "\n\n";
+        for (const byte of new TextEncoder().encode(event)) stream.enqueue(Uint8Array.of(byte));
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+  };
+  const stop = new DOMException("Stopped during streaming", "AbortError");
+  await assert.rejects(ask({ retries: 1 }, controller.signal, text => {
+    events.push(text);
+    controller.abort(stop);
+  }), error => error === stop);
+  assert.deepEqual(events, ["visible"]);
+  assert.equal(attempts, 1);
+});
+
+test("failover rebuilds authentication for the next Google endpoint", async () => {
+  const routes = [{ ...foundry, id: "proxy", name: "Foundry" }, { ...endpoint, model: neon, id: "public", name: "Public" }];
+  const requests = serve((_, n) => n === 1 ? json({ error: { message: "no access" } }, 403) : textReply("OK"));
+  const reply = await ask({ routes, balancer: createBalancer(), retries: 1 });
+  assert.equal(requests.length, 2);
+  assert.equal(reply.provider, "Public");
+  assert.equal(requests[0].headers.get("authorization"), "Bearer " + foundry.apiKey);
+  assert.equal(requests[1].headers.get("authorization"), null);
+  assert.equal(requests[1].headers.get("x-goog-api-key"), KEY);
 });

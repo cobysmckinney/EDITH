@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { LogoMark } from './Logo.jsx';
 import { CopyButton, Field } from './ui.jsx';
 import { CheckResult, ModelChoices, ClaudeCodeNote } from './ProvidersSettings.jsx';
-import { findPreset, hasResource, OTHER_PRESET } from '../../provider-presets.js';
+import { PALANTIR_HINT, presetModel, findPreset, hasResource, OTHER_PRESET } from '../../provider-presets.js';
 import {
   FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed,
   NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
@@ -65,14 +65,17 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
   const service = serviceOf(values.service);
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
 
+  const palantir = service.id === 'palantir';
+  const foundry = palantir || service.id === 'envision-google';
+
   // Another service starts from nothing, so a key is never sent where it was not typed for.
-  const chooseService = id => { checks.current++; setValues({ ...BLANK_CONNECTION, service: id, model: findPreset(id)?.models?.[0] ?? '' }); setCheck(null); setModels(null); setError(''); };
+  const chooseService = id => { checks.current++; setValues({ ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) }); setCheck(null); setModels(null); setError(''); };
   // The address or key changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => { checks.current++; setValues(previous => ({ ...previous, [key]: value })); setCheck(null); setModels(null); };
 
-  // Lists the models (and, with a model, tries a tool call). The newest
+  // With a Google model, tests generation directly. The newest
   // check wins. Returns its result, or null.
-  const runCheck = async (model = preset?.models ? values.model : '') => {
+  const runCheck = async (model = preset?.models || preset?.dialect === 'google' ? values.model.trim() : '') => {
     const number = ++checks.current;
     const missing = missingForCheck(values);
     if (missing) { setCheck({ error: missing }); return null; }
@@ -98,7 +101,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
     event.preventDefault();
     const model = values.model.trim();
     setError('');
-    if (!model) { setError('Choose a model. Test lists the ones this service offers.'); return; }
+    if (!model) { setError(foundry ? 'Enter the full Foundry model RID.' : 'Choose a model. Test lists the ones this service offers.'); return; }
     setSaving(true);
     try {
       let checked = check?.model === model && checkPassed(check) ? check : null;
@@ -139,11 +142,11 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       {service.id === OTHER_PRESET && <Field label="Server address" hint="Its OpenAI-compatible base address. Most end in /v1.">
         <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" autoComplete="off" spellCheck={false} />
       </Field>}
-      {preset?.customAddress && <Field label="Server address" hint="Its Google-compatible base address, without /models. Most end in /v1beta.">
-        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1beta" autoComplete="off" spellCheck={false} />
+      {preset?.customAddress && <Field label="Server address" hint={palantir ? PALANTIR_HINT : "Its Google-compatible base address, without /models. Most end in /v1beta."}>
+        <input id="first-run-url" type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder={palantir ? "https://foundry.example.com" : "https://example.com/v1beta"} autoComplete="off" spellCheck={false} />
       </Field>}
-      {service.kind === 'api' && !preset?.keyless && <Field label="Key" hint="Kept on this computer, readable only by you. Sent only to this service.">
-        <input id="first-run-key" type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off" placeholder="Paste the key" />
+      {service.kind === 'api' && !preset?.keyless && <Field label={foundry ? 'Foundry token' : 'Key'} hint="Kept on this computer, readable only by you. Sent only to this service.">
+        <input id="first-run-key" type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off" placeholder={foundry ? 'Paste the token' : 'Paste the key'} />
       </Field>}
     </div>
     <div className="check-row first-run-check">
@@ -157,10 +160,13 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
         </select>
         <small>Text only. Tools use the text bridge. Test sends “Reply with OK” to this model.</small>
       </> : <>
-      <input id="first-run-model" value={values.model} onChange={event => setValues(previous => ({ ...previous, model: event.target.value }))}
-        placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
+      <input id="first-run-model" value={values.model} onChange={event => {
+        checks.current++; setCheck(null);
+        setValues(previous => ({ ...previous, model: event.target.value }));
+      }}
+        placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
       {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-      <small>{models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
+      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="first-run-actions">
