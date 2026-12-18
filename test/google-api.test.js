@@ -424,6 +424,81 @@ test("multiple Google calls keep separate IDs, arguments, signatures and results
   assert.match(contents[3].parts[0].text, /Stop here\./);
 });
 
+function toolHistory() {
+  const ids = ["a", "b"];
+  return [
+    user("List both"),
+    { role: "assistant", content: "Checking.", tool_calls: ids.map(id => ({
+      id, type: "function", function: { name: "list_files", arguments: JSON.stringify({ path: id }) },
+      extra_content: { google: { thought_signature: "private-signature", call_id: id } },
+    })) },
+    ...ids.map(id => ({ role: "tool", tool_call_id: id, content: JSON.stringify({ files: [id + ".txt"] }) })),
+  ];
+}
+
+test("Foundry Google 422 retries only the model request with labeled history and native tools", async () => {
+  const history = [...toolHistory(), user("Continue")];
+  const saved = structuredClone(history);
+  const retries = [];
+  const requests = serve(({ body }) => body.contents.some(c => c.parts.some(p => p.functionResponse))
+    ? json({ error: { message: foundry.apiKey } }, 422)
+    : sse([candidate([{ functionCall: { name: "read_file", args: { path: "a.txt" } }, thoughtSignature: "next" }], "STOP")]));
+  const reply = await executeLlmCall(history, undefined, null, { ...proxyOptions, retries: 1, onRetry: r => retries.push(r) });
+  assert.equal(requests.length, 2);
+  assert.equal(retries.length, 1);
+  assert.equal(retries[0].attempt, 1);
+  assert.ok(!JSON.stringify(retries).includes(foundry.apiKey));
+  const [first, retry] = requests.map(r => r.body);
+  assert.deepEqual(retry.tools, first.tools);
+  assert.deepEqual(retry.toolConfig, first.toolConfig);
+  assert.ok(!JSON.stringify(retry).includes("private-signature"));
+  assert.deepEqual(retry.contents.map(c => c.role), ["user", "model", "user"]);
+  assert.match(retry.contents[1].parts[0].text, /Checking\.[\s\S]*a: list_files[\s\S]*b: list_files/);
+  assert.match(retry.contents[2].parts[0].text, /for a [\s\S]*a\.txt/);
+  assert.match(retry.contents[2].parts[1].text, /for b [\s\S]*b\.txt/);
+  assert.equal(retry.contents[2].parts[2].text, "Continue");
+  assert.equal(reply.message.tool_calls[0].function.name, "read_file");
+  assert.deepEqual(history, saved);
+});
+
+test("Foundry Google history recovery is bounded and never exposes the refusal body", async () => {
+  for (const [settings, history, count, reason] of [
+    [{ retries: 3 }, toolHistory(), 2],
+    [{ retries: 0 }, toolHistory(), 1],
+    [{ retries: 3 }, [user("hello")], 1],
+    [{ retries: 3, mode: "bridge" }, toolHistory(), 1],
+    [{ retries: 3, endpoint }, toolHistory(), 1, "invalid request"],
+    [{ retries: 3 }, toolHistory(), 1, "maximum context length exceeded"],
+  ]) {
+    const requests = serve(() => json({ error: { message: reason ?? foundry.apiKey } }, 422));
+    await assert.rejects(executeLlmCall(history, undefined, null, { ...proxyOptions, ...settings }), error => {
+      assert.equal(error.status, 422);
+      assert.ok(!error.message.includes(foundry.apiKey));
+      if (!settings.endpoint) {
+        assert.doesNotMatch(error.message, /tool_choice|no reason given/);
+        assert.equal(error.cause, undefined);
+      }
+      return true;
+    });
+    assert.equal(requests.length, count, reason);
+  }
+});
+
+test("Google history recovery stops on cancellation or streamed output", async () => {
+  const controller = new AbortController();
+  const aborted = serve(() => json({}, 422));
+  await assert.rejects(executeLlmCall(toolHistory(), undefined, controller.signal, {
+    ...proxyOptions, retries: 2, onRetry: () => controller.abort(),
+  }), { name: "AbortError" });
+  assert.equal(aborted.length, 1);
+
+  const streamed = serve(() => sse([candidate([{ text: "partial" }]), { error: { code: 422, message: foundry.apiKey } }]));
+  const seen = [];
+  await assert.rejects(executeLlmCall(toolHistory(), text => seen.push(text), null, { ...proxyOptions, retries: 2 }), { status: 422 });
+  assert.deepEqual(seen, ["partial"]);
+  assert.equal(streamed.length, 1);
+});
+
 test("only Google native moves the step context, and only across the current exchange", () => {
   const exchange = [
     { role: "assistant", content: null, tool_calls: [{ id: "call", type: "function", function: { name: "list_files", arguments: "{}" } }] },
@@ -547,7 +622,21 @@ test("failover rebuilds authentication for the next Google endpoint", async () =
   assert.equal(requests[1].headers.get("x-goog-api-key"), KEY);
 });
 
-test("an Envision task keeps context and images before successive native tool exchanges", async () => {
+test("the 422 workaround stays on the rejecting route and shares the failover budget", async () => {
+  const routes = [{ ...foundry, id: "proxy", name: "Foundry" }, { ...endpoint, model: neon, id: "public", name: "Public" }];
+  for (const retries of [1, 2]) {
+    const requests = serve((_, n) => n < 3 ? json({}, n === 1 ? 422 : 403) : textReply("OK"));
+    const answer = executeLlmCall(toolHistory(), undefined, null, { ...proxyOptions, routes, balancer: createBalancer(), retries });
+    if (retries === 1) await assert.rejects(answer, { status: 403 });
+    else assert.equal((await answer).provider, "Public");
+    assert.equal(requests.length, retries + 1);
+    assert.equal(requests[1].url.href, requests[0].url.href);
+    assert.ok(requests[1].body.contents[2].parts[0].text);
+    if (retries === 2) assert.deepEqual(requests[2].body.contents, requests[0].body.contents);
+  }
+});
+
+test("an Envision task keeps context and images before successive native tool exchanges and a 422 retry", async () => {
   const { createAgent } = await import("../src/agent.js");
   const { createHeadlessUI } = await import("../src/headless-ui.js");
   const saved = store.saveProvider({ ...foundry, name: "Task fixture" });
@@ -560,7 +649,8 @@ test("an Envision task keeps context and images before successive native tool ex
     if (body.contents.some(({ parts }) => parts.some(p => p.functionResponse) && parts.some(p => !p.functionResponse))) {
       return json({ error: { message: "Mixed function responses" } }, 400);
     }
-    if (n > 2) return textReply("Done.");
+    if (n === 3) return json({ error: { message: foundry.apiKey } }, 422);
+    if (n > 3) return textReply("Done.");
     const [name, path] = n === 1 ? ["list_files", "."] : ["view_image", "dot.png"];
     return sse([candidate([{ functionCall: { name, args: { path }, id: String(n) }, thoughtSignature: "sig-" + n }], "STOP")]);
   });
@@ -571,13 +661,18 @@ test("an Envision task keeps context and images before successive native tool ex
     agent.setDirectory(home);
     await agent.submit("List the folder and open dot.png.");
     assert.equal(ui.finalReply, "Done.", ui.errors.join("\n"));
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
     assert.ok(requests.every(r => r.url.href.startsWith(proxy + "/models/" + neon + ":streamGenerateContent")));
     const { contents } = requests[2].body;
     assert.deepEqual(contents.map(c => c.role), ["user", "model", "user", "model", "user"]);
     assert.equal(contents[0].parts.filter(part => part.text?.startsWith("WINGMAN TURN CONTEXT")).length, 1);
     assert.ok(contents[0].parts.some(part => part.inlineData?.data === png));
     assert.deepEqual([contents[2], contents[4]].map(c => c.parts.map(p => p.functionResponse.id)), [["1"], ["2"]]);
+    const retry = requests[3].body;
+    assert.deepEqual(retry.contents[0], contents[0]);
+    assert.deepEqual(retry.systemInstruction, requests[2].body.systemInstruction);
+    assert.ok(retry.contents.slice(1).every(c => c.parts.every(p => typeof p.text === "string")));
+    assert.deepEqual(agent.conversation.filter(m => m.role === "tool").map(m => m.tool_call_id), ["1", "2"]);
     assert.equal(agent.conversation.some(m => String(m.content).includes("WINGMAN TURN CONTEXT")), false);
   } finally {
     await agent.quit();
