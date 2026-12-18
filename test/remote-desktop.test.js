@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { fixtureHome } from './helpers/fixture-home.js';
 import { checkArguments } from '../src/desktop/ipc/contract.js';
 import { methodForChannel } from '../src/desktop/ipc/index.js';
-import { disconnectNotice, matchingHosts } from '../src/desktop/renderer/remote-desktop-view.js';
+import { disconnectNotice, failureNotice, matchingHosts, parseRdpTarget } from '../src/desktop/renderer/remote-desktop-view.js';
 import { CLOSED_PANEL, readPanel, showPanel, storedPanel } from '../src/desktop/renderer/panel-view.js';
 
 const home = fixtureHome('remote-desktop', { workspace: true, env: {
@@ -28,6 +28,29 @@ test('RDP accepts only a computer address and a separate valid port', () => {
   assert.throws(() => checkArguments(method, ['other', 'pc', 3389]));
 });
 
+test('the panel splits pasted ports without guessing at IPv6 or changing DNS names', () => {
+  for (const [value, field, address, port] of [
+    [' work-01 ', undefined, 'work-01', 3389],
+    ['pc.example.org', '3390', 'pc.example.org', 3390],
+    [' PC.Example.org.:3392 ', '3389', 'PC.Example.org.', 3392],
+    ['192.0.2.1:1', '', '192.0.2.1', 1],
+    ['2001:db8::1:3389', '3390', '2001:db8::1:3389', 3390],
+    ['[2001:db8::1]:65535', '3389', '2001:db8::1', 65535],
+    ['[::ffff:192.0.2.1]', '3390', '::ffff:192.0.2.1', 3390],
+  ]) {
+    assert.deepEqual(parseRdpTarget(value, field), targetOf(address, port));
+  }
+});
+
+test('invalid pasted targets cannot silently fall back to the default port', () => {
+  for (const value of ['pc:', 'pc:0', 'pc:65536', 'pc:3e3', 'pc:+22', 'pc: 22', 'pc:3389/path',
+    'https://pc', 'user@pc', 'pc..example', 'pc:123:456', '01.2.3.4', '192.0.2.999', '[pc]:3389',
+    '[::1]extra', '[::1]:', '[::1%zone]:123', '2001:db8::1::2', '::1/path', '', 'a'.repeat(64)]) {
+    assert.ok(parseRdpTarget(value, '3389').error, value);
+  }
+  for (const port of ['', '0', '1.5', '65536', '-2', '3e3']) assert.match(parseRdpTarget('pc', port).error, /port/);
+});
+
 test('the remote panel never restores an old connection at startup', () => {
   const panel = showPanel(CLOSED_PANEL, 'rdp');
   assert.equal(panel.kind, 'rdp');
@@ -37,6 +60,10 @@ test('the remote panel never restores an old connection at startup', () => {
 });
 
 test('the panel explains card, policy and connection failures and preserves unknown codes', () => {
+  assert.match(failureNotice('starting'), /PowerShell/);
+  assert.match(failureNotice('ready'), /display/);
+  assert.match(failureNotice('connected'), /sign-in/);
+  assert.match(failureNotice('signed-in'), /Reconnect/);
   for (const code of [null, 0, 1, 2, 3]) assert.equal(disconnectNotice(code), 'Disconnected.');
   for (const [code, words] of [[7175, /rejected the PIN/], [8711, /card is blocked/], [6919, /certificate/],
     [5639, /policy/], [264, /port/], [260, /full name/], [3335, /account is locked/], [9000, /disconnected/]]) {
@@ -52,15 +79,16 @@ test('case-insensitive address matching retains ambiguous inventory entries', ()
   assert.deepEqual(matchingHosts(hosts, undefined), []);
 });
 
-function fixture(confirm = async () => true, timeout) {
+function fixture({ confirm = async () => true, timeout, notify } = {}) {
   const children = [], events = [];
   const manager = createRemoteDesktop({
     confirm, timeout,
-    notify: (chatId, view) => events.push({ chatId, ...view }),
+    notify: notify ?? ((chatId, view) => events.push({ chatId, ...view })),
     launch: () => {
       const child = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null,
-        kill() { child.killed = true; },
+        kills: 0,
+        kill() { child.kills++; child.killed = true; },
       });
       children.push(child);
       return child;
@@ -70,12 +98,12 @@ function fixture(confirm = async () => true, timeout) {
 }
 
 test('cancel, chat switch and a late confirmation cannot start the control', async () => {
-  const refused = fixture(async () => false);
+  const refused = fixture({ confirm: async () => false });
   await refused.manager.connect('a', 'pc', 3389);
   assert.equal(refused.children.length, 0);
   assert.equal(refused.manager.state('a').phase, 'cancelled');
   const pending = Promise.withResolvers();
-  const { manager, children } = fixture(() => pending.promise);
+  const { manager, children } = fixture({ confirm: () => pending.promise });
   const request = manager.connect('a', 'pc', 3389);
   await assert.rejects(manager.connect('b', 'other', 3389));
   manager.showChat('b');
@@ -95,8 +123,9 @@ test('only current native session events and bounds are accepted, with no free t
   assert.equal(manager.state('b'), null);
   assert.equal(manager.bounds('b', id, null, 1), false);
   assert.equal(manager.bounds('a', id, { x: 101, y: 80, width: 640, height: 400 }, 1.5), true);
+  assert.equal(child.stdin.read().toString(), '152 120 960 600\n');
   manager.bounds('a', id, null, 1);
-  assert.equal(child.stdin.read().toString(), '152 120 960 600\nhide\n');
+  assert.equal(child.stdin.read().toString(), 'hide\n');
   child.stdout.write('connecting\nconnected\nsigned-in\n');
   assert.equal(manager.state('a').phase, 'signed-in');
   child.stdout.write('ended 123\n');
@@ -113,7 +142,7 @@ test('only current native session events and bounds are accepted, with no free t
 });
 
 test('the first panel bounds can precede ready and setup is bounded separately from sign-in', async () => {
-  const { manager, children } = fixture(undefined, 40);
+  const { manager, children } = fixture({ timeout: 40 });
   await manager.connect('a', 'pc', 3389);
   const id = manager.state('a').id;
   const box = { x: 12, y: 40, width: 480, height: 300 };
@@ -130,8 +159,34 @@ test('the first panel bounds can precede ready and setup is bounded separately f
   manager.reset();
 });
 
+test('a visible desktop cannot stall between ready and setup, even during resizes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manager, children } = fixture({ timeout: 100 });
+  const box = { x: 0, y: 0, width: 640, height: 400 };
+  for (const early of [false, true]) {
+    await manager.connect('a', 'pc', 3389);
+    const id = manager.state('a').id;
+    if (early) manager.bounds('a', id, box, 1);
+    children.at(-1).stdout.write('ready\n');
+    if (!early) {
+      t.mock.timers.tick(500);
+      assert.equal(manager.state('a').phase, 'ready');
+      manager.bounds('a', id, box, 1);
+      manager.bounds('a', id, null, 1);
+      t.mock.timers.tick(500);
+      assert.equal(manager.state('a').phase, 'ready');
+      manager.bounds('a', id, box, 1);
+    }
+    t.mock.timers.tick(90);
+    manager.bounds('a', id, { ...box, x: 1 }, 1);
+    t.mock.timers.tick(10);
+    assert.equal(manager.state('a').phase, 'failed');
+    assert.equal(manager.state('a').failedAt, 'ready');
+  }
+});
+
 test('a broken or unresponsive helper fails closed without reporting its output', async () => {
-  const { manager, children, events } = fixture(undefined, 15);
+  const { manager, children, events } = fixture({ timeout: 15 });
   await manager.connect('a', 'pc', 3389);
   children[0].emit('error', new Error('private'));
   assert.equal(manager.state('a').phase, 'failed');
@@ -152,6 +207,93 @@ test('loss of the native status pipe disconnects even before process exit', asyn
   assert.equal(await result, 'failed');
   assert.equal(children[0].stdin.read().toString(), 'stop\n');
   assert.equal(manager.bounds('a', manager.state('a').id, null, 1), false);
+});
+
+test('a window that cannot be told never strands a request or the next connection', async () => {
+  let broken = false;
+  const { manager, children } = fixture({ notify: () => { if (broken) throw new Error('window gone'); } });
+  const result = manager.request('a', 'pc', 3389);
+  await Promise.resolve();
+  children[0].stdout.write('ready\nconnecting\n');
+  broken = true;
+  manager.reset();
+  assert.equal(await result, 'ended');
+  // The failed notice did not leave a session that blocks the next one.
+  assert.equal(await manager.request('a', 'pc', 3389), 'failed');
+  assert.equal(children.length, 1);
+  broken = false;
+  await manager.connect('a', 'pc', 3389);
+  assert.equal(manager.state('a').phase, 'starting');
+  assert.equal(children.length, 2);
+  manager.reset();
+});
+
+test('a lost window during sign-in ends the helper and cannot report a successful handoff', async () => {
+  const { manager, children } = fixture({ notify: (_, view) => {
+    if (view.phase === 'signed-in') throw new Error('window closed');
+  } });
+  const result = manager.request('a', 'pc', 3389);
+  await Promise.resolve();
+  children[0].stdout.write('signed-in\n');
+  assert.equal(await result, 'failed');
+  assert.equal(children[0].stdin.read().toString(), 'stop\n');
+});
+
+test('a second helper error after the session ended is handled', async () => {
+  const { manager, children } = fixture();
+  await manager.connect('a', 'pc', 3389);
+  const [child] = children;
+  child.emit('error', new Error('spawn failed'));
+  assert.equal(manager.state('a').phase, 'failed');
+  // Node emits a second error when a kill cannot be delivered.
+  assert.doesNotThrow(() => child.emit('error', new Error('kill failed')));
+});
+
+test('bounds to a helper whose pipe has closed fail the session instead of throwing', async () => {
+  const { manager, children } = fixture();
+  await manager.connect('a', 'pc', 3389);
+  const id = manager.state('a').id;
+  children[0].stdout.write('ready\n');
+  children[0].stdin.destroy();
+  assert.equal(manager.bounds('a', id, { x: 0, y: 0, width: 640, height: 400 }, 1), false);
+  assert.equal(manager.state('a').phase, 'failed');
+});
+
+test('stop ends a helper that does not leave, once, and never one that already exited', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manager, children } = fixture();
+  await manager.connect('a', 'pc', 3389);
+  children[0].stdout.write('ready\n');
+  manager.disconnect('a', manager.state('a').id);
+  assert.equal(children[0].stdin.read().toString(), 'stop\n');
+  t.mock.timers.tick(1500);
+  assert.equal(children[0].kills, 1);
+
+  await manager.connect('a', 'pc', 3389);
+  const second = children[1];
+  manager.disconnect('a', manager.state('a').id);
+  second.exitCode = 0;
+  second.emit('exit', 0, null);
+  t.mock.timers.tick(1500);
+  assert.equal(second.kills, 0);
+
+  // A helper ended by a signal is not written to or killed again.
+  await manager.connect('a', 'pc', 3389);
+  const third = children[2];
+  third.signalCode = 'SIGTERM';
+  manager.reset();
+  t.mock.timers.tick(1500);
+  assert.equal(third.kills, 0);
+  assert.equal(third.stdin.read(), null);
+});
+
+test('a kill that throws during the stop grace period stays contained', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manager, children } = fixture();
+  await manager.connect('a', 'pc', 3389);
+  children[0].kill = () => { throw new Error('access denied'); };
+  manager.reset();
+  assert.doesNotThrow(() => t.mock.timers.tick(1500));
 });
 
 test('chat request waits for sign-in and gives ownership to the user', async () => {
@@ -175,7 +317,7 @@ test('chat request waits for sign-in and gives ownership to the user', async () 
 
 test('a fully qualified inventory name keeps its final dot through confirmation and sign-in', async () => {
   const address = 'PC.Example.org.';
-  const { manager, children } = fixture(async target => target.address === address);
+  const { manager, children } = fixture({ confirm: async target => target.address === address });
   await manager.connect('a', address, 3389);
   children[0].stdout.write('signed-in\n');
   assert.equal(manager.state('a').address, address);
@@ -187,7 +329,7 @@ test('a fully qualified inventory name keeps its final dot through confirmation 
 
 test('Stop releases an agent waiting on the confirmation even if the dialog replies late', async () => {
   const pending = Promise.withResolvers();
-  const { manager, children } = fixture(() => pending.promise);
+  const { manager, children } = fixture({ confirm: () => pending.promise });
   const controller = new AbortController();
   const result = manager.request('a', 'pc', 3389, controller.signal);
   controller.abort();

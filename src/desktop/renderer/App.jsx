@@ -186,11 +186,20 @@ export function App() {
 
   const selectedId = store.selectedChatId;
   const [remote, setRemote] = useState(null);
-  useEffect(() => api.chats.onEvent(event => {
+  const rdpShown = layout.panelShown && layout.panel.kind === 'rdp';
+  const onRemoteState = useStableCallback(event => {
     if (event?.type !== 'rdp-state') return;
     setRemote(event);
-    if (event.view.phase === 'starting' && event.chatId === storeRef.current.selectedChatId) layout.switchPanel('rdp');
-  }), []);
+    if (event.chatId !== storeRef.current.selectedChatId) return;
+    const { phase, reason } = event.view;
+    if (phase === 'starting') layout.switchPanel('rdp');
+    // The hidden session bar disappears on a drop. Keep sign-in details
+    // in the panel and leave the user's current work in front.
+    if (!rdpShown && (phase === 'failed' || (phase === 'ended' && reason != null))) {
+      setToast('Remote Desktop disconnected. Open RDP to review the connection.');
+    }
+  });
+  useEffect(() => api.chats.onEvent(onRemoteState), []);
   const rdp = overview?.featurePacks?.windowsAdmin === true && !overview.policy?.disableRemoteDesktop;
   const rdpView = remote?.chatId === selectedId ? remote?.view : null;
   const rdpActive = isSessionOpen(rdpView);
@@ -328,7 +337,6 @@ export function App() {
   const { toggleWide, closeBrowser, pickArtifact, switchPanel, showChatInView, openLink: openArtifactLink } = layout;
   const artifactCount = chat?.artifacts.length ?? 0;
   // The panel's head: one object per change, so the memoized panels keep still.
-  const rdpShown = panelShown && layout.panel.kind === 'rdp';
   const panelHead = useMemo(() => ({ rdp, rdpActive, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
     onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown

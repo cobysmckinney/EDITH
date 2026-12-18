@@ -17,9 +17,10 @@
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
     "src/desktop/activity-event.js": "4e586d48cb98d3a5dc4feba55a32aac32d45ee9b2024ef8dd1f166c7f2d1062d",
     "src/desktop/markdown.js": "44e1c9737835980bd43bd4b7fdc59155a3ff50b39bcfd4601c1a0b253381dc47",
+    "src/desktop/rdp-address.js": "d381c27a7104db4d341c854936eb961ebca90b997fb76d773ed0fcb50a3b5d8b",
     "src/desktop/renderer/ActivityDrawer.jsx": "5fda289b47bc5594d9b6234e10bd9b9894fead1b06b8b99c25d8a27db6a1b9a7",
     "src/desktop/renderer/Announcer.jsx": "806e103db8a0ead515e29ef2d325e737fd34b37a438f150de2f6d01f9f2083e7",
-    "src/desktop/renderer/App.jsx": "1bfe7b8e471d2b542cc8149e8d02597f3a24d60c04064b8ae58963e60db0b58f",
+    "src/desktop/renderer/App.jsx": "bd69988e6ec7330763b9cb6cfb14be189eaf0b938e69e88b64b06e270f49f405",
     "src/desktop/renderer/ApprovalCard.jsx": "4dbf23f655d75a8b4facca7ad76eefeaa91546751c616d20bbea7414ef7c1f87",
     "src/desktop/renderer/ArtifactPanel.jsx": "81eec3892524d568d51bd006693aa3844494f5d88b18cefc85e3cb999f8fc0d6",
     "src/desktop/renderer/BotChat.jsx": "45150f7d3f0a3ec77e81895887aa98d501eef9e63e723c022129fa4d4bb4c0d4",
@@ -46,7 +47,7 @@
     "src/desktop/renderer/ModelPicker.jsx": "912595c3fff9979ad68dfb7e9e500e610c64ba221dd339f2760655a3b34eba08",
     "src/desktop/renderer/PanelHead.jsx": "a148d8483daba0e137586170e26e23473f062f9d27e54fec5b6b4c75fb99194a",
     "src/desktop/renderer/ProvidersSettings.jsx": "0dcc34432a3720858707158057c895837e52b477d9a153e39eb3db421e84fc9c",
-    "src/desktop/renderer/RemoteDesktopPanel.jsx": "6eb8acf6dbbaaa7150116f55c59c9ececafb3d53b337cdb22bbd6b64d9f83b37",
+    "src/desktop/renderer/RemoteDesktopPanel.jsx": "4daa8651bfc70b3cbe607e644250c9502e0b326112480330c820505e09553d5c",
     "src/desktop/renderer/ScheduleParts.jsx": "80808763a7655f61dcd6c4898e7f84e0bc7c23902e23a95ff1f16f97991f7477",
     "src/desktop/renderer/ScriptsPage.jsx": "ec261d8a35642fcbbd39827eff6075b30cc532f810c700aaf650635bd35cec22",
     "src/desktop/renderer/SectionPage.jsx": "5be1d0a8bd33972d2cf70c9d954afcacd5acb9a04ce6bcf311c47295e027783a",
@@ -99,7 +100,7 @@
     "src/desktop/renderer/panel-view.js": "e10726aedd01767ac1627eeda6106d76baed9886317ccf8152743bfa91ef34b3",
     "src/desktop/renderer/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "src/desktop/renderer/place-keys.js": "124eb6b91353bec0884c13c6be237b48c5e38efcbcc0c9cb3e5717ee8b4e798b",
-    "src/desktop/renderer/remote-desktop-view.js": "55802de945fe26e14c71c74b8e07a3f38716ae4465f298f6855a6585ac127a37",
+    "src/desktop/renderer/remote-desktop-view.js": "efbce8050412e9ac9de3a283fc10a5bf37ff773758d65dc8bed54e143f33d5ec",
     "src/desktop/renderer/restart-restore.js": "179a6fa33ffc380c54d3aaa0f5fd7fc35a57599c3dbd98a70b2d4b1f9794b4d6",
     "src/desktop/renderer/schedule-view.js": "1bf5678ab6e44b9fc96f597be6b9946164834bd2c52a0b0b57a8e818128c0bd2",
     "src/desktop/renderer/scripts-view.js": "9d3d361dca82af015d54e11890688fd9a1b0de0b844d1e6379f311c8c606a47e",
@@ -121,7 +122,7 @@
     "src/desktop/renderer/workspace-view.js": "d958804a9f8f6ef21513ee11a5e6b0d22362ee005e42a88142cca96357318030",
     "src/desktop/shortcuts.js": "ae12280af229eace7b39fc6593ecacd891881caa09e7bfb82c5ffafa3d3ab1fd",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
-    "src/desktop/style.css": "dfc7a832284fcfe766dad1f0122106263dbbd2f6162f1db5a19b7ed4dcafb57d",
+    "src/desktop/style.css": "99e8be123c14b0e0fa23f7e4641ccac937e3c8fee5cea3705bc7621ed13d3e72",
     "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
     "src/message-input.js": "03fede8bf7431c7199a899d1a8085b16e233fa6d7929d0b59bf9c13dc67914b0",
     "src/model-profiles.js": "f4fe5bed6cdfb1e68b1094043e9a8a234c5a8eb2421e2adf5e087bc4f47d777d",
@@ -140,8 +141,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-BFNvPUsx.css": "1d019353f18a7f86ef1145f5b91feb2f9d65c55148dd3a144deb24a83927054b",
-    "assets/index-BadQ52px.js": "544deed7772bf6c2a8772d11141a702d3bf9693aaf472e496b08f5ed948546b9",
-    "index.html": "a01e4ec4f0638e78ec96b3c98c856807380fd78324ab1c37915a7c1126a095f2"
+    "assets/index-Bkri19y3.js": "707a628801ae96bc590f1d6e93481d887a73c2676203bd236b53c17cb2f2e183",
+    "assets/index-C_xILjFi.css": "b45fe9b28e64905909ac726d19a9583b3b8dff8bc72bc82418cfd7cf427be5bb",
+    "index.html": "ed75513123462c97007328923e647b9bcec67d142ee790e158c106fc8f7c975e"
   }
 }

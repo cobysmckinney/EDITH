@@ -5,20 +5,15 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { shellEnvironment } from '../shell-environment.js';
 import { scaleBounds } from './zoom.js';
+import { isRdpName } from './rdp-address.js';
 import { powerShellChildEnv, powerShellHost } from '../windows-system.js';
 import { machinePolicy } from '../machine-policy.js';
 import { refuseLiveRemoteUnderTests } from '../test-remote-guard.js';
 
 const source = fileURLToPath(new URL('./RemoteDesktop.cs', import.meta.url));
-const hostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 export function targetOf(address, port) {
-  const labels = typeof address === 'string' && address.length <= 253 ? address.split('.') : [];
-  // The inventory can hold a fully qualified name ending in a dot. Keep
-  // that dot for confirmation and for the Windows client's DNS lookup.
-  if (labels.length > 2 && labels.at(-1) === '') labels.pop();
-  const dns = labels.length > 0 && !/^[0-9.]+$/.test(address) && labels.every(label => hostname.test(label));
-  if (typeof address !== 'string' || address.includes('%') || (!dns && !isIP(address)) ||
+  if (typeof address !== 'string' || address.includes('%') || (!isRdpName(address) && !isIP(address)) ||
       !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Enter a computer name or IP address and a port from 1 to 65535.');
   }
@@ -53,32 +48,60 @@ export function startControl({ address, port }, parent, test = false) {
   });
 }
 
+// How long the helper has to leave after 'stop' before it is ended.
+const STOP_GRACE_MS = 1500;
+
+function running(child) {
+  return child.exitCode === null && !child.signalCode && !child.killed;
+}
+
+// Ask the helper to disconnect and leave; end it if it does not. A pipe that
+// is already closed, or a kill that fails, never throws into the caller.
+function stopChild(child) {
+  if (!running(child)) return;
+  try {
+    if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end('stop\n');
+  } catch { /* the pipe is gone: end the process below */ }
+  const force = setTimeout(() => {
+    try { if (running(child)) child.kill(); } catch { /* already gone */ }
+  }, STOP_GRACE_MS);
+  force.unref();
+  child.once('exit', () => clearTimeout(force));
+}
+
 export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, policy = machinePolicy() }) {
   let current = null, sequence = 0;
   const state = chatId => current?.chatId === chatId ? current.view : null;
   function update(session, phase, reason = null) {
     if (session !== current) return;
+    const previous = session.view.phase;
     session.view = { ...session.view, phase, reason };
-    notify(session.chatId, session.view);
-    if (session.finished || phase === 'signed-in') session.complete.resolve(phase);
+    if (phase === 'failed') session.view.failedAt = previous;
+    if (session.finished) session.complete.resolve(phase);
+    try { notify(session.chatId, session.view); } catch {
+      // Never leave a smart-card session running without its controls.
+      if (!session.finished) finish(session, 'failed');
+      return;
+    }
+    if (phase === 'signed-in') session.complete.resolve(phase);
   }
   function finish(session, phase, reason) {
     if (!session || current !== session || session.finished) return;
     session.finished = true;
     session.dialog.abort();
     clearTimeout(session.timer);
-    const child = session.child;
-    if (child && child.exitCode === null && !child.killed) {
-      child.stdin.end('stop\n');
-      const force = setTimeout(() => child.kill(), 1500);
-      force.unref();
-      child.once('exit', () => clearTimeout(force));
-    }
+    if (session.child) stopChild(session.child);
     update(session, phase, reason);
   }
   function reset() {
     finish(current, 'ended');
     current = null;
+  }
+  // The helper waits for a visible rectangle before creating the control.
+  // Start this deadline whichever arrives last, the rectangle or 'ready'.
+  function watchDisplay(session) {
+    clearTimeout(session.timer);
+    if (session.visible) session.timer = setTimeout(() => finish(session, 'failed'), timeout);
   }
   function begin(chatId, address, port) {
     if (policy.disableRemoteDesktop) throw new Error('Remote Desktop is disabled by your administrator.');
@@ -87,7 +110,7 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
     const session = { chatId, complete: Promise.withResolvers(), dialog: new AbortController(), view: { ...target, id: ++sequence, phase: 'confirming' } };
     current = session;
     update(session, 'confirming');
-    session.started = start(session, target);
+    if (!session.finished) session.started = start(session, target);
     return session;
   }
   async function start(session, target) {
@@ -96,9 +119,11 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
       if (current !== session || session.finished) return;
       if (!approved) { finish(session, 'cancelled'); return; }
       update(session, 'starting');
+      if (session.finished) return;
       const child = session.child = launch(target);
       const failed = () => finish(session, 'failed');
-      child.once('error', failed);
+      // Keep listening: a later error (a failed kill) must not go unhandled.
+      child.on('error', failed);
       child.stdin.on('error', failed);
       child.once('close', failed);
       session.timer = setTimeout(failed, timeout);
@@ -108,10 +133,11 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
       lines.once('close', failed);
       lines.on('line', line => {
         if (current !== session || session.finished) return;
-        if (line === 'ready') {
-          clearTimeout(session.timer);
+        if (line === 'ready' && session.view.phase === 'starting') {
+          watchDisplay(session);
           update(session, 'ready');
-        } else if (line === 'preparing') {
+        } else if (line === 'preparing' && session.view.phase === 'ready' && !session.preparing) {
+          session.preparing = true;
           // The panel can stay hidden indefinitely. Bound ActiveX setup
           // only once the first visible rectangle reaches the helper.
           clearTimeout(session.timer);
@@ -152,7 +178,13 @@ export function createRemoteDesktop({ confirm, launch, notify, timeout = 20000, 
     if (state(chatId)?.id !== id || current.finished || !current.child) return false;
     const pixels = scaleBounds(box, scale);
     const message = pixels ? [pixels.x, pixels.y, pixels.width, pixels.height].join(' ') : 'hide';
-    current.child.stdin.write(message + '\n');
+    const session = current, input = session.child.stdin;
+    if (input.destroyed || input.writableEnded) { finish(session, 'failed'); return false; }
+    try { input.write(message + '\n'); } catch { finish(session, 'failed'); return false; }
+    if (session.visible !== Boolean(pixels)) {
+      session.visible = Boolean(pixels);
+      if (session.view.phase === 'ready' && !session.preparing) watchDisplay(session);
+    }
     return true;
   }
   return {

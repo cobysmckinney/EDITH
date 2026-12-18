@@ -52,6 +52,36 @@ public sealed class RemoteDesktop : AxHost {
         object client = GetOcx();
         client.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, client, null);
     }
+
+    // Status lines are the only output. A parent that has gone away closes
+    // the pipe; the stdin watchdog then ends this process, so a failed write
+    // must not throw out of an ActiveX callback first.
+    private static void Report(string line) {
+        try { Console.WriteLine(line); }
+        catch (System.IO.IOException) {}
+        catch (ObjectDisposedException) {}
+    }
+
+    // ActiveX events can still arrive while the control is being torn down.
+    private void Post(Action action) {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(action); }
+        catch (InvalidOperationException) {}
+    }
+
+    // Asks the control to end a live connection. True when it was asked and
+    // OnDisconnected is expected; false when there was nothing to end.
+    private bool Disconnect() {
+        try {
+            object state = Get(GetOcx(), "Connected");
+            if (state != null && Convert.ToInt32(state) == 0) return false;
+        }
+        catch (Exception) {} // An unknown state still asks for a disconnect.
+        // Disconnect may race a rejected or ended sign-in.
+        try { Call("Disconnect"); return true; }
+        catch (TargetInvocationException) { return false; }
+        catch (COMException) { return false; }
+    }
     private void Configure(string server, int port) {
         object client = GetOcx();
         Set(client, "Server", server);
@@ -95,16 +125,16 @@ public sealed class RemoteDesktop : AxHost {
         ComEventsHelper.Combine(client, EventId, 2, new Action(delegate { OnProgress("connected"); }));
         ComEventsHelper.Combine(client, EventId, 3, new Action(delegate { OnProgress("signed-in"); }));
         ComEventsHelper.Combine(client, EventId, 4, new Action<int>(delegate(int reason) {
-            Console.WriteLine("ended " + reason);
-            BeginInvoke(new Action(Application.ExitThread));
+            Report("ended " + reason);
+            Post(new Action(Application.ExitThread));
         }));
     }
 
     private void OnProgress(string phase) {
-        Console.WriteLine(phase);
+        Report(phase);
         // Leave the ActiveX callback before asking the control to paint.
-        BeginInvoke(new Action(delegate {
-            if (Visible) RedrawDisplay();
+        Post(new Action(delegate {
+            if (!IsDisposed && Visible) RedrawDisplay();
         }));
     }
 
@@ -173,7 +203,7 @@ public sealed class RemoteDesktop : AxHost {
                     desktop.Configure(server, port);
                     desktop.CheckDisplay();
                 }
-                Console.WriteLine("ready");
+                Report("ready");
                 if (fixture != null) return;
                 bool started = false;
                 var input = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -188,6 +218,7 @@ public sealed class RemoteDesktop : AxHost {
                 }));
                 reader.IsBackground = true;
                 reader.Start();
+                using (Timer grace = new Timer())
                 using (Timer timer = new Timer()) {
                     timer.Interval = 40;
                     timer.Tick += delegate {
@@ -198,32 +229,39 @@ public sealed class RemoteDesktop : AxHost {
                         while (message != "stop" && input.TryDequeue(out newer)) message = newer;
                         if (message == "stop") {
                             timer.Stop();
-                            if (started && !test) {
-                                // Disconnect may race a rejected or ended sign-in.
-                                try { desktop.Call("Disconnect"); }
-                                catch (TargetInvocationException) {}
-                                catch (COMException) {}
-                            }
-                            Application.ExitThread();
+                            // The user may already be looking at another chat.
+                            surface.Hide();
+                            if (started && !test && desktop.Disconnect()) {
+                                // Let the control close the connection before it is
+                                // disposed; OnDisconnected leaves the loop. Wingman
+                                // ends this process if neither arrives in time.
+                                grace.Interval = 1000;
+                                grace.Tick += delegate { grace.Stop(); Application.ExitThread(); };
+                                grace.Start();
+                            } else Application.ExitThread();
                             return;
                         }
                         if (message == "hide") {
                             surface.Hide();
-                            if (test) Console.WriteLine("hidden");
+                            if (test) Report("hidden");
                             return;
                         }
                         string[] box = message.Split(' ');
-                        int width = int.Parse(box[2]), height = int.Parse(box[3]);
+                        int x, y, width, height;
+                        // Wingman sends whole pixels; ignore anything else
+                        // rather than end a live session over one message.
+                        if (box.Length != 4 || !int.TryParse(box[0], out x) || !int.TryParse(box[1], out y) ||
+                            !int.TryParse(box[2], out width) || !int.TryParse(box[3], out height) ||
+                            x < 0 || y < 0 || width <= 0 || height <= 0) return;
                         bool first = !started;
                         bool redraw = started && (!surface.Visible || (desktop.Width == width && desktop.Height == height));
                         if (first) {
                             // ActiveX initialization can pump messages. Do not
                             // re-enter setup on a second queued rectangle.
                             timer.Stop();
-                            if (!test) Console.WriteLine("preparing");
+                            if (!test) Report("preparing");
                         }
-                        if (!SetWindowPos(surface.Handle, IntPtr.Zero, int.Parse(box[0]), int.Parse(box[1]),
-                            width, height, 0x10)) throw new InvalidOperationException();
+                        if (!SetWindowPos(surface.Handle, IntPtr.Zero, x, y, width, height, 0x10)) throw new InvalidOperationException();
                         // Give ActiveX a visible, full-size surface for its first paint.
                         surface.Show();
                         if (first) {
@@ -238,12 +276,12 @@ public sealed class RemoteDesktop : AxHost {
                                 (IsWindowVisible(hwnd) && !IsWindowVisible(desktop.Handle)))
                                 throw new InvalidOperationException();
                             desktop.CheckDisplay();
-                            Console.WriteLine((redraw ? "redrawn " : "positioned ") +
+                            Report((redraw ? "redrawn " : "positioned ") +
                                 Get(desktop.GetOcx(), "DesktopWidth") + " " + Get(desktop.GetOcx(), "DesktopHeight"));
                             return;
                         }
                         if (first) {
-                            Console.WriteLine("connecting");
+                            Report("connecting");
                             desktop.Call("Connect");
                         }
                     };

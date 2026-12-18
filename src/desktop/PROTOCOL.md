@@ -278,7 +278,8 @@ model-influenced: render it as plain text.
 ### Remote Desktop (`window.wingman.rdp`)
 
 Windows only. The `rdp-state` event carries `chatId` and a `view` with
-`id, address, port, phase, reason`. Switching chats ends the connection.
+`id, address, port, phase, reason`. A failed session also includes
+`failedAt`, the last phase before failure. Switching chats ends the connection.
 The control draws directly into a native child of the app window.
 
 <!-- BEGIN GENERATED ipc rdp: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->

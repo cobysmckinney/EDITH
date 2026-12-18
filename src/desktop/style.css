@@ -1169,17 +1169,28 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .rdp-hidden button { flex: none; }
 .rdp-panel { min-height: 0; }
 .rdp-setup { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 24px; background: var(--well); }
-.rdp-setup form { width: min(100%, 390px); margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.rdp-setup form { width: min(100%, 400px); margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.rdp-head { display: flex; align-items: flex-start; gap: 12px; }
+.rdp-head svg { flex: none; margin-top: 2px; color: var(--ink); }
+.rdp-head div { display: grid; gap: 4px; min-width: 0; }
 .rdp-setup h2 { font: 600 var(--t-page)/1.2 var(--display); letter-spacing: -.025em; }
 .rdp-setup p, .rdp-foot, .rdp-work, .rdp-bar span { color: var(--muted); font-size: var(--t-ui); line-height: 1.5; }
-.rdp-setup p[role=alert] { color: var(--danger); }
 .rdp-setup .rdp-info, .rdp-foot { font-size: var(--t-small); }
-.rdp-setup .rdp-policy { display: flex; gap: 4px 10px; flex-wrap: wrap; color: var(--muted); }
-.rdp-policy strong { color: var(--attention); }
-.rdp-target { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 12px; }
+.rdp-setup .rdp-info { color: var(--faint); }
+.rdp-target { display: grid; grid-template-columns: minmax(0, 1fr) 82px; gap: 10px; }
 .rdp-setup input, .rdp-setup select { min-width: 0; width: 100%; }
-.rdp-bar, .rdp-work { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 16px; }
-.rdp-bar div { min-width: 0; }
+.rdp-target input { min-height: 42px; font-size: var(--t-body); }
+.rdp-inventory > label { font-size: var(--t-small); color: var(--muted); }
+.rdp-setup .rdp-policy { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; font-size: var(--t-small); color: var(--muted); }
+.rdp-policy strong { color: var(--attention); }
+.rdp-setup .rdp-notice { padding: 9px 12px; border-radius: var(--radius); font-size: var(--t-ui); line-height: 1.45; overflow-wrap: anywhere; }
+.rdp-setup p[role=alert] { background: var(--danger-tint); color: var(--danger); }
+.rdp-setup .rdp-notice[role=status] { background: var(--raised); color: var(--muted); }
+.rdp-submit { width: 100%; min-height: 40px; }
+.rdp-bar, .rdp-work { display: flex; gap: 8px 12px; justify-content: space-between; align-items: center; padding: 12px 16px; }
+.rdp-bar { flex-wrap: wrap; }
+.rdp-bar-target { flex: 1 1 160px; min-width: 0; }
+.rdp-bar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .rdp-bar strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rdp-stage { container-type: size; }
 .rdp-screen { display: grid; place-items: center; width: min(100cqw, 160cqh); aspect-ratio: 1.6; overflow: hidden; }

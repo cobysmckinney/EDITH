@@ -79,7 +79,9 @@ Activity and diagnostics, in the chat's ⋯ menu, opens a drawer: what Wingman d
 
 ## Remote Desktop on Windows
 
-Choose **RDP** in the chat header. Select a Windows computer from your inventory or enter its full name and port. You can also ask Wingman to open Remote Desktop for an inventory host. Check the destination before you connect. The remote computer can use your redirected smart card during the connection.
+Choose **RDP** in the chat header. Select a Windows computer from your inventory or type its full name and press Enter. The default port is 3389. For a different port, paste a destination like `pc.example.org:3391` or `[2001:db8::1]:3391`. You can also ask Wingman to open Remote Desktop for an inventory host.
+
+Check the computer and port before confirming. The remote computer can use your redirected smart card during the connection. If the connection drops, the panel keeps the destination ready for another attempt. Each attempt requires your confirmation.
 
 Select your CAC in Windows Security and enter your PIN only there. You control the live desktop. A dot beside RDP means there is an active session or sign-in. When the panel is hidden, the bar above the workspace shows the destination and status. Choose **Show desktop**, **Cancel** or **Disconnect** there. To end your Windows session, sign out on the remote computer first.
 
