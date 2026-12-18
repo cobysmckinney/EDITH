@@ -5,6 +5,44 @@ const MAX_WORKER_RESULT = 1_000_000;
 const PDF_WORKER = new URL('./pdf-worker.js', import.meta.url);
 const SAFE_ERRORS = /^PDF (page|text item|page text|worker output) .*limit|^Malformed|^Encrypted/;
 
+// A tool batch can otherwise start eight copies of PDF.js at once, each
+// competing for the same CPU and memory until all their timers expire.
+// Queue before loading bytes or starting the document's deadline.
+const MAX_ACTIVE_PDFS = 2;
+let activePdfs = 0;
+const waiting = new Set();
+
+function waitForSlot(signal) {
+  return new Promise((resolve, reject) => {
+    const resume = () => {
+      waiting.delete(resume);
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    };
+    const cancel = () => {
+      waiting.delete(resume);
+      reject(new Error('Extraction cancelled.'));
+    };
+    waiting.add(resume);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+export async function withPdfSlot(signal, read) {
+  if (signal?.aborted) throw new Error('Extraction cancelled.');
+  if (activePdfs < MAX_ACTIVE_PDFS) activePdfs++;
+  else await waitForSlot(signal);
+  try {
+    if (signal?.aborted) throw new Error('Extraction cancelled.');
+    return await read();
+  } finally {
+    // Hand the slot directly to the oldest waiter, even on failure.
+    const next = waiting.values().next().value;
+    if (next) next();
+    else activePdfs--;
+  }
+}
+
 // workerUrl: tests run noncooperative fixture workers through the same
 // limits; tool callers never control it.
 export function runPdfWorker(bytes, signal, timeoutMs, { workerUrl = PDF_WORKER } = {}) {
