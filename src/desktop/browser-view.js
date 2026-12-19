@@ -431,7 +431,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function view() {
     const scope = viewScope();
     return {
-      chatId: chatInView, tabs: tabsIn(scope).map(tabView),
+      chatId: chatInView, ownBrowser: profiles.ownBrowser(scope), tabs: tabsIn(scope).map(tabView),
       activeTabId: activeIn(scope),
       // The tabs Orion may open in a chat: its tabs on the strip count toward it.
       maxAgentTabs: maxChatTabs,
@@ -1238,8 +1238,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return profiles.history(viewScope(chatId)).list({ query, limit, chat: chatInView ?? "" });
     },
     // Forgets the visited pages (the list and the chats' timelines), and nothing else.
-    async clearHistory(chatId) {
-      await profiles.clear(viewScope(chatId), forgetHistory, tabs, false);
+    async clearHistory(chatId, expectedOwn) {
+      await profiles.clear(viewScope(chatId), forgetHistory, tabs, false, expectedOwn);
       recordDiagnostic("browser_history_cleared");
       return true;
     },
@@ -1252,8 +1252,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     },
     // Signs out of every site: cookies, site storage and cache; and forgets
     // Orion's list of visited pages.
-    async clearData(chatId) {
-      await profiles.clear(viewScope(chatId), forgetHistory, tabs, true);
+    async clearData(chatId, expectedOwn) {
+      await profiles.clear(viewScope(chatId), forgetHistory, tabs, true, expectedOwn);
       return true;
     },
     showDownload(id) {

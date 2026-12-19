@@ -147,6 +147,8 @@ test("tab scopes share a profile only with their own runs or by explicit choice"
       opened.push(session);
       return session;
     } });
+  assert.equal(profiles.ownBrowser("chat:one"), undefined);
+  assert.equal(opened.length, 0);
   const first = profiles.session("chat:one"), second = profiles.session("chat:two"), main = profiles.session("chat:main");
   assert.notEqual(first.path, second.path);
   assert.equal(main.path, profileRoot);
@@ -158,7 +160,13 @@ test("tab scopes share a profile only with their own runs or by explicit choice"
   assert.equal(profiles.downloads("run:b", home), home);
   assert.equal(opened.length, 3);
   const timelines = new Map([["chat:one", [1]], ["chat:two", [2]]]);
-  await profiles.clear("chat:one", key => timelines.delete(key), new Map(), true);
+  assert.equal(profiles.ownBrowser("chat:one"), true);
+  assert.equal(profiles.ownBrowser("chat:main"), false);
+  for (const [scope, own] of [["chat:one", false], ["chat:main", true]]) {
+    await assert.rejects(profiles.clear(scope, assert.fail, new Map(), true, own), /profile has changed/);
+  }
+  assert.deepEqual(first.cleared, []);
+  await profiles.clear("chat:one", key => timelines.delete(key), new Map(), true, true);
   assert.deepEqual(first.cleared, ["storage", "cache"]);
   assert.deepEqual(second.cleared, []);
   assert.deepEqual(main.cleared, []);

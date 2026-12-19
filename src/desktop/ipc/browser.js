@@ -6,6 +6,7 @@ import { arg, chat, method, tab, v } from './declare.js';
 // The panel names the bot it was drawn for when an action has no tab id.
 // An older caller can still address the current view without that check.
 const inView = chat({ optional: true });
+const clearProfile = [inView, arg('ownBrowser', v.boolean(), { optional: true })];
 
 export default [
   // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog,
@@ -186,7 +187,8 @@ export default [
   }),
   // Signs out of every site in the active profile.
   method('browser.clearData', 'browser:clear-data', {
-    params: [inView],
+    params: clearProfile,
+    invalid: 'Invalid browser profile.',
     doc: {
       table: 'browser',
       returns: '`true`',
@@ -205,7 +207,8 @@ export default [
   }),
   // Forgets the visited pages.
   method('browser.clearHistory', 'browser:history-clear', {
-    params: [inView],
+    params: clearProfile,
+    invalid: 'Invalid browser profile.',
     doc: {
       table: 'browser',
       returns: '`true`',

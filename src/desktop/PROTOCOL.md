@@ -343,9 +343,9 @@ a different bot's browser.
 | `handoff(tabId, done)` | boolean | Hands back a tab Orion handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Orion pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
 | `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Orion: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
-| `clearData(chatId?)` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
+| `clearData(chatId?, ownBrowser?)` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
 | `history(query = '', limit = 50, chatId?)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.orion/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
-| `clearHistory(chatId?)` | `true` | Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay. |
+| `clearHistory(chatId?, ownBrowser?)` | `true` | Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay. |
 | `timeline(chatId?)` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
@@ -359,6 +359,7 @@ a different bot's browser.
 
 ```
 BrowserView = { chatId, // selected conversation, null before selection. Ignore stale views after switching bots.
+                ownBrowser?, // once bound, true for a separate profile, false for shared. Clear requests can require this value to still match.
                 tabs: Tab[], activeTabId,
                 maxAgentTabs, // how many tabs Orion may have open in a chat (8); the user's do not count
                 downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
@@ -1047,9 +1048,9 @@ in main.
 | `browser.handoff(tabId, done)` | `browser:handoff` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `done`: a boolean | Invalid hand-off answer. |
 | `browser.takeOver(tabId)` | `browser:take-over` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.handBack(tabId, note = '')` | `browser:hand-back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `note`: text of at most 500 characters (default `''`) | Invalid note. |
-| `browser.clearData(chatId?)` | `browser:clear-data` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.clearData(chatId?, ownBrowser?)` | `browser:clear-data` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional); `ownBrowser`: a boolean (optional) | Invalid browser profile. |
 | `browser.history(query = '', limit = 50, chatId?)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid history request. |
-| `browser.clearHistory(chatId?)` | `browser:history-clear` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.clearHistory(chatId?, ownBrowser?)` | `browser:history-clear` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional); `ownBrowser`: a boolean (optional) | Invalid browser profile. |
 | `browser.timeline(chatId?)` | `browser:timeline` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
 | `browser.showDownload(downloadId)` | `browser:show-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
 | `browser.cancelDownload(downloadId)` | `browser:cancel-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |

@@ -566,6 +566,7 @@ try {
     assert.equal(await js(directory), bot.workspace);
     assert.ok(bot.workspace.startsWith(join(fixture, 'Orion', 'Bots')));
     const separate = await visit('specialist');
+    assert.equal((await browserState()).ownBrowser, true);
     const previous = JSON.stringify((await browserState()).chatId);
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
     await until("document.getElementById('input')?.value !== 'Keep this draft with this bot'");
@@ -590,6 +591,12 @@ try {
     assert.equal((await js(saved)).computer.ownBrowser, false);
     assert.ok((await js(history)).includes(main.url));
     assert.equal((await visit('shared')).session, main.session);
+    assert.equal((await browserState()).ownBrowser, false);
+    for (const action of ['clearHistory', 'clearData']) {
+      const refusal = await js(`window.orion.browser.${action}(${previous}, true).then(() => '', e => e.message)`);
+      assert.match(refusal, /profile has changed/);
+    }
+    assert.ok((await js(history)).includes(main.url));
     await computer();
     await switchBoth();
     assert.equal(await js(directory), bot.workspace);
@@ -599,7 +606,7 @@ try {
     const before = await js(history);
     await checkScheduledBrowser(id, specialist.tab, 'Scout');
     assert.deepEqual(await js(history), before, 'an unattended task does not add to the user’s history');
-    await js(`window.orion.browser.clearHistory(${previous})`);
+    await js(`window.orion.browser.clearHistory(${previous}, true)`);
     assert.deepEqual(await js(history), []);
     // Recreate a moved folder only when the user asks. Leave its old files alone.
     const moved = join(fixture, 'bot-folder-backup');

@@ -18,7 +18,8 @@ export function hasBotProfile(key, root = BROWSER_PROFILE_DIR) {
 
 export function createBrowserProfiles({ root, visits, computerForChat, open, claim }) {
   const scopes = new Map();
-  const profiles = new Map([[null, { path: root, visits }]]);
+  const shared = { path: root, visits };
+  const profiles = new Map([[null, shared]]);
 
   function profileFor(key) {
     let profile = profiles.get(key);
@@ -62,6 +63,8 @@ export function createBrowserProfiles({ root, visits, computerForChat, open, cla
 
   return {
     bindRun: bind,
+    // Never create or claim a profile just to draw the panel.
+    ownBrowser: scope => scopes.has(scope) ? scopes.get(scope).profile !== shared : undefined,
     end: scope => scopes.delete(scope),
     session: scope => sessionFor(resolve(scope).profile),
     history: scope => resolve(scope).profile.visits,
@@ -70,8 +73,11 @@ export function createBrowserProfiles({ root, visits, computerForChat, open, cla
       return folder ? childDirectory(folder, "Downloads") : fallback;
     },
     // Capture the profile now. The user may switch bots while clearing it.
-    async clear(scope, forgetHistory, tabs, all) {
+    async clear(scope, forgetHistory, tabs, all, expectedOwn) {
       const { profile } = resolve(scope);
+      if (expectedOwn !== undefined && expectedOwn !== (profile !== shared)) {
+        throw new Error("The browser profile has changed. Check the bot’s sign-ins and try again.");
+      }
       if (all) await clearSites(profile);
       for (const [key, binding] of scopes) if (binding.profile === profile) forgetHistory(key);
       await profile.visits.clear();

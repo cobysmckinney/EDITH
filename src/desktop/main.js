@@ -945,9 +945,9 @@ function installBrowserHandlers() {
     if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
     return browser.user.history({ query, limit, chatId });
   });
-  handle('browser:history-clear', chatId => browser.user.clearHistory(chatId));
+  handle('browser:history-clear', browser.user.clearHistory);
   handle('browser:timeline', chatId => browser.user.timeline(chatId));
-  handle('browser:clear-data', chatId => browser.user.clearData(chatId));
+  handle('browser:clear-data', browser.user.clearData);
   const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
     return id;
