@@ -800,28 +800,27 @@ async function checkBotProfiles() {
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to Upcoming');
 }
 
-// A resource is part of the server address. An older answer must not
-// populate the edited resource's status or model choices.
+// An older answer must not populate the edited address's status or model choices.
 async function checkProviderEdit() {
   await js("document.querySelector('.add-provider')?.click()");
   await until("!!document.getElementById('provider-service')", 'provider editor');
   await js(`(() => {
     const service = document.getElementById('provider-service');
-    service.value = 'azure';
+    service.value = 'other';
     service.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  const resource = "document.querySelector('.editor input[placeholder=my-resource]')";
-  await until(`!!${resource}`, 'Azure resource');
-  await js(`${resource}.focus()`);
-  await window.webContents.insertText('first');
+  const address = "document.querySelector('.editor input[type=url]')";
+  await until(`!!${address}`, 'server address');
+  await js(`${address}.focus()`);
+  await window.webContents.insertText('https://first.example/v1');
   await js("window.a11yDemo.holdRequests('provider'); document.querySelector('.editor .check-row button').click()");
   await until("!!document.querySelector('.editor .check-result')", 'the check is running');
-  await js(`${resource}.focus(); ${resource}.select()`);
-  await window.webContents.insertText('second');
-  await until(`${resource}.value === 'second' && !document.querySelector('.editor .check-result')`, 'the address changed');
+  await js(`${address}.focus(); ${address}.select()`);
+  await window.webContents.insertText('https://second.example/v1');
+  await until(`${address}.value === 'https://second.example/v1' && !document.querySelector('.editor .check-result')`, 'the address changed');
   await js("window.a11yDemo.calls[0]({ message: 'Earlier reply', models: ['earlier-model'] }); window.a11yDemo.calls.restore()");
   await settle();
-  if (await js("!!document.querySelector('.editor .check-result, .editor .model-choices')")) failures.push('an earlier provider check reached the edited address');
+  if (await js("!!document.querySelector('.editor .check-result, .editor select#provider-model')")) failures.push('an earlier provider check reached the edited address');
 }
 
 // A snapshot from the first save must not reset the second control or

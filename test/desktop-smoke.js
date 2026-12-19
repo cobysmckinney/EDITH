@@ -1999,14 +1999,9 @@ try {
     await until("!!document.getElementById('first-run-url')");
     assert.equal(await js("document.getElementById('first-run-key').value === ''"), true, 'changing service clears the previous key');
     assert.equal(await js("document.getElementById('first-run-model').value"), '');
-    await fill('#first-run-service', 'envision-google');
-    await until("document.getElementById('first-run-model').value === 'ri.language-model-service..language-model.gemini-4-neon'");
-    assert.equal(await js("!!document.getElementById('first-run-url')"), false);
-    // Envision offers a fixed model list even before a key or any request.
-    await fill('#first-run-service', 'envision');
-    await until("!!document.querySelector('select#first-run-model')");
-    assert.equal(await js("document.getElementById('first-run-url').value"), '', 'the deployment address is supplied locally');
-    assert.deepEqual(await js("Array.from(document.querySelector('#first-run-model').options, option => option.value)"), ['GPT-5.6 Sol', 'Gemini 4 Argon']);
+    // The services offered by name, then one Other choice with its API format.
+    assert.equal(await js("Array.from(document.querySelector('#first-run-service').options, option => option.value).join()"),
+      'openai,openrouter,anthropic,google,palantir,ollama,lmstudio,other,codex,claude');
     await fill('#first-run-service', 'openai');
     await until("!!document.querySelector('input#first-run-model')");
     // "I don't have a key" says what to ask for, with Copy.
@@ -2023,16 +2018,15 @@ try {
     await js("document.getElementById('first-run-settings').click()");
     await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
     assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
-    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision-google'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await until("document.querySelector('input#provider-model')?.value === 'ri.language-model-service..language-model.gemini-4-neon'");
+    // Settings offers the same services. Azure and Envision stay editable on a provider saved with them.
+    assert.equal(await js("Array.from(document.querySelector('#provider-service').options, option => option.value).join()"),
+      'openai,openrouter,anthropic,google,palantir,ollama,lmstudio,other');
+    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'other'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('#provider-service-format')?.value === 'openai' && !!document.querySelector('#settings-providers input[type=url]')");
+    await js("(() => { const field = document.querySelector('#provider-service-format'); field.value = 'google'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('#settings-providers input[type=url]')?.placeholder === 'https://example.com/v1beta'");
+    assert.equal(await js("document.querySelector('#provider-service').value"), 'other', 'both formats are the one Other choice');
     assert.equal(await js("document.querySelector('#settings-providers input[type=password]').value"), '');
-    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await until("!!document.querySelector('select#provider-model')");
-    assert.equal(await js("document.querySelector('#settings-providers input[type=url]').value"), '');
-    assert.equal(await js("document.querySelector('#settings-providers input[type=number]').value"), '90');
-    assert.equal(await js("!!document.querySelector('#settings-providers option[value=native]')"), false);
-    assert.equal(await js("document.querySelector('#settings-providers').innerText.includes('Test capabilities')"), true);
-    assert.equal(await js("[...document.querySelectorAll('#settings-providers button')].some(button => button.textContent === 'Add model')"), true, 'Envision models can be added');
     await js("document.getElementById('place-back').click()");
     await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
@@ -2041,15 +2035,14 @@ try {
     await screen('welcome');
     await js("document.getElementById('first-run-start').click()");
     await screen('connect');
-    // Another server: its address and key. Test lists the models; picking
-    // one checks its tool calls.
+    // Another server: its format, address and key. The models are listed
+    // on their own; choosing one checks its tool calls.
     await fill('#first-run-service', 'other');
-    await until("!!document.getElementById('first-run-url')");
+    await until("document.getElementById('first-run-format')?.value === 'openai' && !!document.getElementById('first-run-url')");
     await fill('#first-run-url', endpoint);
     await fill('#first-run-key', 'smoke-fixture');
-    await js("document.getElementById('first-run-test').click()");
-    await until("[...document.querySelectorAll('.first-run .model-choices button')].some(button => button.textContent === 'fixture')");
-    await js("[...document.querySelectorAll('.first-run .model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("[...(document.querySelector('select#first-run-model')?.options ?? [])].some(option => option.value === 'fixture')");
+    await fill('#first-run-model', 'fixture');
     await until("document.querySelector('.first-run .check-result.form-ok')?.textContent.includes('returned a native tool call')");
     assert.equal(await js("document.getElementById('first-run-model').value"), 'fixture');
     assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false, 'the key is never shown');

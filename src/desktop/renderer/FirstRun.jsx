@@ -3,10 +3,10 @@ import { Icon } from './Icons.jsx';
 import { LogoMark } from './Logo.jsx';
 import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, CopyButton, Field } from './ui.jsx';
-import { CheckResult, ModelChoices, ClaudeCodeNote, ProviderAddress, useProviderCheck } from './ProvidersSettings.jsx';
-import { presetModel, findPreset, hasResource } from '../../provider-presets.js';
+import { CheckResult, ModelPicker, ClaudeCodeNote, ProviderAddress, useModelQuery, useProviderCheck } from './ProvidersSettings.jsx';
+import { presetModel, findPreset, hasResource, isOtherService, otherService, serviceMenuValue, OTHER_PRESET } from '../../provider-presets.js';
 import {
-  FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed,
+  FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed, connectionAddress, modelQueryReady,
   NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
 } from './first-run-view.js';
 
@@ -41,6 +41,23 @@ function WelcomeScreen({ onNext }) {
   </>;
 }
 
+// The service, and for "Other" its API format: both formats are one choice.
+function FirstRunService({ service, hint, onChoose }) {
+  return <>
+    <Field label="AI service" hint={hint}>
+      <select id="first-run-service" value={serviceMenuValue(service)} onChange={event => onChoose(event.target.value)}>
+        {FIRST_RUN_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+    </Field>
+    {isOtherService(service) && <Field label="API format" hint="The request format the server speaks.">
+      <select id="first-run-format" value={service === OTHER_PRESET ? 'openai' : 'google'} onChange={event => onChoose(otherService(event.target.value))}>
+        <option value="openai">OpenAI-compatible (chat completions)</option>
+        <option value="google">Google-compatible (Gemini API)</option>
+      </select>
+    </Field>}
+  </>;
+}
+
 // Connect: a service, its key (and address or resource where it needs one),
 // Test, a model. Continue saves the provider with what the check found
 // (tool mode, system messages; #791) and makes it the default. savedId: the
@@ -50,30 +67,36 @@ function WelcomeScreen({ onNext }) {
 // state (#997).
 function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onBack, onSettings }) {
   const [values, setValues] = useState(BLANK_CONNECTION);
-  const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
+  const { check, checking, models, resetCheck, testConnection } = useProviderCheck();
   const service = serviceOf(values.service);
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
 
   const foundry = service.id === 'palantir' || service.id === 'envision-google';
 
-  // Another service starts from nothing, so a key is never sent where it was not typed for.
+  // Another service starts from nothing, so a key is never sent where it was
+  // not typed for. Another API format for the same "Other" server keeps it.
   const chooseService = id => {
     resetCheck();
-    setValues({ ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) });
+    setValues(previous => isOtherService(id) && isOtherService(previous.service) ? { ...previous, service: id }
+      : { ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) });
     setError('');
   };
-  const connection = inputsFor(values, (key, value) => {
+  // The models are listed as soon as the connection is complete.
+  useModelQuery(modelQueryReady(values), JSON.stringify([values.service, connectionAddress(values), values.apiKey]),
+    () => testConnection(checkFields(values, ''), 'Listing the models…'));
+  const changeField = (key, value) => {
     resetCheck(key);
     setValues(previous => ({ ...previous, [key]: value }));
-  });
+  };
+  const connection = inputsFor(values, changeField);
+  const changeModel = model => changeField('model', model);
 
   // Google and services with a fixed list test the given model directly.
   const runCheck = (model = preset?.models || preset?.dialect === 'google' ? values.model.trim() : '') =>
     testConnection(checkFields(values, model), model ? `Checking the connection with ${model}…` : 'Checking the connection…', missingForCheck(values));
   const pickModel = model => {
     setValues(previous => ({ ...previous, model }));
-    setModels(null);
-    if (service.kind === 'api') runCheck(model);
+    if (service.kind === 'api' && model) runCheck(model);
   };
 
   const { submit, error, setError, saving } = useSubmission(async () => {
@@ -95,11 +118,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
 
   return <form onSubmit={submit} aria-labelledby="first-run-title">
     <Heading>Connect a model</Heading>
-    <Field label="AI service" hint={preset?.keyHint}>
-      <select id="first-run-service" value={values.service} onChange={event => chooseService(event.target.value)}>
-        {FIRST_RUN_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-      </select>
-    </Field>
+    <FirstRunService service={values.service} hint={preset?.keyHint} onChoose={chooseService} />
     {service.kind === 'codex' && <p className="first-run-hint">Install Codex and run codex login on this computer. Orion uses that sign-in. Test lists the available models.</p>}
     {service.kind === 'claude' && <div className="first-run-hint"><ClaudeCodeNote status={claudeCode} /></div>}
     <div className="first-run-fields">
@@ -122,10 +141,11 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
         </select>
         <small>Text only. Tools use the text bridge. Test sends “Reply with OK” to this model.</small>
       </> : <>
-      <input id="first-run-model" {...connection('model')}
-        placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
-      {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Orion then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
+      <ModelPicker id="first-run-model" models={models} value={values.model} querying={checking}
+        placeholder={foundry ? 'Model RID' : 'Model ID'} onPick={pickModel} onChange={changeModel} />
+      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models?.length ? 'Choose a model; Orion then checks that it can use tools.'
+        : modelQueryReady(values) ? 'Orion lists the models when the service answers. If it lists none, enter a model ID.'
+        : 'Orion lists the models once the key is entered, or enter a model ID.'}</small></>}
     </div>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
