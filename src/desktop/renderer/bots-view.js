@@ -262,6 +262,7 @@ export function botSidebarView(bot, when = iso => iso, chat = null) {
   const status = main ? null : botStatus(bot);
   const running = bot?.tasks?.find(task => task.lastStatus === 'running');
   if (running && tone !== 'working' && tone !== 'attention') return { tone: 'working', sub: running.name };
+  if (bot?.folderUnavailable && tone === 'idle' && status?.label !== 'Running') return { tone: 'error', sub: 'Check working folder' };
   if (tone === 'done' && status?.label !== 'Running') return { tone: 'unread', sub: main ? label : 'New reply' };
   if (main || tone === 'working' || tone === 'attention' || (tone === 'error' && status?.label !== 'Running')) return { tone, sub: detail || label };
   if (waitingReports(bot) && (!status || status.label === 'Paused' || status.label === 'Queued')) return { tone: 'unread', sub: waitingReportsText(bot) };

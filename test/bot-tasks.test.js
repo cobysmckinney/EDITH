@@ -61,6 +61,14 @@ test("new tasks stay with their own bot even when another process edits its prof
   assert.equal(bots.findBot(a.id).name, "Scout");
 });
 
+test("simultaneous profile saves cannot exceed the bot limit", async () => {
+  for (let i = 1; i < 40; i++) make("Scout " + i);
+  const saves = await Promise.allSettled(["One", "Two"].map(name => bots.createBotAsync({ name, mission: "Review." })));
+  assert.equal(saves.filter(save => save.status === "fulfilled").length, 1);
+  assert.match(saves.find(save => save.status === "rejected").reason.message, /At most 40 bots/);
+  assert.equal(bots.listBots().length, 40);
+});
+
 test("ownership cannot be a task id, unknown id, nested bot or direct job", async () => {
   const bot = make("Scout"), existing = task(bot);
   for (const id of ["bad", "ffffffff0", "00000000", existing.id, false]) {
@@ -75,6 +83,8 @@ test("ownership cannot be a task id, unknown id, nested bot or direct job", asyn
   assert.throws(() => storedProfiles([existing]), /no longer owns/);
   const record = { ...bot, future: 3, bot_tasks: [{ ...stored, future: "preserved" }] };
   assert.deepEqual(storedProfiles(scheduledEntries([record])), [record]);
+  const [, rebound] = scheduledEntries([{ ...record, workspace: home }]);
+  assert.equal(rebound.workspace, home, "an earlier editor need only update the bot's folder");
   assert.equal(schedule.readJobs().length, 2);
 });
 

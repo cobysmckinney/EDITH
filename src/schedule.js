@@ -17,6 +17,7 @@ import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
 
 const MAX_JOBS = 100;
+const MAX_BOTS = 40;
 const MIN_INTERVAL_MINUTES = 5;
 const MAX_INTERVAL_DAYS = 366;
 const MAX_PROMPT_CHARS = 8_000;
@@ -215,14 +216,19 @@ export function readJobs(path = SCHEDULE_PATH) {
   catch (error) { throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
 }
 
-// Before discarding a saved run, History needs positive evidence that the
-// job is gone. A fallback value or an incomplete job list cannot give it.
-export function jobIdsForPruning(path = SCHEDULE_PATH) {
+// Before discarding a saved run or detaching a bot, require positive
+// evidence that its job is gone. A fallback or partial list cannot give it.
+export function intactJobs(path = SCHEDULE_PATH) {
   try {
     const { value, intact } = scheduleStore(path).check();
-    if (intact && value.jobs.every(identifiedJob)) return new Set(value.jobs.map((job) => job.id));
-  } catch { /* keep the runs until the schedule can be read */ }
+    if (intact && value.jobs.every(identifiedJob)) return value.jobs;
+  } catch { /* keep the binding until the schedule can be read */ }
   return null;
+}
+
+export function jobIdsForPruning(path = SCHEDULE_PATH) {
+  const jobs = intactJobs(path);
+  return jobs && new Set(jobs.map(job => job.id));
 }
 
 // Read-modify-write in one step; `change` returns the new job list. The
@@ -383,13 +389,22 @@ export function isOnDemand(schedule) {
   return typeof schedule === "string" && ["", "manual", "on demand", "on-demand"].includes(schedule.trim().toLowerCase());
 }
 
+// Creating a profile and promoting a task must check the same limit under
+// the schedule lock, including when two windows save at once.
+function checkBotLimit(jobs, max = MAX_BOTS) {
+  if (jobs.filter(isBotJob).length >= max) throw new Error(`At most ${max} bots.`);
+}
+
 function addJobPlan(fields) {
   const job = createJob(fields);
   return {
     change: (jobs) => {
       if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
       if (jobs.some(item => item.id === job.id)) throw new Error("Could not assign a unique task id. Try again.");
-      if (isBotJob(job) && fields.computer !== undefined) Object.assign(job, withComputer(job, fields.computer));
+      if (isBotJob(job)) {
+        checkBotLimit(jobs);
+        if (fields.computer !== undefined) Object.assign(job, withComputer(job, fields.computer));
+      }
       if (fields.botId != null) {
         const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);
         if (!owner || !isBotId(owner.id) || job.kind !== undefined) throw new Error("Choose an existing bot for this task.");
@@ -495,20 +510,19 @@ function updateJobPlan(id, changes, now) {
 
 // Turns a scheduled task into a bot (src/bots.js): the same job record with
 // kind "bot", so its id, run count, run records and saved runs carry over.
-// Direct jobs run without a model and cannot become bots. maxBots: the bot
-// limit (bots.js owns it).
-export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+// Direct jobs run without a model and cannot become bots.
+export function convertJobToBot(id, { maxBots = MAX_BOTS } = {}, path = SCHEDULE_PATH) {
   return writeJobs(convertJobPlan(id, maxBots), path);
 }
 
-export async function convertJobToBotAsync(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+export async function convertJobToBotAsync(id, { maxBots = MAX_BOTS } = {}, path = SCHEDULE_PATH) {
   return writeJobsAsync(convertJobPlan(id, maxBots), path);
 }
 
 function convertJobPlan(id, maxBots) {
   const found = { job: null };
   const change = (jobs) => {
-    if (jobs.filter(isBotJob).length >= maxBots) throw new Error(`At most ${maxBots} bots.`);
+    checkBotLimit(jobs, maxBots);
     return jobs.map((job) => {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);

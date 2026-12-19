@@ -3,6 +3,7 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,7 +28,7 @@ after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
+  removeTreeSync(fixture);
 });
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
@@ -329,6 +330,46 @@ test("Done saves a chat, shows a new chat, persists, and a new message or Undo b
   assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
   assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);
   await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("an unavailable computer blocks just its bot and can be repaired without losing the conversation", async t => {
+  const bots = await import("../src/bots.js");
+  const api = await import("../src/desktop/bots-data.js");
+  const computer = { ownFolder: true, ownBrowser: true };
+  const bot = bots.createBot({ name: "Local scout", mission: "Compare prices.", computer });
+  let saved, available = true, requests = 0;
+  const store = { load: () => structuredClone(saved), save: data => { saved = structuredClone(data); } };
+  const directory = { ...api.botChatDirectory, ids: () => available ? api.botChatDirectory.ids() : null,
+    find: id => available ? api.botChatDirectory.find(id) : null };
+  const start = () => managerWith(async () => { requests++; return final("Checked."); }, { store, bots: directory });
+  let { manager, first } = await start();
+  t.after(async () => { await manager.quitAll({ timeoutMs: 2000 }); bots.deleteBot(bot.id); });
+  const { id } = manager.openBot(bot.id);
+  await manager.whenStarted(id);
+  assert.equal(manager.get(id).agent.directory, bot.workspace);
+  await manager.submit(id, "remember this work").done;
+  available = false;
+  assert.equal(manager.forgetMissingBots(), 0, "an incomplete list cannot detach the open bot");
+  assert.equal(manager.get(id).botId, bot.id);
+  removeTreeSync(bot.workspace);
+  assert.throws(() => manager.submit(id, "wrong folder"), /folder is unavailable/);
+  assert.equal(requests, 1);
+  await manager.quitAll({ timeoutMs: 2000 });
+  const restarted = await start();
+  manager = restarted.manager;
+  assert.equal(restarted.first, first, "Wingman opens even if the last specialist cannot start");
+  assert.equal(manager.get(id).botId, bot.id);
+  available = true;
+  assert.equal(manager.openBot(bot.id).id, id);
+  await manager.whenStarted(id);
+  assert.equal(statusOf(manager, id), "error");
+  assert.equal(api.botsView().bots.find(row => row.id === bot.id).folderUnavailable, true);
+  await api.botActionFromDesktop(bot.id, "computer", computer, manager.computerChange(bot.id));
+  await manager.whenStarted(id);
+  assert.equal(manager.get(id).agent.directory, bot.workspace);
+  assert.ok(manager.get(id).agent.conversation.some(message => message.content === "remember this work"));
+  await manager.submit(id, "continue").done;
+  assert.equal(requests, 2);
 });
 
 test("each bot has one chat: bound to the bot, reported to by its runs, and reopened with its conversation", async () => {

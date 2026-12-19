@@ -7,7 +7,7 @@ import {
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
-import { readJobs } from '../schedule.js';
+import { intactJobs, readJobs } from '../schedule.js';
 import { ownerOf } from '../bot-tasks.js';
 import { botComputer, checkBotFolder, computerSettings } from '../bot-computer.js';
 import { listSessions } from '../sessions.js';
@@ -41,12 +41,21 @@ export function botChatSession(id) {
 // What the chat manager (chats.js) needs for a bot's chat: the bot's name,
 // the conversation its chat last had, and the run reports the chat is owed.
 export const botChatDirectory = Object.freeze({
+  ids() {
+    const jobs = intactJobs();
+    return jobs && new Set(listBots(jobs).map(bot => bot.id));
+  },
   find(id) {
     if (!validBotId(id)) return null;
     try { const bot = findBot(id); return bot ? { id: bot.id, name: bot.name } : null; }
     catch { return null; }
   },
-  defaultFolder: id => defaultFolder(findBot(id)),
+  defaultFolder(id) {
+    const bot = findBot(id);
+    if (!bot) throw new Error('This bot is unavailable. Check Manage bots.');
+    try { return defaultFolder(bot); }
+    catch { throw new Error('This bot’s folder is unavailable. Open Manage, then Computer to check it.'); }
+  },
   session: botChatSession,
   reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
   post: runReportPost,
@@ -75,9 +84,13 @@ function waitingReports(id, jobs) {
 
 function botView(bot, jobs) {
   const notebook = notebookInfo(bot.id);
+  let folderUnavailable = false;
+  if (bot.computer?.ownFolder) {
+    try { defaultFolder(bot); } catch { folderUnavailable = true; }
+  }
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    ...jobTimingView(bot), computer: computerSettings(bot),
+    ...jobTimingView(bot), computer: computerSettings(bot), ...(folderUnavailable ? { folderUnavailable } : {}),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,

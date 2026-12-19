@@ -433,6 +433,10 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
     <div className={empty ? 'chat-body landing' : 'chat-body'}>
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Messages">
       <div className="conversation-inner">
+        {bot?.folderUnavailable && <div className="background-banner" role="alert">
+          <span>{bot.name} can’t open its working folder.</span>
+          <Button small onClick={() => actions.manageBot(bot.id, 'computer')}>Check folder</Button>
+        </div>}
         {summary?.background && <div className="background-banner" role="status">
           <span className="spinner" aria-hidden="true" />
           <span>The bot is finishing work started before this window opened. The result will appear here. Select Stop to cancel.</span>

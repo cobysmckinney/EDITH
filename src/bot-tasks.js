@@ -24,7 +24,9 @@ export function scheduledEntries(jobs) {
         throw new Error("Invalid scheduled task for a bot.");
       }
       ids.add(task.id);
-      records.push({ ...task, ownerBotId: profile.id });
+      // A previous release can change the profile without knowing about
+      // its tasks. Never run one in an old copy of its working folder.
+      records.push({ ...task, ownerBotId: profile.id, workspace: profile.workspace });
     }
   }
   return records;

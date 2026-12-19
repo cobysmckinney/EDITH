@@ -63,6 +63,8 @@ test("existing bots keep their workspace and sign-ins until the user switches, a
   schedule.updateJobs(jobs => jobs.map(job => job.id === task.id ? { ...job, last_status: "running" } : job));
   await assert.rejects(api.botActionFromDesktop(old.id, "computer", own), /scheduled work/);
   assert.deepEqual(bots.findBot(old.id), old);
+  schedule.updateJobs(jobs => jobs.map(job => job.id === task.id ? { ...job, last_status: "Timed out", child_pid: process.pid } : job));
+  await assert.rejects(api.botActionFromDesktop(old.id, "computer", own), /scheduled work/);
   schedule.updateJobs(jobs => jobs.map(job => job.id === task.id ? task : job));
   await api.botActionFromDesktop(old.id, "computer", { ownFolder: true, ownBrowser: false });
   const info = api.computerFor(old.id);
@@ -92,12 +94,28 @@ test("replacing a bot’s folder with a link cannot redirect downloads or unatte
   removeTree(bot.workspace);
   symlinkSync(outside, bot.workspace, "junction");
   assert.throws(() => api.botFolder(bot.id), /regular folder/);
+  await assert.rejects(api.botActionFromDesktop(bot.id, "computer", own), /regular folder/);
   assert.throws(() => childDirectory(bot.workspace, "Downloads"), /regular folder/);
   const result = await runJobHere(task.id, { createAgent: () => assert.fail("must not start an agent") });
   assert.equal(result.outcome, "Failed");
   assert.match(result.error, /Nothing was run/);
   assert.equal(existsSync(join(outside, "Downloads")), false);
   await bots.deleteBotAsync(bot.id);
+});
+
+test("an imported bot cannot start scheduled work in a valid folder from a different home", async () => {
+  const { runJobHere } = await import("../src/scheduler.js");
+  const bot = make("Moved"), task = add(bot);
+  schedule.updateJobs(jobs => jobs.map(job => job.id === bot.id ? { ...job, workspace } : job));
+  for (const job of [bot, task]) {
+    const result = await runJobHere(job.id, { createAgent: () => assert.fail("must not start an agent") });
+    assert.equal(result.outcome, "Failed");
+    assert.match(result.error, /Nothing was run/);
+  }
+  const view = await api.botActionFromDesktop(bot.id, "computer", own);
+  assert.equal(view.bots.find(row => row.id === bot.id).folderUnavailable, undefined);
+  assert.equal(api.botFolder(bot.id), bot.workspace);
+  assert.equal(schedule.findJob(task.id).workspace, bot.workspace);
 });
 
 test("tab scopes share a profile only with their own runs or by explicit choice", async () => {

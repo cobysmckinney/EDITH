@@ -77,6 +77,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  that keep working after the window closes
 //   backgroundPollMs               how often background records are read
 //   bots                           the user's bots (src/bots.js, src/desktop/bots-data.js):
+//                                  ids() -> Set of bot ids, null while the schedule cannot be read
 //                                  find(id) -> { id, name } | null
 //                                  defaultFolder(id) -> the bot's working folder | null
 //                                  session(id) -> the session id of the bot chat's last conversation | null
@@ -470,10 +471,18 @@ export function createChatManager(options) {
     return ensureStarted(chat).catch(() => {});
   }
 
+  // A schedule being repaired is not evidence that a specialist went
+  // away. Keep its binding and sign-ins separate until we can tell.
+  function knownBots() {
+    const ids = bots?.ids?.();
+    return id => ids === null || (ids?.has(id) ?? Boolean(bots?.find(id)));
+  }
+
   function restoreList() {
     if (restored) return;
     restored = true;
     const saved = store?.load();
+    const exists = knownBots();
     // Chats a closed window's process finished, or is still finishing.
     const records = background?.others() ?? [];
     const finishing = new Map(records.flatMap((record) => record.chats.map((entry) => [entry.id, { ...entry, pid: record.pid, alive: record.alive }])));
@@ -490,7 +499,7 @@ export function createChatManager(options) {
           settled: entry.settled, settledAt: entry.settledAt, settledAuto: entry.settledAuto, settledByModel: entry.settledByModel, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
           directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,
           // A bot deleted since leaves an ordinary chat with its conversation.
-          botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
+          botId: entry.botId && exists(entry.botId) ? entry.botId : null });
         if (chat.botId) chat.listedSessionId = entry.sessionId;
         // What the task left arrives in the chat now, as it does in a window
         // that was open when the task ended (checkBackground).
@@ -498,6 +507,16 @@ export function createChatManager(options) {
       } catch { /* Skip an entry that cannot be restored. */ }
     }
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
+    // A missing bot folder is local to that bot. Start Wingman normally
+    // without mistaking it for a failed provider setup or changing the bot.
+    const active = chats.get(activeChatId);
+    if (active?.botId) {
+      try { bots.defaultFolder?.(active.botId); }
+      catch (error) {
+        active.startError = error.message;
+        activeChatId = [...chats.values()].find(chat => !chat.botId && !chat.settled)?.id ?? null;
+      }
+    }
     if (!activeChatId) activeChatId = createChat().id;
     // The handoffs above were noted before the active chat was known. The
     // window opens on that chat, so what it finished is not unseen.
@@ -580,6 +599,9 @@ export function createChatManager(options) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (!configured || !chat.agent.ready) throw new Error(chat.startError && configured ? `This chat could not start: ${chat.startError}` : "Finish setup before sending a message.");
     if (chat.starting) throw new Error("This chat is still opening its conversation.");
+    if (chat.botId && bots?.defaultFolder && bots.defaultFolder(chat.botId) !== (chat.botFolder ?? null)) {
+      throw new Error("This bot’s computer changed. Restart Wingman before sending a message.");
+    }
     if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
     const limit = readMaxWorking();
     if (workingCount() >= limit) {
@@ -1227,6 +1249,7 @@ export function createChatManager(options) {
           if (chat.agent.ready) setDirectory(chat.id, folder);
           else { chat.savedDirectory = folder; persistList(); }
         }
+        if (chat.startError && chat.id === activeChatId) startWhenNeeded(chat);
         emitStatus(true);
       },
     };
@@ -1240,7 +1263,10 @@ export function createChatManager(options) {
 
   // Chats whose bot was deleted become ordinary chats with their conversation.
   function forgetMissingBots() {
-    const orphaned = [...chats.values()].filter((chat) => chat.botId && !chat.closing && !bots?.find(chat.botId));
+    const bound = [...chats.values()].filter(chat => chat.botId && !chat.closing);
+    if (!bound.length) return 0;
+    const exists = knownBots();
+    const orphaned = bound.filter(chat => !exists(chat.botId));
     for (const chat of orphaned) {
       endChat(chat, true);
       chat.botFolder = undefined;

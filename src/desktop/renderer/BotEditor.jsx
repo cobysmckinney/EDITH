@@ -138,17 +138,20 @@ export function Computer({ bot, onSave }) {
   return <SettingsGroup id="bot-computer" title="On this computer"
     description="Runs locally with your user account’s permissions. A separate folder organizes files and does not restrict which files the bot can access.">
     <SettingRow label="Working folder" description={bot.workspace}>
-      <Button small icon="folder" iconSize={15} onClick={open}> Open folder</Button>
+      {!bot.folderUnavailable && <Button small icon="folder" iconSize={15} onClick={open}> Open folder</Button>}
     </SettingRow>
     {primary
       ? <SettingRow label="Wingman’s browser" description="Specialists with a shared browser profile also use these sign-ins and browsing history." />
       : <ComputerOptions settings={settings} onChange={next => { setSettings(next); setSaved(false); setError(''); }} disabled={saving} />}
     <p className="page-note">Scheduled tasks use the same computer as their bot. Bookmarks are shared across bots.</p>
-    {changed && <div>
+    {bot.folderUnavailable && <p className="page-warning" role="status">
+      This folder is unavailable. Put it back or create an empty folder for this bot. Wingman won’t move your files or replace a link.
+    </p>}
+    {(changed || bot.folderUnavailable) && <div>
       <p className="page-note">Saving closes this bot’s tabs and stops its downloads. Existing files stay where they are.</p>
       <div className="row-actions">
-        <Button variant="text" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</Button>
-        <Button variant="primary" disabled={saving} onClick={apply}>Save computer settings</Button>
+        {changed && <Button variant="text" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</Button>}
+        <Button variant="primary" disabled={saving} onClick={apply}>{changed ? 'Save computer settings' : 'Create folder'}</Button>
       </div>
     </div>}
     {saved && !changed && <p role="status" className="page-note">Computer settings saved.</p>}

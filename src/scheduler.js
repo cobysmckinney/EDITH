@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { ownerOf } from "./bot-tasks.js";
-import { checkBotFolder, isManagedFolder } from "./bot-computer.js";
+import { botComputer, checkBotFolder, isManagedFolder } from "./bot-computer.js";
 import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
@@ -337,13 +337,15 @@ function parseJobResult(stdout) {
 // Whether the job names a folder to work in that is not there now (renamed,
 // deleted, or on a drive that is not connected).
 function workspaceMissing(job) {
-  if (!job.workspace) return false;
   try {
-    if (ownerOf(job) && isManagedFolder(job.workspace)) {
-      checkBotFolder(job.workspace);
+    const owner = job.ownerBotId ? findJob(job.ownerBotId) : job;
+    if (job.ownerBotId && (!isBotJob(owner) || job.workspace !== owner.workspace)) return true;
+    const folder = isBotJob(owner) && botComputer(owner).folder;
+    if (folder || (ownerOf(job) && job.workspace && isManagedFolder(job.workspace))) {
+      checkBotFolder(folder || job.workspace);
       return false;
     }
-    return !statSync(job.workspace).isDirectory();
+    return Boolean(job.workspace) && !statSync(job.workspace).isDirectory();
   } catch { return true; }
 }
 

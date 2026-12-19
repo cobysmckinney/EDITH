@@ -10,10 +10,10 @@
 import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { removeTreeSync } from '../src/core/remove-tree.js';
 import { useDesktopFixture } from '../scripts/desktop-fixture.js';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 
@@ -547,6 +547,20 @@ try {
     assert.deepEqual(await js(history), before, 'an unattended task does not add to the user’s history');
     await js(`window.wingman.browser.clearHistory(${previous})`);
     assert.deepEqual(await js(history), []);
+    // Recreate a moved folder only when the user asks. Leave its old files alone.
+    const moved = join(fixture, 'bot-folder-backup');
+    assert.equal(dirname(bot.workspace), join(fixture, 'Wingman', 'Bots'));
+    writeFileSync(join(bot.workspace, 'keep.txt'), 'original');
+    renameSync(bot.workspace, moved);
+    await computer();
+    await until("document.querySelector('#bot-computer .primary-button')?.textContent === 'Create folder'");
+    assert.equal(existsSync(bot.workspace), false);
+    await clickBot('#bot-computer .primary-button');
+    await until("!!document.querySelector('#bot-computer [role=status]') && !document.querySelector('#bot-computer .primary-button')");
+    assert.deepEqual(readdirSync(bot.workspace), []);
+    assert.equal(readFileSync(join(moved, 'keep.txt'), 'utf8'), 'original');
+    await clickBot('#place-back');
+    await until("document.getElementById('input')?.value === 'Keep this draft with this bot'");
   }
 
   async function checkBotProfile(id) {

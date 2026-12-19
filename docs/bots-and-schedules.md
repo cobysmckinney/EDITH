@@ -15,7 +15,7 @@ Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, 
 
 New specialists start with a separate working folder and browser profile. Older bots keep their previous settings. Open **Manage → Computer** to change either setting. The bot and its scheduled tasks use the same computer.
 
-- **Working folder** is where the bot starts work. **Open folder** shows its files. Browser downloads go in a Downloads subfolder. If you pick a different folder for your current session, that choice takes precedence for messages. Clear it to use the bot's folder again. Scheduled tasks keep their usual working folder.
+- **Working folder** is where the bot starts work. **Open folder** shows its files. Browser downloads go in a Downloads subfolder. If you pick a different folder for your current session, that choice takes precedence for messages. Clear it to use the bot's folder again. Scheduled tasks keep their usual working folder. If a separate folder goes missing, restore it or use **Computer** → **Create folder** to create an empty replacement. Wingman leaves existing files and links alone.
 - **Browser profile** keeps website sign-ins and browsing history together. Open **Browser** while messaging the bot to sign in yourself. Sharing Wingman's profile gives this bot and its tasks access to the same signed-in sites as Wingman and any other bots using that profile. Bookmarks are shared by everyone. Each task gets fresh tabs and closes them when it finishes.
 - **Permissions** come from the user account running Wingman. These settings organize files and website sessions. All bots still run on your device and can access files allowed by your account and Wingman's tools. They share system resources, connections and installed skills.
 

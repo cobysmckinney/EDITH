@@ -83,6 +83,9 @@ run mode. A `timing` action changes only the original mission's schedule
 its own tasks, leaving saved conversations in History.
 
 A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
+`folderUnavailable: true` means its managed folder cannot be used.
+The user can restore the folder or reapply the settings to create an
+empty one. A link in the path is never replaced.
 `bots.create` can supply those two switches. The `computer` action accepts
 the same switches when the bot and its tasks are idle. The main process
 chooses the paths and browser session. `bots.openFolder(botId)` opens the

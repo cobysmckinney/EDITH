@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { withComputer } from "./bot-computer.js";
+import { processAlive } from "./process-owner.js";
 import { BOTS_DIR } from "./constants.js";
 import { readJobs, updateJobs, updateJobsAsync, addJob, addJobAsync, findJob, queueJobRun, queueJobRunAsync, parseSchedule, isOnDemand, isBotJob, isRunNow, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, convertJobToBotAsync, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
@@ -36,7 +37,6 @@ import { refusedStepsLine } from "./approval-wording.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
-const MAX_BOTS = 40;
 const RECENT_RUNS_IN_PROMPT = 3;
 const RUN_SUMMARY_CHARS = 240;
 
@@ -131,7 +131,6 @@ export async function createBotAsync(fields) {
 }
 
 function newBotJob({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode, computer }) {
-  if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
   return { kind: "bot", name, schedule, prompt: mission, workspace, approvalMode, computer };
 }
 
@@ -141,12 +140,12 @@ function newBotJob({ name, mission, schedule, workspace = workspaceDirectory(), 
 // bot.
 export function botFromScheduledTask(id) {
   checkId(id);
-  return convertJobToBot(id, { maxBots: MAX_BOTS });
+  return convertJobToBot(id);
 }
 
 export async function botFromScheduledTaskAsync(id) {
   checkId(id);
-  return convertJobToBotAsync(id, { maxBots: MAX_BOTS });
+  return convertJobToBotAsync(id);
 }
 
 // changes: { name?, mission?, schedule?, enabled?, approvalMode? }. A
@@ -214,7 +213,7 @@ export async function changeBotComputer(id, settings, checkIdle) {
   await updateJobsAsync(jobs => {
     const bot = jobs.find(item => item.id === id && isBotJob(item));
     if (!bot) throw new Error("This bot is no longer available.");
-    if ([bot, ...tasksOf(id, jobs)].some(job => job.last_status === "running")) {
+    if ([bot, ...tasksOf(id, jobs)].some(job => job.last_status === "running" || processAlive(job.child_pid, job.child_started))) {
       throw new Error("Wait for this bot's scheduled work to finish first.");
     }
     checkIdle?.();
