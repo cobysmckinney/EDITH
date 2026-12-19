@@ -546,7 +546,7 @@ function Install-Orion {
   $noPowerShell = @('Neither PowerShell 7 (Program Files\PowerShell\7\pwsh.exe) nor Windows PowerShell (System32) was found.',
     'Install PowerShell 7 (winget install Microsoft.PowerShell, or its MSI from https://aka.ms/powershell-release?tag=stable) and run this again.')
 
-  # Runs $Lines (PowerShell) as an administrator: Windows asks for one. They
+  # Runs $Lines as an administrator. Ask Windows only when needed. They
   # are saved in the temporary folder, which programs running as this user
   # can change, so the elevated PowerShell first copies them into Program
   # Files\Orion (found through Windows, not an environment variable) and runs that
@@ -574,7 +574,11 @@ function Install-Orion {
       "try { if ((Get-FileHash -LiteralPath `$elevatedStepsCopy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$elevatedStepsCopy -Raw -Encoding UTF8 | Invoke-Expression } " +
       'finally { Remove-Item -LiteralPath $elevatedStepsCopy -Force -ErrorAction SilentlyContinue }'
     Clear-Running
-    try { $process = Start-Process -FilePath $program.Path -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
+    # SYSTEM has no interactive desktop. An elevated host already has the
+    # required token and must not invoke the RunAs shell verb again.
+    $elevation = @{}
+    if (-not $administrator) { $elevation.Verb = 'RunAs' }
+    try { $process = Start-Process -FilePath $program.Path -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" @elevation -WindowStyle Hidden -PassThru }
     catch {
       # ERROR_CANCELLED (1223), or no code: nobody approved the prompt.
       # Another code is Windows refusing the program (a policy that blocks it).
@@ -752,6 +756,10 @@ function Install-Orion {
   # runs as one, with the desktop runtime if that is not there yet, and
   # Windows asks once. $pending holds that runtime's checked archive.
   $installNeedsAdmin = -not (Test-CanChange $directory)
+  # A deployment tool or administrator can write the machine folder, but
+  # still needs the checked copy, protected workspace, running pointer,
+  # update task and shortcuts provided by the same machine setup.
+  if ($administrator -and -not $perUser -and $directory -ieq (Join-Path $machineFolder 'app')) { $installNeedsAdmin = $true }
   $pending = @{ Archive = $null; Download = $null }
   $script:detected = $null
   $script:sharedLaunchers = $false
@@ -843,8 +851,9 @@ function Install-Orion {
     # administrator: one ORION_ELECTRON_PATH names, or one in this user's
     # own folder, could be changed by any program running as the user
     # (#982). The elevated steps check it again.
-    if (-not ($runtime.Path -like (Join-Path $machineRuntimes '*\electron.exe'))) {
-      Stop-Install "Orion was not $(if ($existing) { 'updated' } else { 'installed' }): its desktop runtime is not under $machineRuntimes, so it cannot run as an administrator." @(
+    $expectedRuntime = Join-Path (Join-Path $machineRuntimes $runtimeName) 'electron.exe'
+    if ($runtime.Path -ine $expectedRuntime) {
+      Stop-Install "Orion was not $(if ($existing) { 'updated' } else { 'installed' }): its desktop runtime must be $expectedRuntime to run as an administrator." @(
         "Runtime: $($runtime.Path) ($($runtime.Detail))",
         "Run this again without $(Get-Setting 'ELECTRON_PATH' -Variable) and $(Get-Setting 'PER_USER' -Variable): the runtime then goes in $machineRuntimes.")
     }
@@ -931,8 +940,9 @@ function Install-Orion {
         '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
         '}')
       $what = if ($existing) { 'the update goes' } elseif ($pending.Archive) { 'Orion and its desktop runtime go' } else { 'Orion goes' }
-      Write-Host "    Windows asks for an administrator: $what in Program Files." -ForegroundColor DarkGray
+      if (-not $administrator) { Write-Host "    Windows asks for an administrator: $what in Program Files." -ForegroundColor DarkGray }
       if (-not (Invoke-Elevated $lines $work 'Installing as an administrator' $files.Output)) {
+        if ($administrator) { Stop-Install 'Windows could not start the machine setup.' }
         Stop-Install "Orion was not $(if ($existing) { 'updated' } else { 'installed' }): no administrator approved it." @(
           "It goes in $directory, so that no program is kept in your user folder.",
           "Without an administrator, set  `$env:ORION_PER_USER = '1'  and run this again: it then goes in $userCopy.")

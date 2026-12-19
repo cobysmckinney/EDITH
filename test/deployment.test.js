@@ -237,6 +237,48 @@ test("a one-prompt machine setup uses the release in Program Files and avoids du
 });
 
 for (const host of everyPowerShell()) {
+test("machine setup keeps its protections without a second elevation (" + host.image + ")", windowsOnly, () => {
+  // Exercise the real decisions in isolation. Never start a process, write a
+  // registry value or touch an installation on the machine running the test.
+  const route = installPs1.match(/^  \$installNeedsAdmin = [\s\S]+?(?=^  \$pending = @\{ Archive)/m)?.[0];
+  const launch = psFunctionBody("Invoke-Elevated");
+  const flags = launch.match(/^    \$elevation = @\{\}[\s\S]+?(?=^    try \{ \$process = Start-Process)/m)?.[0];
+  const installer = psFunctionBody("Invoke-InstallerElevated");
+  const check = installer.match(/^    \$expectedRuntime = [\s\S]+?(?=^    \$work = Join-Path)/m)?.[0];
+  assert.ok(route && flags && check);
+  assert.ok(installPs1.includes("if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }"));
+  assert.match(launch, /Start-Process -FilePath \$program\.Path [^\r\n]*@elevation /);
+  assert.ok(installer.includes("'update-task', 'on', '--runtime-dir'"));
+  const result = runText(host, [
+    "$ErrorActionPreference = 'Stop'",
+    "function Test-CanChange { $writable }",
+    "function Get-Route($administrator, $perUser, $directory, $writable) {",
+    route, flags,
+    "  '{0}/{1}' -f $installNeedsAdmin, $elevation.Verb",
+    "}",
+    "$machineFolder = 'C:\\Program Files\\Example'",
+    "$app = Join-Path $machineFolder 'app'",
+    "Get-Route $true $false $app $true",
+    "Get-Route $true $true $app $true",
+    "Get-Route $true $false 'C:\\Custom' $true",
+    "Get-Route $false $false $app $false",
+    "Get-Route $false $true 'C:\\Personal' $true",
+    "function Get-Setting {}",
+    "function Stop-Install { throw 'refused' }",
+    "function Check-Runtime($path) {",
+    "  $runtime = @{ Path = $path }",
+    check,
+    "  'accepted'",
+    "}",
+    "$machineRuntimes = Join-Path $machineFolder 'electron'",
+    "$runtimeName = 'pinned'",
+    "Check-Runtime (Join-Path $machineRuntimes 'pinned\\electron.exe')",
+    "try { Check-Runtime (Join-Path $machineRuntimes 'other\\electron.exe') } catch { $_.Exception.Message }",
+  ].join("\r\n"));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["True/", "False/", "False/", "True/RunAs", "False/RunAs", "accepted", "refused"]);
+});
+
 test("uninstall only unregisters this installed launcher after removal (" + host.image + ")", windowsOnly, () => {
   const script = adminRemovalScript([], 4321, { detectionRoot: "C:\\Program Files\\Wingman\\app" });
   // Isolate the exact check from the uninstaller, replacing both registry
