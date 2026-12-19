@@ -1,3 +1,4 @@
+import { ORION_BOT } from '../../bot-mentions.js';
 import { SHAPES, shapeSettings } from './bot-shape.js';
 export { SHAPES };
 
@@ -40,7 +41,7 @@ export function facePaint(color) {
 }
 
 export const EXPRESSIONS = [['idle', 'Ready'], ['thinking', 'Thinking'], ['working', 'Working'], ['waiting', 'Needs you'], ['done', 'Done']];
-export const MAIN_BOT = 'main';
+export const MAIN_BOT = ORION_BOT.id;
 
 // Existing bots get the same face across restarts, renames and list reorders.
 export function botLook(id = MAIN_BOT, saved) {

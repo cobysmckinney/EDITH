@@ -25,6 +25,29 @@ const make = (name, extra) => bots.createBot({ name, mission: "Prefer sources wi
 const fields = (name, botId) => ({ name, botId, schedule: "every 2h", prompt: "Summarize the daily news.", approvalMode: "ask" });
 const task = (bot, name = "Digest") => schedule.addJob(fields(name, bot.id));
 
+test("the host checks every invite against the current names and supplies only those profiles", () => {
+  const inbox = make("Inbox"), research = make("Research");
+  bots.writeNotebook(research.id, "Cite sources.");
+  const text = "Ask @Research and @Orion.";
+  const invited = ids => profiles.invitedBots(text, inbox.id, ids);
+  const valid = [research.id, "main"];
+  const board = invited(valid);
+  assert.equal(board.lead.id, inbox.id);
+  assert.equal(board.text, text);
+  assert.deepEqual(board.members.map(member => member.id), valid);
+  assert.equal(board.members[0].mission, research.prompt);
+  assert.equal(board.members[0].notebook, "Cite sources.");
+  assert.equal(board.members[1].notebook, undefined);
+  for (const ids of [["main", research.id], [inbox.id, "main"], [research.id], [], [...valid, inbox.id]]) {
+    assert.throws(() => invited(ids), /mention/);
+  }
+  assert.throws(() => profiles.invitedBots("/learn @Inbox", null, [inbox.id]), /mention/);
+  assert.throws(() => profiles.invitedBots("@Inbox", inbox.id, [inbox.id]), /mention/);
+  bots.updateBot(research.id, { name: "Sources" });
+  make("Research");
+  assert.throws(() => invited(valid), /bot list changed/);
+});
+
 test("new tasks stay with their own bot even when another process edits its profile", async () => {
   const a = make("Research", { workspace: home });
   const b = make("Review", { schedule: "every 1h" });

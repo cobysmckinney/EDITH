@@ -4,11 +4,12 @@
 import { isRecord as record } from '../is-record.js';
 import {
   listBots, botRemovalCheck, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
-  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
+  readNotebook, notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
 import { intactJobs, readJobs } from '../schedule.js';
 import { ownerOf } from '../bot-tasks.js';
+import { MAX_INVITES, ORION_BOT, botRosterHandles, botMentions } from '../bot-mentions.js';
 import { botComputer, checkBotFolder, computerSettings, checkProfileKey } from '../bot-computer.js';
 import { hasBotProfile } from './browser-profiles.js';
 import { listSessions } from '../sessions.js';
@@ -39,9 +40,34 @@ export function botChatSession(id) {
   catch { return null; }
 }
 
+// Resolve from one current directory snapshot, before accepting the
+// message. Only the composer supplies ids. Model text, browser hand-backs,
+// slash commands and unattended tasks can never start a board.
+export function invitedBots(text, sender, ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_INVITES) throw new Error('Check the bots mentioned in your message.');
+  const bots = listBots(intactJobs() ?? []);
+  const roster = botRosterHandles(bots);
+  const lead = roster.find(bot => bot.id === (sender ?? ORION_BOT.id));
+  const peers = roster.filter(member => member !== lead);
+  const { invited } = botMentions(text, peers);
+  if (!lead || invited.length !== ids.length || invited.some(({ id }, index) => id !== ids[index])) {
+    throw new Error('The bot list changed. Check your @mentions and try again.');
+  }
+  const members = invited.map(({ id, name, handle }) => {
+    const profile = bots.find(bot => bot.id === id);
+    if (!profile) return { id, name, handle };
+    let directory;
+    try { directory = defaultFolder(profile) ?? profile.workspace; }
+    catch { throw new Error('A mentioned bot’s folder is unavailable. Check its Computer in Manage bots.'); }
+    return { id, name, handle, directory, mission: profile.prompt, notebook: readNotebook(id) };
+  });
+  return { lead, members, text: text.trim() };
+}
+
 // What the chat manager (chats.js) needs for a bot's chat: the bot's name,
 // the conversation its chat last had, and the run reports the chat is owed.
 export const botChatDirectory = Object.freeze({
+  invitedBots,
   ids() {
     const jobs = intactJobs();
     return jobs && new Set(listBots(jobs).map(bot => bot.id));

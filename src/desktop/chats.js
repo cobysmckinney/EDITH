@@ -630,7 +630,7 @@ export function createChatManager(options) {
 
   // A command can reject its arguments after looking up a workflow. Keep
   // the staged files until a turn accepts them, without waiting for a reply.
-  async function submitDraft(chatId, text, attachmentIds = []) {
+  async function submitDraft(chatId, text, attachmentIds = [], invitees) {
     await whenStarted(chatId);
     const chat = get(chatId);
     if (typeof text !== "string" || text.length > 100_000) throw new Error("Enter a message under 100,000 characters.");
@@ -638,9 +638,10 @@ export function createChatManager(options) {
         new Set(attachmentIds).size !== attachmentIds.length || attachmentIds.some(id => !chat.staged.has(id))) {
       throw new Error("An attachment is no longer available. Attach it again.");
     }
+    const board = invitees?.length ? bots.invitedBots(text, chat.botId, invitees) : null;
     if (!attachmentIds.length) {
       if (!text.trim()) throw new Error("Enter a message.");
-      submit(chatId, text);
+      submit(chatId, text, [], null, board);
       return;
     }
     if (!acceptsAttachments(text)) throw new Error("This command does not use attachments. The files are still in your draft.");
@@ -649,14 +650,14 @@ export function createChatManager(options) {
     const { done } = submit(chatId, text, files, () => {
       for (const id of attachmentIds) chat.staged.delete(id);
       taken.resolve(true);
-    });
+    }, board);
     done.then(() => taken.resolve(false), taken.reject);
     if (!await taken.promise) throw new Error("The request did not start. The files are still attached.");
   }
 
   // Runs input in a chat. Validation errors throw at once; the returned
   // promise (done) settles when the request ends.
-  function submit(chatId, text, attachments = [], onAttachmentsTaken) {
+  function submit(chatId, text, attachments = [], onAttachmentsTaken, board = null) {
     const chat = get(chatId);
     assertCanSubmit(chat);
     const { message, notes } = withHeldNotes(chat, text);
@@ -671,7 +672,7 @@ export function createChatManager(options) {
     // cancels a Done Orion marked and that is still to happen.
     if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
     modelDoneRule.cancel(chat);
-    return { done: run(chat, () => chat.agent.submit(message, { attachments, onMessageAccepted, plainText: Boolean(notes) })) };
+    return { done: run(chat, () => chat.agent.submit(message, { attachments, onMessageAccepted, plainText: Boolean(notes), ...(board && { board }) })) };
   }
 
   // --- Hand-back notes (#848) ------------------------------------------------

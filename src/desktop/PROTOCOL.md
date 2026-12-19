@@ -46,7 +46,7 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
-| `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
+| `submit(chatId, text, attachmentIds = [], invitees?)` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Optional invitees must match the @mentions in a plain message in order. They get the message text and the board for that request only. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
@@ -1007,7 +1007,7 @@ in main.
 | `chats.activate(chatId)` | `chats:activate` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.snapshot(chatId)` | `chats:snapshot` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.openSession(sessionId, here = false)` | `chats:open-session` | none | |
-| `chats.submit(chatId, text, attachmentIds = [])` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
+| `chats.submit(chatId, text, attachmentIds = [], invitees?)` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `invitees`: up to 4 distinct bot ids (including `main` for Orion) (optional) | |
 | `chats.cancel(chatId)` | `chats:cancel` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.setReasoning(chatId, visible)` | `chats:set-reasoning` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `visible`: a boolean | Invalid reasoning setting. |
 | `chats.setMode(chatId, mode)` | `chats:set-mode` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `mode`: `'ask'`, `'auto'` or `'plan'` | Invalid mode. |

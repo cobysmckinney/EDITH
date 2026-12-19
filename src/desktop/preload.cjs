@@ -102,6 +102,8 @@ const CHECKS = Object.freeze({
     && typeof value.name === 'string' && value.name.length <= 40 && validFrames(value.frames) && validFrames(value.components),
   scriptImport: value => Boolean(value) && typeof value === 'object' && typeof value.name === 'string' && SCRIPT_NAME.test(value.name)
     && typeof value.description === 'string' && value.description.length <= 2000,
+  botInvites: (ids, max) => Array.isArray(ids) && ids.length <= max && new Set(ids).size === ids.length
+    && ids.every(id => id === 'main' || (typeof id === 'string' && BOT_ID.test(id))),
   samples: value => value instanceof Float32Array && value.length > 0 && value.length <= MAX_DICTATION_SAMPLES,
   // What Restart hands the next window: null, or { chatId, text }.
   restartRestore: value => value === null || (isPlainObject(value) && typeof value.chatId === 'string' && CHAT_ID.test(value.chatId)
@@ -240,7 +242,7 @@ const METHODS = [
   {"path":"chats.activate","channel":"chats:activate","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.snapshot","channel":"chats:snapshot","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.openSession","channel":"chats:open-session","params":[{"name":"sessionId"},{"name":"here","default":false}]},
-  {"path":"chats.submit","channel":"chats:submit","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"text"},{"name":"attachmentIds","default":[]}]},
+  {"path":"chats.submit","channel":"chats:submit","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"text"},{"name":"attachmentIds","default":[]},{"name":"invitees","check":["botInvites",4],"optional":true,"message":"Check the bots mentioned in your message."}]},
   {"path":"chats.cancel","channel":"chats:cancel","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.setReasoning","channel":"chats:set-reasoning","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"visible","check":["boolean"]}],"invalid":"Invalid reasoning setting."},
   {"path":"chats.setMode","channel":"chats:set-mode","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"mode","check":["oneOf",["ask","auto","plan"]]}],"invalid":"Invalid mode."},

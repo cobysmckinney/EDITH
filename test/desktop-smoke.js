@@ -461,7 +461,7 @@ try {
     await until("!document.querySelector('.brief-schedule input[type=time]')");
     await clickBot('.bot-starters button:nth-child(3)');
     await until("!document.querySelector('.brief-schedule')");
-    await until("document.querySelector('.bot-editor input')?.value === 'Researcher'");
+    await until("document.querySelector('.bot-editor input')?.value === 'Research'");
     await clickBot('.preview-button');
     await key({ key: 'n', ctrlKey: true });
     await key({ key: '1', code: 'Digit1', ctrlKey: true });
@@ -476,7 +476,7 @@ try {
     await clickBot('dialog[open] .avatar-colors [aria-label=Rose]');
     await clickBot('dialog[open] .text-button');
     await until("!document.querySelector('dialog[open]') && !!document.querySelector('.avatar-colors [aria-label=Mint][aria-pressed=true]')");
-    assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Researcher');
+    assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Research');
     await shot('bot-new');
   }
   const clickBot = async selector => {

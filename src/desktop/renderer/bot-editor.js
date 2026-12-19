@@ -5,9 +5,9 @@ import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
 export const BOT_STARTERS = [
   { label: 'Inbox', name: 'Inbox', look: { shape: 2, color: 2 },
     instructions: 'Review new mail, flag important messages and draft replies for me to check.' },
-  { label: 'Writing', name: 'Writing partner', look: { shape: 7, color: 5 },
+  { label: 'Writing', name: 'Writing', look: { shape: 7, color: 5 },
     instructions: 'Turn rough notes into clear emails and reports. Keep my tone and ask before sharing.' },
-  { label: 'Research', name: 'Researcher', look: { shape: 1, color: 1 },
+  { label: 'Research', name: 'Research', look: { shape: 1, color: 1 },
     instructions: 'Compare sources, summarize the evidence and link to what you found.' },
   { label: 'Briefing', name: 'Briefing', look: { shape: 9, color: 4 },
     instructions: 'Give me a short daily brief. Lead with today’s priorities, then meetings, deadlines and messages that need a reply. Link to the sources you used and flag anything you couldn’t check.' },

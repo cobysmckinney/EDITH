@@ -6,7 +6,7 @@ import { diffCounts } from './learning-view.js';
 import { NETWORK_WAIT_LABEL, isHealthJob, healthOptionsText } from './schedule-view.js';
 import { formatDate, formatTime } from './date-format.js';
 import { chatStatusView, chatTitle } from './chat-store.js';
-import { BRAND } from './brand.js';
+import { ORION_BOT } from '../../bot-mentions.js';
 import { MAIN_BOT, botExpression } from './bot-appearance.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
@@ -187,7 +187,7 @@ export function chatsWithoutBots(list, bots) {
 
 // Orion is the existing general assistant. Only specialists need a job
 // record. Return to the same conversation even when another one finishes.
-export const orion = { id: MAIN_BOT, name: BRAND, enabled: true };
+export const orion = ORION_BOT;
 
 export function mainConversation(list, bots, selected, previous) {
   const regular = chatsWithoutBots(list, bots);

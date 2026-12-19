@@ -1,6 +1,7 @@
 // window.orion.chats: the open chats, addressed by id (PROTOCOL.md,
 // Methods). Every chat id is checked before the call leaves the window.
 import { arg, chat, events, method, v } from './declare.js';
+import { MAX_INVITES } from '../../bot-mentions.js';
 
 export default [
   method('chats.list', 'chats:list', {
@@ -80,11 +81,12 @@ export default [
     },
   }),
   method('chats.submit', 'chats:submit', {
-    params: [chat(), arg('text'), arg('attachmentIds', null, { default: [] })],
+    params: [chat(), arg('text'), arg('attachmentIds', null, { default: [] }),
+      arg('invitees', v.botInvites(MAX_INVITES), { optional: true, message: 'Check the bots mentioned in your message.' })],
     doc: {
       table: 'chats',
       returns: '`undefined`',
-      notes: 'Starts a turn or slash command and resolves on acceptance. Watch events for completion. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working.',
+      notes: 'Starts a turn or slash command and resolves on acceptance. Watch events for completion. Optional invitees must match the @mentions in a plain message in order. They get the message text and the board for that request only. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working.',
     },
   }),
   method('chats.cancel', 'chats:cancel', {

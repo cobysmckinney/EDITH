@@ -555,7 +555,7 @@ function installChatHandlers() {
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
-  handle('chats:submit', (chatId, text, attachmentIds) => chats.submitDraft(chatId, text, attachmentIds));
+  handle('chats:submit', (...args) => chats.submitDraft(...args));
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));

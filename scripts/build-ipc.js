@@ -147,6 +147,7 @@ export function describeCheck([check, options = {}]) {
     case 'credential': return `${code('{ username, password }')} (text) or ${code('null')}`;
     case 'errorReport': return `${code('{ kind, area, name, frames, components }')}: kind ${either(RENDERER_ERROR_KINDS.map(code))}, area ${code(ERROR_AREA)}, a name of at most 40 characters, at most 25 frames and components of at most 200 characters each`;
     case 'scriptImport': return `${code('{ name, description, overwrite? }')}: a script name and a description of at most 2000 characters`;
+    case 'botInvites': return `up to ${options} distinct bot ids (including ${code('main')} for Orion)`;
     case 'samples': return `a ${code('Float32Array')} of 1 to ${MAX_DICTATION_SAMPLES} samples`;
     case 'restartRestore': return `${code('{ chatId, text }')}: a chat id (${code(CHAT_ID)}) and text of at most ${MAX_RESTORE_TEXT} characters, or ${code('null')}`;
     default: throw new Error(`No description for check ${check}`);

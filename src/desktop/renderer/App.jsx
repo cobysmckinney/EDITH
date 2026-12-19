@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { CloseButton } from './Icons.jsx';
 import { botForShortcut, orion } from './bots-view.js';
 import { Sidebar, SidebarOpenerContext } from './Sidebar.jsx';
@@ -41,6 +41,18 @@ import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 const api = window.orion;
 const NO_ARTIFACTS = Object.freeze([]);
 
+// Restoring a window can change its size between rendering and
+// subscribing. Sample it at both points and again when the page returns.
+const windowWidth = () => window.innerWidth;
+function watchWidth(change) {
+  window.addEventListener('resize', change);
+  document.addEventListener('visibilitychange', change);
+  return () => {
+    window.removeEventListener('resize', change);
+    document.removeEventListener('visibilitychange', change);
+  };
+}
+
 // Orion's browser: its page tabs and bookmarks, kept current by events
 // from the main process. onShow(requested) when Orion opened a page
 // (requested: Orion asks for the user); the window decides where it shows.
@@ -52,7 +64,6 @@ function useBrowserPanel(onShow) {
   // A browser key pressed in a page ({ action, count }) and the latest find result.
   const [shortcut, setShortcut] = useState(null);
   const [findResult, setFindResult] = useState(null);
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     let received = false;
     api.browser.state().then(state => { if (!received) setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW); }).catch(() => { /* the panel stays empty */ });
@@ -67,11 +78,9 @@ function useBrowserPanel(onShow) {
         setFindResult({ tab: event.tab, active: Number(event.active) || 0, matches: Number(event.matches) || 0 });
       }
     });
-    const onResize = () => setWindowWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => { unsubscribe(); window.removeEventListener('resize', onResize); };
+    return unsubscribe;
   }, []);
-  return { view, bookmarks, focusAddress, shortcut, findResult, windowWidth };
+  return { view, bookmarks, focusAddress, shortcut, findResult };
 }
 
 // Once per launch, when the shown chat is ready and nothing waits on the
@@ -181,7 +190,7 @@ export function App() {
   // panel stays with the chat in view. A working chat whose tab the user
   // took over says Paused (#848).
   const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting, browser.view.paused), [store.list, browser.view.waiting, browser.view.paused]);
-  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: browser.windowWidth, featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
+  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sidebarOverlay, solo } = layout;
   const requests = usePageRequests({ page, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
