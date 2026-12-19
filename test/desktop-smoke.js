@@ -2558,10 +2558,20 @@ try {
   await js(`window.orion.chats.close(${JSON.stringify(secondChat)})`);
   await until(`!${chatItem(secondChat)} && document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
-  // Settings: one tab at a time; changes save as they are made.
+  // A small display can start in compact Settings. Exercise the section
+  // picker, then hide the sidebar to give the keyboard tabs room to appear.
+  const settingsSize = window.getSize();
+  window.setSize(900, settingsSize[1]);
   await js("document.getElementById('settings').click()");
-  await js("document.getElementById('settings-tab-general').click()");
+  await until("!!document.querySelector('.settings-compact')?.offsetWidth");
+  await js("document.querySelector('.settings-compact').focus()");
+  await fill('.settings-compact', 'bots');
+  await until("document.activeElement.matches('.settings-compact') && !!document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED]')");
+  await fill('.settings-compact', 'general');
   await until("!!document.querySelector('#settings-panel-general [data-setting=ON_CLOSE]')");
+  await clickBot('.sidebar-top [aria-label="Hide sidebar"]');
+  window.setSize(...settingsSize);
+  await until("!!document.getElementById('settings-tab-general')?.offsetWidth");
   await shot('settings');
   const searchSettings = '.settings-tabs input[type=search]';
   const settingsField = "document.querySelector('.settings-tabs input[type=search]')";
@@ -2604,6 +2614,8 @@ try {
   await tabKey('updates', 'ArrowDown');
   await until("document.getElementById('settings-tab-model-details')?.getAttribute('aria-selected') === 'true'");
   await until("!!document.querySelector('#settings-panel-model-details [data-setting=COMPACTION]') && !!document.querySelector('#settings-panel-model-details [data-setting~=PRICE_INPUT_PER_MTOK]')");
+  await clickBot('.place-nav .show-sidebar');
+  await until("!!document.getElementById('sidebar')?.offsetWidth");
   await js("document.getElementById('settings-tab-learning').click()");
   await until("!!document.querySelector('#settings-panel-learning [data-setting=LEARNING]')");
   // Dictation explains the missing module even on a machine without it.
