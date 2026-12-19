@@ -5,9 +5,8 @@
 // test/desktop-smoke.js.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import module from "node:module";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
 
@@ -216,60 +215,9 @@ test("the panel's view of the saved pages", () => {
 
 // --- The browser manager, on a stand-in for Electron -------------------------
 
-class StandInContents extends EventEmitter {
-  static next = 1;
-  constructor() {
-    super();
-    this.id = StandInContents.next++;
-    this.url = "about:blank";
-    this.title = "";
-    this.destroyed = false;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
-    this.debugger = { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: async () => ({}) };
-  }
-  // The blank page a new tab loads is ready at once.
-  once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
-  loadURL(url) { this.url = url; this.title = url === "about:blank" ? "" : `Page at ${new URL(url).host}`; return Promise.resolve(); }
-  setWindowOpenHandler() {}
-  setBackgroundThrottling() {}
-  setAudioMuted() {}
-  isDestroyed() { return this.destroyed; }
-  close() { this.destroyed = true; this.emit("destroyed"); }
-  getURL() { return this.url; }
-  getTitle() { return this.title; }
-  isLoadingMainFrame() { return false; }
-  focus() {}
-}
-class StandInWindow extends EventEmitter {
-  contentView = { addChildView() {}, removeChildView() {} };
-  isDestroyed() { return false; }
-  destroy() {}
-}
-const standInSession = {
-  getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
-  setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on() {}, webRequest: { onBeforeRequest() {} },
-};
-globalThis.__orionStandInElectron = {
-  app: Object.assign(new EventEmitter(), { getPath: () => fixture }), BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class { constructor() { this.webContents = new StandInContents(); } setBounds() {} },
-  session: { fromPath: () => standInSession },
-};
-const canStandIn = typeof module.registerHooks === "function";
-if (canStandIn) {
-  const ELECTRON_URL = "edith-test:electron";
-  module.registerHooks({
-    resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
-    load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__orionStandInElectron;" }
-      : next(url, context)),
-  });
-}
-const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
-const settle = async () => { for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve)); };
-const skip = !canStandIn && "needs module.registerHooks";
+const { createBrowserManager, settle, skip } = await standInBrowser();
 
-function standInBrowser(name) {
+function bookmarkBrowser(name) {
   const events = [];
   const store = createBookmarkStore({ path: join(fixture, `${name}.json`) });
   const browser = createBrowserManager({ profilePath: join(fixture, name), send: (event) => events.push(event), bookmarks: store });
@@ -279,10 +227,10 @@ function standInBrowser(name) {
 }
 
 test("the user and Orion save pages to one list", { skip }, async () => {
-  const { browser, store, lists, tabOf } = standInBrowser("one-list");
+  const { browser, store, lists, tabOf } = bookmarkBrowser("one-list");
   try {
     const orders = browser.user.open("https://shop.example/orders");
-    await settle();
+    await settle(3);
     assert.equal(tabOf(orders).bookmark, null);
     assert.deepEqual(browser.user.bookmarks(), []);
 
@@ -309,7 +257,7 @@ test("the user and Orion save pages to one list", { skip }, async () => {
 
     // What cannot be saved or removed is refused, and says nothing changed.
     const blank = browser.user.open("");
-    await settle();
+    await settle(3);
     await assert.rejects(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
     const refusedBlank = await browser.run("bookmark", { tab: blank }, {});
     assert.deepEqual([refusedBlank.not_executed, refusedBlank.error], [true, "This tab has no web page to bookmark."]);
@@ -339,23 +287,23 @@ test("the user and Orion save pages to one list", { skip }, async () => {
 });
 
 test("a bookmark opens in the blank tab the user is on, else in a new one", { skip }, async () => {
-  const { browser, store, tabOf } = standInBrowser("opening");
+  const { browser, store, tabOf } = bookmarkBrowser("opening");
   try {
     const { bookmark } = store.save({ url: "https://docs.example/guide", title: "Guide" });
     assert.throws(() => browser.user.openBookmark("b9"), /no longer saved/);
     const first = browser.user.openBookmark(bookmark.id);
-    await settle();
+    await settle(3);
     assert.deepEqual([tabOf(first).url, tabOf(first).bookmark, browser.view().tabs.length], ["https://docs.example/guide", bookmark.id, 1]);
     // The tab on show has a page: it is left alone.
     const second = browser.user.openBookmark(bookmark.id);
-    await settle();
+    await settle(3);
     assert.notEqual(second, first);
     assert.equal(browser.view().tabs.length, 2);
     // A blank tab of the user's is used.
     const blank = browser.user.open("");
-    await settle();
+    await settle(3);
     assert.equal(browser.user.openBookmark(bookmark.id), blank);
-    await settle();
+    await settle(3);
     assert.deepEqual([tabOf(blank).url, browser.view().tabs.length], ["https://docs.example/guide", 3]);
   } finally { browser.dispose(); }
 });

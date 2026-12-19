@@ -5,91 +5,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import module from "node:module";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
 
 const { home: fixture } = fixtureHome("browser-tabs");
 
-// A tab's webContents: no page, a DevTools connection that answers {} (or
-// what onCommand says), and the window-open handler the manager sets.
-class StandInContents extends EventEmitter {
-  static next = 1;
-  constructor() {
-    super();
-    this.id = StandInContents.next++;
-    this.url = "about:blank";
-    this.destroyed = false;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
-    this.onCommand = async () => ({});
-    this.debugger = { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: (method, params) => this.onCommand(method, params) };
-    // An address that never finishes loading.
-    this.slow = new Set();
-  }
-  once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
-  loadURL(url) { this.url = url; return this.slow.has(url) ? new Promise(() => {}) : Promise.resolve(); }
-  stop() {}
-  setWindowOpenHandler(handler) { this.openHandler = handler; }
-  setBackgroundThrottling() {}
-  setAudioMuted(muted) { this.muted = muted; }
-  isDestroyed() { return this.destroyed; }
-  close() { this.destroyed = true; this.emit("destroyed"); }
-  getURL() { return this.url; }
-  getTitle() { return "Page"; }
-  isLoadingMainFrame() { return false; }
-  focus() {}
-}
-const removed = [];
-class StandInWindow extends EventEmitter {
-  contentView = { addChildView() {}, removeChildView(view) { removed.push(view); } };
-  isDestroyed() { return false; }
-  destroy() {}
-}
-const sessionEvents = new EventEmitter();
-const standInSession = {
-  getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
-  setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
-  webRequest: { onBeforeRequest() {} },
-};
-const created = [];
-const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__orionStandInElectron = {
-  app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class {
-    constructor() {
-      this.webContents = new StandInContents();
-      created.push(this.webContents);
-      // Electron drops the view's reference when the page goes away.
-      this.webContents.once("destroyed", () => { this.webContents = undefined; });
-    }
-    setBounds() {}
-  },
-  session: { fromPath: () => standInSession },
-};
-
-const canStandIn = typeof module.registerHooks === "function";
-if (canStandIn) {
-  const ELECTRON_URL = "edith-test:electron";
-  module.registerHooks({
-    resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
-    load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__orionStandInElectron;" }
-      : next(url, context)),
-  });
-}
-const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-const skip = !canStandIn && "needs module.registerHooks";
+const { createBrowserManager, contentsOf, created, removed, holdNextLoad, app, sessionEvents, settle, skip } = await standInBrowser();
 const tabCount = (browser) => browser.view().tabs.length;
-const contentsOf = (url) => created.findLast((each) => each.getURL() === url);
 
 // What a page's window.open gets, for the window Electron would create.
 async function pageOpens(contents, url) {
   const answer = contents.openHandler({ url });
   assert.equal(answer.action, "allow");
   const opened = answer.createWindow({});
-  await settle(); await settle();
+  await settle(2);
   return opened;
 }
 
@@ -111,7 +41,7 @@ test("closing a tab before its first document is ready cancels pending navigatio
     page.close = () => {}; // The tab closes before Chromium finishes destroying the page.
     browser.user.navigate(second, "https://late.example/");
     browser.user.close(second);
-    await settle(); await settle();
+    await settle(2);
     finish();
     assert.equal(page.getURL(), "about:blank");
     assert.equal(tabCount(browser), 0);
@@ -126,7 +56,7 @@ test("Reopen keeps a pending address even if the first attempt hits the loaded t
     assert.throws(() => browser.user.reopen(), /Close a tab first/);
     browser.user.close(blank);
     assert.ok(browser.user.reopen());
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "https://reopen.example/");
     assert.equal(browser.user.reopen(), null);
   } finally { browser.dispose(); }
@@ -137,7 +67,7 @@ test("Stop cancels even a navigation still waiting for its first document", { sk
   try {
     const tab = browser.user.open("https://stopped.example/");
     browser.user.stop(tab);
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "about:blank");
     assert.equal(browser.view().tabs[0].loading, false);
     browser.user.navigate(tab, "https://later.example/");
@@ -154,14 +84,14 @@ test("unloading a tab before its first document is ready keeps its address for t
     const page = created.at(-1);
     browser.showChat("chat-bbbbbbbbbbbb");
     const other = browser.user.open("https://other.example/");
-    await settle(); await settle();
+    await settle(2);
     assert.equal(page.isDestroyed(), true);
     assert.equal(downloadFrom(page, "late.csv").prevented, true);
     browser.showChat("chat-aaaaaaaaaaaa");
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "https://early.example/");
     browser.showChat("chat-bbbbbbbbbbbb");
-    await settle(); await settle();
+    await settle(2);
     browser.endChat("chat-aaaaaaaaaaaa");
     assert.equal(browser.view().activeTabId, other);
     assert.equal(browser.view().tabs[0].url, "https://other.example/");
@@ -172,7 +102,7 @@ test("a window a run's page opens long after its last action is still the run's 
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-515") });
   try {
     const userTab = browser.user.open("https://news.example/");
-    await settle(); await settle();
+    await settle(2);
     const run = "run-515";
     const opened = await browser.run("open", { url: "https://sso.example/start" }, { run });
     assert.equal(opened.ok, true);
@@ -209,7 +139,7 @@ test("only downloads from the operation's own tab, or a tab it opened, are its o
   try {
     const mine = (await browser.run("open", { url: "https://bank.example/" }, {})).tab;
     const users = browser.user.open("https://payroll.example/");
-    await settle(); await settle();
+    await settle(2);
     const own = contentsOf("https://bank.example/");
     // The user's download in their own tab, while Orion presses a key in its tab.
     const once = (start) => { let started = false; return async (method) => { if (method === "Input.dispatchKeyEvent" && !started) { started = true; start(); } return {}; }; };
@@ -289,12 +219,9 @@ test("a cancelled open leaves no tab, and a tab its page closes leaves the windo
   try {
     const before = tabCount(browser);
     const controller = new AbortController();
-    const original = StandInContents.prototype.loadURL;
-    StandInContents.prototype.loadURL = function loadURL(url) { if (url === "https://slow.example/") this.slow.add(url); return original.call(this, url); };
-    let pending;
-    try { pending = browser.run("open", { url: "https://slow.example/" }, { signal: controller.signal }); }
-    finally { StandInContents.prototype.loadURL = original; }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const loading = holdNextLoad("https://slow.example/");
+    const pending = browser.run("open", { url: "https://slow.example/" }, { signal: controller.signal });
+    await loading;
     controller.abort(new Error("Stopped."));
     await assert.rejects(pending, /Stopped/);
     assert.equal(tabCount(browser), before, "the half-opened tab is closed");
@@ -381,7 +308,7 @@ test("two chats each see, list and act on only their own tabs; the other's id is
     assert.equal(bank.isDestroyed(), false);
     // An approval prompt in chat B never names chat A's page.
     assert.equal(await browser.describe("click", { tab: tabA, ref: "e1" }, b), "Click e1 (not on the page now)");
-    assert.match(await browser.describe("close_tab", { tab: tabA }, a), /Page: Page — https:\/\/bank\.example\//);
+    assert.match(await browser.describe("close_tab", { tab: tabA }, a), /Page: Page at bank\.example — https:\/\/bank\.example\//);
     // Runs still see only their own tabs, and close them when they end.
     const runTab = (await browser.run("open", { url: "https://run.example/" }, { run: "run-808" })).tab;
     assert.deepEqual((await browser.run("tabs", {}, { run: "run-808" })).tabs.map((tab) => tab.tab), [runTab]);
@@ -562,7 +489,7 @@ test("past the loaded limit an idle chat's least recently used tab out of view i
     assert.equal((await browser.run("status", {}, idle)).tabs, 2);
     // Viewing the idle chat loads it again at its address.
     browser.showChat(idle.chat);
-    await settle(); await settle();
+    await settle(2);
     const reloaded = contentsOf("https://old.example/");
     assert.notEqual(reloaded, oldPage);
     assert.equal(reloaded.isDestroyed(), false);
@@ -629,7 +556,7 @@ test("showing an unloaded tab waits for its page before saying where it is (#995
     await later(3_000, () => browser.run("open", { url: "https://c-995.example/" }, b));
     assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
     const handOff = later(4_000, () => browser.run("show", { tab, reason: "Sign in", wait: true }, a));
-    await settle(); await settle(); await settle();
+    await settle(3);
     browser.showChat(a.chat);
     assert.equal(browser.user.handoff(tab, true), true);
     const back = await handOff;
@@ -642,9 +569,9 @@ test("showing an unloaded tab waits for its page before saying where it is (#995
     await later(5_000, () => browser.run("open", { url: "https://d-995.example/" }, b));
     assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
     const controller = new AbortController();
+    const loading = holdNextLoad("https://a-995.example/show");
     const stopped = browser.run("show", { tab }, { ...a, signal: controller.signal });
-    created.at(-1).slow.add("https://a-995.example/show");
-    await settle(); await settle();
+    await loading;
     controller.abort(new Error("stopped"));
     await assert.rejects(stopped, /stopped/);
   } finally { browser.dispose(); }

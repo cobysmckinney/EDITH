@@ -8,10 +8,10 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 
 const { home: fixture } = fixtureHome("browser-take-over");
 
-const { standInBrowser } = await import("./helpers/browser-stand-in.js");
 const stand = await standInBrowser();
 const { skip } = stand;
 const { createBookmarkStore } = await import("../src/browser/bookmarks.js");

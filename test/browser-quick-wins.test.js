@@ -3,14 +3,12 @@
 // user's and Orion's own); Back/Forward history and the "+n" tab list as
 // native menus; this chat's downloads with Cancel; the loading line and the
 // error pages' "Did you mean". Stores and pure helpers run as they are; the
-// browser manager runs on a stand-in for Electron, as in
-// test/browser-view-tabs.test.js. Pages themselves are exercised in the real
-// app by test/desktop-smoke.js.
+// manager uses the shared stand-in. test/desktop-smoke.js exercises real pages.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
-import module from "node:module";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 import { join } from "node:path";
 import { createBookmarkStore, bookmarkMatches, MAX_BOOKMARKS } from "../src/browser/bookmarks.js";
 import { parseBookmarksHtml, decodeEntities, looksLikeBookmarksFile } from "../src/browser/bookmark-import.js";
@@ -290,92 +288,8 @@ test("a download in the list says how far it is, where it came from and who star
 
 // --- The browser manager, on a stand-in for Electron ---------------------------
 
-class StandInContents extends EventEmitter {
-  static next = 1;
-  constructor() {
-    super();
-    this.id = StandInContents.next++;
-    this.url = "about:blank";
-    this.destroyed = false;
-    this.zoomFactor = 1;
-    this.reloads = [];
-    // The tab's pages and the shown one, for Back/Forward history.
-    this.entries = [{ url: "about:blank", title: "" }];
-    this.active = 0;
-    const self = this;
-    this.navigationHistory = {
-      canGoBack: () => self.active > 0, canGoForward: () => self.active < self.entries.length - 1,
-      getAllEntries: () => self.entries.map((entry) => ({ ...entry })), getActiveIndex: () => self.active,
-      getEntryAtIndex: (index) => self.entries[index], goToIndex(index) { self.active = index; self.url = self.entries[index].url; },
-      goBack() { self.active--; }, goForward() { self.active++; },
-    };
-    this.onCommand = async () => ({});
-    this.debugger = { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: (method, params) => this.onCommand(method, params) };
-  }
-  once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
-  loadURL(url) {
-    this.url = url;
-    if (url !== "about:blank") { this.entries = [...this.entries.slice(0, this.active + 1), { url, title: `Page at ${new URL(url).host}` }]; this.active = this.entries.length - 1; }
-    return Promise.resolve();
-  }
-  setWindowOpenHandler(handler) { this.openHandler = handler; }
-  setBackgroundThrottling() {}
-  setAudioMuted() {}
-  isDestroyed() { return this.destroyed; }
-  close() { this.destroyed = true; this.emit("destroyed"); }
-  getURL() { return this.url; }
-  getTitle() { return this.entries[this.active]?.title ?? ""; }
-  isLoadingMainFrame() { return false; }
-  getZoomFactor() { return this.zoomFactor; }
-  setZoomFactor(factor) { this.zoomFactor = factor; }
-  reload() { this.reloads.push("reload"); }
-  reloadIgnoringCache() { this.reloads.push("fresh"); }
-  focus() {}
-}
-class StandInWindow extends EventEmitter {
-  contentView = { addChildView() {}, removeChildView() {} };
-  isDestroyed() { return false; }
-  isVisible() { return true; }
-  isMinimized() { return false; }
-  destroy() {}
-}
-const sessionEvents = new EventEmitter();
-const standInSession = {
-  getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
-  setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
-  webRequest: { onBeforeRequest() {} },
-};
-const created = [];
-// The native menus the manager pops up: their templates.
-const menus = [];
-const Menu = { buildFromTemplate: (template) => ({ popup: () => { menus.push(template); } }) };
-// The file the user "chooses" in Orion's file window.
-let chosenFile = null;
-const dialog = { showOpenDialog: async () => (chosenFile ? { canceled: false, filePaths: [chosenFile] } : { canceled: true, filePaths: [] }) };
-const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__edithStandInElectron = {
-  app, BrowserWindow: StandInWindow, dialog, shell: {}, Menu,
-  WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
-  session: { fromPath: () => standInSession },
-};
-
-const canStandIn = typeof module.registerHooks === "function";
-if (canStandIn) {
-  const ELECTRON_URL = "edith-test:electron-quick";
-  module.registerHooks({
-    resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
-    load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__edithStandInElectron;" }
-      : next(url, context)),
-  });
-}
-const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-const skip = !canStandIn && "needs module.registerHooks";
-const contentsOf = (url) => created.findLast((each) => each.getURL() === url);
+const { createBrowserManager, StandInWindow, contentsOf, menus, dialog, sessionEvents, settle, published: waitForPublish, skip } = await standInBrowser();
 const tabView = (browser, id) => browser.view().tabs.find((tab) => tab.id === id);
-const waitForPublish = () => new Promise((resolve) => setTimeout(resolve, 120));
 
 // A manager with a window to pop menus over, and its own bookmarks file.
 function manager(name) {
@@ -388,7 +302,7 @@ test("the link under the pointer is the user's, or Orion's while its action runs
   const browser = manager("browser-link");
   try {
     const id = browser.user.open("https://contoso.example/pricing");
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf("https://contoso.example/pricing");
     contents.emit("update-target-url", {}, "https://ada:pw@contoso.example/legal");
     await waitForPublish();
@@ -411,7 +325,7 @@ test("page zoom: steps from the panel and the page's keys, not Orion's text", { 
   const browser = manager("browser-zoom");
   try {
     const id = browser.user.open("https://contoso.example/");
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf("https://contoso.example/");
     assert.equal(browser.user.zoom(id, "in"), 110);
     assert.equal(tabView(browser, id).zoom, 110);
@@ -453,7 +367,7 @@ test("a crashed page uncovers the panel and a failed retry replaces the crash no
     browser.user.setBounds({ x: 0, y: 0, width: 500, height: 300 });
     const url = "https://contoso.example/crash";
     const id = browser.user.open(url);
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf(url);
     assert.equal(visible.size, 1);
     contents.emit("did-navigate", {}, url, 500);
@@ -479,7 +393,7 @@ test("the loading line moves in stages: started, answered, the page's document, 
   const browser = manager("browser-stages");
   try {
     const id = browser.user.open("https://contoso.example/");
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf("https://contoso.example/");
     const stages = [];
     for (const event of ["did-start-loading", "did-navigate", "dom-ready", "did-stop-loading"]) {
@@ -497,7 +411,7 @@ test("Back and Forward list the tab's pages in a native menu; choosing one goes 
   const browser = manager("browser-history");
   try {
     const id = browser.user.open("https://a.example/");
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf("https://a.example/");
     await contents.loadURL("https://b.example/");
     await contents.loadURL("https://c.example/");
@@ -531,7 +445,7 @@ test("'+n' lists every tab of the chat in view in a native menu, the shown one c
   try {
     const first = browser.user.open("https://a.example/");
     const second = browser.user.open("https://b.example/");
-    await settle(); await settle();
+    await settle(2);
     await browser.run("open", { url: "https://c.example/" }, {});
     menus.length = 0;
     assert.equal(browser.user.tabMenu(), 3);
@@ -549,7 +463,7 @@ test("this chat's downloads are listed with their site and who started them, and
   const browser = manager("browser-downloads");
   try {
     const id = browser.user.open("https://contoso.example/");
-    await settle(); await settle();
+    await settle(2);
     const contents = contentsOf("https://contoso.example/");
     let received = 4;
     const item = Object.assign(new EventEmitter(), {
@@ -575,7 +489,7 @@ test("the star's editor and an import go through the one bookmark list", { skip 
   browser.attachWindow(new StandInWindow());
   try {
     const id = browser.user.open("https://contoso.example/pricing");
-    await settle(); await settle();
+    await settle(2);
     const saved = await browser.user.addBookmark(id);
     assert.equal(saved.folder, "");
     const edited = await browser.user.updateBookmark(saved.id, { title: "Contoso pricing", folder: "CRM shortlist", note: "Prices per seat" });
@@ -586,13 +500,13 @@ test("the star's editor and an import go through the one bookmark list", { skip 
     assert.equal(listed.bookmarks[0].folder, "CRM shortlist");
     await assert.rejects(() => browser.user.updateBookmark("b99", { title: "x" }), /no longer saved/);
     // Import: the user chooses a file in Orion's file window.
-    chosenFile = null;
+    dialog.file = null;
     assert.equal(await browser.user.importBookmarks(), null, "no file chosen");
-    chosenFile = join(fixture, "exported.html");
-    writeFileSync(chosenFile, CHROME_EXPORT);
+    dialog.file = join(fixture, "exported.html");
+    writeFileSync(dialog.file, CHROME_EXPORT);
     assert.deepEqual(await browser.user.importBookmarks(), { added: 4, existing: 0, unusable: 1, over_limit: 0 });
     assert.equal(browser.user.bookmarks().length, 5);
-    writeFileSync(chosenFile, "Invoice,Amount\n");
+    writeFileSync(dialog.file, "Invoice,Amount\n");
     await assert.rejects(browser.user.importBookmarks(), /not an exported bookmarks file/);
-  } finally { chosenFile = null; browser.dispose(); }
+  } finally { dialog.file = null; browser.dispose(); }
 });

@@ -9,11 +9,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 
 const { home: fixture } = fixtureHome("browser-visits");
 
 const { createVisitStore, visitUrl, visitMatches, VISIT_DAYS, VISITS_PATH } = await import("../src/browser/visits.js");
-const { standInBrowser } = await import("./helpers/browser-stand-in.js");
 const stand = await standInBrowser();
 const { skip } = stand;
 const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
@@ -127,7 +127,7 @@ test("a chat's pages are recorded by who browsed there; a run's are not; the tim
     page.entries[page.active].title = "Orders";
     page.emit("page-title-updated", {}, "Orders");
     const mine = browser.user.open("https://g2.example/crm");
-    await stand.settle(); await stand.settle();
+    await stand.settle(2);
     await browser.run("open", { url: "https://scheduled.example/report" }, { run: "run-1" });
     await stand.settle();
 
@@ -169,14 +169,14 @@ test("waking an unloaded tab keeps the original visit and who made it", { skip }
     assert.equal(history[0].by, "agent");
     browser.showChat("chat-b");
     browser.user.open("https://other.example/");
-    await stand.settle(); await stand.settle();
+    await stand.settle(2);
     assert.equal((await browser.run("tabs", {}, { chat: "chat-a" })).tabs[0].unloaded, true);
     browser.showChat("chat-a");
-    await stand.settle(); await stand.settle(); await stand.settle();
+    await stand.settle(3);
     assert.deepEqual(browser.user.timeline(), timeline);
     assert.deepEqual(browser.user.history({}).filter(entry => entry.here), history);
     browser.user.navigate(tab, "https://orders.example/today");
-    await stand.settle(); await stand.settle();
+    await stand.settle(2);
     assert.equal(browser.user.timeline().length, 2, "a later navigation is still a visit");
   } finally { browser.dispose(); }
 });
@@ -219,7 +219,7 @@ test("Clear browsing data and Clear history forget the list and the timelines; b
     assert.equal(browser.user.timeline().length, 1, "a later user reload is recorded");
     await browser.user.clearHistory();
     browser.user.open("https://g2.example/");
-    await stand.settle(); await stand.settle();
+    await stand.settle(2);
     assert.equal(browser.user.history({}).length, 1);
     assert.equal(await browser.user.clearHistory(), true);
     assert.deepEqual(browser.user.history({}), []);

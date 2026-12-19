@@ -7,17 +7,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 
 const { home: fixture } = fixtureHome("browser-groups");
 
 const { activityOf, targetName, ACTIVITY_OPERATIONS } = await import("../src/browser/activity.js");
 const { groupedTabs, statusOf, activityText, tabTooltip, waitedFor, siteLetter, browserViewOf } = await import("../src/desktop/renderer/browser-panel-view.js");
 const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
-const stand = await standIn();
-async function standIn() {
-  const { standInBrowser } = await import("./helpers/browser-stand-in.js");
-  return standInBrowser();
-}
+const stand = await standInBrowser();
 const { skip } = stand;
 
 // --- The activity: what Orion does, never what it types ----------------------
@@ -145,7 +142,7 @@ test("the user's own tab has no activity until Orion works there, and Orion's op
   const browser = manager("browser-activity-user");
   try {
     const own = browser.user.open("https://news.example/");
-    await stand.settle(); await stand.settle();
+    await stand.settle(2);
     let view = tabOf(browser, own);
     assert.deepEqual([view.byAgent, view.activity, view.lastAction], [false, null, null]);
     await browser.run("bookmarks", {}, { chat: null });
