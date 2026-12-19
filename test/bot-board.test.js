@@ -208,7 +208,7 @@ test("an invited bot cannot write mail or bring in another agent, even in auto m
     answer("I could not save a draft."),
     answer("I will handle the draft."),
   ][index - 1] ?? answer("Unexpected"), { approval: async () => { approvals++; return false; } });
-  assert.equal(agent.setApprovalMode("auto"), "");
+  assert.equal(agent.approvalMode, "auto");
   const text = "Ask @Inbox for a draft.";
   await agent.submit(text, { board: invitedBots(text, null, [inbox.id]) });
   assert.deepEqual(requests.map(request => request.bot), ["Inbox", "Inbox", "Inbox", null]);

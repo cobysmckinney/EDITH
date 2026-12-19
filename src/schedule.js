@@ -153,14 +153,8 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
   return value.trim();
 }
 
-// A job Orion carries out with a model (a scheduled task or a bot) may
-// carry approval_mode, the mode its unattended runs work in: "auto" (Works on
-// its own) or "ask" (Asks first: what would ask is refused, nobody being
-// there). A job without it, one saved before the field existed, works on its
-// own (jobRunMode), as such jobs ran under the default settings; nothing is
-// written to it. 6.4 keeps fields of a job it does not know (each of its
-// writers copies the job), so a job it edits keeps its mode. Direct jobs run
-// no model and never carry one.
+// Earlier versions could mark an unattended task as restricted. Keep the
+// field, including through edits, so it cannot gain new permissions.
 export function checkJobApprovalMode(value) {
   if (!JOB_APPROVAL_MODES.includes(value)) throw new Error(`approval mode must be ${JOB_APPROVAL_MODES.join(" or ")}.`);
   return value;
@@ -169,14 +163,13 @@ export function checkJobApprovalMode(value) {
 // The job's own mode, or null when it has none (saved before 27.1).
 export const jobApprovalMode = (job) => (!isDirectKind(job?.kind) && JOB_APPROVAL_MODES.includes(job?.approval_mode) ? job.approval_mode : null);
 
-// The mode the job's unattended runs work in: its own, else Works on its own
-// (owner decision, #825 round 5: older jobs keep it, whatever CONFIRM_TOOLS
-// says). null for a direct job, which runs no model.
-export const jobRunMode = (job) => (isDirectKind(job?.kind) ? null : jobApprovalMode(job) ?? "auto");
+// Direct jobs run no model. A job saved before this field existed has
+// always run autonomously. An unknown origin must not grant permissions.
+export function jobRunMode(job) {
+  if (isDirectKind(job?.kind)) return null;
+  return job?.approval_mode === undefined ? "auto" : jobApprovalMode(job) ?? "ask";
+}
 
-// The mode a job created from a chat gets: the chat's own. Plans first, or
-// a mode that cannot be told, is Asks first: a job never works more freely
-// than the chat that made it.
 export const jobModeFromChat = (chatMode) => (chatMode === "auto" ? "auto" : "ask");
 
 // What the approval for a new job from a chat (schedule_task, bot_create)

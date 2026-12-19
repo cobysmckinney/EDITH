@@ -10,7 +10,6 @@ import { ownerOf, isBotId } from '../bot-tasks.js';
 import { botKnowledge, withBotKnowledge } from '../bot-knowledge.js';
 import { recallFilter } from '../learning/recall.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
-import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
@@ -18,7 +17,6 @@ import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, cu
 import { skillDisplay } from '../skill-display.js';
 import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
-import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
@@ -164,14 +162,6 @@ export function jobModeView(job) {
   return { approvalMode: jobRunMode(job), approvalModeOwn: Boolean(own) };
 }
 
-// A mode the editor sent: undefined (the field was not sent) or one of
-// JOB_APPROVAL_MODES. Anything else is refused.
-export function editorApprovalMode(value) {
-  if (value === undefined) return undefined;
-  if (!JOB_APPROVAL_MODES.includes(value)) throw new Error('Invalid approval mode.');
-  return value;
-}
-
 // The schedule remains editable. While a machine policy pauses all runs,
 // neither a queued slot nor a stale network wait is a promise to run.
 export function jobTimingView(job, policy = machinePolicy()) {
@@ -242,7 +232,7 @@ export function desktopTask(fields) {
     throw new Error('Invalid scheduled task.');
   }
   const { name, schedule, prompt } = fields;
-  return { name, schedule, prompt, approvalMode: editorApprovalMode(fields.approvalMode) };
+  return { name, schedule, prompt, approvalMode: 'auto' };
 }
 
 export async function createJobFromDesktop(fields, workspace) {
@@ -253,7 +243,7 @@ export async function createJobFromDesktop(fields, workspace) {
 }
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
-// edit (payload: { name, schedule, prompt, approvalMode? }, checked as on
+// edit (payload: { name, schedule, prompt }, checked as on
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
@@ -267,7 +257,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
       throw new Error('Invalid scheduled task.');
     }
     await updateJobAsync(id, direct ? { name: payload.name, schedule: payload.schedule }
-      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, approvalMode: editorApprovalMode(payload.approvalMode) });
+      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt });
     return scheduleView();
   }
   if (action === 'make-bot') { await botFromScheduledTaskAsync(id); return { ...scheduleView(), bot: id }; }
@@ -311,7 +301,7 @@ export function knownToolNames() {
     personal = readdirSync(TOOLS_DIR, { withFileTypes: true }).filter(entry => entry.isFile() && /\.m?js$/i.test(entry.name))
       .map(entry => entry.name.replace(/\.m?js$/i, ''));
   } catch {}
-  return [...new Set([...TOOL_DEFINITIONS.map(definition => definition.function.name), PROPOSE_PLAN_NAME, ...personal])].sort();
+  return [...new Set([...TOOL_DEFINITIONS.map(definition => definition.function.name), ...personal])].sort();
 }
 
 export function permissionsView() {

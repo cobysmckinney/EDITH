@@ -63,7 +63,7 @@ test("new tasks stay with their own bot even when another process edits its prof
   assert.equal(papers.workspace, home, "the task uses its bot's folder");
   assert.equal(bots.findBot(a.id).schedule, null);
   assert.equal(bots.findBot(a.id).name, "Scout");
-  assert.equal(schedule.jobRunMode(papers), "ask");
+  assert.equal(schedule.jobRunMode(papers), "auto");
   assert.equal(bots.tasksOf(b.id).length, 1);
   const disk = JSON.parse(readFileSync(SCHEDULE_PATH, "utf8"));
   assert.deepEqual(disk.jobs.map(job => job.id), [a.id, b.id], "an older runner sees only the original jobs");
@@ -97,7 +97,7 @@ test("a starter bot and its first independent task are saved together in the bot
   const [bot, brief] = schedule.readJobs();
   assert.equal(bot.id, created);
   assert.equal(bot.schedule, null);
-  assert.deepEqual([brief.name, brief.schedule, brief.ownerBotId, schedule.jobRunMode(brief)], ["Daily brief", "45 7 * * *", created, "ask"]);
+  assert.deepEqual([brief.name, brief.schedule, brief.ownerBotId, schedule.jobRunMode(brief)], ["Daily brief", "45 7 * * *", created, "auto"]);
   assert.equal(brief.workspace, bot.workspace);
   assert.notEqual(brief.workspace, home);
   assert.notEqual(brief.id, created);

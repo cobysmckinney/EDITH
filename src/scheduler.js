@@ -1097,7 +1097,8 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   const started = new Date().toISOString();
   const ui = createHeadlessUI();
   // Nobody is at the computer during a run: it never gets the clipboard.
-  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, scheduledBot: ownerOf(job), excludeTools: CLIPBOARD_TOOL_NAMES });
+  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, scheduledBot: ownerOf(job),
+    scheduledApprovalMode: jobRunMode(job), excludeTools: CLIPBOARD_TOOL_NAMES });
   let sessionId = null;
   let evidence = 'unavailable';
   let coverage = null;
@@ -1115,11 +1116,6 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   try {
     await agent.start();
     startedAgent = true;
-    // The job's approval mode replaces CONFIRM_TOOLS for this run: its own,
-    // or Works on its own for a job saved before it had one (jobRunMode).
-    // What always asks is refused either way.
-    const mode = jobRunMode(job);
-    if (mode) { const problem = agent.setApprovalMode(mode); if (problem) throw new Error(problem); }
     stoppedAtLimit = await submitWithinLimit(agent, desktopControlNote(job) + runPrompt(job, bots), limitMs - RESULT_MARGIN_MS - (Date.now() - startedAt), stopWaitMs);
     if (stoppedAtLimit) errors.push(stoppedAtLimitNote(limitMs));
     const snapshot = agent.sessionSnapshot();
