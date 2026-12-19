@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/desktop/renderer/bot-appearance.js";
+import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
 import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
 import { botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
@@ -155,6 +156,25 @@ test("saved custom shapes accept only known bases and bounded whole-number contr
     assert.equal(shapeSettings(shape), null);
     assert.deepEqual(botLook(scout.id, { shape, color: 0 }), botLook(scout.id));
   }
+});
+
+test("the wheel and keyboard share a hue, saturation and brightness, with exact hex input", () => {
+  for (const color of ["#000000", "#ffffff", "#888888", "#110001", ...COLORS.map(([, hex]) => hex)]) {
+    assert.equal(toHex(fromHex(color)), color);
+  }
+  assert.equal(readHex("  #a9E "), "#aa99ee");
+  assert.equal(readHex("A4BB01"), "#a4bb01");
+  for (const invalid of ["##f00", "4444", "black", "#+1f3", "##", "#fff0000a", "#a1b2cZ"]) assert.equal(readHex(invalid), null);
+  const red = fromHex("#ff0000");
+  assert.equal(toHex(wheelPick(red, 0, -1)), "#ff0000");
+  assert.equal(toHex(wheelPick(red, 0, 3)), "#00ffff");
+  assert.equal(toHex(wheelPick(red, 0, 0)), "#ffffff");
+  assert.equal(toHex(wheelPick(fromHex("#000000"), 0, -1)), "#ff0000");
+  assert.equal(toHex(wheelPick(fromHex("#666666"), 0, -1)), "#660000");
+  assert.equal(wheelKey(red, "ArrowLeft").hue, 359);
+  assert.equal(wheelKey(red, "ArrowUp").saturation, 1);
+  assert.equal(wheelKey(red, "ArrowDown", 10).saturation, .9);
+  assert.equal(wheelKey(red, "Tab"), null);
 });
 
 test("custom colors are opaque RGB values with visible eyes, never external paints or markup", () => {

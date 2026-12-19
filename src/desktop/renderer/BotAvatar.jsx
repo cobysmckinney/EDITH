@@ -2,7 +2,7 @@ import React, { createContext, memo, useContext, useMemo, useState } from 'react
 import { botLook, facePaint, MAIN_BOT } from './bot-appearance.js';
 import { faceShape } from './bot-shape.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
-import { useStoredFlag } from './ui.jsx';
+import { useChange, useStoredFlag } from './ui.jsx';
 
 const LOOKS_KEY = 'orion.botLooks';
 const Profiles = createContext({ lookFor: botLook, animate: true });
@@ -22,17 +22,23 @@ function readLooks() {
 export function BotProfiles({ children }) {
   const [looks, setLooks] = useState(readLooks);
   const [animate, setAnimate] = useStoredFlag('orion.animateBots', true);
-  const profiles = useMemo(() => ({
-    animate, setAnimate,
-    lookFor: (id = MAIN_BOT) => botLook(id, looks[id]),
-    saveLook(id, look) {
-      const next = { ...looks };
-      if (look) next[id] = botLook(id, look);
-      else delete next[id];
-      setLooks(next);
-      writeStoredText(LOOKS_KEY, JSON.stringify(next));
-    },
-  }), [looks, animate]);
+  useChange(looks, next => writeStoredText(LOOKS_KEY, JSON.stringify(next)));
+  const profiles = useMemo(() => {
+    const saved = new Map(Object.entries(looks).map(([id, look]) => [id, botLook(id, look)]));
+    return {
+      animate, setAnimate,
+      lookFor: (id = MAIN_BOT) => saved.get(id) ?? botLook(id),
+      saveLook(id, look) {
+        // A bot can finish saving after a different profile was edited.
+        setLooks(current => {
+          const next = { ...current };
+          if (look) next[id] = botLook(id, look);
+          else delete next[id];
+          return next;
+        });
+      },
+    };
+  }, [looks, animate]);
   return <Profiles.Provider value={profiles}>{children}</Profiles.Provider>;
 }
 

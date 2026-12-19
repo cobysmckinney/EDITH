@@ -498,13 +498,37 @@ async function checkBotProfiles() {
   };
   await click('.bots-page .page-actions button');
   await until("!!document.querySelector('.bot-editor input')", 'the profile loads');
-  await check('new bot', { from: 'place-back', required: ['.bot-starters button', '.bot-editor input', '.preview-button', '.avatar-shapes button', '.avatar-colors button', '.bot-editor [type=submit]'] });
+  await check('new bot', { from: 'place-back', required: ['.bot-starters button', '.bot-editor input', '.preview-button', '.avatar-shapes button', '.custom-shape', '.avatar-colors button', '.custom-color', '.bot-editor [type=submit]'] });
   await click('.bot-editor details summary');
   await check('bot options', { from: 'place-back', required: ['#bot-approval-mode'] });
   await js("document.querySelector('.preview-button').focus()");
   await press(' ', 32);
   await until("!!document.querySelector('dialog[open] .avatar-editor')", 'the avatar preview');
   await check('avatar preview', { keys: false });
+  await js("document.querySelector('.avatar-dialog .avatar-shapes button').focus()");
+  await press('ArrowDown', 40);
+  await until("document.activeElement.matches('.avatar-shapes [aria-label=Kite][aria-pressed=true]')", 'arrow keys follow the shape grid');
+  await press('Tab');
+  await until("document.activeElement.matches('.custom-shape')", 'Tab skips the rest of the shape grid');
+  await press(' ', 32);
+  await until("document.activeElement.matches('.look-controls select')", 'custom shape starts on its base');
+  await press('Tab');
+  await press('ArrowLeft', 37);
+  await until("document.activeElement.matches('input[aria-label=Width]') && document.activeElement.value === '99'", 'fine adjustment by keyboard');
+  await check('custom shape', { keys: false });
+  await press('Escape', 27);
+  await until("document.activeElement.matches('.avatar-dialog .custom-shape')", 'cancel only the shape edit');
+  await press('Tab');
+  await press('Tab');
+  await until("document.activeElement.matches('.avatar-dialog .custom-color')", 'custom color follows one preset stop');
+  await press(' ', 32);
+  await until("document.activeElement.matches('.color-wheel')", 'the color wheel takes focus');
+  const initial = await js("document.querySelector('.hex-input').value");
+  await press('ArrowRight', 39);
+  await until(`document.querySelector('.hex-input').value !== ${JSON.stringify(initial)}`, 'hue changes the live preview');
+  await check('custom color', { keys: false });
+  await press('Escape', 27);
+  await until("document.activeElement.matches('.avatar-dialog .custom-color')", 'cancel only the color edit');
   await press('Escape', 27);
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
   await checkCreation(false);
@@ -539,9 +563,26 @@ async function checkBotProfiles() {
     }
   }
   await click('#place-back');
-  await click('.bots-page .row[data-bot-id=main] .row-controls button:last-child');
-  await check('Orion appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
-  await click('#place-back');
+  // Leave a creation pending, then save Orion’s own look first. Both
+  // choices must survive, even when the two completions arrive out of order.
+  await click('.bots-page .page-actions button');
+  const saves = 'window.a11yDemo.saves';
+  const looks = "JSON.parse(localStorage.getItem('orion.botLooks'))";
+  await js('window.a11yDemo.holdCreation(false)');
+  try {
+    await click('.bot-editor button[type=submit]');
+    await until(`${saves}.length === 1`, 'pending bot creation');
+    await click('#place-back');
+    await click('.bots-page .row[data-bot-id=main] .row-controls button:last-child');
+    await check('Orion appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
+    await click('.avatar-editor [aria-label=Lime]');
+    await click('.avatar-editor .primary-button');
+    await until(`${looks}?.main?.color > 0`, 'the main appearance is saved');
+    const saved = await js(`JSON.stringify(${looks}.main)`);
+    await js(`window.orion.bots.view().then(data => ${saves}[0]({ ...data, created: 'bb77cc33' }))`);
+    await until(`!!${looks}?.bb77cc33`, 'the earlier bot finishes saving');
+    if (await js(`JSON.stringify(${looks}.main)`) !== saved) throw new Error('Late creation lost the newer look.');
+  } finally { await js(`${saves}.restore()`); }
   await click('#bots-view-upcoming');
   await check('Upcoming');
 }

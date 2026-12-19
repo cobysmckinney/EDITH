@@ -1,5 +1,21 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Button, FormError } from './ui.jsx';
+
+// Each draft owns a dialog. A late native close event from the previous
+// editor must never discard a draft that just opened.
+export function EditorDialog({ label, className, onCancel, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} aria-label={label} className={className} onCancel={event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!ref.current.querySelector('form[aria-busy=true]')) onCancel();
+  }}>{children}</dialog>;
+}
 
 // Text inputs, selects and textareas all read and update the same field.
 // Checkboxes and other non-string inputs use change directly.

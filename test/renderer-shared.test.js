@@ -50,6 +50,19 @@ test("remembered flags are '1' or '0', and survive storage that is missing or th
   assert.doesNotThrow(() => writeStoredFlag("orion.x", true, broken));
 });
 
+test("preferences still work in memory when a browser denies access to localStorage itself", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("denied"); } });
+  try {
+    assert.equal(readStoredText("orion.botLooks", "fallback"), "fallback");
+    assert.equal(readStoredFlag("orion.animateBots", true), true);
+    assert.doesNotThrow(() => writeStoredFlag("orion.animateBots", false));
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  }
+});
+
 test("Orion preferences fall back through prior names and write only the new key", () => {
   const saved = new Map([["edith.sidebarCollapsed", "1"], ["edith.panel", "old"]]);
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };

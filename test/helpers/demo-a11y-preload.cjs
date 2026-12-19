@@ -66,8 +66,8 @@ window.a11yDemo = {
     const original = host[method];
     const saves = window.a11yDemo.saves = [];
     host[method] = () => {
-      const { promise, reject } = Promise.withResolvers();
-      saves.push(() => reject(new Error('Sample refusal')));
+      const { promise, resolve, reject } = Promise.withResolvers();
+      saves.push(result => result ? resolve(result) : reject(new Error('Sample refusal')));
       return promise;
     };
     saves.restore = () => { host[method] = original; };

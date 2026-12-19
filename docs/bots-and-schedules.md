@@ -6,10 +6,20 @@
 
 1. Choose **New bot** (Ctrl+N). Start with Travel, Writing, Research or Inbox, or choose Custom.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
-3. Pick a shape and color. Expand the preview to try the expressions. Turn off **Animate bot avatars** in Settings, General, Appearance if you prefer still faces.
+3. Pick a shape and color. Select the face to preview its expressions.
 4. Check **Local computer** if you want to share Orion's folder or browser. Choose **Create bot** to start messaging. A bot can work entirely on demand.
 
 Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook, run history and computer settings. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
+
+## Customize a face
+
+Select the avatar beside the bot’s name above its messages. This works for Orion and specialists.
+
+- Choose a starting shape. The **sliders** in the last tile open **Custom shape**. Adjust width, roundness, taper, slant or tilt. **Reset** restores the selected base shape.
+- Pick a color or select the **rainbow dot**. Drag around the wheel for hue and toward the center for a softer color. Adjust **Brightness** or paste a hex code such as `#73D9C0`. Arrow keys move the picker. Hold Shift for bigger steps.
+- Select **Use shape** or **Use color** to keep the edit in the preview. **Play all** shows the expressions. **Use this look** applies them to the bot. When creating or editing a profile, save the profile to finish.
+
+For still faces, turn off **Animate bot avatars** in Settings, General, Appearance. Orion also follows your computer’s reduced motion preference.
 
 ## Local computers
 

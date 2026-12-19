@@ -1,7 +1,7 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
-import { EditorForm, useFields, useSubmission } from './EditorForm.jsx';
+import { EditorDialog, EditorForm, useFields, useSubmission } from './EditorForm.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { taskCount, taskCountText } from './bots-view.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
@@ -10,21 +10,6 @@ import { WhenFields } from './ScheduleParts.jsx';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { BOT_STARTERS, DEFAULT_MISSION, editorForm } from './bot-editor.js';
-
-// Each draft owns a dialog. A late native close event from the previous
-// editor must never discard a draft that just opened.
-export function EditorDialog({ label, className, onCancel, children }) {
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return <dialog ref={ref} aria-label={label} className={className} onCancel={event => {
-    event.preventDefault();
-    if (!ref.current.querySelector('form[aria-busy=true]')) onCancel();
-  }}>{children}</dialog>;
-}
 
 function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   return <Field label="Approval mode for unattended runs" hint={UNATTENDED_MODE_NOTES[value]}>

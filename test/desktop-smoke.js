@@ -580,6 +580,26 @@ try {
     await clickBot('.avatar-colors [aria-label=Indigo]');
     await clickBot('.avatar-editor .primary-button');
     await until(`${profile}.color === 6 && ${colorOf(row)} === '#485de5' && ${colorOf('.chat-heading')} === '#485de5'`);
+    await clickBot('.bot-identity');
+    await until("!!document.querySelector('.avatar-colors [aria-label=Indigo][aria-pressed=true]')");
+    await clickBot('.custom-shape');
+    await until("!!document.querySelector('.look-controls select')");
+    await fill('.look-controls select', '8');
+    await fill('.look-controls input[aria-label=Tilt]', '-19');
+    await shot('bot-custom-shape');
+    await clickBot('.look-dialog .primary-button');
+    await clickBot('.custom-color');
+    await until("!!document.querySelector('.hex-input')");
+    await fill('.hex-input', 'not a color');
+    await until("document.querySelector('.look-dialog .primary-button').disabled");
+    await fill('.hex-input', '#FC8');
+    await until("document.querySelector('.look-dialog .bot-avatar path')?.getAttribute('fill') === '#ffcc88'");
+    await shot('bot-custom-color');
+    await clickBot('.look-dialog .primary-button');
+    assert.equal(await js(`${profile}.color`), 6, 'edits are held until the profile is saved');
+    await clickBot('.avatar-editor .primary-button');
+    await until(`${profile}.shape.base === 8 && ${profile}.shape.tilt === -19 && ${profile}.color === '#ffcc88' &&
+      ${colorOf(row)} === '#ffcc88' && ${colorOf('.chat-heading')} === '#ffcc88'`);
     assert.equal(await js("document.getElementById('input').value"), 'Keep this draft with this bot');
 
     await clickBot('.chat-header .manage-bot');
@@ -658,7 +678,13 @@ try {
     assert.equal(await js("!!document.querySelector('.when-fields select')"), false);
     assert.equal(await js("document.querySelector('.bot-editor textarea').value"), 'Check the smoke fixture.');
     assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'ask');
-    assert.ok(await js("!!document.querySelector('.avatar-colors [aria-label=Indigo][aria-pressed=true]')"));
+    assert.ok(await js("!!document.querySelector('.custom-shape[aria-pressed=true]') && !!document.querySelector('.custom-color[aria-pressed=true]')"));
+    await clickBot('.custom-shape');
+    await until("document.querySelector('.look-controls input[aria-label=Tilt]')?.value === '-19'");
+    await clickBot('.look-dialog .editor-actions button:first-child');
+    await until("document.querySelector('.look-controls input[aria-label=Tilt]')?.value === '5'");
+    await clickBot('.look-dialog .primary-button');
+    assert.equal(await js(`${profile}.shape.tilt`), -19, 'a copy edits only its own shape');
     await clickBot('#place-back');
     await until("document.getElementById('input')?.value === 'Keep this draft with this bot'");
     await fill('#input', '');

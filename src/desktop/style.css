@@ -973,11 +973,11 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .delete-bot .setting-toggle { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 
 /* One palette for a new bot, a profile and the full motion preview. */
-.avatar-dialog, .task-dialog {
+.avatar-dialog, .task-dialog, .look-dialog {
   container-type: inline-size; color: var(--ink); background: var(--ground); width: min(800px, 95vw);
   max-height: 92dvh; border: 1px solid var(--line); padding: clamp(14px, 3vw, 30px); border-radius: 18px;
 }
-.avatar-dialog::backdrop, .task-dialog::backdrop { background: var(--scrim); }
+:is(.avatar-dialog,.task-dialog,.look-dialog)::backdrop { background: var(--scrim); }
 .task-dialog { width: min(560px, 94vw); }
 .task-dialog .profile-header { margin-bottom: 22px; }
 .task-dialog .profile-header h2 { margin-bottom: 0; }
@@ -995,16 +995,87 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .avatar-options strong { font-weight: 600; }
 .avatar-shapes, .avatar-colors, .avatar-expressions { display: grid; gap: 8px; }
 .avatar-shapes { grid-template-columns: repeat(4,1fr); margin-bottom: 8px; }
-.avatar-shapes button { padding-block: 6px; border-radius: 10px; }
-.expanded .avatar-shapes button { padding-block: 12px; }
-.avatar-colors { grid-template-columns: repeat(8,1fr); }
-.avatar-colors button { aspect-ratio: 1; border-radius: 50%; max-width: 36px; }
+.avatar-shapes button { padding-block: 4px; border-radius: 10px; }
+.expanded .avatar-shapes button { padding-block: 9px; }
+.avatar-colors { grid-template-columns: repeat(8,minmax(0,1fr)); justify-items: center; }
+.avatar-colors button {
+  aspect-ratio: 1; border-radius: 50%; width: 100%; max-width: 36px;
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); forced-color-adjust: none;
+}
 .avatar-colors button:hover { box-shadow: 0 0 0 2px var(--line-strong); }
 .avatar-colors button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--ink); }
 .avatar-colors button:focus-visible { outline-offset: 5px; }
 .avatar-expressions { grid-column: 1 / -1; grid-template-columns: repeat(5,1fr); }
 .avatar-expressions button { flex-direction: column; padding-block: 16px; }
 .avatar-expressions [aria-pressed=false] .bot-avatar * { animation: none; }
+
+.custom-shape { position: relative; }
+.custom-shape[aria-pressed=true] > svg:last-child {
+  position: absolute; right: 1px; bottom: 1px; padding: 2px; background: var(--selected); border-radius: 50%;
+}
+.custom-color, .color-wheel {
+  background: radial-gradient(closest-side, #fff, #fff0), conic-gradient(in srgb, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  forced-color-adjust: none;
+}
+.custom-color { display: grid; place-items: center; }
+.custom-color span { width: 64%; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--ground); }
+.look-dialog { width: min(558px, 95vw); padding: clamp(16px, 3vw, 24px); }
+.look-dialog h2 { font-size: var(--t-title); font-weight: 600; margin-bottom: 18px; }
+.look-grid { display: grid; grid-template-columns: 1fr .88fr; gap: 28px; }
+.look-controls, .look-sample { min-width: 0; display: grid; gap: 11px; }
+.look-sample { grid-template-rows: 1fr; align-content: center; }
+.look-dialog .avatar-preview { gap: 18px; min-width: 0; }
+.look-dialog .avatar-preview svg { max-width: 100%; }
+.look-dialog .editor-actions { align-items: center; margin-top: 22px; }
+.look-dialog .editor-actions button:first-child { margin-right: auto; }
+.look-slider { min-width: 0; font-size: var(--t-ui); font-weight: 500; }
+.look-slider .spread span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--t-small); }
+.look-slider input {
+  appearance: none; display: block; width: 100%; margin: 0; height: 24px; background: none; cursor: pointer;
+}
+.look-slider input::-webkit-slider-runnable-track {
+  border-radius: 8px; height: 6px; background: linear-gradient(to right, var(--muted) var(--percent), var(--line-strong) var(--percent));
+}
+.look-slider input::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--ink);
+  border: 1px solid var(--ground); box-shadow: 0 1px 4px #0004;
+}
+.color-wheel {
+  position: relative; justify-self: center; width: min(100% - 16px, 222px); aspect-ratio: 1; border-radius: 50%;
+  touch-action: none; cursor: crosshair; margin: 6px 0 0; outline-offset: 6px;
+}
+.color-wheel span { position: absolute; width: 18px; height: 18px; border-radius: 50%; border: 2px solid white;
+  box-shadow: 0 0 0 1px #0009, 0 1px 5px #0007; transform: translate(-50%,-50%); pointer-events: none; }
+.wheel-keys { justify-self: center; }
+.color-wheel ~ .look-slider input::-webkit-slider-runnable-track { height: 12px; background: linear-gradient(to right, #000, var(--bright)); }
+.color-wheel ~ .look-slider input::-webkit-slider-thumb { margin-top: -2px; border-color: #0006; background: #fff; }
+.hex-input { font: var(--t-body) var(--mono); }
+.hex-input[aria-invalid=true] { border-color: var(--danger); }
+.hex-input + small { color: var(--danger); }
+@media (max-height: 780px) {
+  .bot-editor .preview-button svg { width: 92px; height: 92px; }
+  .bot-editor .editor-actions { margin-top: 19px; padding-top: 15px; }
+}
+@media (max-height: 640px) {
+  .look-dialog { padding: 12px 16px; }
+  .look-dialog h2 { margin-bottom: 8px; }
+  .look-dialog .editor-actions { margin-top: 10px; }
+  .look-grid .look-controls { gap: 5px; }
+  .look-controls .field { flex-direction: row; align-items: center; white-space: nowrap; gap: 12px; }
+  .look-controls select { min-width: 0; }
+  .look-controls .color-wheel { width: min(100% - 16px, clamp(144px, 92dvh - 304px, 212px)); }
+}
+@container (max-width: 400px) {
+  .look-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .look-sample { grid-row: 1; grid-auto-flow: column; grid-template-columns: 1fr; align-items: center; }
+  .look-sample:has(.field) { grid-template-columns: 1fr 1fr; }
+  .look-dialog .avatar-preview { flex-direction: row; padding: 6px; gap: 6px; }
+  .look-sample:has(.field) .avatar-preview { flex-direction: column; }
+  .look-dialog .avatar-preview svg { width: clamp(50px, 10dvh, 74px); height: auto; }
+  .look-dialog .editor-actions { flex-wrap: wrap; gap: 6px; }
+  .look-dialog .editor-actions button { padding-inline: 9px; }
+}
+
 @container (max-width: 735px) {
   .row-top .row-meta { display: none; }
   .bot-form { flex-direction: column; align-items: stretch; }
