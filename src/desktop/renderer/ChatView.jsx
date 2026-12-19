@@ -218,7 +218,7 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
       {bot && !bot.runsDisabled && <MenuItem disabled={bot.lastStatus === 'running'} onClick={act(() => actions.runBot(bot.id))}>
         <Icon name="play" size={16} />Run instructions now</MenuItem>}
       {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'notebook'))}><Icon name="library" size={16} />Notebook</MenuItem>}
-      {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>}
+      <MenuItem onClick={act(() => actions.manageBot((bot ?? wingman).id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>
       {!bot && <MenuItem id="keep-conversation" role="menuitemcheckbox" aria-checked={kept}
         disabled={busy || !summary?.sessionId} onClick={act(() => onKeep(!kept))}>
         <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Keeps this work at the top of History</small></span></MenuItem>}
@@ -483,7 +483,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
             onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />
       </div>
     </footer>
-    {empty && <Welcome bot={bot} overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={start}
+    {empty && <Welcome bot={bot} mainBot={mainBot} onTasks={() => actions.manageBot(mainBot.id, 'tasks')} overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={start}
       onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />}
     </div>
   </main>;

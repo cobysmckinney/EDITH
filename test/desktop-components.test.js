@@ -13,6 +13,7 @@ const { PromptCard } = await import("../src/desktop/renderer/ApprovalCard.jsx");
 const { Composer, MODES } = await import("../src/desktop/renderer/Composer.jsx");
 const { MODE_NAMES, ANSWER_PLACEHOLDER } = await import("../src/approval-wording.js");
 const { Sidebar } = await import("../src/desktop/renderer/Sidebar.jsx");
+const { botRoster } = await import("../src/desktop/renderer/bots-view.js");
 const { RunControls, ScheduleFooter } = await import("../src/desktop/renderer/ScheduleParts.jsx");
 
 const NOOP = () => {};
@@ -216,7 +217,7 @@ test("the sidebar offers only bots, with live status, task results and access to
   const task = { id: "t1", name: "Clean <b>Downloads</b>", enabled: false, schedule: "0 15 * * 5", lastStatus: "ok", newResults: 2 };
   const bot = { id: "b1", name: "Inbox bot", enabled: true, schedule: null, runs: 0, recentRuns: [] };
   const roster = markup(Sidebar, { ...props, list: [{ id: "reply", botId: "b1", status: "working", phase: "Reading messages" }],
-    bots: [bot], tasks: [task] });
+    ...botRoster({ bots: [bot] }, [task]) });
   assert.deepEqual([...roster.matchAll(/data-(bot|task)-id="(\w+)"/g)].map(match => match[2]), ["main", "b1"]);
   assert.match(roster, /<nav class="bots-group" aria-label="Bots">/);
   assert.match(roster, /data-bot-id="b1"[^]*?face-working[^]*?Reading messages/);
@@ -235,6 +236,16 @@ test("the sidebar offers only bots, with live status, task results and access to
   const onHistory = markup(Sidebar, { ...props, list, page: "history" });
   assert.match(onHistory, /<button type="button" id="nav-history" class="place-row" aria-current="page"/);
   assert.doesNotMatch(onHistory, /class="chat-open" aria-current="page"/);
+});
+
+test("the welcome screen and roster use the same current task results even when overview is older", async () => {
+  const { Welcome } = await import("../src/desktop/renderer/Welcome.jsx");
+  const home = newResults => {
+    const { mainBot } = botRoster({ bots: [] }, [{ id: "digest", newResults }]);
+    return markup(Welcome, { mainBot, overview: { newResults: 9 }, onTasks: NOOP });
+  };
+  assert.match(home(2), /New results<[^]*2 new reports · Wingman tasks/);
+  assert.doesNotMatch(home(0), /New results/);
 });
 
 // #752: a failed request says what to do next.

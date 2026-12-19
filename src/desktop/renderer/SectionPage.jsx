@@ -23,7 +23,7 @@ function placeContent({ page, refresh, featurePacks, sessions, requests, handler
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
-    case 'bots': return <BotsPage bots={directory} tasks={timetable} list={list} focus={requests.botFocus} view={requests.botsView} onView={requests.setBotsView}
+    case 'bots': return <BotsPage bots={directory} tasks={timetable} list={list} focus={requests.botFocus} onShow={requests.showBots}
       onEdit={handlers.manageBot} onNew={handlers.newBot} onCancel={onBack} onError={onError} onMain={onMain} onChat={handlers.openBot} onTeach={handlers.teachBot} onOpenSession={handlers.openSession} />;
     case 'skills': return <SkillsPage refresh={refresh} onError={onError} onCompose={requests.compose} />;
     case 'scripts': return windowsAdmin ? <ScriptsPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
@@ -63,7 +63,7 @@ export function SectionPage(props) {
   const creating = focus?.target === 'new' || focus?.section === 'duplicate';
   const editing = creating || focus?.section;
   const returnToList = editing && focus.fromList;
-  const onBack = returnToList ? () => props.requests.navigate('bots') : props.onBack;
+  const onBack = returnToList ? () => props.requests.showBots(null, returnToList) : props.onBack;
   const title = creating ? 'New bot' : focus?.section === 'appearance' ? 'Bot appearance' : editing ? 'Manage bot' : placeTitle(props.page);
   const content = placeContent({ ...props, onBack });
   useEscapeBack(Boolean(content), onBack);

@@ -2623,6 +2623,14 @@ try {
   await openPlace('bots');
   await until(`${rowNames} === 'Wingman|Supplier portal bot|Price watch bot'`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .row[data-task-id]').length`), 0, 'tasks stay out of the bot directory');
+  // A task with no run session opens its own row, including on a second
+  // notification for the same task after returning to the directory.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    window.webContents.send('wingman:event', { type: 'open-run', jobId: 'f1f1f1f1', sessionId: null, botId: null });
+    await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+    await clickBot('#bots-view-all');
+    await until(`${rowNames} === 'Wingman|Supplier portal bot|Price watch bot'`);
+  }
   await clickBot('#bots-view-tasks');
   await until(`${rowNames} === 'Morning inbox summary'`);
   await clickBot(botsPage + ' .row[data-task-id=f1f1f1f1] .row-head');

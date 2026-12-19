@@ -25,10 +25,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [composeRequest, setComposeRequest] = useState(null);
   const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
-  const [botFocus, setBotFocus] = useState(null); // { target?: bot or task id | 'new', nonce }
-  // The Bots page's view: 'all', or 'upcoming' (what /schedule opens); the
-  // sidebar marks the link of the one shown.
-  const [botsView, setBotsView] = useState('all');
+  const [botFocus, setBotFocus] = useState(null); // { view, target, section, fromList, nonce }
   const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
   const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
   const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
@@ -71,14 +68,14 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const consumeReveal = useCallback(nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)), []);
   const requestAttach = useCallback(chatId => setAttachRequest({ chatId, nonce: Date.now() }), []);
 
-  // The Bots page, on one bot or task (or the new-bot form), or on a view
-  // of it ('upcoming').
+  // Select the list and its row together. Reopening the same notification
+  // after browsing elsewhere must reveal its task again.
   const showBots = useStableCallback((target, view = 'all', section) => {
-    const fromList = page === 'bots' && (!botFocus?.section && botFocus?.target !== 'new' || botFocus?.fromList);
-    setBotFocus({ target, section, fromList, nonce: Date.now() });
+    const editing = botFocus?.section || botFocus?.target === 'new';
+    const fromList = page === 'bots' && (editing ? botFocus.fromList : botFocus?.view ?? 'all');
+    setBotFocus({ target, view, section, fromList, nonce: Date.now() });
     openPage('bots');
     closeSidebarIfNarrow();
-    setBotsView(view === 'upcoming' ? 'upcoming' : 'all');
   });
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
   // The Help page, on a topic (an id from its list) or searching for words.
@@ -103,6 +100,6 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   return {
     navigate, settings, settingsError, configWarnings, pendingSettings, settingsTab, setSettingsTab, saveSettings,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
-    botFocus, showBots, botsView, setBotsView, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
+    botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };
 }

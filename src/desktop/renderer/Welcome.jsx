@@ -2,7 +2,7 @@ import React, { createContext, useContext } from 'react';
 import { Icon, CloseButton } from './Icons.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
 import { Button, useMinute, whenLabel } from './ui.jsx';
-import { botChatStarters, latestReport, upcomingDayLabel } from './bots-view.js';
+import { botChatStarters, latestReport, upcomingDayLabel, waitingReportsText } from './bots-view.js';
 import { RunItem } from './ScheduleParts.jsx';
 import { formatTime } from './date-format.js';
 import { BRAND } from './brand.js';
@@ -93,9 +93,10 @@ export function Greeting({ bot, state = 'idle' }) {
   </div>;
 }
 
-export function Welcome({ bot, overview, tourOffer, onStart, onNavigate, onAttach, onOpenRun }) {
+export function Welcome({ bot, mainBot, onTasks, overview, tourOffer, onStart, onNavigate, onAttach, onOpenRun }) {
   const now = useMinute();
-  const { next, memories, personalSkills, newResults } = overview ?? {};
+  const { next, memories, personalSkills } = overview ?? {};
+  const reports = waitingReportsText(mainBot);
   const whatsNew = useContext(WhatsNewContext);
   const skills = skillsBriefText(personalSkills);
   const starters = bot ? botChatStarters(bot) : STARTERS;
@@ -110,10 +111,9 @@ export function Welcome({ bot, overview, tourOffer, onStart, onNavigate, onAttac
     {!bot && <WhatsNewCard {...(whatsNew ?? {})} />}
     {!bot && <TourOffer offer={tourOffer} />}
     {!bot && overview && <div className="brief">
-      <BriefRow icon={next?.bot ? 'bot' : 'clock'} title="Upcoming" onClick={() => onNavigate(next ? 'schedule' : 'bots')}
+      <BriefRow icon={next?.bot ? 'bot' : 'clock'} title="Upcoming" onClick={next ? () => onNavigate('schedule') : onTasks}
         detail={next ? `${next.name} · ${nextRunLabel(next.at, now)}` : 'Set up a recurring task'} />
-      {newResults > 0 && <BriefRow icon="clock" onClick={() => onNavigate('bots')} title="New results"
-        detail={`${newResults} scheduled ${newResults === 1 ? 'task' : 'tasks'} · Manage bots`} />}
+      {reports && <BriefRow icon="clock" onClick={onTasks} title="New results" detail={`${reports} · ${BRAND} tasks`} />}
       <RecentRuns now={now} runs={overview.recentRuns} onOpenRun={onOpenRun} />
       <BriefRow icon="memory" title="Memory" onClick={() => onNavigate('memory')}
         detail={memories ? `Review ${memories} saved ${memories === 1 ? 'memory' : 'memories'}` : `Tell ${BRAND} what to keep`} />

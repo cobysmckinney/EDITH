@@ -148,15 +148,14 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
 }
 
 // The directory and the sidebar share their data. A save updates both at once.
-export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view = 'all', onView, onEdit, onNew,
+export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onShow, onEdit, onNew,
   onCancel, onError, onMain, onChat, onTeach, onOpenSession }) {
   const navigate = useContext(NavigationContext);
   const { saveLook, lookFor } = useBotProfiles();
   const [query, setQuery] = useState('');
-  const { target, section, nonce } = focus ?? {};
+  const { target, section, nonce, view = 'all' } = focus ?? {};
   const [draft, setDraft] = useState(null);
   const editorNumber = useRef(0);
-  const [jump, setJump] = useState(null);
   const closeTask = () => setDraft(null);
   const editTask = (entry, owner, chooseOwner = false) => {
     if (!owner) { onError(new Error('This bot is no longer available.')); return; }
@@ -174,9 +173,6 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   const { entries, profiles } = bots;
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
-  useEffect(() => {
-    if (!section && entry?.type === 'task') onView('tasks');
-  }, [target, section, entry?.type]);
   const save = async ({ name, instructions, approvalMode, look, computer }) => {
     const fields = { name, mission: instructions, approvalMode };
     const creating = target === 'new' || section === 'duplicate';
@@ -228,7 +224,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
       {owner || !query ? 'Add a one-time or repeating task. Choose how much the bot may do on its own.' : 'Try other words.'}
     </Empty>;
     return <div className="rows">{rows.map(row => <ScheduleRow key={row.id} entry={row} owner={!owner && row.owner}
-      focused={target === row.id && !section ? nonce : jump?.id === row.id ? jump.at : 0} onEdit={() => editTask(row, row.owner)}
+      focused={target === row.id && !section ? nonce : 0} onEdit={() => editTask(row, row.owner)}
       onAction={row.type === 'bot' ? quietAct : taskAct} onOpenSession={onOpenSession} />)}</div>;
   };
   const editor = () => {
@@ -257,7 +253,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
     {form ? editor() : <>
       <div className="page-toolbar">
         <div className="segmented" role="group" aria-label="Show">
-          {VIEWS.map(([id, label]) => <button key={id} type="button" id={`bots-view-${id}`} aria-pressed={view === id} onClick={() => onView(id)}>{label}</button>)}
+          {VIEWS.map(([id, label]) => <button key={id} type="button" id={`bots-view-${id}`} aria-pressed={view === id} onClick={() => onShow(null, id)}>{label}</button>)}
         </div>
         {view !== 'upcoming' && <SearchField value={query} onChange={setQuery} placeholder={view === 'tasks' ? 'Search tasks' : 'Search bots'} label="Search bots and scheduled tasks" />}
         <div className="page-actions">
@@ -268,10 +264,8 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
       </div>
       {view === 'upcoming' ? data && <Upcoming entries={entries} onShow={id => {
         const row = entries.find(item => item.id === id);
-        if (row.type === 'bot' && !row.item.schedule) { onEdit(id, 'runs'); return; }
-        setQuery('');
-        setJump({ id, at: Date.now() });
-        onView('tasks');
+        if (row?.type === 'bot' && !row.item.schedule) { onEdit(id, 'runs'); return; }
+        onShow(id, 'tasks');
       }} />
         : view === 'tasks' ? taskList()
         : shown.length ? <div className="rows">

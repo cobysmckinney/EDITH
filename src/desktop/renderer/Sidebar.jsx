@@ -90,7 +90,7 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = wingman, tasks = null, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = wingman, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
   onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const hide = useRef(null);
   const [query, setQuery] = useState('');
@@ -110,7 +110,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
   const earlier = chatsWithoutBots(list, bots).filter(chat => chat.id !== primary?.id && !chat.settled);
   const waiting = waitingOnUser(earlier);
   const updates = earlier.filter(item => item.status === 'done').length;
-  const results = tasks?.reduce((count, item) => count + (item.newResults || 0), 0);
   const { places, foot } = navLayout(featurePacks);
   const history = places.find(place => place.id === 'history');
   const tools = [BOT_LINKS[1], ...places.filter(place => place !== history)];
@@ -149,7 +148,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
       </nav>
     </div>
     <nav id="places" className="places" aria-label="Places">
-      <PlaceRow {...BOT_LINKS[0]} {...placeProps} icon="sliders" dot={results ? 'New task results' : ''} />
+      <PlaceRow {...BOT_LINKS[0]} {...placeProps} icon="sliders" dot={mainBot.unreadReports ? 'New task results' : ''} />
       <ToolsMenu places={tools} {...placeProps} onSearch={onSearch} />
       <PlaceRow {...history} {...placeProps} dot={waiting ? 'Needs you' : updates ? 'New results' : ''} />
     </nav>

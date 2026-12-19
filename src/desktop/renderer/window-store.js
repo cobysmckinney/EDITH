@@ -149,7 +149,7 @@ export function useBots(refresh) {
   const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;
   const roster = useMemo(() => ({ ...directory, ...botRoster(data, tasks) }), [directory, tasks]);
   const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), [reload, reloadSchedule]);
-  return { bots: roster.bots, mainBot: roster.mainBot, tasks, reloadBots, directory: roster, timetable };
+  return { bots: roster.bots, mainBot: roster.mainBot, reloadBots, directory: roster, timetable };
 }
 
 // The model providers, for the pickers and Settings. load() fetches them; the

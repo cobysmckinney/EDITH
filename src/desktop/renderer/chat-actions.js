@@ -160,13 +160,14 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
   // A run on the welcome brief or a clicked notification: the bot's chat, or
   // the task's run, or else the task on the Bots page.
-  const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : run.jobId ? showBots(run.jobId) : navigate('schedule')), []);
+  const openRun = useCallback(({ bot, jobId, session }) => {
+    if (bot) return openBot(jobId);
+    if (session) return resume(session);
+    if (typeof jobId === 'string' && jobId) return showBots(jobId, 'tasks');
+    return navigate('schedule');
+  }, []);
   useEffect(() => api.chats.onEvent(event => {
-    if (event?.type !== 'open-run') return;
-    if (event.botId) openBot(event.botId);
-    else if (event.sessionId) resume(event.sessionId);
-    else if (typeof event.jobId === 'string' && event.jobId) showBots(event.jobId);
-    else navigate('schedule');
+    if (event?.type === 'open-run') openRun({ bot: event.botId, jobId: event.botId || event.jobId, session: event.sessionId });
   }), []);
   // Settings, General: the instruction file opens for editing in the shown chat.
   const editGuidance = useCallback(() => {
