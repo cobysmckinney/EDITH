@@ -504,6 +504,10 @@ try {
     await clickBot('dialog[open] .text-button');
     await until("!document.querySelector('dialog[open]') && !!document.querySelector('.avatar-colors [aria-label=Mint][aria-pressed=true]')");
     assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Research');
+    assert.ok(await js(`(() => {
+      const path = where => document.querySelector(where + ' .bot-avatar path')?.outerHTML;
+      return path('.avatar-preview') === path('.bot-starters [aria-pressed=true]');
+    })()`), 'the starter shows its customized face');
     await shot('bot-new');
   }
   const clickBot = async selector => {

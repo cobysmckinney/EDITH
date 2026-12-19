@@ -21,7 +21,7 @@
     "src/desktop/renderer/AvatarPicker.jsx": "96f75925e6cb9ce887e3bb85d4f7febc9652a7af629c22eb45d2bfa9e77d546d",
     "src/desktop/renderer/BotAvatar.jsx": "beacc29961ed221602a9dc34c9e058a37a31e14a384e5bacdb31bb2055068db6",
     "src/desktop/renderer/BotChat.jsx": "258b54cc5b2ccde214fa2c2f78fbf04ea3e5150f6827dfe54146e6b69909ac13",
-    "src/desktop/renderer/BotEditor.jsx": "fbbbd5602d7ccf5c12c3712333fd5d25b02b58eedadae46e05deb3043cb501be",
+    "src/desktop/renderer/BotEditor.jsx": "b955525b3cb72c80ec92196c2084595312c8dc362d69a54a6e4c1516ce865392",
     "src/desktop/renderer/BotsPage.jsx": "8a1919eea92388f9a51ebeb426fb896e35c6004c0b356158f41f090e87e5a7a4",
     "src/desktop/renderer/BrowserPanel.jsx": "c6891cc972f59173e44b4d90a7e3316c071f4ee9308ad8f83a45ac6e0b03e293",
     "src/desktop/renderer/ChangesPage.jsx": "e09334067538b3623908a0000474ac0a8e6bdfc86fd0307854d4ca54aa87b341",
@@ -149,7 +149,7 @@
   },
   "outputs": {
     "assets/index.css": "47fe1d098da83aca25fb3df3eb020db23315f40de9ed2e6178ad69229c069c0d",
-    "assets/index.js": "7f10375d1a14b90d91af1ebf2a84fd232c0f0cda45a0064e60fbad6979142b31",
+    "assets/index.js": "3276d848a51a17c33074ca4c90f66a5d53aaff628a7df5dc723d26ab86199d4d",
     "assets/orion-mark.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "77cf01501c9de5488c09a5a70e69873a3449ae667ae6a3638acc02fa67382e31"

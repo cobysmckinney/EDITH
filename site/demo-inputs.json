@@ -30,7 +30,7 @@
     "src/desktop/renderer/AvatarPicker.jsx": "96f75925e6cb9ce887e3bb85d4f7febc9652a7af629c22eb45d2bfa9e77d546d",
     "src/desktop/renderer/BotAvatar.jsx": "beacc29961ed221602a9dc34c9e058a37a31e14a384e5bacdb31bb2055068db6",
     "src/desktop/renderer/BotChat.jsx": "258b54cc5b2ccde214fa2c2f78fbf04ea3e5150f6827dfe54146e6b69909ac13",
-    "src/desktop/renderer/BotEditor.jsx": "fbbbd5602d7ccf5c12c3712333fd5d25b02b58eedadae46e05deb3043cb501be",
+    "src/desktop/renderer/BotEditor.jsx": "b955525b3cb72c80ec92196c2084595312c8dc362d69a54a6e4c1516ce865392",
     "src/desktop/renderer/BotsPage.jsx": "8a1919eea92388f9a51ebeb426fb896e35c6004c0b356158f41f090e87e5a7a4",
     "src/desktop/renderer/BrowserPanel.jsx": "c6891cc972f59173e44b4d90a7e3316c071f4ee9308ad8f83a45ac6e0b03e293",
     "src/desktop/renderer/ChangesPage.jsx": "e09334067538b3623908a0000474ac0a8e6bdfc86fd0307854d4ca54aa87b341",
@@ -156,9 +156,9 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-lBVlQYjD.js": "b72a886c956355510ddaa0c9338b667b48a3a7e86b210b9710df2d361f55dd6d",
+    "assets/index-COB-nSu1.js": "63df88738778d989cbed9c6a6100258dc7f3aaacb5340e9a787e5d9ffe8f2acd",
     "assets/index-mrao8ZsI.css": "a94089bfcb39fae95d00561c968c0437bfc6532ff38fa3c9ed4e4afa66327a39",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "4d23ad276b80dd19a59c083afe1622a7957583d6d12366bb6c515b9f7ae35d4a"
+    "index.html": "4a56b3705ef5b5b5d37102c4b10c9281f5c5e08f7659a2f0bfb261ade1d95d51"
   }
 }

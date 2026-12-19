@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { EditorDialog, EditorForm, useFields, useSubmission } from './EditorForm.jsx';
@@ -21,22 +21,25 @@ function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
 }
 
 function Starters({ starters, form, onChoose }) {
-  const drafts = useRef(new Map());
+  const [saved, setSaved] = useState({});
   const selected = form.label ?? 'Custom';
+  const drafts = { ...saved, [selected]: form };
   // Trying another template keeps what you typed and the face you made.
   // Share the computer and approval choices across the whole editor.
   const choose = starter => {
     if (selected === starter.label) return;
-    drafts.current.set(selected, form);
-    const { label, name, instructions, look } = drafts.current.get(starter.label) ?? starter;
+    setSaved(drafts);
+    const { label, name, instructions, look } = drafts[starter.label] ?? starter;
     onChoose({ label, name, instructions, look });
   };
   return <div className="bot-starters" role="group" aria-label="Start with">
-    {starters.map(starter => <button type="button" key={starter.label} aria-pressed={selected === starter.label}
-      onClick={() => choose(starter)}>
-      {starter.name ? <BotAvatar look={starter.look} size={30} /> : <Icon name="plus" size={19} />}
-      {starter.label}
-    </button>)}
+    {starters.map(starter => {
+      const look = drafts[starter.label]?.look ?? starter.look;
+      return <button type="button" key={starter.label} aria-pressed={selected === starter.label} onClick={() => choose(starter)}>
+        {starter.name || look !== starter.look ? <BotAvatar look={look} size={30} /> : <Icon name="plus" size={19} />}
+        {starter.label}
+      </button>;
+    })}
   </div>;
 }
 
