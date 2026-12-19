@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { writeWholeFile } from "../core/store.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { backgroundWanted, enableBackground, runningDaemon } from "../scheduler-daemon.js";
-import { HIDDEN_FLAG, hasTray, trayPlace } from "./tray-host.js";
+import { HIDDEN_FLAG, HIDDEN_RESTART_FLAG, startsHidden, hasTray, trayPlace } from "./tray-host.js";
 import { windowsSystemTool } from "../windows-system.js";
 
 export const ENTRY_NAME = "Orion scheduler";
@@ -105,6 +105,15 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
     if (!keepApproval && found.approved) await reg(["delete", APPROVED_KEY, "/v", found.name, "/f"]);
   }
   return {
+    async disabledAtSignIn(expected) {
+      if (isStartupDisabled(await read(APPROVED_KEY, name))) return true;
+      if ((await machineEntry(expected))?.switchedOffElsewhere) return true;
+      for (const previous of names.slice(1)) {
+        const found = await userEntry(previous);
+        if (found?.switchedOffElsewhere && commandRunsThisInstall(found.command, root, "win32")) return true;
+      }
+      return false;
+    },
     async read(expected) {
       const machine = await machineEntry(expected);
       if (machine) return machine;
@@ -289,7 +298,15 @@ export function createSignInStart({ platform = process.platform, node = readEnv(
     return changed;
   }
 
-  return { status, startNow, repair };
+  // HKLM sign-in may still invoke the launcher when only this user's
+  // startup entry is disabled. Check before starting the scheduler. A hidden
+  // restart is a continuation of an already running app.
+  async function shouldSkipSignIn(argv = process.argv) {
+    if (platform !== "win32" || !command || !startsHidden(argv) || argv.includes(HIDDEN_RESTART_FLAG)) return false;
+    return entry.disabledAtSignIn(entry.expected(command));
+  }
+
+  return { status, startNow, repair, shouldSkipSignIn };
 }
 
 // Remove only a launcher belonging to the copy being uninstalled.

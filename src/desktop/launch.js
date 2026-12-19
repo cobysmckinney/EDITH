@@ -15,7 +15,7 @@ import { elevatedPowerShellHost, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, pow
 import { asNodeEnvironment, isElectronExecutable } from '../launcher-executable.js';
 import { deleteEnv, envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
-import { HIDDEN_FLAG } from './tray-host.js';
+import { HIDDEN_FLAG, HIDDEN_RESTART_FLAG } from './tray-host.js';
 
 const require = createRequire(import.meta.url);
 const projectDirectory = fileURLToPath(new URL('../../', import.meta.url));
@@ -701,7 +701,7 @@ function existingDirectory(read) {
 // restart into an update, src/desktop/tray-host.js).
 export function relaunchCommand({ node, root, hidden = false, cwd = () => process.cwd(), env = process.env }) {
   const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
-  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG] : [])],
+  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG, HIDDEN_RESTART_FLAG] : [])],
     isElectronExecutable(node) ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 

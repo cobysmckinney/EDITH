@@ -65,6 +65,11 @@ test("a matching sign-in entry is removed only after uninstall is confirmed", as
   const accepted = await run(fixture, ["--yes"], { removeSignIn });
   assert.equal(accepted.code, 0, accepted.output);
   assert.deepEqual(calls, [fixture.root]);
+
+  const elevated = installed();
+  const admin = await run(elevated, ["--yes"], { platform: "win32", elevated: true, removeSignIn, later: () => {} });
+  assert.equal(admin.code, 0, admin.output);
+  assert.deepEqual(calls, [fixture.root, elevated.root], "an elevated uninstall cleans this account’s matching entry");
 });
 
 test("uninstall removes the shortcut, runtime, command and install folder and keeps ~/.edith", async () => {
@@ -361,8 +366,10 @@ test("when nobody approves, the update task is left with the command that remove
 
 test("when nobody approves, the Program Files parts are left and the uninstall says how to remove them", async () => {
   const fixture = programFilesCopy();
+  let removed = false;
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
-    elevate: async () => ({ approved: false }) });
+    removeSignIn: async () => { removed = true; }, elevate: async () => ({ approved: false }) });
+  assert.equal(removed, false, "a declined administrator step preserves registration");
   assert.equal(code, 1, output);
   assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+HKLM:\\SOFTWARE\\Wingman\n\s+Remove them from an administrator PowerShell/);
   assert.match(output, /Orion was partly removed; its install folder needs an administrator/);

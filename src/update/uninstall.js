@@ -599,11 +599,6 @@ export async function runUninstall(args = [], options = {}) {
   if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
     try { process.chdir(home); } catch { /* stays where it is */ }
   }
-  let signInFailed = false;
-  if (!runsAsAdministrator) {
-    try { await (options.removeSignIn ?? removeUserSignInEntry)({ root, home, env, platform }); }
-    catch (error) { signInFailed = true; write(`Could not remove the sign-in entry (${error.message}).`); }
-  }
   const outcome = removePlanned(plan, { env, platform, remove: options.remove, unlink: options.unlink, later: options.later, walk: !runsAsAdministrator });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
   for (const path of outcome.deferred) write(`Windows still had ${path} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
@@ -632,6 +627,13 @@ export async function runUninstall(args = [], options = {}) {
     }
   }
   const leftForAdmin = left.some((item) => item.installFolder);
+  // Leave startup intact if the installation stays. Even in an elevated
+  // window the only per-user value removed is this account's matching entry.
+  let signInFailed = false;
+  if (!leftForAdmin && !outcome.failed.some(item => item.path === root)) {
+    try { await (options.removeSignIn ?? removeUserSignInEntry)({ root, home, env, platform }); }
+    catch (error) { signInFailed = true; write(`Could not remove the sign-in entry (${error.message}).`); }
+  }
   if (signInFailed || outcome.failed.length || leftForAdmin) {
     write(`Orion was partly removed; ${leftForAdmin ? "its install folder needs an administrator (see above)" : "the lines above say what is left"}.`);
     return 1;

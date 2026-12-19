@@ -139,7 +139,7 @@ test('"Restart to update" with the runtime runs the launcher as Node, which star
   // From the tray, the new release starts hidden in it too (#776), on the same runtime.
   const [hiddenFile, hiddenArgs] = relaunchCommand({ node: electron, root: join("C:", "Orion"), hidden: true, cwd: () => tmpdir(), env: { PATH: "x" } });
   assert.equal(hiddenFile, electron);
-  assert.deepEqual(hiddenArgs, [join("C:", "Orion", "src", "main.js"), "desktop", "--detach", "--hidden"]);
+  assert.deepEqual(hiddenArgs, [join("C:", "Orion", "src", "main.js"), "desktop", "--detach", "--hidden", "--tray-restart"]);
 });
 
 test("the sign-in entry's --hidden goes along when the desktop is left to another runtime", async () => {
