@@ -7,7 +7,7 @@ import { DictationButton } from './Dictation.jsx';
 import { useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { mayTakeFocus } from './focus-policy.js';
 import { finishDictation, insertDictation } from './dictation-recorder.js';
-import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
+import { ANSWER_PLACEHOLDER } from '../../approval-wording.js';
 import { acceptsAttachments } from '../../message-input.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, mergeAttachments, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
@@ -73,29 +73,6 @@ function Suggestions({ items, highlighted, choose }) {
 // While a task runs, plain text is a follow-up for it (onUpdate); "/btw
 // question" asks a side question at any time (onSide), answered in the side
 // panel: sideOpen says it is showing, and Escape closes it (onCloseSide).
-// How the chat approves changes; switchable while a task runs. One name
-// for each, here and in Settings, with what it does (board M4); the names
-// live in src/approval-wording.js.
-export const MODES = Object.entries(MODE_NAMES).map(([id, { label, description }]) => ({ id, label, description }));
-
-// The mode chip: the chat's mode by name, and a menu that says what each does.
-function ModeChip({ mode, onMode }) {
-  const { open, setOpen, root, trigger, act } = useMenu();
-  if (!mode) return null;
-  const current = MODES.find(item => item.id === mode) ?? MODES[0];
-  return <div className="tool-menu-root" ref={root}>
-    <button ref={trigger} id="mode-chip" type="button" className={`mode-chip mode-${current.id}`} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`How much Orion asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
-      <Icon name="shield" size={16} />{current.label}<Icon name="chevron" size={14} /></button>
-    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How often the bot asks before acting" onKeyDown={onMenuKeys}>
-      <p className="tool-menu-head caption">This session</p>
-      {MODES.map(item => <MenuItem key={item.id} role="menuitemradio" aria-checked={item.id === current.id} autoFocus={item.id === current.id}
-        className={`header-menu-item mode-option mode-${item.id}`} onClick={act(() => { if (item.id !== current.id) onMode(item.id); })}>
-        <span>{item.label}<small>{item.description}</small></span>{item.id === current.id && <Icon name="check" size={16} />}
-      </MenuItem>)}
-    </div>}
-  </div>;
-}
 
 // The last part of a folder path ("C:" for a drive root).
 function folderName(path) {
@@ -145,7 +122,7 @@ function FolderChip({ folder, locked }) {
 // recall; read when an arrow is pressed, not on every streamed frame.
 // onUnsent(text, attachments): a send that failed after this box went away
 // (another chat was shown) hands its message back that way.
-export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND, profiles, botId,
+export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, recipient = BRAND, profiles, botId,
   done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
   // Live words are a preview. Only a finished recording changes the draft
@@ -427,7 +404,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       {canInvite && <IconButton id="invite-bot" label="Invite a bot" title="Invite a bot to this message (type @)" aria-haspopup="listbox"
         aria-expanded={Boolean(active && suggestions.length)} disabled={invited.length >= Math.min(MAX_INVITES, peers.length)}
         onMouseDown={event => event.preventDefault()} onClick={() => active ? dismissBots() : insertBot()}>@</IconButton>}
-      <ModeChip mode={mode} onMode={onMode} />
+      <span id="mode-chip" className="mode-chip mode-auto" title="Orion asks before sensitive actions"><Icon name="shield" size={16} />Works on its own</span>
       <FolderChip folder={folder} locked={waiting || busy} />
       <div className="composer-actions hstack">
         {model}

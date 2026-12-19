@@ -9,23 +9,14 @@ import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
 import { MAX_NAME_CHARS, MAX_PROMPT_CHARS } from '../../schedule-spec.js';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
-import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { DEFAULT_MISSION, briefingTask, editorForm, starterProfiles } from './bot-editor.js';
-
-function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
-  return <Field label="Approval mode for unattended runs" hint={UNATTENDED_MODE_NOTES[value]}>
-    <select id={id} value={value} onChange={event => onChange(event.target.value)}>
-      {JOB_APPROVAL_MODES.map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
-    </select>
-  </Field>;
-}
 
 function Starters({ starters, form, onChoose }) {
   const { label, name, instructions, look } = form;
   const selected = label ?? 'Custom';
   const drafts = { ...form.templates, [selected]: { label, name, instructions, look } };
   // Trying another template keeps what you typed and the face you made.
-  // Share the computer and approval choices across the whole editor.
+  // Share the computer choices across the whole editor.
   const choose = starter => {
     if (selected === starter.label) return;
     const { label, name, instructions, look } = drafts[starter.label] ?? starter;
@@ -83,7 +74,7 @@ export function BotEditor({ entry, draft, duplicate, profiles, limits, onSave, o
         <span role="status">Draft restored</span>
         <Button small variant="text" onClick={() => { setForm(initial); setRestored(null); }}>Start over</Button>
       </div>}
-      {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
+      {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, skills and memory. Messages and scheduled tasks stay with the original bot.</p>}
       <div className="bot-form">
         <div className="bot-fields">
           <Field label="Bot name">
@@ -99,10 +90,6 @@ export function BotEditor({ entry, draft, duplicate, profiles, limits, onSave, o
               description={firstTask ? 'Local time · Read and summarize' : 'Only when you ask'} />
             {firstTask && <input aria-label="Daily brief time" type="time" required {...input('time')} />}
           </div>}
-          <details><summary>Run instructions · {MODE_NAMES[form.approvalMode].label}</summary>
-            <ApprovalMode value={form.approvalMode} onChange={approvalMode => change({ approvalMode })} />
-            <p className="page-note">Applies when you run the bot’s instructions in the background. Each scheduled task has its own approval mode.</p>
-          </details>
           {creating && <details>
             <summary>Local computer · {form.computer.ownFolder && form.computer.ownBrowser ? 'Separate folder and browser' : 'Customize'}</summary>
             <ComputerOptions settings={form.computer} onChange={computer => change({ computer })} />
@@ -194,31 +181,23 @@ export function Computer({ bot, onSave }) {
 
 // An existing bot's original mission can still run on a schedule. Only
 // that schedule uses the profile's instructions and can return to manual.
-export function TaskEditor({ owner, entry, choices, onOwner, onSave, onCancel }) {
+export function TaskEditor({ owner, entry, onSave, onCancel }) {
   const { lookFor } = useBotProfiles();
   const mission = entry?.type === 'bot';
   const item = entry?.item;
   const health = isHealthJob(item);
   const { values: form, input, change } = useFields(() => entry ? editorForm(entry, lookFor)
-    : { ...DEFAULT_WHEN, name: '', instructions: '', approvalMode: 'ask' });
+    : { ...DEFAULT_WHEN, name: '', instructions: '', approvalMode: 'auto' });
   const schedule = scheduleFrom(form);
   const convert = !mission && form.learns;
-  const missing = choices && !choices.some(bot => bot.id === owner.id);
   const submit = () => onSave({ name: form.name.trim(), prompt: form.instructions.trim(), schedule,
     approvalMode: health ? undefined : form.approvalMode }, convert);
   return <EditorForm className="bot-editor" onSubmit={submit} onCancel={onCancel} submitLabel={convert ? 'Save as a bot' : entry ? 'Save changes' : 'Schedule task'}>
     <div className="bot-section-head profile-header">
-      {choices && (missing || choices.length > 1) ? <div className="task-owner inline-row">
-        {!missing && <BotAvatar id={owner.id} size={34} />}
-        <select aria-label="Bot" value={missing ? '' : owner.id} required onChange={event => onOwner(choices.find(bot => bot.id === event.target.value))}>
-          {missing && <option value="" disabled>Choose another bot</option>}
-          {choices.map(bot => <option key={bot.id} value={bot.id}>{bot.qualifiedName ?? bot.name}</option>)}
-        </select>
-      </div> : <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>}
+      <h2><BotAvatar id={owner.id} size={34} />{owner.name}</h2>
       <span className="row-sub">{mission ? 'Run bot instructions' : entry ? 'Edit task' : 'New task'}</span>
     </div>
     <div className="bot-fields">
-      {missing && <p role="status" className="page-warning">{owner.name} is no longer available. Choose another bot to keep this task.</p>}
       {mission ? <p className="row-text">{item.mission}</p> : <>
         <Field label="Task name">
           <input {...input('name')} maxLength={MAX_NAME_CHARS} required pattern=".*\S.*" autoFocus
@@ -231,7 +210,6 @@ export function TaskEditor({ owner, entry, choices, onOwner, onSave, onCancel })
       </>}
       <WhenFields form={form} input={input} allowManual={mission} schedule={schedule} item={item} />
       {item && !item.enabled && item.schedule && <p className="page-warning">This schedule is paused.</p>}
-      {!health && !mission && <ApprovalMode id="task-approval-mode" value={form.approvalMode} onChange={mode => change('approvalMode', mode)} />}
       {!mission && canBecomeBot(item) && <Toggle id="bot-learns" label="Make this task a bot" checked={Boolean(convert)}
         onChange={learns => change('learns', learns)} description="Give this task its own profile and notebook. Past runs stay available. You can’t undo this." />}
     </div>

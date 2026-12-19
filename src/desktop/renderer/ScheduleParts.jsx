@@ -3,10 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Button, ConfirmButton, Field, Toggle, useLoader, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
-import { useSubmission } from './EditorForm.jsx';
 import { IconButton } from './Icons.jsx';
 import { MAX_INTERVAL_DAYS, MIN_INTERVAL_MINUTES, MINUTES_PER_UNIT } from '../../schedule-spec.js';
-import { schedulerNotice, schedulePreview, describeSchedule, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
+import { schedulerNotice, schedulePreview, describeSchedule, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
 import { refusedStepsLine } from '../../approval-wording.js';
@@ -75,24 +74,15 @@ export function ScheduleFileNotice({ notice }) {
 // Only schedules need a background host. A message-only bot does not.
 export function SchedulerLine({ scheduler, background, count = 0 }) {
   const notice = schedulerNotice(scheduler, background);
-  const [dismissed, setDismissed] = useState(() => backgroundOfferDismissed());
-  const close = () => { dismissBackgroundOffer(); setDismissed(true); };
-  const { submit: turnOn, saving, error } = useSubmission(async () => { await api.autostart.set(true); close(); });
   if (!scheduler) return null;
   if (scheduler.blocked || scheduler.runsDisabled) return <p className="page-warning" role="status">{notice.text}</p>;
-  if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="bots" anchor="scheduling" /></p>;
+  if (!scheduler.enabled) return <p className="page-note">{notice.text} <SettingsLink tab="behavior" anchor="scheduling" /></p>;
   if (!count) return null;
   return <>
     <details className="scheduler-note page-note" open={notice.tone === 'warning'}>
       <summary>{notice.text}</summary>
       <p>{notice.details} Each run saves a report and sends a notification. {background?.supported && <SettingsLink tab="general" anchor="window" />}</p>
     </details>
-    {!dismissed && offerBackground(background, count) && <div className="background-offer wrap-row" role="status">
-      <span>{backgroundOfferText(background)}</span>
-      <Button variant="primary" small disabled={saving} onClick={turnOn}>Turn on</Button>
-      <Button small disabled={saving} onClick={close}>Not now</Button>
-      {error && <span className="form-error" role="alert">{error}</span>}
-    </div>}
   </>;
 }
 
@@ -147,10 +137,10 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
       <dt>Workspace</dt><dd>{job.workspace}</dd>
     </dl>}
     {bot || hasRuns ? <section className="bot-section">
-      <h3>Recent runs</h3>
+      <h3>Recent reports</h3>
       {hasRuns
         ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={`${run.taskId ?? item.id}-${run.started ?? index}`} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
-        : <p className="row-text">No runs yet.</p>}
+        : <p className="row-text">No reports yet.</p>}
     </section> : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
   </>;
 }
@@ -191,7 +181,7 @@ export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
       {changed && (changes
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
         : <Button small onClick={() => setChanges(true)}>View notebook changes</Button>)}
-      {run.session && <Button small onClick={() => onOpenSession(run.session)} title="Review each step and its result">Open run details</Button>}
+      {run.session && <Button small onClick={() => onOpenSession(run.session)} title="Review each step and its result">Open report details</Button>}
     </div>}
   </li>;
 }

@@ -106,7 +106,6 @@ function UpdateDetails({ view }) {
     <dl className="update-facts">
       <div><dt>Build</dt><dd><code>{releaseDetails(current, view.channel)}</code>{current.checkout && ' (git checkout)'}</dd></div>
       {current.releasedAt && <div><dt>Released</dt><dd>{day(current.releasedAt)}</dd></div>}
-      <div><dt>Release server</dt><dd><code>{view.server}</code></dd></div>
       <div><dt>Last checked</dt><dd>{view.checkedAt ? `${day(view.checkedAt)}, ${time(view.checkedAt)}` : 'Not yet since Orion started'}</dd></div>
       {last && <div><dt>Last update</dt><dd>{last.ok
         ? <>{last.version ? `Orion ${displayVersion(last.version)}` : 'A release'} {last.to && <code>{shortCommit(last.to)}</code>} downloaded {day(last.at)}</>

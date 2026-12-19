@@ -74,18 +74,6 @@ export function whenFromSchedule(spec) {
   return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
 }
 
-// --- The scheduler line and the background offer ------------------------------
-
-const OFFER_KEY = 'orion.backgroundOffer';
-
-// The offer is made once: dismissing it (or turning it on) keeps it away.
-export function backgroundOfferDismissed(storage = globalThis.localStorage) {
-  return readStoredText(OFFER_KEY, null, storage) === 'dismissed';
-}
-export function dismissBackgroundOffer(storage = globalThis.localStorage) {
-  writeStoredText(OFFER_KEY, 'dismissed', storage);
-}
-
 function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : '';
 }
@@ -122,29 +110,6 @@ function trayPlace(background) {
   return background && typeof background === 'object' ? text(background.tray) : '';
 }
 
-// The sign-in switch as Settings, General shows it: { label, description }.
-// With a tray it starts Orion there (#776); without one, the background scheduler.
-export const TRAY_SWITCH_LABEL = 'Start Orion in the tray at sign-in';
-export function backgroundSwitchText(status) {
-  const state = status && typeof status === 'object' ? status : {};
-  const place = trayPlace(state);
-  const label = place ? TRAY_SWITCH_LABEL : 'Run scheduled tasks when Orion is closed';
-  if (!status) return { label, description: '' };
-  if (!state.supported) return { label, description: text(state.reason) || 'Not available here.' };
-  if (state.enabled && state.switchedOffElsewhere) return { label, description: 'Switched off in the system\'s startup apps; turn it on there, or off and on here.' };
-  return { label, description: place
-    ? `Orion starts in ${place} when you sign in so scheduled tasks can run before you open the window.`
-    : 'Start the scheduler when you sign in or close Orion. Otherwise scheduled tasks wait until you open Orion.' };
-}
-
-// The offer beside a list of tasks or bots (offerBackground).
-export function backgroundOfferText(background) {
-  return trayPlace(background)
-    ? 'Start Orion in the tray when you sign in? Scheduled tasks then run after a restart too, before you open Orion.'
-    : 'Run scheduled tasks when Orion is closed? Orion then starts a background scheduler when you sign in.';
-}
-
-// Details stay behind the scheduler status. Only offer controls this host has.
 function whileClosed(background) {
   const place = trayPlace(background);
   const closing = place ? `With active schedules, Orion stays in ${place} when you close the window. ` : '';
@@ -154,8 +119,7 @@ function whileClosed(background) {
   if (background?.enabled) return place ? closing + 'It also starts there when you sign in.'
     : 'The background scheduler starts when you sign in and runs tasks after you close Orion.';
   const waiting = place ? 'After you sign in, tasks wait for Orion to open.' : 'Tasks wait until you open Orion.';
-  const setting = background?.supported ? ` To start automatically, turn on “${backgroundSwitchText(background).label}”.` : '';
-  return `${closing}${waiting} A missed task runs once when Orion opens.${setting}`;
+  return `${closing}${waiting} A missed task runs once when Orion opens.`;
 }
 
 // One line about whether scheduled tasks will run, with a tone for styling.
@@ -176,12 +140,6 @@ export function schedulerNotice(scheduler, background = null) {
     : 'Another Orion window or terminal runs scheduled tasks.';
   const warning = background?.enabled && background.switchedOffElsewhere;
   return { tone: warning ? 'warning' : 'note', text: host, details: whileClosed(background) };
-}
-
-// Whether to offer turning on "Run when Orion is closed" beside a list of
-// tasks or bots: there is something to run, it is off and it can be on.
-export function offerBackground(background, count) {
-  return Boolean(background && background.supported && !background.enabled && count > 0);
 }
 
 // The schedule file problem reported by the main process, if any.
