@@ -1,1 +1,0 @@
-In compact windows, keep search and the section list in reach while you scroll through Settings. Save confirmations and errors stay beside the Settings title. On very short screens, scroll the whole page to make room for the controls.

@@ -1,6 +1,6 @@
 # Getting started
 
-Orion is a general-purpose AI agent: you describe a task in plain words, and it does the work on this computer, showing each step as it goes. It can research a question, work on a website in its own browser, read and write files, make documents, and do jobs on a schedule.
+Start with **Orion**, your main bot. Ask it to research a question, use its browser, work with files or prepare a document. You can keep using one bot or create specialists for recurring work.
 
 ## Your first message
 
@@ -16,15 +16,19 @@ Attach files with the clip below the message box, or drop them on it. To let Ori
 
 ## When Orion asks
 
-A new install starts in **Asks first**: before Orion changes anything (writes a file, runs a command, sends something), a card above the message box says what it wants to do and waits for you. See [How much Orion asks](how-much-it-asks.md).
+A new installation starts in **Asks first**. If Orion needs your approval, a card above the message box explains what will change. Read it before you decide. See [How much Orion asks](how-much-it-asks.md).
 
 ## Where things are
 
-- **Orion** can handle all your messages. Choose **New bot** if you want a specialist with its own instructions.
-- Select a bot to return to its messages and draft. You can message one bot while another works.
+- Choose **New bot** and enter a name. You can start from Inbox, Writing, Research or Briefing. Pick a face, adjust the instructions and select **Create bot**.
+- Select a bot to return to your messages and draft. To find one quickly, press **Ctrl+Shift+K** (**Command+Shift+K** on Mac), type its name and press Enter. You can message one bot while another works.
 - Type **@** in a message to invite up to four other bots. They share findings on a board for that message. The bot you started with gives you one answer. Open the steps beside it to read the posts.
 - **Manage bots** lets you edit profiles, review notebooks and [schedule work](do-a-task-regularly.md).
 - **History** brings back earlier work and shows requests that need an answer first.
-- **Tools** opens Upcoming, Skills and Memory. **Help** and **Settings** are at the foot of the sidebar.
+- **Tools** opens Upcoming, Skills and Memory. Look for **Help** and **Settings** at the bottom of the sidebar.
 
-To see the four-step tour again, open Settings, Updates and choose **Take the tour**. Type `/` in the message box for the commands.
+## Find a setting
+
+Open **Settings** and type a few words in **Find a setting**. Try “dark mode” or “notifications”. Press Enter to open the first match. For one bot’s profile, schedule or local folder, select the bot first and open **Settings → Bots and tasks**.
+
+In **Settings → Updates**, use **Feature guide** to jump to a topic or **Take the tour** to replay the introduction. Type `/` in the message box for the commands.

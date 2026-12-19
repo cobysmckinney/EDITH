@@ -1,1 +1,0 @@
-Press Ctrl+Shift+K (Cmd+Shift+K on Mac) to find a bot by name, @handle or instructions. Use the arrow keys and Enter to switch. Exact name matches come first. The list keeps the selected bot in view, even after you clear a search.

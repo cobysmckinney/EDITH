@@ -1,4 +1,4 @@
-Choose from 15 avatar colors or use the color wheel and a hex code.
-Try Bloom, Spark and Heart, or customize any of the 11 shapes. Adjust
-width, roundness, taper, slant and tilt while watching your bot work.
-Existing bots keep their colors. Pale faces get dark eyes.
+Choose New bot and enter a name, or start with Inbox, Writing, Research
+or Briefing. Compare faces with 11 shapes, 15 colors, custom sliders and
+a color wheel. The eyes move as the bot works. Turn motion off in Settings
+under General.

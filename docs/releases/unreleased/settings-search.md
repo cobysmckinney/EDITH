@@ -1,1 +1,5 @@
-Press Ctrl+, (Command+, on Mac) to search all Settings. Try “dark mode” or “launch at login”. Common typos work too. Escape from an empty Settings or History search returns to your bot. Preview themes and avatar motion in General. Under Bots and tasks, edit one bot or manage schedules for all bots. Background startup prompts appear only for scheduled work. Updates shows highlights with a link to the full notes. Controls wrap at high zoom.
+Press Ctrl+, (Command+, on Mac) to search Settings. Try “dark mode” or
+“launch at login”. Bots and tasks has shortcuts for the selected bot and
+controls for all bots. Save progress stays beside the title. You can
+correct a value while it’s saving. Usage marks missing estimates with a
+dash. Updates includes a Feature guide.

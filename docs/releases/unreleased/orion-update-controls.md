@@ -1,1 +1,0 @@
-Settings and the sidebar now share update progress. Clicking Restart, Try again or Install in both places sends a single request. If a bot is still working, you can retry after it finishes without bringing an old draft back on your next launch.

@@ -1,7 +1,4 @@
-Choose Tasks beside a bot’s name to give it several scheduled tasks
-or none. Set the instructions, timing and approval mode for each.
-Pause a task with its switch or open Runs for reports. Manage bots
-shows all tasks together. Upcoming shows what runs next. Select a
-notification to open the corresponding bot, run or task. Existing
-schedules stay in place. Independent tasks appear under Orion.
-The Briefing starter adds a daily brief at a time you choose.
+Open Tasks beside a bot’s name to schedule work. Choose instructions,
+timing and approvals for each task, then check the next run in local time.
+Briefing offers a daily summary. Upcoming shows tasks across bots. Removing
+a schedule keeps the bot.

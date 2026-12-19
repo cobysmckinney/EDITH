@@ -1,1 +1,0 @@
-Removing a bot invitation or closing the picker with Escape keeps your place in the draft. When you use the @ button inside a quote or code block, the invitation goes above the message so the example stays intact.

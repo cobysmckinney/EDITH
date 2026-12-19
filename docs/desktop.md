@@ -93,7 +93,9 @@ A reply whose tools created, changed, moved, copied or downloaded files lists th
 
 Activity and diagnostics, in the bot's ⋯ menu, opens a drawer: what Orion did (the live log) first, then how full the context window is, token usage for the conversation, today and recent days, and debug packs. "Show reasoning in replies" there (or `/thinking`) opens reasoning by default. Debug packs save themselves when something fails; Save snapshot adds one now and Open shows `~/.orion/debug` (see [Troubleshooting](troubleshooting.md)).
 
-**Show usage and cost** (Settings, Bots and tasks, Messages and History) adds token figures to each finished reply's summary line and to Usage in the bot's ⋯ menu. It is off in a new installation and on in one that had Orion before; when it is off, token and cost figures appear only in Settings and the Activity drawer. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.orion/usage.json`.
+Turn on **Show usage and cost** under **Settings → Bots and tasks → Messages and History** to see token counts under replies and in the bot’s ⋯ menu. This setting is off on new installations. Settings and the Activity drawer always offer usage details.
+
+Add token prices in **Settings → Advanced → Model details** for estimates. A dash means some requests in the total had no prices. A complete estimate of zero shows $0.00. The `/usage` command shows tokens for the last request, the conversation, today and the last 7 and 30 days, including the cached share. Daily totals are kept in `~/.orion/usage.json`.
 
 ## Orion's browser
 

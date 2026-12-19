@@ -1,1 +1,0 @@
-The command menu starts with the current task. Use `/task new` to move on while keeping earlier messages. On desktop, `/resume` reopens saved work with its bot and `/schedule` opens that bot’s Tasks. Removing a schedule keeps the bot, its notebook and its other tasks.

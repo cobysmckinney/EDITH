@@ -1,5 +1,5 @@
-Look for Orion’s silver orbit on your desktop, in the taskbar and
-on the website. Your bots, schedules, files and settings carry over.
-Use `orion` in a terminal. Existing installations keep their data folders,
-shortcuts and earlier command names. Setup preserves other programs that
-already use the Orion name.
+Look for Orion’s silver orbit. Existing messages, settings, files and
+command names carry over. Work with Orion or choose a specialist in the
+sidebar. Each bot keeps its own draft. Find a bot with Ctrl+Shift+K or
+switch with Ctrl+1 through Ctrl+9 (Command on Mac). History keeps older
+work and pending requests.
