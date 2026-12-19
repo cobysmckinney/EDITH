@@ -18,3 +18,17 @@ export function knowledgeFolders(id) {
 
 export const botKnowledge = () => scope.getStore() ?? main;
 export const withBotKnowledge = (id, run) => scope.run(knowledgeFolders(id), run);
+
+// Reuse parsed files across concurrent turns without retaining a separate
+// library in memory for every bot ever opened.
+export function botCache(create) {
+  const recent = new Map();
+  return () => {
+    const { id } = botKnowledge();
+    const value = recent.get(id) ?? create();
+    recent.delete(id);
+    recent.set(id, value);
+    if (recent.size > 8) recent.delete(recent.keys().next().value);
+    return value;
+  };
+}

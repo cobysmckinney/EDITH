@@ -7,13 +7,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync 
 import { join } from "node:path";
 import { defineStore, jsonObjectParser, writeWholeFile } from "../core/store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 import { holdsControlCharacters } from "../plain-text.js";
 
+// Original Orion paths for callers inspecting the main bot on disk.
 export const HISTORY_DIR = join(SKILLS_DIR, ".history");
 export const ARCHIVE_DIR = join(SKILLS_DIR, ".archive");
 export const LEARNING_DIR = join(CONFIG_DIR, "learning");
-const STATS_PATH = join(LEARNING_DIR, "skill-stats.json");
 export const SKILL_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 function checkName(name) {
@@ -21,8 +22,8 @@ function checkName(name) {
   return name;
 }
 
-export function skillPath(name) { return join(SKILLS_DIR, `${checkName(name)}.md`); }
-const historyDir = (name) => join(HISTORY_DIR, checkName(name));
+export function skillPath(name) { return join(botKnowledge().skills, `${checkName(name)}.md`); }
+const historyDir = (name) => join(botKnowledge().skills, ".history", checkName(name));
 const historyPath = (name, version) => join(historyDir(name), `${version}.md`);
 
 // A file written whole: a version kept in history, and the session indexes
@@ -81,7 +82,7 @@ function changeSkill(name, change) {
 function activeFile(name) {
   checkName(name);
   for (const extension of [".md", ".txt"]) {
-    const path = join(SKILLS_DIR, `${name}${extension}`);
+    const path = join(botKnowledge().skills, `${name}${extension}`);
     if (existsSync(path)) return path;
   }
   return null;
@@ -256,7 +257,8 @@ export function skillHistory(name) {
 // name, or "<name>.<number>" when a skill of that name was already archived
 // (numbers from 2; copies made by earlier versions carry a timestamp there).
 export const ARCHIVED_SKILL_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:\.(\d{1,16}))?$/;
-const archivePath = (id) => join(ARCHIVE_DIR, `${id}.md`);
+const archiveDir = () => join(botKnowledge().skills, ".archive");
+const archivePath = (id) => join(archiveDir(), `${id}.md`);
 
 function freeArchiveId(name) {
   if (!existsSync(archivePath(name))) return name;
@@ -274,7 +276,7 @@ export function archiveSkill(name, { when } = {}) {
 
 function moveToArchive(name, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
-  mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
+  mkdirSync(archiveDir(), { recursive: true, mode: 0o700 });
   const archivedAs = freeArchiveId(name);
   renameSync(current.path, archivePath(archivedAs));
   // The copies kept of the active file go with it: the archive holds the skill.
@@ -286,7 +288,7 @@ function moveToArchive(name, current) {
 // skill it restores to.
 export function listArchivedSkills() {
   try {
-    return readdirSync(ARCHIVE_DIR).filter((file) => file.endsWith(".md") && ARCHIVED_SKILL_ID.test(file.slice(0, -3))).map((file) => {
+    return readdirSync(archiveDir()).filter((file) => file.endsWith(".md") && ARCHIVED_SKILL_ID.test(file.slice(0, -3))).map((file) => {
       const id = file.slice(0, -3);
       const parsed = parseLearnedSkill(readFileSync(archivePath(id), "utf8"));
       return { id, name: ARCHIVED_SKILL_ID.exec(id)[1], description: parsed.meta?.description ?? "", meta: parsed.meta };
@@ -309,7 +311,8 @@ export function restoreArchivedSkill(id) {
 // Usage counts of built-in and hand-written skills, on the store layer: a
 // damaged file is set aside and its last good copy put back.
 const parseStats = jsonObjectParser("Not a skill statistics file.");
-const statsStore = () => defineStore({ name: "skill-stats", path: STATS_PATH, parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
+const statsStore = () => defineStore({ name: "skill-stats", path: join(botKnowledge().learning, "skill-stats.json"),
+  parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
 
 function readStats() {
   try { return statsStore().read(); } catch { return {}; }
