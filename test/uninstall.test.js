@@ -297,12 +297,12 @@ test("a real Windows .lnk that runs this copy is found through the shortcut obje
 // and the runtime there are removed as an administrator once this ends.
 function programFilesCopy() {
   const fixture = installed();
-  const programFiles = join(fixture.base, "PF");
+  const programFiles = join(fixture.base, "Program Files");
   mkdirSync(join(programFiles, "Wingman", "electron", "win32-x64-v1"), { recursive: true });
   const root = join(programFiles, "Wingman", "app");
   renameSync(fixture.root, root);
   // The update task's inbox would be in this ProgramData (none yet).
-  const programData = join(fixture.base, "PD");
+  const programData = join(fixture.base, "Shared data");
   mkdirSync(programData);
   // Program Files and ProgramData as Windows names them: stand-ins, never the environment (#945).
   return { ...fixture, root, programFiles, programData, systemFolders: { programFiles, programData } };
@@ -338,7 +338,7 @@ test("the update task's inbox is removed only when it is a folder Administrators
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
     elevate: async (options) => { asked.push(options); return { approved: true }; } });
   assert.equal(code, 0, output);
-  assert.match(output, /Update inbox \(files the update task had not used yet\) and running-copy records: \S+PD\\?\/?Wingman/);
+  assert.ok(output.includes("Update inbox (files the update task had not used yet) and running-copy records: " + join(fixture.programData, "Wingman")), output);
   const script = asked[0].script.split("\r\n");
   // The task first, so it does not start while its files go; the inbox after the install folder.
   const taskLine = script.findIndex((line) => line.includes("/delete /tn"));
@@ -371,7 +371,13 @@ test("when nobody approves, the Program Files parts are left and the uninstall s
     removeSignIn: async () => { removed = true; }, elevate: async () => ({ approved: false }) });
   assert.equal(removed, false, "a declined administrator step preserves registration");
   assert.equal(code, 1, output);
-  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+HKLM:\\SOFTWARE\\Wingman\n\s+Remove them from an administrator PowerShell/);
+  assert.ok(output.includes([
+    "Nobody approved it, so these are left in place:",
+    "  " + join(fixture.programFiles, "Wingman", "electron"),
+    "  " + fixture.root,
+    "  HKLM:\\SOFTWARE\\Wingman",
+    "  Remove them from an administrator PowerShell",
+  ].join("\n")), output);
   assert.match(output, /Orion was partly removed; its install folder needs an administrator/);
 });
 
