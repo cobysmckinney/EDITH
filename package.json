@@ -12,6 +12,7 @@
     "build:desktop": "vite build",
     "build:site": "vite build -c site/vite.config.js",
     "docs:build": "node scripts/build-docs.js",
+    "docs:check": "node --import=./test/helpers/machine-guard.js --test test/docs.test.js && node scripts/release-notes.js check",
     "site:record": "node src/desktop/launch.js site/demo/record.js",
     "release:vendored": "node scripts/bundle.js",
     "release:key": "node scripts/release-key.js",

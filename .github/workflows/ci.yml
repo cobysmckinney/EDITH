@@ -20,14 +20,13 @@ name: CI
 #   pull request. Every night the nightly (nightly.yml) runs the whole Windows
 #   suite on next three times, on both PowerShell editions, and a green
 #   nightly starts the nightly beta (release.yml).
-# - Draft pull requests and changes that only touch Markdown are skipped.
+# - Draft pull requests are skipped. For Markdown-only changes, Linux
+#   checks the manual and release notes so required jobs can still report.
 # - The Windows job waits for the Linux job, so a failing change does not
 #   also start Windows.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore:
-      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -79,12 +78,19 @@ jobs:
       # fragment (docs/releases/unreleased/, scripts/release-notes.js).
       - name: Release note
         run: node scripts/release-notes.js pr-check HEAD^1 HEAD
-      - run: npm ci
-      - run: npm test
+      - name: Check the manual and release notes
+        if: steps.classify.outputs.linux == 'false'
+        run: npm run docs:check
+      - if: steps.classify.outputs.linux != 'false'
+        run: npm ci
+      - if: steps.classify.outputs.linux != 'false'
+        run: npm test
       # Builds src/desktop/dist and site/public/demo, both from the renderer.
       - name: Build the renderer and the site demo
+        if: steps.classify.outputs.linux != 'false'
         run: npm run build
       - name: Check the committed builds match the source
+        if: steps.classify.outputs.linux != 'false'
         run: |
           stale=0
           for output in src/desktop/dist site/public/demo; do
