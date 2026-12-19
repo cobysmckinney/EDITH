@@ -5,6 +5,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fixtureHome } from "./helpers/fixture-home.js";
+
+fixtureHome("release-workflows");
 
 const root = new URL("../", import.meta.url);
 const read = (name) => readFileSync(new URL(`.github/workflows/${name}`, root), "utf8").replace(/\r\n/g, "\n");
@@ -252,6 +256,28 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   assert.deepEqual([...steps].sort((a, b) => a - b), steps);
   assert.ok(!steps.includes(-1));
   assert.match(all["deploy-site"], /gh workflow run pages\.yml --repo "\$REPO" --ref next -f dry_run=false/);
+});
+
+test("release staging and both upgrade modes run without installing checkout dependencies", async t => {
+  const upgrade = read("upgrade-e2e.yml");
+  assert.match(upgrade, /types: \[opened, synchronize, reopened, ready_for_review\]/);
+  assert.match(upgrade, /if: .* !github\.event\.pull_request\.draft/);
+  assert.match(upgrade, /mode: \[per-user, per-machine\]/);
+  for (const text of [jobs(workflows["release.yml"]).build, upgrade]) {
+    assert.doesNotMatch(text, /run: npm ci|cache: npm|release\/cache\/modules/);
+    assert.match(text, /node scripts\/release-build\.js --stage/);
+    assert.match(text, /node scripts\/release-build\.js --seal/);
+  }
+  // Exercise the actual import graphs with the checkout packages unavailable.
+  const guard = registerHooks({ resolve(specifier, context, next) {
+    const resolved = next(specifier, context);
+    assert.doesNotMatch(resolved.url, /\/node_modules\//, specifier);
+    return resolved;
+  } });
+  t.after(() => guard.deregister());
+  for (const script of ["scripts/release-build.js", "scripts/upgrade-e2e.js", "src/desktop/launch.js"]) {
+    await import(new URL(script, root));
+  }
 });
 
 test("release-manage.yml and pages.yml run the plan's commands", () => {

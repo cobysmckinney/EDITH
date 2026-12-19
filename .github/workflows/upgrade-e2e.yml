@@ -11,6 +11,7 @@ name: Upgrade test
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [next, master]
     paths:
       - 'src/update/**'
@@ -30,6 +31,7 @@ concurrency:
 
 jobs:
   upgrade:
+    if: ${{ !github.event.pull_request.draft }}
     name: 6.4 → 27.1 (${{ matrix.mode }}, windows-2025)
     runs-on: windows-2025
     timeout-minutes: 30
@@ -56,8 +58,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
+      # The harness uses Node built-ins. Staging handles the candidate's own dependencies.
       - name: Restore the desktop runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -67,12 +68,6 @@ jobs:
         run: |
           node src/desktop/launch.js --check --every-percent
           echo "RUNTIME=$(node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))")" >> "$GITHUB_ENV"
-      - name: Restore the dependencies archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: release/cache/modules
-          key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: release-modules-${{ runner.os }}-${{ runner.arch }}-
       # The candidate: this commit as a release, its scripts unsigned (the
       # test signs only manifests, with its own key), stamped 27.1.0.
       - name: Build the candidate

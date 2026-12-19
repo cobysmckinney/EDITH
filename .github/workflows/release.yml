@@ -258,16 +258,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
-      # Usually not needed: a dependencies archive a GitHub release already
-      # holds for this lockfile is reused.
-      - name: Restore the dependencies archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: release/cache/modules
-          key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: release-modules-${{ runner.os }}-${{ runner.arch }}-
+      # The build scripts use only Node built-ins. Reuse published
+      # dependencies from a signed manifest, or let staging install the
+      # production lockfile in a clean folder. No checkout install or
+      # restored ZIP is needed in the signing job.
       - name: Stage the release
         run: node scripts/release-build.js --stage --channel "$CHANNEL" --tag "$TAG" --platform win32-x64 --state release/state --expect-version "$VERSION"
       - name: Sign in to Azure (OIDC)
