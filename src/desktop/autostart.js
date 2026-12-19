@@ -64,7 +64,7 @@ function runReg(args) {
 export function registryValue(stdout, name) {
   for (const line of String(stdout ?? "").split(/\r?\n/)) {
     const match = /^\s{2,}(.+?)\s{2,}(REG_[A-Z_]+)\s{2,}(.*)$/.exec(line) ?? /^\s{2,}(.+?)\s{2,}(REG_[A-Z_]+)\s*$/.exec(line);
-    if (match && match[1] === name) return { type: match[2], data: (match[3] ?? "").trim() };
+    if (match && match[1].toLowerCase() === name.toLowerCase()) return { type: match[2], data: (match[3] ?? "").trim() };
   }
   return null;
 }
@@ -85,11 +85,12 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
     const approved = await read(APPROVED_KEY, valueName);
     return { name: valueName, command: value.data, approved, switchedOffElsewhere: isStartupDisabled(approved) };
   }
-  async function machineEntry(expected) {
+  function belongsHere(found) {
+    return found && commandRunsThisInstall(found.command, root, "win32");
+  }
+  async function installedForEveryone(expected) {
     const value = await read(MACHINE_RUN_KEY, name);
-    if (!value || !expected || value.data.toLowerCase() !== expected.toLowerCase()) return null;
-    const approvals = await Promise.all([read(MACHINE_APPROVED_KEY, name), read(APPROVED_KEY, name)]);
-    return { command: expected, switchedOffElsewhere: approvals.some(isStartupDisabled) };
+    return Boolean(value && expected && value.data.toLowerCase() === expected.toLowerCase());
   }
   // A disabled legacy entry must stay disabled after a rename or when the
   // machine install replaces it. Never overwrite an existing disable with an
@@ -107,16 +108,15 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
   return {
     async disabledAtSignIn(expected) {
       if (isStartupDisabled(await read(APPROVED_KEY, name))) return true;
-      if ((await machineEntry(expected))?.switchedOffElsewhere) return true;
-      for (const previous of names.slice(1)) {
-        const found = await userEntry(previous);
-        if (found?.switchedOffElsewhere && commandRunsThisInstall(found.command, root, "win32")) return true;
-      }
-      return false;
+      const [machine, ...previous] = await Promise.all([installedForEveryone(expected), ...names.slice(1).map(userEntry)]);
+      if (previous.some(found => found?.switchedOffElsewhere && belongsHere(found))) return true;
+      return machine && isStartupDisabled(await read(MACHINE_APPROVED_KEY, name));
     },
     async read(expected) {
-      const machine = await machineEntry(expected);
-      if (machine) return machine;
+      if (await installedForEveryone(expected)) {
+        const approvals = await Promise.all([read(MACHINE_APPROVED_KEY, name), read(APPROVED_KEY, name)]);
+        return { command: expected, switchedOffElsewhere: approvals.some(isStartupDisabled) };
+      }
       for (const valueName of names) {
         const found = await userEntry(valueName);
         if (found) return found;
@@ -125,28 +125,16 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
     },
     async repair(command) {
       const expected = windowsCommandLine(command);
-      const machine = await machineEntry(expected);
-      let changed = false;
-      for (const valueName of names) {
-        const found = await userEntry(valueName);
-        if (!found) continue;
-        if (machine) {
-          if (!commandRunsThisInstall(found.command, root, "win32") || !await keepDisabled(found)) continue;
-          await removeUser(found, valueName === name);
-          changed = true;
-        } else if (valueName === name) {
-          if (found.command === expected) return false;
-          break;
-        } else {
-          if (!await keepDisabled(found)) return false;
-          await this.rewrite(command);
-          await removeUser(found);
-          return true;
-        }
-      }
-      if (machine) return changed;
-      await this.rewrite(command);
-      return true;
+      // The installer can already have written the new name before the
+      // desktop first opens. Fold every matching older name into it.
+      const [machine, current, ...previous] = await Promise.all([installedForEveryone(expected), ...names.map(userEntry)]);
+      const duplicates = (machine ? [current, ...previous] : previous).filter(belongsHere);
+      const disabled = duplicates.find(found => found.switchedOffElsewhere);
+      if (disabled && !current?.switchedOffElsewhere && !await keepDisabled(disabled)) return false;
+      const write = !machine && current?.command !== expected;
+      if (write) await this.rewrite(command);
+      for (const found of duplicates) await removeUser(found, found.name === name);
+      return write || duplicates.length > 0;
     },
     async rewrite(command) {
       if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
@@ -157,7 +145,7 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, root }) {
       let removed = false;
       for (const valueName of names) {
         const found = await userEntry(valueName);
-        if (!found || !commandRunsThisInstall(found.command, root, "win32")) continue;
+        if (!belongsHere(found)) continue;
         await removeUser(found);
         removed = true;
       }

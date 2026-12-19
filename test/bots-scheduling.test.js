@@ -574,6 +574,38 @@ test("Windows: all-users startup retires duplicates, keeps system disables and n
   assert.ok(registry.calls.every(([verb, key]) => verb === "query" || key.startsWith("HKCU")));
 });
 
+test("Windows: a per-user install folds earlier entries into the new one without resetting Startup apps", async () => {
+  const registry = fakeRegistry();
+  const options = { platform: "win32", node: "C:\\node.exe", root: "C:\\Orion", reg: registry.reg, home };
+  const command = autostart.windowsCommandLine(autostart.signInCommand(options));
+  const name = autostart.ENTRY_NAME;
+  const [first, second] = autostart.EARLIER_ENTRIES;
+  const launch = [options.node, "main.js", "desktop", "--hidden"];
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  const active = RUN_KEY + "|" + name;
+  const approved = APPROVED_KEY + "|" + name;
+  registry.values.set(active, { type: "REG_SZ", data: command });
+  registry.values.set(RUN_KEY + "|" + first, { type: "REG_SZ", data: command });
+  registry.values.set(RUN_KEY + "|" + second, { type: "REG_SZ", data: command.replace("desktop --hidden", "scheduler --sign-in") });
+  registry.values.set(APPROVED_KEY + "|" + second, disabled);
+  const start = autostart.createSignInStart(options);
+  assert.equal(await start.shouldSkipSignIn(launch), true, "a disabled old entry applies on first sign-in");
+  assert.equal(await start.repair(), true);
+  assert.deepEqual([...registry.values.keys()].sort(), [active, approved].sort(), "only the current entry remains");
+  assert.deepEqual(registry.values.get(approved), disabled);
+  assert.equal(await start.shouldSkipSignIn(launch), true);
+  assert.equal(await start.repair(), false);
+  registry.values.delete(approved);
+  const other = RUN_KEY + "|" + first;
+  registry.values.set(other, { type: "REG_SZ", data: command.replace("C:\\Orion", "C:\\Other") });
+  registry.values.set(APPROVED_KEY + "|" + first, disabled);
+  assert.equal(await start.shouldSkipSignIn(launch), false, "the current setting can be changed in Startup apps");
+  assert.equal(await start.repair(), false);
+  assert.equal(registry.values.has(other), true, "another install stays untouched");
+  const line = "    " + name.toUpperCase() + "    REG_BINARY    " + disabled.data;
+  assert.deepEqual(autostart.registryValue(line, name), disabled, "registry names are case insensitive");
+});
+
 test("Windows: uninstall removes only an exact match for the launcher's path", async () => {
   const registry = fakeRegistry();
   const root = "C:\\Orion", options = { platform: "win32", root, reg: registry.reg };
