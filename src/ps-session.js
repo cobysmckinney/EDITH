@@ -29,6 +29,7 @@ import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
+import { settlesWithin } from "./core/wait.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel, MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -415,14 +416,6 @@ export function createMarkerReader(stream) {
       carry = "";
     },
   };
-}
-
-// Resolves with true when `promise` settles first, false after `ms`. The
-// timer is cleared either way, so it never holds the event loop afterwards.
-async function settlesWithin(promise, ms) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
-  try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
 }
 
 // The session host is Windows-only, so its tree is always walked by taskkill.

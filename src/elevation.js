@@ -84,6 +84,7 @@ import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
+import { settlesWithin } from "./core/wait.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { elevatedPowerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
 import { refuseElevationUnderTests } from "./test-elevation-guard.js";
@@ -240,12 +241,6 @@ function watchPidGone(pid) {
     check();
   });
   return { gone, stop() { stopped = true; clearTimeout(timer); } };
-}
-
-async function settlesWithin(promise, ms) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
-  try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
 }
 
 // What Windows says about the helper process, from Orion's own context.

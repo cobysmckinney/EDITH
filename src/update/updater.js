@@ -15,6 +15,7 @@ import { CONFIG_DIR } from "../constants.js";
 import { removeUnusedFiles, removeUnusedModules } from "./unused-modules.js";
 import { elevatedPowerShellHost, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
+import { pause } from "../core/wait.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
@@ -206,13 +207,6 @@ export async function installModules(directory, node, run = spawn) {
 // How long to wait before reading a manifest and its signature again when
 // they did not match: a publish replaces the two files one after the other.
 export const SIGNATURE_RETRY_MS = 3_000;
-
-const pause = (ms, signal) => new Promise((done, fail) => {
-  if (signal?.aborted) { fail(signal.reason); return; }
-  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); done(); }, ms);
-  const stop = () => { clearTimeout(timer); fail(signal.reason); };
-  signal?.addEventListener("abort", stop, { once: true });
-});
 
 // The file at url when its signature (url.sig) verifies. A pair that does
 // not match is read once more, after retryMs, before it is refused.

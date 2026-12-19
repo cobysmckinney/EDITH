@@ -1,6 +1,7 @@
 // The modes behind src/main.js (the launcher): the terminal interface, the
 // scheduler daemon, one scheduled job, the desktop app, and the commands for
 // troubleshooting (check, debug, --version, --help; src/cli-usage.js).
+import { settlesWithin } from "./core/wait.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
@@ -15,18 +16,6 @@ trustSystemCertificates();
 // How long the terminal waits for a clean shutdown (runtimes) before
 // exiting anyway, so a stuck backend cannot hang the terminal.
 const QUIT_DEADLINE_MS = 5_000;
-
-// Resolves true when quit finished in time, false when the deadline passed.
-// A quit failure still rejects, so it is reported like before.
-async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), deadlineMs); });
-  try {
-    return await Promise.race([agent.quit().then(() => true), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 async function main() {
   // Raised to 24 in the release after 27.1, which 27.1 holds on Node.js 22 (#833).
@@ -83,7 +72,7 @@ async function main() {
   } finally {
     scheduler.stop();
     stopBackground();
-    const clean = await quitWithinDeadline(agent);
+    const clean = await settlesWithin(agent.quit(), QUIT_DEADLINE_MS);
     process.removeListener("SIGTERM", terminate);
     process.removeListener("SIGHUP", terminate);
     releaseTerminalInput(stdin);

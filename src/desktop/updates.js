@@ -32,6 +32,7 @@ import { activePath, activeVersionRoot, CHANNELS, COMPLETE_MARKER, installRoot, 
 import { queryUpdateTask, readTaskStatus, startUpdateTask } from "../update/system-task.js";
 import { envelopeChannel, inboxForDesktop, putInboxBlob, putInboxEnvelope, removeOwnInboxFiles } from "../update/update-inbox.js";
 import { clearFallback, fallbackInEffect, markFallbackNoticed } from "../update/boot-guard.js";
+import { pause } from "../core/wait.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
@@ -71,13 +72,6 @@ function machineUpdateTask(root, env, platform) {
     removeOwn: removeOwnInboxFiles,
   };
 }
-
-const pause = (ms, signal) => new Promise((done, fail) => {
-  if (signal?.aborted) { fail(signal.reason); return; }
-  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); done(); }, ms);
-  const stop = () => { clearTimeout(timer); fail(signal.reason); };
-  signal?.addEventListener("abort", stop, { once: true });
-});
 
 // How updates are downloaded. On Windows: curl.exe from System32 (Windows'
 // own TLS and certificate store). Otherwise, or without curl.exe: fetch with
