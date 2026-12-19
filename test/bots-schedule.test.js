@@ -786,6 +786,30 @@ test("the first desktop edit after a crash reclaims an abandoned notebook Undo l
   assert.equal(bots.restorePreviousNotebook(id), "Original");
 });
 
+test("a run that finishes while the editor is saving wins until its changes have been reviewed", async (t) => {
+  const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
+  const latest = () => botsData.botsView().bots.find(bot => bot.id === id);
+  const save = (text, revision) => botsData.botActionFromDesktop(id, "notebook", { text, revision });
+  const restore = revision => botsData.botActionFromDesktop(id, "restore-notebook-version", { version: 1, revision });
+  assert.equal(latest().notebookRevision, 0);
+  await save("Original", 0);
+  const seen = latest().notebookRevision;
+  beforeNotebookLock(t, id, () => bots.writeNotebook(id, "Run finished", { by: "run" }));
+  await assert.rejects(save("My draft", seen), /notebook has changed/);
+  await assert.rejects(restore(seen), /notebook has changed/);
+  await assert.rejects(botsData.botActionFromDesktop(id, "restore-notebook", seen), /notebook has changed/);
+  for (const invalid of [null, "0", -1, 1.5, undefined]) {
+    await assert.rejects(save("Bad edit", invalid), /Invalid notebook revision/);
+    await assert.rejects(restore(invalid), /Invalid notebook revision/);
+  }
+  assert.equal(latest().notebook, "Run finished");
+  await save("Run finished and my draft", latest().notebookRevision);
+  assert.equal(latest().notebook, "Run finished and my draft");
+  assert.equal(bots.restorePreviousNotebook(id), "Run finished");
+  await restore(latest().notebookRevision);
+  assert.equal(latest().notebook, "Original");
+});
+
 test("Undo rechecks the notice after waiting for the notebook lock", async (t) => {
   const { id } = bots.createBot({ name: "Shared", mission: "Sort mail." });
   bots.writeNotebook(id, "Original");

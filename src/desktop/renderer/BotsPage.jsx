@@ -4,8 +4,8 @@ import { Button, FormError, Empty, ExpandableRow, NavigationContext, SearchField
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
 import { BotEditor, Computer, DeleteBotDialog, TaskEditor } from './BotEditor.jsx';
-import { EditorDialog } from './EditorForm.jsx';
-import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
+import { EditorDialog, useSubmission } from './EditorForm.jsx';
+import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, useNotebookVersions, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
 import { notebookAuthorText, diffCountText, filterEntries, orion, botChatOf, botPresence,
@@ -14,16 +14,12 @@ import { notebookAuthorText, diffCountText, filterEntries, orion, botChatOf, bot
 const api = window.orion;
 
 // The notebook's kept versions, newest first, each with what changed and Restore.
-function NotebookHistory({ bot, onAction, onClose }) {
-  const [versions, setVersions] = useState(null);
-  const [error, setError] = useState('');
+function NotebookHistory({ bot, onRestore, saving, onClose }) {
   const [shown, setShown] = useState(null);
-  const load = () => api.bots.notebookHistory(bot.id).then(setVersions, problem => setError(problem.message));
-  useEffect(() => { load(); }, [bot.id, bot.notebookUpdated]);
-  const restore = version => onAction(bot.id, 'restore-notebook-version', version).then(load).catch(problem => setError(problem.message));
+  const { data: versions, error } = useNotebookVersions(bot);
   return <div className="bot-notebook-history">
     <div className="bot-section-head"><h4>History</h4>
-      <Button small onClick={onClose}>Close history</Button></div>
+      <Button small disabled={saving} onClick={onClose}>Close history</Button></div>
     <FormError>{error}</FormError>
     {versions && !versions.length && <p className="row-text">No versions yet. Each change to the notebook from now on is kept here.</p>}
     {versions && versions.length > 0 && <ul className="bot-runs">{versions.map((entry, index) => <li key={entry.version} className="bot-run">
@@ -33,32 +29,40 @@ function NotebookHistory({ bot, onAction, onClose }) {
       </button>
       {shown === entry.version && <div className="bot-run-body">
         <NotebookDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />
-        {index > 0 && <Button small icon="back" onClick={() => restore(entry.version)}> Restore this version</Button>}
+        {index > 0 && <Button small icon="back" disabled={saving} onClick={() => onRestore(entry.version)}> Restore this version</Button>}
       </div>}
     </li>)}</ul>}
   </div>;
 }
 
 function Notebook({ bot, limits, onAction }) {
-  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(null);
   const [history, setHistory] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
-  const start = () => { setDraft(bot.notebook); setError(''); setEditing(true); };
-  const save = () => onAction(bot.id, 'notebook', draft).then(() => setEditing(false)).catch(problem => setError(problem.message));
+  const revision = bot.notebookRevision;
+  const changed = draft && draft.revision !== revision;
+  const edit = text => { setDraft({ text, revision }); setError(''); };
+  const { run, saving, error, setError } = useSubmission(async (action, payload) => {
+    await onAction(bot.id, action, payload);
+    setDraft(null);
+  });
   return <section className="bot-section">
     <div className="bot-section-head">
       <h3>Notebook</h3>
       <span className="row-sub">{bot.notebookUpdated ? `Updated ${whenLabel(bot.notebookUpdated)}` : 'Nothing learned yet'}</span>
     </div>
-    {editing
+    {draft
       ? <>
-        <textarea aria-label="Notebook" className="bot-notebook-editor" rows={12} value={draft} maxLength={limits?.notebook ?? 8000} onChange={event => setDraft(event.target.value)} />
-        <p className="page-note">{draft.length} of {limits?.notebook ?? 8000} characters. The bot reads this at the start of every run.</p>
-        <FormError>{error}</FormError>
+        {changed && <div className="notebook-review">
+          <p role="status">The notebook changed while you were editing. Review the latest notes below. Your draft is still in the editor.</p>
+          <div className="report">{bot.notebook ? <Markdown text={bot.notebook} /> : 'The notebook is now empty.'}</div>
+          <Button small onClick={() => edit(draft.text)}>Keep editing my draft</Button>
+        </div>}
+        <textarea aria-label="Notebook" className="bot-notebook-editor" rows={12} value={draft.text} maxLength={limits?.notebook ?? 8000}
+          disabled={saving} onChange={event => setDraft({ ...draft, text: event.target.value })} />
+        <p className="page-note">{draft.text.length} of {limits?.notebook ?? 8000} characters. Saving replaces the current notes. The bot reads them at the start of every run.</p>
         <div className="row-actions">
-          <Button small onClick={() => setEditing(false)}>Cancel</Button>
-          <Button variant="primary" small onClick={save}>Save notebook</Button>
+          <Button small disabled={saving} onClick={() => { setDraft(null); setError(''); }}>Cancel</Button>
+          <Button variant="primary" small disabled={saving || changed} onClick={() => run('notebook', draft)}>{saving ? 'Saving…' : 'Save notebook'}</Button>
         </div>
       </>
       : <>
@@ -66,13 +70,15 @@ function Notebook({ bot, limits, onAction }) {
           ? <div className="report"><Markdown text={bot.notebook} /></div>
           : <p className="row-text">The bot adds notes after its first run. You can also teach it by sending a message.</p>}
         <div className="row-actions">
-          <Button small icon="pencil" onClick={start}> Edit notebook</Button>
-          {bot.notebookHasPrevious && <Button small icon="back"
-            onClick={() => onAction(bot.id, 'restore-notebook').catch(() => { /* the action reported it */ })}> Undo last change</Button>}
+          <Button small icon="pencil" disabled={saving} onClick={() => edit(bot.notebook)}> Edit notebook</Button>
+          {bot.notebookHasPrevious && <Button small icon="back" disabled={saving}
+            onClick={() => run('restore-notebook', revision)}> Undo last change</Button>}
           {!history && <Button small onClick={() => setHistory(true)}>History</Button>}
         </div>
-        {history && <NotebookHistory bot={bot} onAction={onAction} onClose={() => setHistory(false)} />}
+        {history && <NotebookHistory bot={bot} saving={saving} onClose={() => setHistory(false)}
+          onRestore={version => run('restore-notebook-version', { version, revision })} />}
       </>}
+    {!changed && <FormError>{error}</FormError>}
   </section>;
 }
 
@@ -210,7 +216,11 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
     try {
       bots.setData(await api.bots.action(id, action, payload));
       if (action === 'computer') await tasks.reload();
-    } catch (problem) { onError(problem); throw problem; }
+    } catch (problem) {
+      if (action.includes('notebook')) bots.reload();
+      else onError(problem);
+      throw problem;
+    }
   };
   const removeBot = async options => {
     try { bots.setData(await api.bots.action(removing, 'remove', options)); }

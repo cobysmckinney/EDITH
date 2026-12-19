@@ -121,7 +121,7 @@ function botView(bot, jobs) {
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     ...(hasBotProfile(bot.computer?.key) ? { hasPrivateBrowser: true } : {}),
-    notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
+    notebook: notebook.text, notebookRevision: notebook.revision, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
     recentRuns: recentRuns(bot.id, 8, jobs), teachPrompt: botTeachPrompt(),
     // Run reports the bot's chat has not been given yet (it gets them when it opens).
     unreadReports: waitingReports(bot.id, jobs),
@@ -187,10 +187,14 @@ async function removeBot(bot, review, closeBot, clearBotProfile) {
   }
 }
 
-// action: run | pause | resume | remove | edit (payload: fields) |
-// notebook (payload: text) | restore-notebook (payload: null, or the version
-// of the notebook a chat notice was about, when its Undo asks) |
-// restore-notebook-version (payload: a version number from the history)
+// The editor sends the revision it opened. Older callers send just the
+// text or version number. The notebook store checks the revision under lock.
+function notebookRevision(payload) {
+  if (!record(payload)) return null;
+  if (!Number.isSafeInteger(payload.revision) || payload.revision < 0) throw new Error('Invalid notebook revision.');
+  return payload.revision;
+}
+
 export async function botActionFromDesktop(id, action, payload, { checkIdle, computerChanged, closeBot, clearBotProfile } = {}) {
   const bot = validBotId(id) && findBot(id);
   if (!bot) throw new Error('That bot no longer exists.');
@@ -212,14 +216,16 @@ export async function botActionFromDesktop(id, action, payload, { checkIdle, com
     checkFields(payload);
     await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
-    if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
-    await writeNotebookAsync(id, payload, { by: 'user' });
+    const text = record(payload) ? payload.text : payload;
+    if (!shortText(text, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
+    await writeNotebookAsync(id, text, { by: 'user' }, notebookRevision(payload));
   } else if (action === 'restore-notebook') {
     if (payload !== null && payload !== undefined && !Number.isSafeInteger(payload)) throw new Error('Invalid notebook version.');
     await restorePreviousNotebookAsync(id, { expect: payload ?? null });
   } else if (action === 'restore-notebook-version') {
-    if (!Number.isSafeInteger(payload) || payload < 1) throw new Error('Invalid notebook version.');
-    await restoreNotebookVersionAsync(id, payload);
+    const version = record(payload) ? payload.version : payload;
+    if (!Number.isSafeInteger(version) || version < 1) throw new Error('Invalid notebook version.');
+    await restoreNotebookVersionAsync(id, version, notebookRevision(payload));
   } else throw new Error('Unknown bot action.');
   return botsView();
 }

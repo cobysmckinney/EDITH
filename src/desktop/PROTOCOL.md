@@ -162,6 +162,12 @@ Also on `orion.bots`: `view()` (bots with mission, notebook, recent runs and
 `notebookHistory(id)`. Loading the view gives every open, idle bot chat the
 reports it is still owed.
 
+An editor keeps the bot’s `notebookRevision` from `view()`. It sends
+`{ text, revision }` with `notebook`, `{ version, revision }` with
+`restore-notebook-version`, and the revision alone with `restore-notebook`
+(Undo). The host rechecks it under the notebook lock. A stale editor
+keeps its draft and reviews the newer notes before retrying.
+
 A bot's notebook keeps its last 30 versions. `notebookHistory(id)` resolves
 them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 `by` is `run` (an unattended run; `run` is its start time), `chat`,

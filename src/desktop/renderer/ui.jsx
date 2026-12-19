@@ -65,26 +65,28 @@ export function useStableCallback(fn) {
 // Nothing else does: the fetcher may be a new function on every render (an
 // inline arrow, the website demo's stand-in API), and the newest one is the
 // one called. Only the newest request's reply is shown: after a quick switch
-// (another chat's figures) an older reply arriving last is dropped.
+// never show the previous bot’s figures, even while the new ones load.
 export function useLoader(fetcher, refresh, key) {
-  const [state, setState] = useState({ data: null, error: '' });
+  const [state, setState] = useState({ key, data: null, error: '' });
   const [requests] = useState(latestOnly);
   const latest = useLatest(fetcher);
   const reload = useCallback(() => {
     const newest = requests.start();
     return Promise.resolve().then(() => latest.current()).then(
-      data => { if (newest()) setState({ data, error: '' }); },
-      error => { if (newest()) setState(previous => ({ ...previous, error: error?.message || String(error) })); },
+      data => { if (newest()) setState({ key, data, error: '' }); },
+      error => { if (newest()) setState(previous => ({ key, data: previous.key === key ? previous.data : null, error: error?.message || String(error) })); },
     );
-  }, []);
-  useEffect(() => { reload(); }, [refresh, key]);
+  }, [key]);
+  useEffect(() => { reload(); }, [refresh, reload]);
   const setData = useCallback(data => {
     // A save can finish before a refresh that started before it. Never
     // replace the save's result with that older list.
     requests.start();
-    setState({ data, error: '' });
-  }, []);
-  return React.useMemo(() => ({ ...state, reload, setData }), [state, reload, setData]);
+    setState({ key, data, error: '' });
+  }, [key]);
+  const data = state.key === key ? state.data : null;
+  const error = state.key === key ? state.error : '';
+  return React.useMemo(() => ({ data, error, reload, setData }), [data, error, reload, setData]);
 }
 
 // A list filter whose choices come from the page's data ('' is "All").

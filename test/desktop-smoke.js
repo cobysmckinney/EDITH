@@ -698,6 +698,16 @@ try {
     await until("!!document.querySelector('.bot-section .row-actions button')");
     await clickBot('.bot-section .row-actions button');
     await fill('.bot-notebook-editor', 'A preference for this bot only.');
+    // Another writer finishes after the editor loaded. No silent replacement,
+    // and no second save until the user reviews the newer notes.
+    await js(`window.orion.bots.action(${JSON.stringify(id)}, 'notebook', { text: 'Notes from a run', revision: 0 })`);
+    await clickBot('.bot-section .row-actions .primary-button');
+    await until("document.querySelector('.notebook-review .report')?.textContent.includes('Notes from a run')");
+    assert.equal(await js("document.querySelector('.bot-notebook-editor').value"), 'A preference for this bot only.');
+    assert.equal(await js("document.querySelector('.bot-section .row-actions .primary-button').disabled"), true);
+    await shot('notebook-review');
+    await clickBot('.notebook-review button');
+    await until("!document.querySelector('.bot-section .row-actions .primary-button').disabled");
     await clickBot('.bot-section .row-actions .primary-button');
     await until("document.querySelector('.bot-section .report')?.textContent.includes('this bot only')");
     await clickBot('.bot-sections button:first-child');

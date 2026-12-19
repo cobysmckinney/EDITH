@@ -1,0 +1,1 @@
+If a bot updates its notebook while you’re editing, Orion keeps your draft and shows the latest notes for review. Saving, undoing and restoring a version now check for changes before replacing the notebook.

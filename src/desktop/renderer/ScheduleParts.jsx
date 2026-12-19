@@ -1,8 +1,8 @@
 // The pieces of the Bots page that bots and scheduled tasks share: the
 // schedule controls, the scheduler line and a run in a run list.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { Button, ConfirmButton, Field, Toggle, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
+import { Button, ConfirmButton, Field, Toggle, useLoader, useMinute, whenLabel, LineDiff, SettingsLink } from './ui.jsx';
 import { useSubmission } from './EditorForm.jsx';
 import { IconButton } from './Icons.jsx';
 import { MAX_INTERVAL_DAYS, MIN_INTERVAL_MINUTES, MINUTES_PER_UNIT } from '../../schedule-spec.js';
@@ -103,14 +103,17 @@ export function NotebookDiff({ diff, label }) {
   return <LineDiff diff={diff} label={label} />;
 }
 
+export function useNotebookVersions(bot) {
+  return useLoader(() => api.bots.notebookHistory(bot.id), null, `${bot.id}:${bot.notebookRevision}`);
+}
+
 // What one run changed in the notebook: the diff of the version it wrote.
 function RunNotebookChange({ bot, version }) {
-  const [entry, setEntry] = useState(undefined);
-  useEffect(() => {
-    api.bots.notebookHistory(bot.id).then(versions => setEntry(versions.find(item => item.version === version) ?? null), () => setEntry(null));
-  }, [bot.id, version]);
-  if (entry === undefined) return <p className="page-note">Loading…</p>;
-  if (entry === null) return <p className="page-note">That version of the notebook is no longer kept.</p>;
+  const { data, error } = useNotebookVersions(bot);
+  if (error) return <p className="load-error">{error}</p>;
+  if (!data) return <p className="page-note">Loading…</p>;
+  const entry = data.find(item => item.version === version);
+  if (!entry) return <p className="page-note">That version of the notebook is no longer kept.</p>;
   return <NotebookDiff diff={entry.diff} label={`What this run changed in the notebook (version ${version})`} />;
 }
 

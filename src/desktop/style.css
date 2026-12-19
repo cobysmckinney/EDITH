@@ -913,6 +913,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bot-section h3 { margin: 0 0 6px; font-size: var(--t-small); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
 .bot-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .bot-section-head .row-sub { margin: 0; }
+.notebook-review { margin: 12px 0; font-size: var(--t-small); }
+.notebook-review .report { border-color: var(--attention); max-height: 12rem; overflow: auto; margin: 8px 0; overflow-wrap: anywhere; }
 .bot-notebook-history { margin-top: 12px; }
 .bot-notebook-history h4 { margin: 0; font-size: var(--t-ui); }
 .background-offer { gap: 8px; margin-top: 10px; font-size: var(--t-small); color: var(--muted); }

@@ -295,21 +295,18 @@ export function notebookVersion(id) {
   return notebookStamp(id, readNotebook(id));
 }
 
-function notebookStamp(id, text) {
-  if (!text) return 0;
-  let written = 0;
-  try { written = statSync(notebookPath(id)).mtimeMs; } catch { /* the text alone then */ }
-  return createHash("sha256").update(`${written}\n${text}`).digest().readUIntBE(0, 6) || 1;
+function notebookStat(id) {
+  try { return statSync(notebookPath(id)); } catch { return null; }
 }
 
-// When the stored notebook was written (an ISO time), or null: there is none.
-function notebookWrittenAt(id) {
-  try { return statSync(notebookPath(id)).mtime.toISOString(); } catch { return null; }
+function notebookStamp(id, text, info = notebookStat(id)) {
+  if (!text) return 0;
+  return createHash("sha256").update(`${info?.mtimeMs ?? 0}\n${text}`).digest().readUIntBE(0, 6) || 1;
 }
 
 export function notebookInfo(id) {
-  const text = readNotebook(id);
-  return { text, updated: notebookWrittenAt(id), hasPrevious: readPreviousNotebook(id) !== null };
+  const text = readNotebook(id), file = notebookStat(id);
+  return { text, revision: notebookStamp(id, text, file), updated: file?.mtime.toISOString() ?? null, hasPrevious: readPreviousNotebook(id) !== null };
 }
 
 function validateNotebook(text) {
@@ -439,13 +436,18 @@ function notebookVersionsByRun(id) {
 // notebook's lock. A run, a review and the Bots page can all write at once.
 // The desktop waits for that lock asynchronously. The previous copy has
 // its own lock for older writers, which never hold the notebook lock too.
-function changeNotebook(id, choose, desktop = false) {
+function changeNotebook(id, choose, { desktop = false, expect = null } = {}) {
   const store = notebookStore(notebookPath(id));
   let result;
   let recordChange;
   function change(stored) {
     requireBot(id);
     const current = (stored ?? "").trim();
+    // Check the version that was on screen after taking the lock. A run
+    // can finish between the user opening the editor and hitting Save.
+    if (expect !== null && expect !== notebookStamp(id, current)) {
+      throw new Error("The notebook has changed since then. Review the latest notes before trying again.");
+    }
     const { text, author, expected = null } = choose(current);
     const notebook = validateNotebook(text);
     if (expected !== null && current !== expected && (author?.by === "review" || current !== notebook)) {
@@ -454,7 +456,7 @@ function changeNotebook(id, choose, desktop = false) {
     }
     result = { changed: current !== notebook, chars: notebook.length, text: notebook };
     if (!result.changed) return;
-    const written = notebookWrittenAt(id);
+    const written = notebookStat(id)?.mtime.toISOString() ?? null;
     // Even an empty notebook is a real Undo target.
     previousNotebookStore(id).replace(current ? `${current}\n` : "", desktop ? { waitMs: 0 } : {});
     recordChange = () => {
@@ -483,8 +485,8 @@ export function writeNotebook(id, text, author = { by: "chat" }, expected = null
   return writeResult(changeNotebook(id, () => ({ text, author, expected })));
 }
 
-export async function writeNotebookAsync(id, text, author = { by: "chat" }) {
-  return writeResult(await changeNotebook(id, () => ({ text, author }), true));
+export async function writeNotebookAsync(id, text, author = { by: "chat" }, expect = null) {
+  return writeResult(await changeNotebook(id, () => ({ text, author }), { desktop: true, expect }));
 }
 
 // A run submits the whole notebook. If another writer changed what the
@@ -508,27 +510,22 @@ export function restoreNotebookVersion(id, version) {
   return changeNotebook(id, () => versionToRestore(id, version)).text;
 }
 
-export async function restoreNotebookVersionAsync(id, version) {
-  return (await changeNotebook(id, () => versionToRestore(id, version), true)).text;
+export async function restoreNotebookVersionAsync(id, version, expect = null) {
+  return (await changeNotebook(id, () => versionToRestore(id, version), { desktop: true, expect })).text;
 }
 
-// Undo on a chat notice must still refer to the notebook that change
-// produced. Undo last change on the bot's page always swaps the latest pair.
-function previousToRestore(id, current, expect) {
-  if (expect !== null && expect !== notebookStamp(id, current)) {
-    throw new Error("The notebook has changed since then, so this change can no longer be undone from here. The bot's page shows the notebook as it is now.");
-  }
+function previousToRestore(id) {
   const previous = readPreviousNotebook(id);
   if (previous === null) throw new Error("There is no earlier notebook version.");
   return { text: previous, author: { by: "undo" } };
 }
 
 export function restorePreviousNotebook(id, { expect = null } = {}) {
-  return changeNotebook(id, (current) => previousToRestore(id, current, expect)).text;
+  return changeNotebook(id, () => previousToRestore(id), { expect }).text;
 }
 
 export async function restorePreviousNotebookAsync(id, { expect = null } = {}) {
-  return (await changeNotebook(id, (current) => previousToRestore(id, current, expect), true)).text;
+  return (await changeNotebook(id, () => previousToRestore(id), { desktop: true, expect })).text;
 }
 
 const RUN_VIEW_REPORT_CHARS = 2_000;
