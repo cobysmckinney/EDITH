@@ -6,13 +6,14 @@ import {
 import { dirname, relative } from "node:path";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
-  SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
+  TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
 import { keyStore, keySavedNote } from "./key-store.js";
 import { palantirDialect, sameAddress, ENVISION_MODELS } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
+import { botKnowledge } from "./bot-knowledge.js";
 import { fitGuidance } from "./guidance-budget.js";
 import { retryWhileBusy } from "./store-file.js";
 import { defineStore } from "./core/store.js";
@@ -23,7 +24,7 @@ import { workspaceDirectory } from "./workspace.js";
 export function ensureExtensionDirs() {
   try {
     mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-    mkdirSync(SKILLS_DIR, { recursive: true, mode: 0o700 });
+    mkdirSync(botKnowledge().skills, { recursive: true, mode: 0o700 });
     mkdirSync(TOOLS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 });
