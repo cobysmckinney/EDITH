@@ -118,6 +118,7 @@ let window, chats, updates, browser, artifacts, dictation, closing = false, inBa
 // lease first, #779).
 const TRAY = hasTray();
 const STARTED_HIDDEN = TRAY && startsHidden();
+let openedDuringStartup = false;
 let inTray = false, relaunchHidden = false, restoreMaximized = false, trayIcon = null, hostCheck = null;
 // What the next window brings back after Restart (#998): set by the window's
 // Restart or Try again just before the restart (restoreForNextWindow), and
@@ -232,7 +233,7 @@ else {
 // Another sign-in start (--hidden) leaves it as it is.
 app.on('second-instance', (_event, argv) => {
   if (startsHidden(argv)) return;
-  bringWindowForward();
+  if (!bringWindowForward()) openedDuringStartup = true;
 });
 
 // Shows the window, out of the tray when it was there. False without one.
@@ -1235,11 +1236,12 @@ function installTrayHost(scheduler) {
   const checking = setInterval(() => hostCheck.check(), HOST_CHECK_MS);
   checking.unref?.();
   onQuit(() => { clearInterval(checking); trayIcon.destroy(); resident.release(); });
-  if (STARTED_HIDDEN) enterTray();
+  if (STARTED_HIDDEN && !openedDuringStartup) enterTray();
 }
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  if (STARTED_HIDDEN && await signInStart.shouldSkipSignIn() && !openedDuringStartup) return exitApp(0);
   // Written once, before anything makes this install look used (setup, a
   // conversation): whether a new install shows usage figures (./preferences.js).
   await preferences.ensure().catch(error => recordDiagnostic('store_write_failed', { store: 'desktop-preferences', error }));
