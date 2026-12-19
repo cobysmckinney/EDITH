@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Button, FormError, SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
+import { useSubmission } from './EditorForm.jsx';
+import { LoadError } from './LoadError.jsx';
+import { Button, FormError, SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, useLoader, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, GH_INSTALL_URL, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, accountSummary, cloudLabel, connectionState, githubAccountNote, githubAccounts,
   githubFromEnvironment, githubScopes, githubState, githubWaitingText, isBusy, isGitHubBusy, refreshNote, signInOptionsChanged, signInRequest, waitingText } from './connections-view.js';
 
@@ -118,7 +120,7 @@ function MicrosoftSettings({ onError }) {
 }
 
 // One account GitHub CLI is signed in to, with what can be done about it.
-function GitHubAccount({ account, onSwitch, onSignOut }) {
+function GitHubAccount({ account, onSwitch, onSignOut, disabled }) {
   const scopes = githubScopes(account);
   const fixed = githubFromEnvironment(account);
   return <div className="connection-block">
@@ -137,8 +139,8 @@ function GitHubAccount({ account, onSwitch, onSignOut }) {
     {fixed
       ? <p className="settings-empty">Set by an environment variable, so GitHub CLI cannot switch or remove it here.</p>
       : <div className="update-row">
-        {!account.active && account.ok && <Button small onClick={onSwitch}>Use this account</Button>}
-        <ConfirmButton className="text-button small-button" confirmLabel="Confirm sign out" onConfirm={onSignOut}>Sign out on this computer</ConfirmButton>
+        {!account.active && account.ok && <Button small disabled={disabled} onClick={onSwitch}>Use this account</Button>}
+        <ConfirmButton className="text-button small-button" confirmLabel="Confirm sign out" disabled={disabled} onConfirm={onSignOut}>Sign out on this computer</ConfirmButton>
       </div>}
   </div>;
 }
@@ -146,23 +148,24 @@ function GitHubAccount({ account, onSwitch, onSignOut }) {
 // Settings, Accounts, GitHub: the accounts of the user's own GitHub CLI.
 // Signing in happens on GitHub's page in the browser; Orion never sees a token.
 function GitHubSettings({ onError }) {
-  const [view, setView] = useState(null);
-  const reportError = useLatest(onError);
-  const load = useCallback(() => api.connections.github.status().then(setView, error => reportError.current(error)), []);
-  useEffect(() => { load(); }, [load]);
-  usePoll(isGitHubBusy(view), load, POLL_MS);
-  const act = request => request.then(setView, error => { onError(error); load(); });
+  const request = useLoader(() => api.connections.github.status());
+  const { data: view, reload, setData } = request;
+  const { run: act, saving } = useSubmission(async change => setData(await change()), error => {
+    onError(error);
+    reload();
+  });
+  usePoll(!saving && isGitHubBusy(view), reload, POLL_MS);
   const state = githubState(view);
   const openPage = url => api.openExternal(url).catch(onError);
 
   return <SettingsGroup id="settings-connection-github" title="GitHub"
     description={state === 'signed-in' ? 'Bots and your terminal share the active GitHub CLI account.' : 'Connect through GitHub CLI (gh). Your sign-in stays with gh.'}>
-    {!view && <p className="settings-empty">Loading…</p>}
+    <LoadError request={request} label="GitHub accounts" loading />
     {state === 'missing' && <div className="connection-block">
       <p className="settings-empty">{view.problem}</p>
       <div className="update-row">
         <Button small icon="arrow" onClick={() => openPage(GH_INSTALL_URL)}> Get GitHub CLI</Button>
-        <Button variant="text" small onClick={load}>Check again</Button>
+        <Button variant="text" small disabled={saving} onClick={reload}>Check again</Button>
       </div>
     </div>}
     {state === 'waiting' && <div className="connection-block" role="status">
@@ -172,18 +175,18 @@ function GitHubSettings({ onError }) {
         <CopyButton text={view.code} label="Copy code" className="outline-button small-button" onError={onError} resetMs={null} />
         {view.url && <Button small icon="arrow" onClick={() => openPage(view.url)}> Open the sign-in page</Button>}
       </div>}
-      <div className="update-row"><Button variant="text" small onClick={() => act(api.connections.github.cancelSignIn())}>Cancel</Button></div>
+      <div className="update-row"><Button variant="text" small disabled={saving} onClick={() => act(api.connections.github.cancelSignIn)}>Cancel</Button></div>
     </div>}
-    {state !== 'waiting' && githubAccounts(view).map(account => <GitHubAccount key={`${account.host}/${account.login}`} account={account}
-      onSwitch={() => act(api.connections.github.switchAccount(account.host, account.login))}
-      onSignOut={() => act(api.connections.github.signOut(account.host, account.login))} />)}
+    {state !== 'waiting' && githubAccounts(view).map(account => <GitHubAccount key={`${account.host}/${account.login}`} account={account} disabled={saving}
+      onSwitch={() => act(() => api.connections.github.switchAccount(account.host, account.login))}
+      onSignOut={() => act(() => api.connections.github.signOut(account.host, account.login))} />)}
     {view && (state === 'none' || state === 'signed-in') && <div className="connection-block">
       {view.problem && <p className="settings-empty">{view.problem}</p>}
       <div className="update-row">
-        <Button variant={state === 'none' ? 'primary' : 'outline'} small onClick={() => act(api.connections.github.signIn())}>
+        <Button variant={state === 'none' ? 'primary' : 'outline'} small disabled={saving} onClick={() => act(api.connections.github.signIn)}>
           {state === 'none' ? 'Sign in to GitHub' : 'Add another account'}
         </Button>
-        <Button variant="text" small onClick={load}>Check again</Button>
+        <Button variant="text" small disabled={saving} onClick={reload}>Check again</Button>
       </div>
       {state === 'none' && <p className="settings-empty">Sign-in opens GitHub’s page in your browser, so your password and two-factor check stay there.</p>}
     </div>}

@@ -408,7 +408,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     connections: { status: value(() => ({ microsoft: { signedIn: false, account: null, problem: '', saved: true, phase: 'idle', method: null, code: null,
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDedicated'], cloud: 'Global' } })),
       // No GitHub CLI runs in a web page.
-      github: { status: value(() => ({ installed: false, accounts: [], problem: 'GitHub CLI is part of the desktop app.', phase: 'idle', code: null, url: null, error: '' })) } },
+      github: { status: value(() => ({ installed: false, accounts: [], problem: 'In the desktop app, connect with your own GitHub CLI installation.', phase: 'idle', code: null, url: null, error: '' })) } },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     // The demo saves no debug packs or event log, so there is none to read or copy.
