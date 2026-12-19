@@ -1,14 +1,16 @@
-# Where Wingman keeps things
+# Where Orion keeps things
 
 <!-- help: administrators -->
 
-Everything Wingman stores for you is in `~/.wingman` (on Windows, `%USERPROFILE%\.wingman`). Updates never change what is in it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Tools and folders shows how much is in use.
+Run `orion data-folder` to find the folder on this computer. A new installation stores its settings, schedules and history in `~/.orion` (on Windows, `%USERPROFILE%\.orion`). Open Settings, Tools and folders to check space usage. Uninstalling keeps these files unless you ask to remove them. See [Moving to another computer](installing.md#moving-to-another-computer) for export and import.
 
-## The folder before Wingman 27.1
+## Data folders on upgrade
 
-Before Wingman 27.1 the folder was `~/.edith`. Wingman 27.1 renames it to `~/.wingman` the first time it starts with no other Wingman running, and leaves `~/.edith` behind as a link to it (a junction on Windows, a symbolic link on macOS and Linux). Nothing is copied: it is the same folder under its new name. A new install starts in `~/.wingman` and gets the same `~/.edith` link, so every copy ends the same way; if the link cannot be made, the data is in `~/.wingman` all the same and the next start makes it. Through the link, an earlier release you go back to, and anything that saved a path under the old name, still find everything. The folder stays where it is, and Wingman tries again at its next start, when any of its files is in use, when it is on another drive than your home folder or synced by OneDrive, or when a `~/.wingman` that is not Wingman's is already there. A folder chosen with `WINGMAN_HOME` is never moved. `~/.wingman` holds a file named `.wingman-data`, by which Wingman knows it as its own: do not delete it.
+Orion keeps a marked `~/.wingman` folder in place. If you only have `~/.edith`, Orion renames it to `~/.orion` when no other copy is using it. A link at `~/.edith` lets older releases and saved paths find the same files. New installations get this link too. On Windows it’s a junction. On macOS and Linux it’s a symbolic link.
 
-`wingman data-folder` says where your data is. For support, `wingman data-folder --revert` (with Wingman closed) moves it back to `~/.edith` and leaves a link at `~/.wingman`; Wingman then leaves it there until `wingman data-folder --move`. `wingman uninstall --data` removes the link itself, never what it points to, then the folder.
+Orion leaves the folder alone when a file is busy, the folder is on a different drive or synced by OneDrive, or another program already has a folder with the new name. Keep the marker file (`.orion-data` or `.wingman-data`) so Orion recognizes its own folder. An absolute path in `ORION_HOME` takes precedence over `WINGMAN_HOME`. Orion never moves or uninstalls data in an override folder.
+
+For support, close Orion and run `orion data-folder --revert` to move the folder back to `~/.edith` and leave a link at the previous location. It stays there until you run `orion data-folder --move`. When you explicitly choose to remove data, `orion uninstall --data` removes links before the data folder.
 
 ## What is in it
 

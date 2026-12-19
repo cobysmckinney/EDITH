@@ -19,7 +19,7 @@ after(() => removeTreeSync(fixture));
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dataDirModule = await import("../src/data-dir.js");
-const { dataDir, dataDirLabel, dataFolderNamePattern, DATA_DIR, DATA_DIR_LABEL, DATA_FOLDER_MARKER } = dataDirModule;
+const { dataDir, dataDirLabel, dataFolderNamePattern, DATA_DIR, DATA_DIR_LABEL } = dataDirModule;
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { classifyCommand } = await import("../src/command-safety.js");
 const { checkSkillText, skillTextProblems } = await import("../src/learning/safety.js");
@@ -54,10 +54,10 @@ test("the data folder is ~/.edith unless WINGMAN_HOME or a marked ~/.wingman say
   writeFileSync(join(place, ".wingman", "config"), "someone else's\n");
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".edith"));
   // A folder named like the marker is not the marker.
-  mkdirSync(join(place, ".wingman", DATA_FOLDER_MARKER));
+  mkdirSync(join(place, ".wingman", ".wingman-data"));
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".edith"));
-  rmdirSync(join(place, ".wingman", DATA_FOLDER_MARKER));
-  writeFileSync(join(place, ".wingman", DATA_FOLDER_MARKER), "");
+  rmdirSync(join(place, ".wingman", ".wingman-data"));
+  writeFileSync(join(place, ".wingman", ".wingman-data"), "");
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".wingman"));
   // WINGMAN_HOME wins, when it is an absolute folder.
   const chosen = join(fixture, "chosen");

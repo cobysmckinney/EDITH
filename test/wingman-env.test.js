@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deleteEnv, envNames, envPair, envSource, readEnv, setEnv } from "../src/env-names.js";
+import { deleteEnv, envNames, childEnv, envSource, readEnv, setEnv } from "../src/env-names.js";
 import { settingEnvNames, settingSource, readSetting } from "../src/settings-registry.js";
 import { desktopSettingsSnapshot } from "../src/desktop/settings.js";
 import { eventLogEnabled } from "../src/event-log.js";
@@ -53,11 +53,11 @@ test("readEnv prefers ORION_, then WINGMAN_ and EDITH_. Empty counts as unset", 
   assert.equal(envSource({}, "NODE"), null);
 });
 
-test("a variable handed to a child is set under both names, so either release reads it", () => {
-  assert.deepEqual(envPair("UPDATE_URL", "http://x/"), { WINGMAN_UPDATE_URL: "http://x/", EDITH_UPDATE_URL: "http://x/" });
+test("a child receives matching values under every name a previous release reads", () => {
+  assert.deepEqual(childEnv("UPDATE_URL", "http://x/"), { ORION_UPDATE_URL: "http://x/", WINGMAN_UPDATE_URL: "http://x/", EDITH_UPDATE_URL: "http://x/" });
   const env = { EDITH_NODE: "/stale" };
   setEnv(env, "NODE", "/runtime");
-  assert.deepEqual(env, { WINGMAN_NODE: "/runtime", EDITH_NODE: "/runtime" });
+  assert.deepEqual(env, { ORION_NODE: "/runtime", WINGMAN_NODE: "/runtime", EDITH_NODE: "/runtime" });
   deleteEnv(env, "NODE");
   assert.deepEqual(env, {});
 });

@@ -1,4 +1,4 @@
-// Moves the data folder from ~/.edith to ~/.wingman (#765), and back on
+// Moves the data folder from ~/.edith to ~/.orion (#765), and back on
 // request (`data-folder --revert`).
 //
 // The move runs once, at a host's start (src/main.js run(), before any
@@ -6,24 +6,24 @@
 // nothing else may be using the folder. It is three steps, each of which
 // leaves a state every release can start on:
 //
-//   1. write the marker (.wingman-data) inside ~/.edith; 6.4 and this
+//   1. write the marker (.orion-data) inside ~/.edith; 6.4 and this
 //      resolver ignore it there;
-//   2. rename ~/.edith to ~/.wingman on the same volume: the folder and its
-//      marker arrive together, so src/data-dir.js finds ~/.wingman at once;
+//   2. rename ~/.edith to ~/.orion on the same volume: the folder and its
+//      marker arrive together, so src/data-dir.js finds ~/.orion at once;
 //   3. make ~/.edith a junction (Windows; no administrator needed) or a
-//      symlink (macOS, Linux) to ~/.wingman, so 6.4 (which knows only
+//      symlink (macOS, Linux) to ~/.orion, so 6.4 (which knows only
 //      ~/.edith, #826) and every absolute path saved under the old name keep
 //      working.
 //
-// A start after a crash between 2 and 3 finds a marked ~/.wingman and no
+// A start after a crash between 2 and 3 finds a marked ~/.orion and no
 // ~/.edith, and makes the link. Nothing is ever copied or deleted: a folder
-// on another volume, a locked file, a ~/.wingman that is not Wingman's (no
+// on another volume, a locked file, a ~/.orion that is not Orion's (no
 // marker), a folder synced by OneDrive, or anything else unexpected leaves
 // the folder where it is, records a diagnostic, and the next start tries
 // again.
 //
 // Liveness ("nothing else may be using the folder") is judged
-// conservatively, from every record a Wingman process leaves: the running
+// conservatively, from every record a Orion process leaves: the running
 // records of this install (versions/running, or the shared folder its
 // running pointer names), the launch record (run/<role>.json), the
 // processes record of this module (run/processes/<pid>.json), background
@@ -33,7 +33,7 @@
 // fail, which is one more stop.
 //
 // The revert puts it back: a no-move file first (so no later start moves it
-// again), the link removed without following it, then ~/.wingman renamed to
+// again), the link removed without following it, then ~/.orion renamed to
 // ~/.edith.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -55,10 +55,10 @@ export const MOVE_ROLES = Object.freeze(new Set(["desktop", "terminal", "schedul
 // the folder again. `data-folder --move` removes it.
 export const NO_MOVE_FILE = ".wingman-no-move";
 
-const MARKER_TEXT = "This folder holds Wingman's data: chats, settings, skills and sign-ins.\n" +
-  "Wingman finds it by this file. Do not delete it.\n";
-const NO_MOVE_TEXT = "Wingman's data folder was moved back here on request (data-folder --revert).\n" +
-  "While this file is here, Wingman does not move it again. Run `wingman data-folder --move` to move it.\n";
+const MARKER_TEXT = "This folder holds Orion’s bots, settings, skills and sign-ins.\n" +
+  "Orion finds it by this file. Do not delete it.\n";
+const NO_MOVE_TEXT = "Orion’s data folder was moved back here on request (data-folder --revert).\n" +
+  "While this file is here, Orion does not move it again. Run `orion data-folder --move` to move it.\n";
 
 // Error codes that mean "something is using it, try again later".
 const IN_USE_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -92,7 +92,7 @@ function within(inner, outer, platform) {
   return rest === "" || (!rest.startsWith(`..${sep}`) && rest !== ".." && !isAbsolute(rest));
 }
 
-// The two folders of a home: { home, legacy (~/.edith), moved (~/.wingman) }.
+// Use an established marked folder in place, including an earlier install.
 export function dataFolders(home = homedir()) {
   const root = resolve(home);
   return { home: root, legacy: join(root, LEGACY_DATA_FOLDER_NAME), moved: markedDataDir(root) ?? join(root, DATA_FOLDER_NAME) };
@@ -105,15 +105,15 @@ function linksTo(legacy, moved, platform) {
 }
 
 // The state of a home's data folders:
-//   chosen     WINGMAN_HOME names the folder; nothing here touches it
+//   chosen     a home override names the folder; nothing here touches it
 //   fresh      neither folder exists
-//   legacy     ~/.edith is a folder and ~/.wingman does not exist: to move
-//   moved      ~/.wingman is marked and ~/.edith is a link to it: done
-//   unlinked   ~/.wingman is marked and ~/.edith is missing: make the link
+//   legacy     ~/.edith is a folder and ~/.orion does not exist: to move
+//   moved      ~/.orion is marked and ~/.edith is a link to it: done
+//   unlinked   ~/.orion is marked and ~/.edith is missing: make the link
 //   pinned     ~/.edith holds the no-move file (a revert)
-//   taken      ~/.wingman exists without the marker (not Wingman's)
-//   both       ~/.wingman is marked and ~/.edith is a folder of its own
-//   linked     ~/.edith is a link that is not to a marked ~/.wingman
+//   taken      ~/.orion exists without the marker (not Orion's)
+//   both       ~/.orion is marked and ~/.edith is a folder of its own
+//   linked     ~/.edith is a link that is not to a marked ~/.orion
 //   odd        anything else (a file where a folder should be, ...)
 export function dataFolderState({ home = homedir(), env = process.env, platform = process.platform } = {}) {
   const folders = dataFolders(home);
@@ -203,7 +203,7 @@ async function heldLease(folder) {
 }
 
 // Why the folder may be in use: a short reason, or null when no other
-// Wingman process is known to be alive. folder is the data folder as it is
+// Orion process is known to be alive. folder is the data folder as it is
 // now; packageRoot this copy's code (its install's running records).
 export async function folderInUse(folder, { packageRoot = null, pid = process.pid, isAlive = processAlive, home = homedir(), leases = heldLease } = {}) {
   if (packageRoot) {
@@ -328,13 +328,13 @@ export function completeLink(folders, { platform = process.platform, link = syml
 }
 
 // A brand-new home ends as a moved one does (#765, owner's decision): the
-// real ~/.wingman with its marker, and ~/.edith a link to it, so every state
+// real ~/.orion with its marker, and ~/.edith a link to it, so every state
 // is the same and text that names ~/.edith (skills, notes, scripts, 6.4)
-// keeps working. ~/.wingman is made under a temporary name with its marker,
+// keeps working. ~/.orion is made under a temporary name with its marker,
 // then renamed into place, so it never exists unmarked; then the link. If
-// the link cannot be made, the data is in ~/.wingman all the same and the
+// the link cannot be made, the data is in ~/.orion all the same and the
 // next start ("unlinked") makes it. Nothing to lose here, so no liveness
-// check. Two starts at once: the second rename fails (the first ~/.wingman
+// check. Two starts at once: the second rename fails (the first ~/.orion
 // is not empty), its staging folder goes, and it uses the first one's.
 export function createFresh(folders, { platform = process.platform, link = symlinkSync, pid = process.pid } = {}) {
   const staging = join(folders.home, `${DATA_FOLDER_NAME}-new-${pid}-${Date.now().toString(36)}`);
@@ -410,7 +410,7 @@ export function recordHostProcess(folder, { pid = process.pid, role = null, star
 // The steps: the no-move file into the folder (it travels with it, so a
 // start after a crash anywhere below never moves it forward again), the link
 // at ~/.edith removed (never followed), the rename back, the marker out, and
-// a link left at ~/.wingman, so paths saved while the data was there (an
+// a link left at ~/.orion, so paths saved while the data was there (an
 // artifact's record, a shortcut's icon) still lead to it.
 export async function revertDataFolder({ home = homedir(), env = process.env, platform = process.platform, pid = process.pid,
   packageRoot = null, inUse = folderInUse, temp = tmpdir() } = {}) {
@@ -436,7 +436,7 @@ export async function revertDataFolder({ home = homedir(), env = process.env, pl
     try { makeLink(current, { platform }); } catch { /* the next start makes it */ }
     return { outcome: "refused", reason: IN_USE_CODES.has(error?.code) ? "in_use" : "rename", code: error?.code ?? null };
   }
-  // A marker left in ~/.edith would be seen through the link at ~/.wingman:
+  // A marker left in ~/.edith would be seen through the link at ~/.orion:
   // the link is made only once the marker is gone.
   try { unlinkSync(join(current.legacy, folderMarker(current.moved))); }
   catch (error) { if (error.code !== "ENOENT") return { outcome: "reverted", backLink: false }; }
@@ -444,7 +444,7 @@ export async function revertDataFolder({ home = homedir(), env = process.env, pl
   catch { return { outcome: "reverted", backLink: false }; }
 }
 
-// Undoes a revert: the link at ~/.wingman and the no-move file go, and the
+// Undoes a revert: the link at ~/.orion and the no-move file go, and the
 // folder moves now.
 export async function moveDataFolderNow({ home = homedir(), env = process.env, platform = process.platform, pid = process.pid,
   packageRoot = null, inUse = folderInUse, place = placeProblem, temp = tmpdir() } = {}) {

@@ -3,7 +3,7 @@
 // `npm start scheduler` daemon, whichever holds the lock. Each job runs in its
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
-import { deleteEnv, envPair, readEnv } from "./env-names.js";
+import { deleteEnv, childEnv, readEnv } from "./env-names.js";
 import { spawn } from "node:child_process";
 import { killProcessTree, stopChildTree } from "./process-tree.js";
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
@@ -383,9 +383,9 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = scheduled
     // A run whose folder is gone starts at home only to record that and stop (runJobHere).
     const cwd = job.workspace && !workspaceMissing(job) ? job.workspace : homedir();
     const runEnv = deleteEnv({ ...process.env, ...env }, "BROWSER_CHANNEL");
-    const offers = serve ? envPair("BROWSER_CHANNEL", "1") : {};
+    const offers = serve ? childEnv("BROWSER_CHANNEL", "1") : {};
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
-      cwd, env: { ...runEnv, ...offers, ELECTRON_RUN_AS_NODE: "1", ...envPair("SCHEDULED_CHILD", "1"), [JOB_TIMEOUT_ENV]: String(timeoutMs) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd, env: { ...runEnv, ...offers, ELECTRON_RUN_AS_NODE: "1", ...childEnv("SCHEDULED_CHILD", "1"), [JOB_TIMEOUT_ENV]: String(timeoutMs) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true, detached: process.platform !== "win32",
     });
     if (child.pid) {
@@ -729,7 +729,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job, { onSpawn: (pid) => { runPid = pid; recordChildProcess(job, pid); }, ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
+    try { result = await runJob(job, { onSpawn: (pid) => { runPid = pid; recordChildProcess(job, pid); }, ...(ownerNotifies && notify ? { env: childEnv("OWNER_NOTIFIES", "1") } : {}) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
     finally { runPid = null; }
     // Quit ended it (stop({ endRun })): recorded as interrupted, never retried.

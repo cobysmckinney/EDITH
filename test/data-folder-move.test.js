@@ -1,6 +1,6 @@
-// The data folder's move from ~/.edith to ~/.wingman (#765): every state the
+// The data folder's move from ~/.edith to ~/.orion (#765): every state the
 // resolver can meet, each step boundary a crash can stop at, every record
-// that means another Wingman process is alive, the places it must not move
+// that means another Orion process is alive, the places it must not move
 // from, the revert, and a 6.4-style reader through the link. Each test has
 // its own temporary home; nothing here touches this computer's own folders.
 import test from "node:test";
@@ -30,7 +30,7 @@ const nowhere = () => null;
 // A temporary home. Cleanup takes the ~/.edith link out first, never
 // following it.
 function home(t) {
-  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "wingman-move-")));
+  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "orion-move-")));
   t.after(() => {
     try { if (entryKind(join(folder, ".edith")) === "link") removeLink(join(folder, ".edith")); } catch { /* removed below */ }
     removeTree(folder);
@@ -64,36 +64,69 @@ function assertAllThere(place, through = ".edith") {
 
 // --- The resolver, in every state ---------------------------------------------------
 
-test("the resolver finds the data in every state, and never adopts or merges a ~/.wingman that is not Wingman's", (t) => {
+test("a marked profile from the previous release stays put through repair, revert and move", async t => {
   const place = home(t);
-  const edith = join(place, ".edith"), wingman = join(place, ".wingman");
+  const earlier = join(place, ".wingman");
+  renameSync(legacyData(place), earlier);
+  writeFileSync(join(earlier, ".wingman-data"), "");
+  const options = { home: place, env: {}, inUse: noOneElse, place: nowhere };
+  assert.equal(dataDir(options), earlier);
+  assert.equal(dataFolderState(options).state, "unlinked");
+  await settle(place);
+  assert.equal(dataFolderState(options).state, "moved");
+  assert.equal(existsSync(join(place, ".orion")), false);
+  assertAllThere(place);
+  assert.equal((await revertDataFolder(options)).outcome, "reverted");
+  assert.equal(dataFolderState(options).state, "pinned");
+  assertAllThere(place, ".wingman");
+  assert.equal((await moveDataFolderNow(options)).outcome, "moved");
+  assert.equal(dataDir(options), join(place, ".orion"));
+  for (const name of [".edith", ".wingman", ".orion"]) assertAllThere(place, name);
+});
+
+test("data-folder reports the variable that selected the folder and leaves it alone", async t => {
+  const place = home(t);
+  for (const name of ["ORION_HOME", "WINGMAN_HOME"]) {
+    const lines = [];
+    const options = { home: place, env: { [name]: join(place, "custom") }, write: line => lines.push(line) };
+    for (const args of [[], ["--move"], ["--revert"]]) {
+      await runDataFolder(args, options);
+      assert.ok(lines.pop().includes(name));
+    }
+    assert.deepEqual(readdirSync(place), []);
+  }
+});
+
+test("the resolver finds the data in every state, and never adopts or merges a ~/.orion that is not Orion's", (t) => {
+  const place = home(t);
+  const edith = join(place, ".edith"), orion = join(place, ".orion");
   // Before the move.
   legacyData(place);
   assert.equal(dataDir({ home: place, env: {} }), edith);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "legacy");
-  // Both present, ~/.wingman unmarked (a stranger's): stay on ~/.edith.
-  mkdirSync(wingman);
-  writeFileSync(join(wingman, "config"), "someone else's\n");
+  // Both present, ~/.orion unmarked (a stranger's): stay on ~/.edith.
+  mkdirSync(orion);
+  writeFileSync(join(orion, "config"), "someone else's\n");
   assert.equal(dataDir({ home: place, env: {} }), edith);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "taken");
-  removeTree(wingman);
-  // After the move: ~/.wingman, with ~/.edith a link to it.
+  removeTree(orion);
+  // After the move: ~/.orion, with ~/.edith a link to it.
   assert.equal(moveFolder(dataFolderState({ home: place, env: {} })).outcome, "moved");
-  assert.equal(dataDir({ home: place, env: {} }), wingman);
+  assert.equal(dataDir({ home: place, env: {} }), orion);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
   assert.equal(entryKind(edith), "link");
   assertAllThere(place, ".edith");
-  assertAllThere(place, ".wingman");
-  // ~/.wingman alone (the link gone).
+  assertAllThere(place, ".orion");
+  // ~/.orion alone (the link gone).
   removeLink(edith);
-  assert.equal(dataDir({ home: place, env: {} }), wingman);
+  assert.equal(dataDir({ home: place, env: {} }), orion);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "unlinked");
-  // Both folders, ~/.wingman marked: ~/.wingman, nothing merged.
+  // Both folders, ~/.orion marked: ~/.orion, nothing merged.
   mkdirSync(edith);
-  assert.equal(dataDir({ home: place, env: {} }), wingman);
+  assert.equal(dataDir({ home: place, env: {} }), orion);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "both");
-  // WINGMAN_HOME: chosen, never moved.
-  assert.equal(dataFolderState({ home: place, env: { WINGMAN_HOME: join(place, "elsewhere") } }).state, "chosen");
+  // ORION_HOME: chosen, never moved.
+  assert.equal(dataFolderState({ home: place, env: { ORION_HOME: join(place, "elsewhere") } }).state, "chosen");
 });
 
 // --- The move and each step boundary ------------------------------------------------
@@ -104,9 +137,9 @@ test("the move renames ~/.edith, marks it and leaves a link: 6.4's path and save
   const saved = join(place, ".edith", "skills", "notes.md");
   const result = await settle(place);
   assert.deepEqual([result.state, result.outcome], ["legacy", "moved"]);
-  assert.equal(existsSync(join(place, ".wingman", DATA_FOLDER_MARKER)), true);
-  assert.equal(lstatSync(join(place, ".wingman")).isSymbolicLink(), false, "the data itself is in ~/.wingman");
-  assert.equal(realpathSync.native(join(place, ".edith")).toLowerCase(), realpathSync.native(join(place, ".wingman")).toLowerCase());
+  assert.equal(existsSync(join(place, ".orion", DATA_FOLDER_MARKER)), true);
+  assert.equal(lstatSync(join(place, ".orion")).isSymbolicLink(), false, "the data itself is in ~/.orion");
+  assert.equal(realpathSync.native(join(place, ".edith")).toLowerCase(), realpathSync.native(join(place, ".orion")).toLowerCase());
   assert.equal(read(saved), "# Notes\n", "an absolute path saved under the old name");
   assertAllThere(place);
   // Once moved, a start changes nothing.
@@ -123,24 +156,24 @@ test("a crash at any step boundary leaves the data findable, and the next start 
   assert.equal((await settle(markerOnly)).outcome, "moved");
   assertAllThere(markerOnly);
 
-  // After the rename, before the link: ~/.wingman (it arrived marked); the
+  // After the rename, before the link: ~/.orion (it arrived marked); the
   // next start makes the link.
   const renamed = home(t);
   legacyData(renamed);
   writeFileSync(join(renamed, ".edith", DATA_FOLDER_MARKER), "");
-  renameSync(join(renamed, ".edith"), join(renamed, ".wingman"));
-  assert.equal(dataDir({ home: renamed, env: {} }), join(renamed, ".wingman"));
+  renameSync(join(renamed, ".edith"), join(renamed, ".orion"));
+  assert.equal(dataDir({ home: renamed, env: {} }), join(renamed, ".orion"));
   const repaired = await settle(renamed);
   assert.deepEqual([repaired.state, repaired.outcome], ["unlinked", "repaired"]);
   assertAllThere(renamed);
 
-  // The link fails: the data is in ~/.wingman, found there; the next start
+  // The link fails: the data is in ~/.orion, found there; the next start
   // makes the link.
   const linkFails = home(t);
   legacyData(linkFails);
   const failed = moveFolder(dataFolderState({ home: linkFails, env: {} }), { link: () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); } });
   assert.deepEqual([failed.outcome, failed.step, failed.code], ["unlinked", "link", "EPERM"]);
-  assert.equal(dataDir({ home: linkFails, env: {} }), join(linkFails, ".wingman"));
+  assert.equal(dataDir({ home: linkFails, env: {} }), join(linkFails, ".orion"));
   assert.equal(moveDiagnostic({ state: "legacy", ...failed }).kind, "link");
   assert.equal((await settle(linkFails)).outcome, "repaired");
   assertAllThere(linkFails);
@@ -151,7 +184,7 @@ test("a crash at any step boundary leaves the data findable, and the next start 
   const stayed = moveFolder(dataFolderState({ home: renameFails, env: {} }), { rename: () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); } });
   assert.deepEqual([stayed.outcome, stayed.reason], ["stayed", "in_use"]);
   assert.equal(existsSync(join(renameFails, ".edith", DATA_FOLDER_MARKER)), false);
-  assert.equal(existsSync(join(renameFails, ".wingman")), false);
+  assert.equal(existsSync(join(renameFails, ".orion")), false);
   assertAllThere(renameFails);
   // Another volume is never copied across.
   const crossed = moveFolder(dataFolderState({ home: renameFails, env: {} }), { rename: () => { throw Object.assign(new Error("cross"), { code: "EXDEV" }); } });
@@ -159,18 +192,18 @@ test("a crash at any step boundary leaves the data findable, and the next start 
   assertAllThere(renameFails);
 });
 
-test("a new home gets a marked ~/.wingman and the link, and a stranger's ~/.wingman or a link of the user's own is left alone", async (t) => {
+test("a new home gets a marked ~/.orion and the link, and a stranger's ~/.orion or a link of the user's own is left alone", async (t) => {
   const fresh = home(t);
   assert.deepEqual(await settle(fresh), { state: "fresh", outcome: "created" });
   assert.equal(dataFolderState({ home: fresh, env: {} }).state, "moved");
-  assert.deepEqual(readdirSync(fresh).sort(), [".edith", ".wingman"], "no staging folder left behind");
+  assert.deepEqual(readdirSync(fresh).sort(), [".edith", ".orion"], "no staging folder left behind");
 
   const taken = home(t);
   legacyData(taken);
-  mkdirSync(join(taken, ".wingman"));
+  mkdirSync(join(taken, ".orion"));
   const result = await settle(taken);
   assert.deepEqual([result.outcome, result.reason], ["stayed", "taken"]);
-  assert.deepEqual(readdirSync(join(taken, ".wingman")), []);
+  assert.deepEqual(readdirSync(join(taken, ".orion")), []);
   assertAllThere(taken);
 
   // ~/.edith a link the user made to a folder elsewhere: never moved.
@@ -180,37 +213,37 @@ test("a new home gets a marked ~/.wingman and the link, and a stranger's ~/.wing
   writeFileSync(join(elsewhere, "config"), "MODEL=m\n");
   if (win) (await import("node:fs")).symlinkSync(elsewhere, join(linked, ".edith"), "junction");
   else (await import("node:fs")).symlinkSync(elsewhere, join(linked, ".edith"));
-  assert.deepEqual([(await settle(linked)).reason, existsSync(join(linked, ".wingman"))], ["linked", false]);
+  assert.deepEqual([(await settle(linked)).reason, existsSync(join(linked, ".orion"))], ["linked", false]);
 
-  // WINGMAN_HOME: nothing is touched.
+  // ORION_HOME: nothing is touched.
   const chosen = home(t);
   legacyData(chosen);
-  assert.deepEqual(await settle(chosen, { env: { WINGMAN_HOME: join(chosen, "x") } }), { state: "chosen", outcome: "none" });
-  assert.equal(existsSync(join(chosen, ".wingman")), false);
+  assert.deepEqual(await settle(chosen, { env: { ORION_HOME: join(chosen, "x") } }), { state: "chosen", outcome: "none" });
+  assert.equal(existsSync(join(chosen, ".orion")), false);
 });
 
-test("a new home whose link cannot be made keeps its data in ~/.wingman, and the next start makes the link", async (t) => {
+test("a new home whose link cannot be made keeps its data in ~/.orion, and the next start makes the link", async (t) => {
   const place = home(t);
   const denied = () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); };
   const made = createFresh(dataFolders(place), { link: denied });
   assert.deepEqual([made.outcome, made.step, made.code], ["unlinked", "link", "EPERM"]);
-  assert.equal(dataDir({ home: place, env: {} }), join(place, ".wingman"));
-  assert.equal(existsSync(join(place, ".wingman", DATA_FOLDER_MARKER)), true);
-  assert.deepEqual(readdirSync(place), [".wingman"], "no ~/.edith of its own, no staging folder");
+  assert.equal(dataDir({ home: place, env: {} }), join(place, ".orion"));
+  assert.equal(existsSync(join(place, ".orion", DATA_FOLDER_MARKER)), true);
+  assert.deepEqual(readdirSync(place), [".orion"], "no ~/.edith of its own, no staging folder");
   assert.deepEqual(await settle(place), { state: "unlinked", outcome: "repaired" });
   assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
 });
 
-test("two hosts starting at once on a new home end with one ~/.wingman and its link", async (t) => {
+test("two hosts starting at once on a new home end with one ~/.orion and its link", async (t) => {
   const place = home(t);
   const folders = dataFolders(place);
   assert.equal(createFresh(folders, { pid: 1 }).outcome, "created");
-  writeFileSync(join(place, ".wingman", "config"), "MODEL=m\n");
+  writeFileSync(join(place, ".orion", "config"), "MODEL=m\n");
   // The second one's rename loses: its staging folder goes and the first
   // one's folder is untouched.
   const second = createFresh(folders, { pid: 2 });
   assert.deepEqual([second.outcome, second.reason], ["stayed", "create"]);
-  assert.deepEqual(readdirSync(place).sort(), [".edith", ".wingman"]);
+  assert.deepEqual(readdirSync(place).sort(), [".edith", ".orion"]);
   assert.equal(read(join(place, ".edith", "config")), "MODEL=m\n");
   // A link the other start made a moment earlier is the same link: done.
   assert.equal(completeLink(folders).outcome, "repaired");
@@ -241,8 +274,8 @@ test("under the test runner, a home outside the temporary folder (this computer'
   assert.equal((await settle(place)).outcome, "moved");
   assert.deepEqual(await revertDataFolder({ home: place, env, temp, inUse: noOneElse }), { outcome: "refused", reason: "test_home" });
   assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
-  // WINGMAN_HOME is the test's own folder: it is still chosen.
-  assert.equal((await settle(place, { env: { ...env, WINGMAN_HOME: join(place, "x") }, temp })).state, "chosen");
+  // ORION_HOME is the test's own folder: it is still chosen.
+  assert.equal((await settle(place, { env: { ...env, ORION_HOME: join(place, "x") }, temp })).state, "chosen");
 });
 
 test("only hosts move the folder: update, uninstall and one-off modes never do", async (t) => {
@@ -250,16 +283,16 @@ test("only hosts move the folder: update, uninstall and one-off modes never do",
     const place = home(t);
     legacyData(place);
     assert.deepEqual(await settle(place, { role }), { state: "legacy", outcome: "none" }, role);
-    assert.equal(existsSync(join(place, ".wingman")), false, role);
+    assert.equal(existsSync(join(place, ".orion")), false, role);
   }
 });
 
 test("a scheduled run started by a running host never moves its parent's folder", async (t) => {
-  for (const name of ["WINGMAN_SCHEDULED_CHILD", "EDITH_SCHEDULED_CHILD"]) {
+  for (const name of ["ORION_SCHEDULED_CHILD", "WINGMAN_SCHEDULED_CHILD", "EDITH_SCHEDULED_CHILD"]) {
     const place = home(t);
     legacyData(place);
     assert.deepEqual(await settle(place, { role: "run-job", env: { [name]: "1" } }), { state: "legacy", outcome: "none" }, name);
-    assert.equal(existsSync(join(place, ".wingman")), false, name);
+    assert.equal(existsSync(join(place, ".orion")), false, name);
   }
   // Started any other way (a sign-in task, by hand), it is a host like the rest.
   const place = home(t);
@@ -267,9 +300,9 @@ test("a scheduled run started by a running host never moves its parent's folder"
   assert.equal((await settle(place, { role: "run-job" })).outcome, "moved");
 });
 
-// --- Another Wingman process alive ---------------------------------------------------
+// --- Another Orion process alive ---------------------------------------------------
 
-test("any record of another live Wingman process keeps the folder where it is", async (t) => {
+test("any record of another live Orion process keeps the folder where it is", async (t) => {
   const self = 7_000_001, other = 7_000_002;
   const isAlive = (pid) => pid === other || pid === self;
   const cases = [
@@ -339,10 +372,10 @@ test("a held scheduler lease keeps the folder where it is", async (t) => {
   assert.equal(await folderInUse(data, { home: place }), null);
 });
 
-test("two users on an all-users install: another user's running Wingman does not hold this user's folder; a record of unknown owner does", async (t) => {
+test("two users on an all-users install: another user's running Orion does not hold this user's folder; a record of unknown owner does", async (t) => {
   const place = home(t);
   const data = legacyData(place);
-  const root = join(home(t), "Wingman");
+  const root = join(home(t), "Orion");
   mkdirSync(join(root, "versions"), { recursive: true });
   const shared = join(home(t), "running");
   mkdirSync(shared);
@@ -373,7 +406,7 @@ test("Windows: a file held open in the folder (the browser profile) stops the mo
     const result = await settle(place);
     assert.deepEqual([result.outcome, result.reason, result.code], ["stayed", "in_use", "EPERM"]);
     assert.equal(existsSync(join(place, ".edith", DATA_FOLDER_MARKER)), false);
-    assert.equal(existsSync(join(place, ".wingman")), false);
+    assert.equal(existsSync(join(place, ".orion")), false);
     assertAllThere(place);
   } finally {
     holder.kill();
@@ -424,11 +457,11 @@ test("data-folder --revert removes the link, renames back and pins the folder; -
   const lines = [];
   const write = (line) => lines.push(line);
   assert.equal(await runDataFolder([], { home: place, env: {}, write }), 0);
-  assert.match(lines.pop(), /Your data is in ~\/\.wingman\. ~\/\.edith leads there too/);
+  assert.match(lines.pop(), /Your data is in ~\/\.orion\. ~\/\.edith leads there too/);
   assert.equal(await runDataFolder(["--revert"], { home: place, env: {}, write, inUse: noOneElse }), 0);
   assert.match(lines.pop(), /Moved your data back to ~\/\.edith/);
   assert.equal(entryKind(join(place, ".edith")), "folder");
-  assert.equal(entryKind(join(place, ".wingman")), "link", "a link back, for paths saved while the data was there");
+  assert.equal(entryKind(join(place, ".orion")), "link", "a link back, for paths saved while the data was there");
   assert.equal(existsSync(join(place, ".edith", DATA_FOLDER_MARKER)), false);
   assert.equal(existsSync(join(place, ".edith", NO_MOVE_FILE)), true);
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".edith"));
@@ -439,12 +472,12 @@ test("data-folder --revert removes the link, renames back and pins the folder; -
   assert.equal(await runDataFolder(["--revert"], { home: place, env: {}, write, inUse: noOneElse }), 0);
   assert.match(lines.pop(), /already in ~\/\.edith/);
   assert.equal(await runDataFolder(["--move"], { home: place, env: {}, write, inUse: noOneElse, place: nowhere }), 0);
-  assert.match(lines.pop(), /Your data is in ~\/\.wingman/);
-  assert.equal(existsSync(join(place, ".wingman", NO_MOVE_FILE)), false);
+  assert.match(lines.pop(), /Your data is in ~\/\.orion/);
+  assert.equal(existsSync(join(place, ".orion", NO_MOVE_FILE)), false);
   assertAllThere(place);
 });
 
-test("a revert refused while Wingman runs, or whose rename fails, leaves the moved folder and its link", async (t) => {
+test("a revert refused while Orion runs, or whose rename fails, leaves the moved folder and its link", async (t) => {
   const place = home(t);
   legacyData(place);
   await settle(place);
@@ -453,7 +486,7 @@ test("a revert refused while Wingman runs, or whose rename fails, leaves the mov
   assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
   const lines = [];
   assert.equal(await runDataFolder(["--revert"], { home: place, env: {}, write: (line) => lines.push(line), inUse: async () => "launch_record" }), 1);
-  assert.match(lines.pop(), /Wingman is still running/);
+  assert.match(lines.pop(), /Orion is still running/);
   assert.equal(await runDataFolder(["--bogus"], { home: place, env: {}, write: (line) => lines.push(line) }), 2);
   // A crash after the link is removed: the next start makes it again.
   removeLink(join(place, ".edith"));
@@ -469,16 +502,16 @@ test("moveDataFolderNow and the link helpers never follow a link", async (t) => 
   const place = home(t);
   legacyData(place);
   await settle(place);
-  assert.throws(() => removeLink(join(place, ".wingman")), /Not a link/);
+  assert.throws(() => removeLink(join(place, ".orion")), /Not a link/);
   removeLink(join(place, ".edith"));
-  assert.equal(existsSync(join(place, ".wingman", "config")), true, "what the link pointed to is untouched");
+  assert.equal(existsSync(join(place, ".orion", "config")), true, "what the link pointed to is untouched");
   assert.equal(completeLink(dataFolderState({ home: place, env: {} })).outcome, "repaired");
   assert.equal((await moveDataFolderNow({ home: place, env: {}, inUse: noOneElse, place: nowhere })).outcome, "none");
 });
 
 // --- 6.4 through the link ----------------------------------------------------------------
 
-test("6.4's reads and writes through the link: atomic replace, new files, folders and removals land in ~/.wingman", async (t) => {
+test("6.4's reads and writes through the link: atomic replace, new files, folders and removals land in ~/.orion", async (t) => {
   const place = home(t);
   legacyData(place);
   await settle(place);
@@ -494,7 +527,7 @@ test("6.4's reads and writes through the link: atomic replace, new files, folder
   const { rmSync, unlinkSync } = await import("node:fs");
   unlinkSync(join(config, "skills", "notes.md"));
   rmSync(join(config, "sessions", "new"), { recursive: true, force: true });
-  const moved = join(place, ".wingman");
+  const moved = join(place, ".orion");
   assert.equal(read(join(moved, "approvals.json")), "{\"rules\":[]}");
   assert.equal(read(join(moved, "config")), "MODEL=n\n");
   assert.equal(existsSync(join(moved, "skills", "notes.md")), false);
@@ -509,9 +542,10 @@ test("a host started through src/main.js moves the folder before it opens anythi
   const place = home(t);
   legacyData(place);
   const env = { ...process.env, HOME: place, USERPROFILE: place, APPDATA: join(place, "AppData", "Roaming"), LOCALAPPDATA: join(place, "AppData", "Local") };
+  delete env.ORION_HOME;
   delete env.WINGMAN_HOME;
   delete env.EDITH_HOME;
-  env.WINGMAN_LOG = "1";
+  env.ORION_LOG = "1";
   const run = (...args) => spawnSync(process.execPath, [join(repo, "src", "main.js"), ...args], { env, encoding: "utf8", timeout: 60_000, windowsHide: true });
   // A one-off mode leaves it where it is.
   const version = run("--version");
@@ -522,32 +556,33 @@ test("a host started through src/main.js moves the folder before it opens anythi
   assert.match(job.stdout, /No scheduled task with id no-such-task/);
   assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
   assertAllThere(place);
-  const log = readdirSync(join(place, ".wingman", "logs")).map((name) => read(join(place, ".wingman", "logs", name))).join("");
+  const log = readdirSync(join(place, ".orion", "logs")).map((name) => read(join(place, ".orion", "logs", name))).join("");
   const event = log.split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.event === "data_folder_move");
   assert.deepEqual([event?.outcome, event?.kind], ["moved", "legacy"]);
   assert.equal(log.includes(place), false, "no path in the diagnostic");
-  assert.deepEqual(readdirSync(join(place, ".wingman", "run", "processes")), [], "the host's own record is gone after it exits");
+  assert.deepEqual(readdirSync(join(place, ".orion", "run", "processes")), [], "the host's own record is gone after it exits");
   // The next start finds it moved and records nothing about it.
   run("run-job", "no-such-task");
-  const after = readdirSync(join(place, ".wingman", "logs")).map((name) => read(join(place, ".wingman", "logs", name))).join("");
+  const after = readdirSync(join(place, ".orion", "logs")).map((name) => read(join(place, ".orion", "logs", name))).join("");
   assert.equal(after.split("data_folder_move").length, 2);
 });
 
 test("a brand-new home started through src/main.js ends as a moved one, and a start that finds the link gone makes it again", (t) => {
   const place = home(t);
   const env = { ...process.env, HOME: place, USERPROFILE: place, APPDATA: join(place, "AppData", "Roaming"), LOCALAPPDATA: join(place, "AppData", "Local") };
+  delete env.ORION_HOME;
   delete env.WINGMAN_HOME;
   delete env.EDITH_HOME;
-  env.WINGMAN_LOG = "1";
+  env.ORION_LOG = "1";
   const run = (...args) => spawnSync(process.execPath, [join(repo, "src", "main.js"), ...args], { env, encoding: "utf8", timeout: 60_000, windowsHide: true });
-  const events = () => readdirSync(join(place, ".wingman", "logs")).map((name) => read(join(place, ".wingman", "logs", name))).join("")
+  const events = () => readdirSync(join(place, ".orion", "logs")).map((name) => read(join(place, ".orion", "logs", name))).join("")
     .split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.event === "data_folder_move");
   const assertMovedShape = () => {
     assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
-    assert.equal(lstatSync(join(place, ".wingman")).isSymbolicLink(), false, "the data itself is in ~/.wingman");
-    assert.equal(existsSync(join(place, ".wingman", DATA_FOLDER_MARKER)), true);
+    assert.equal(lstatSync(join(place, ".orion")).isSymbolicLink(), false, "the data itself is in ~/.orion");
+    assert.equal(existsSync(join(place, ".orion", DATA_FOLDER_MARKER)), true);
     assert.equal(entryKind(join(place, ".edith")), "link", "~/.edith is the link, never a folder of its own");
-    assert.deepEqual(readdirSync(place).filter((name) => name.startsWith(".")).sort(), [".edith", ".wingman"]);
+    assert.deepEqual(readdirSync(place).filter((name) => name.startsWith(".")).sort(), [".edith", ".orion"]);
   };
   // A one-off mode on a new home makes nothing.
   assert.equal(run("--version").status, 0);
@@ -556,11 +591,11 @@ test("a brand-new home started through src/main.js ends as a moved one, and a st
   const first = run("run-job", "no-such-task");
   assert.match(first.stdout, /No scheduled task with id no-such-task/);
   assertMovedShape();
-  // What a skill, a note or 6.4 writes under ~/.edith lands in ~/.wingman.
+  // What a skill, a note or 6.4 writes under ~/.edith lands in ~/.orion.
   writeFileSync(join(place, ".edith", "notes.md"), "kept\n");
-  assert.equal(read(join(place, ".wingman", "notes.md")), "kept\n");
+  assert.equal(read(join(place, ".orion", "notes.md")), "kept\n");
   // The link gone (removed by hand): the next start makes it again and
-  // never a ~/.edith of its own beside ~/.wingman.
+  // never a ~/.edith of its own beside ~/.orion.
   removeLink(join(place, ".edith"));
   run("run-job", "no-such-task");
   assertMovedShape();
@@ -587,7 +622,7 @@ test("a task's saved file targets under the old folder name compare equal to the
   await settle(place);
   const now = canonicalPath(join(place, ".edith", "outputs", "report.txt"));
   assert.notEqual(now, before);
-  assert.equal(now, canonicalPath(join(place, ".wingman", "outputs", "report.txt")));
+  assert.equal(now, canonicalPath(join(place, ".orion", "outputs", "report.txt")));
   assert.equal(currentCanonicalPath(before), now);
   assert.equal(currentCanonicalPath(outside), outside);
   assert.equal(currentCanonicalPath("window:1234"), "window:1234");
@@ -607,15 +642,15 @@ test("export, import and --replace act on the real folder after the move", async
   await settle(place);
   const { exportData, importData } = await import("../src/data-transfer.js");
   const target = join(home(t), "export");
-  const saved = process.env.WINGMAN_HOME;
-  delete process.env.WINGMAN_HOME;
-  t.after(() => { if (saved !== undefined) process.env.WINGMAN_HOME = saved; });
+  const saved = process.env.ORION_HOME;
+  delete process.env.ORION_HOME;
+  t.after(() => { if (saved !== undefined) process.env.ORION_HOME = saved; });
   const { manifest } = exportData(target, { home: place, version: "27.1.0" });
   assert.ok(manifest.categories.some((category) => category.id === "memory"));
-  writeFileSync(join(place, ".wingman", "memory", "office.md"), "changed\n");
+  writeFileSync(join(place, ".orion", "memory", "office.md"), "changed\n");
   const { backup } = importData(target, { home: place, replace: true });
-  assert.equal(read(join(place, ".wingman", "memory", "office.md")), "The office is on 5th.\n");
+  assert.equal(read(join(place, ".orion", "memory", "office.md")), "The office is on 5th.\n");
   assert.ok(backup && existsSync(backup));
-  assert.equal(realpathSync.native(join(backup, "..")).toLowerCase(), realpathSync.native(join(place, ".wingman")).toLowerCase(), "the backup is in the real folder");
+  assert.equal(realpathSync.native(join(backup, "..")).toLowerCase(), realpathSync.native(join(place, ".orion")).toLowerCase(), "the backup is in the real folder");
   assert.equal(entryKind(join(place, ".edith")), "link", "the link is left as it is");
 });

@@ -40,7 +40,7 @@ import { detectionUpdateLines } from "../update/detection.js";
 import { latestProgress } from "../update/progress-lines.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
-import { envPair, envSource, readEnv } from "../env-names.js";
+import { childEnv, envSource, readEnv } from "../env-names.js";
 import { launcherNodeVersion, nextNodeNotice } from "../node-floor.js";
 
 const FIRST_CHECK_MS = 20_000;
@@ -192,7 +192,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       throw new Error(`${envSource(env, "UPDATE_URL")} is not an https:// address, so an update that runs as an administrator does not use it. ` +
         "Remove it, or set an https:// address, and try again.");
     }
-    return envPair("UPDATE_URL", url);
+    return childEnv("UPDATE_URL", url);
   }
 
   // Why this release runs in place of the active one, or null.

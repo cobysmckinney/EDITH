@@ -510,7 +510,7 @@ try {
 
     assert.deepEqual(bot.computer, { ownFolder: true, ownBrowser: true });
     assert.equal(await js(directory), bot.workspace);
-    assert.ok(bot.workspace.startsWith(join(fixture, 'Wingman', 'Bots')));
+    assert.ok(bot.workspace.startsWith(join(fixture, 'Orion', 'Bots')));
     const separate = await visit('specialist');
     const previous = JSON.stringify((await browserState()).chatId);
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
@@ -549,7 +549,7 @@ try {
     assert.deepEqual(await js(history), []);
     // Recreate a moved folder only when the user asks. Leave its old files alone.
     const moved = join(fixture, 'bot-folder-backup');
-    assert.equal(dirname(bot.workspace), join(fixture, 'Wingman', 'Bots'));
+    assert.equal(dirname(bot.workspace), join(fixture, 'Orion', 'Bots'));
     writeFileSync(join(bot.workspace, 'keep.txt'), 'original');
     renameSync(bot.workspace, moved);
     await computer();

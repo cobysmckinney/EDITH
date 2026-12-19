@@ -168,7 +168,7 @@ const RUNTIME_STARTS = {
   'src/update/updater.js': 'npm ci for a release: EDITH_NODE',
 };
 // The NODE variable is read and set by either name (src/env-names.js, #855).
-const STARTS_RUNTIME = /ELECTRON_RUN_AS_NODE|asNodeEnvironment\(|utilityProcess\.fork|resolveElectronExecutable\(|preparedDesktopRuntime\(|(?:EDITH|WINGMAN)_NODE|(?:envPair|readEnv|setEnv|envSource)\([^)]*["']NODE["']|isElectronExecutable\(|\.commandLine\.appendSwitch|child_process['"]\)?\.fork|\bfork\(/;
+const STARTS_RUNTIME = /ELECTRON_RUN_AS_NODE|asNodeEnvironment\(|utilityProcess\.fork|resolveElectronExecutable\(|preparedDesktopRuntime\(|(?:EDITH|WINGMAN|ORION)_NODE|(?:childEnv|readEnv|setEnv|envSource)\([^)]*["']NODE["']|isElectronExecutable\(|\.commandLine\.appendSwitch|child_process['"]\)?\.fork|\bfork\(/;
 
 function sourceFiles(directory, pattern, skip = () => false) {
   const found = [];

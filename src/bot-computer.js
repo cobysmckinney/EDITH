@@ -25,7 +25,7 @@ export function checkProfileKey(value) {
 // eight-character job id as a browser partition. Only a host-issued key.
 function identity(bot) {
   const label = [...String(bot.name ?? "").replace(/[^\p{L}\p{N} _-]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, 48).join("") || "Bot";
-  return { key: randomUUID(), label, original: bot.workspace };
+  return { key: randomUUID(), label, root: "Orion", original: bot.workspace };
 }
 
 function regularFolder(folder) {

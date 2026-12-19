@@ -70,7 +70,7 @@ test("every Wingman process of the test gets its own home and AppData, and nothi
   for (const name of ["WINGMAN_E2E_MACHINE", "EDITH_CHANNEL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "OneDrive"]) assert.equal(env[name], undefined, name);
   assert.equal(folders.home, "D:\\a\\_temp\\upgrade-per-user\\home");
   assert.equal(folders.legacy, win32.join(folders.home, ".edith"));
-  assert.equal(folders.moved, win32.join(folders.home, ".wingman"));
+  assert.equal(folders.moved, win32.join(folders.home, ".orion"));
 });
 
 test("the forward release is the next version of the same kind, under another commit", () => {

@@ -21,7 +21,7 @@ import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "./curl.js";
 import { renameWithRetry } from "../store-file.js";
-import { envPair } from "../env-names.js";
+import { childEnv } from "../env-names.js";
 import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
 export const INSTALLER_CONTRACT = 1;
@@ -200,7 +200,7 @@ export async function installRelease({ directory, installed, channel = null, bas
   const target = resolve(directory);
   const runtime = installed && prepareRuntime === undefined ? await desktopRuntime(runtimeDirectory) : { prepareRuntime, pruneRuntimes };
   const common = { baseUrl: base, publicKeys, download: downloads.download, downloadFile: downloads.downloadFile, retrieve: downloads.retrieve,
-    sourceArchive, report, platformKey, install, node, env: { ...process.env, ...envPair("NODE", node) }, onProgress: progressReporter(report),
+    sourceArchive, report, platformKey, install, node, env: { ...process.env, ...childEnv("NODE", node) }, onProgress: progressReporter(report),
     prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, retainRollback, nodeVersion, ...(now ? { now: now() } : {}) };
   try {
     return installed ? await updateInstalled(target, channel, common) : await installNew(target, channel ?? "stable", common);

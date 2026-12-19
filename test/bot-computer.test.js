@@ -32,7 +32,7 @@ test("same-named bots get distinct, persistent local computers with no renderer-
   assert.equal(api.botChatDirectory.defaultFolder(a.id), a.workspace);
   assert.equal(api.botFolder(null), workspace);
   assert.equal(botComputer(a).folder, a.workspace);
-  assert.ok(a.workspace.startsWith(join(home, "Wingman", "Bots", "Research - ")));
+  assert.ok(a.workspace.startsWith(join(home, "Orion", "Bots", "Research - ")));
   assert.ok(lstatSync(a.workspace).isDirectory());
   const task = add(a);
   const stamp = join(a.workspace, "my file.txt");
@@ -106,7 +106,7 @@ test("replacing a bot’s folder with a link cannot redirect downloads or unatte
   const bot = make("Reviews"), task = add(bot);
   const outside = join(root, "not-the-bot");
   mkdirSync(outside);
-  assert.ok(bot.workspace.startsWith(join(home, "Wingman", "Bots", "Reviews - ")));
+  assert.ok(bot.workspace.startsWith(join(home, "Orion", "Bots", "Reviews - ")));
   removeTree(bot.workspace);
   symlinkSync(outside, bot.workspace, "junction");
   assert.throws(() => api.botFolder(bot.id), /regular folder/);
