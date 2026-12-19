@@ -14,13 +14,14 @@
 export const ENV_PREFIX = "WINGMAN_";
 export const LEGACY_ENV_PREFIX = "EDITH_";
 
+const PREFIXES = ["ORION_", ENV_PREFIX, LEGACY_ENV_PREFIX];
 const NAME = /^[A-Z][A-Z0-9_]*$/;
 
-// ["WINGMAN_<name>", "EDITH_<name>"], the order they are read in.
+// Try the current name first, then the previous names in order.
 export function envNames(name) {
   // A name already prefixed would read WINGMAN_WINGMAN_X: a mistake.
-  if (!NAME.test(String(name)) || /^(?:WINGMAN|EDITH)_/.test(name)) throw new Error(`Not a variable name without its prefix: ${name}`);
-  return [`${ENV_PREFIX}${name}`, `${LEGACY_ENV_PREFIX}${name}`];
+  if (!NAME.test(String(name)) || PREFIXES.some(prefix => String(name).startsWith(prefix))) throw new Error(`Not a variable name without its prefix: ${name}`);
+  return PREFIXES.map(prefix => prefix + name);
 }
 
 const isSet = (value) => value !== undefined && value !== null && value !== "";
@@ -38,7 +39,7 @@ export function readEnv(env, name) {
 
 // Both names set to value, to spread into a child's environment.
 export function envPair(name, value) {
-  const [current, legacy] = envNames(name);
+  const [, current, legacy] = envNames(name);
   return { [current]: value, [legacy]: value };
 }
 

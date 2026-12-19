@@ -39,7 +39,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DATA_DIR_VARIABLE, DATA_FOLDER_MARKER, DATA_FOLDER_NAME, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
+import { chosenDataVariable, markedDataDir, folderMarker, DATA_FOLDER_MARKER, DATA_FOLDER_NAME, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
 import { readEnv } from "./env-names.js";
 import { processAlive } from "./process-owner.js";
 import { homeTag, installRoot, liveRunningRecords } from "./update/versions.js";
@@ -94,7 +94,8 @@ function within(inner, outer, platform) {
 
 // The two folders of a home: { home, legacy (~/.edith), moved (~/.wingman) }.
 export function dataFolders(home = homedir()) {
-  return { home: resolve(home), legacy: join(resolve(home), LEGACY_DATA_FOLDER_NAME), moved: join(resolve(home), DATA_FOLDER_NAME) };
+  const root = resolve(home);
+  return { home: root, legacy: join(root, LEGACY_DATA_FOLDER_NAME), moved: markedDataDir(root) ?? join(root, DATA_FOLDER_NAME) };
 }
 
 // Whether the link at legacy leads to moved.
@@ -116,9 +117,9 @@ function linksTo(legacy, moved, platform) {
 //   odd        anything else (a file where a folder should be, ...)
 export function dataFolderState({ home = homedir(), env = process.env, platform = process.platform } = {}) {
   const folders = dataFolders(home);
-  if (isAbsolute(String(env?.[DATA_DIR_VARIABLE] ?? "").trim())) return { state: "chosen", ...folders };
+  if (chosenDataVariable(env)) return { state: "chosen", ...folders };
   const legacy = entryKind(folders.legacy), moved = entryKind(folders.moved);
-  const marked = moved === "folder" && isFile(join(folders.moved, DATA_FOLDER_MARKER));
+  const marked = moved === "folder" && isFile(join(folders.moved, folderMarker(folders.moved)));
   let state = "odd";
   if (legacy === "missing" && moved === "missing") state = "fresh";
   else if (legacy === "folder" && isFile(join(folders.legacy, NO_MOVE_FILE))) state = "pinned";
@@ -437,7 +438,7 @@ export async function revertDataFolder({ home = homedir(), env = process.env, pl
   }
   // A marker left in ~/.edith would be seen through the link at ~/.wingman:
   // the link is made only once the marker is gone.
-  try { unlinkSync(join(current.legacy, DATA_FOLDER_MARKER)); }
+  try { unlinkSync(join(current.legacy, folderMarker(current.moved))); }
   catch (error) { if (error.code !== "ENOENT") return { outcome: "reverted", backLink: false }; }
   try { makeLink({ legacy: current.moved, moved: current.legacy }, { platform }); return { outcome: "reverted", backLink: true }; }
   catch { return { outcome: "reverted", backLink: false }; }

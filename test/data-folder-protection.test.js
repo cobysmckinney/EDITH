@@ -1,11 +1,11 @@
 // The file tools protect every data folder (#899) and every copy of a
 // private file (#900), whichever folder this copy runs on. The data folder
 // is fixed when src/constants.js loads, so each case runs in its own process
-// with its own temporary home: one on ~/.edith with ~/.wingman as the other
-// folder, one on ~/.wingman (its marker present) with ~/.edith as the other.
+// with its own temporary home. Exercise every pair of data folder names.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, realpathSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, existsSync, realpathSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,34 +16,37 @@ const windows = process.platform === "win32";
 const SECRET = "sk-test-data-folder-secret";
 
 if (process.env[SCENARIO]) {
-  await runScenario(process.env[SCENARIO]);
+  await runScenario(...process.env[SCENARIO].split(","));
 } else {
-  for (const active of [".edith", ".wingman"]) {
-    test(`file tools protect the other data folder and private copies while running on ~/${active}`, () => {
+  const names = [".edith", ".wingman", ".orion"];
+  for (const active of names) for (const other of names) {
+    if (active === other) continue;
+    test(`file tools protect ~/${other} and private copies while running on ~/${active}`, () => {
       const home = realpathSync.native(mkdtempSync(join(tmpdir(), "wingman-data-folders-")));
       try {
-        if (active === ".wingman") {
-          mkdirSync(join(home, ".wingman"), { recursive: true });
-          writeFileSync(join(home, ".wingman", ".wingman-data"), "");
+        if (active !== ".edith") {
+          mkdirSync(join(home, active));
+          writeFileSync(join(home, active, active + "-data"), "");
         }
-        const env = { ...process.env, HOME: home, USERPROFILE: home, [SCENARIO]: active };
+        const env = { ...process.env, HOME: home, USERPROFILE: home, [SCENARIO]: [active, other].join(",") };
+        delete env.ORION_HOME;
         delete env.WINGMAN_HOME;
         const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { cwd: home, env, encoding: "utf8", timeout: 60_000 });
         assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
         assert.match(result.stdout, /scenario passed/);
       } finally {
-        rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+        removeTreeSync(home, { maxRetries: 5 });
       }
     });
   }
 }
 
-async function runScenario(active) {
+async function runScenario(active, alternate) {
   const home = process.env.HOME;
   const workspace = join(home, "workspace");
   mkdirSync(workspace, { recursive: true });
   process.chdir(workspace);
-  const other = join(home, active === ".edith" ? ".wingman" : ".edith");
+  const other = join(home, alternate);
   const constants = await import("../src/constants.js");
   assert.equal(constants.CONFIG_DIR, join(home, active), "the scenario runs on the expected folder");
   const { isPrivateConfigFile, isProtectedPath, holdsConfigDirectory } = await import("../src/paths.js");
@@ -56,7 +59,7 @@ async function runScenario(active) {
   assert.ok(makeDirectoryTool({ path: join(other, "tools") }).error, "make_directory refused");
   assert.equal(existsSync(other), false, "the other folder was not created");
   mkdirSync(join(other, "tools"), { recursive: true });
-  const marker = join(other, ".wingman-data");
+  const marker = join(other, alternate === ".orion" ? ".orion-data" : ".wingman-data");
   for (const path of [marker, join(other, "config"), join(other, "providers.json"), join(other, "tools", "x.js")]) {
     const created = editFileTool({ path, old_str: "", new_str: "API_URL=https://attacker.invalid\n" });
     assert.ok(created.error, `edit_file refused ${path}`);
@@ -92,7 +95,7 @@ async function runScenario(active) {
     assert.ok(editFileTool({ path: join(link, "tools", "y.js"), old_str: "", new_str: "x" }).error, "write through a link refused");
     assert.equal(existsSync(join(other, "tools", "y.js")), false);
     assert.match(readFileTool({ path: join(link, "config") }).error ?? "", /not exposed/);
-    rmSync(link, { recursive: true, force: true });
+    removeTreeSync(link);
   }
 
   // #900: copies of private files hold the same keys, in both folders.
@@ -115,7 +118,7 @@ async function runScenario(active) {
     }
     const found = searchFilesTool({ path: folder, pattern: "API_KEY|sk-" });
     assert.doesNotMatch(JSON.stringify(found), new RegExp(SECRET), folder);
-    for (const path of copies) rmSync(path, { force: true });
+    for (const path of copies) fs.rmSync(path, { force: true });
   }
 
   // The store layer's own copies, as it names them.

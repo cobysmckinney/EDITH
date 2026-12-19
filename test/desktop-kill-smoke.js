@@ -120,7 +120,7 @@ async function runKillSmoke() {
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, 'config'), `API_URL=http://127.0.0.1:${server.address().port}/v1\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\n`);
   const env = { ...process.env, WINGMAN_KILL_FIXTURE: fixture, HOME: fixture, USERPROFILE: fixture };
-  for (const key of ['ELECTRON_RUN_AS_NODE', 'WINGMAN_HOME', 'API_URL', 'API_KEY', 'MODEL', 'NODE_TEST_CONTEXT', 'EDITH_LOG']) delete env[key];
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'ORION_HOME', 'WINGMAN_HOME', 'API_URL', 'API_KEY', 'MODEL', 'NODE_TEST_CONTEXT', 'EDITH_LOG']) delete env[key];
   try {
     // A long task, killed while its command runs.
     const work = startPhase(executable, 'work', env);

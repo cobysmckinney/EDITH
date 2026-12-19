@@ -1178,7 +1178,7 @@ async function useOwnersBrowser() {
 // owner said (JOB_TIMEOUT_ENV) less the time since this process started.
 // Run by hand, without an owner, the same limit an owner would set.
 function runTimeLeft() {
-  const given = Number(process.env[JOB_TIMEOUT_ENV]);
+  const given = Number(readEnv(process.env, "JOB_TIMEOUT_MS"));
   const limit = Number.isSafeInteger(given) && given > 0 ? given : scheduledRunTimeoutMs();
   return limit - Math.round(process.uptime() * 1000);
 }

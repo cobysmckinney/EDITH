@@ -8,7 +8,7 @@ import { standInBrowser } from "./helpers/browser-stand-in.js";
 const { home, workspace, root } = fixtureHome("bot-computer", { workspace: true });
 const bots = await import("../src/bots.js");
 const schedule = await import("../src/schedule.js");
-const { botComputer, checkProfileKey, childDirectory } = await import("../src/bot-computer.js");
+const { botComputer, checkProfileKey, childDirectory, withComputer, isManagedFolder } = await import("../src/bot-computer.js");
 const { SCHEDULE_PATH } = await import("../src/constants.js");
 const api = await import("../src/desktop/bots-data.js");
 const { createBrowserProfiles } = await import("../src/desktop/browser-profiles.js");
@@ -50,6 +50,22 @@ test("same-named bots get distinct, persistent local computers with no renderer-
   await bots.deleteBotAsync(a.id);
   assert.throws(() => api.computerFor(a.id), /no longer/);
   assert.equal(readFileSync(stamp, "utf8"), "still here", "files outlive the profile");
+});
+
+test("renamed bot folders keep their exact files when a bot switches to shared and back", () => {
+  const bot = make("Archive");
+  const { key, label, original } = bot.computer;
+  for (const root of ["Orion", "Wingman"]) {
+    const computer = { ...own, key, label, original, ...(root === "Orion" ? { root } : {}) };
+    const folder = childDirectory(home, root, "Bots", `${label} - ${key.slice(0, 8)}`);
+    writeFileSync(join(folder, "readme.txt"), root);
+    const old = { ...bot, workspace: folder, computer };
+    assert.equal(botComputer(old).folder, folder);
+    assert.equal(isManagedFolder(folder), true);
+    const next = withComputer(withComputer(old, shared), own);
+    assert.equal(readFileSync(join(next.workspace, "readme.txt"), "utf8"), root);
+    assert.throws(() => botComputer({ ...old, computer: { ...computer, root: ".." } }), /Invalid working folder/);
+  }
 });
 
 test("existing bots keep their workspace and sign-ins until the user switches, and busy work blocks a change", async () => {

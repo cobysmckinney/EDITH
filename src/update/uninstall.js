@@ -30,9 +30,9 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { installRoot, versionsDir } from "./versions.js";
 import { removeTreeSync } from "../core/remove-tree.js";
-import { DATA_DIR_LABEL, dataDir } from "../data-dir.js";
+import { DATA_DIR_LABEL, dataDir, dataDirCandidates, chosenDataVariable } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
-import { dataFolders, entryKind, removeLink } from "../data-folder-move.js";
+import { entryKind, removeLink } from "../data-folder-move.js";
 import { elevatedPowerShellHost, knownMachineFolders, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from "../desktop/app-identity.js";
 import { readEnv } from "../env-names.js";
@@ -265,16 +265,15 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   const data = dataDir({ home, env });
   // A folder chosen with WINGMAN_HOME can be any folder at all, so it is
   // never deleted for the user, not even with --data.
-  const chosen = data !== dataDir({ home, env: {} });
-  if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
+  const chosen = chosenDataVariable(env);
+  if (chosen && existsSync(data)) kept.push(`Your data in ${data} (${chosen}: messages, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
   else if (withData && existsSync(data)) {
     // After the move to ~/.wingman (#765), ~/.edith is a junction or symlink
     // to it (after a revert, ~/.wingman to ~/.edith): each link to the data
     // goes first, removed itself and never followed, then the folder. A link
     // to anywhere else is not Wingman's and stays.
     const real = realOrNull(data);
-    const { legacy, moved } = dataFolders(home);
-    for (const name of [legacy, moved]) {
+    for (const name of dataDirCandidates({ current: data, home, env: {} })) {
       if (resolve(name) === resolve(data) || entryKind(name) !== "link" || !real || realOrNull(name) !== real) continue;
       remove.push({ label: "A link to your data under its other name", path: name, link: true });
     }

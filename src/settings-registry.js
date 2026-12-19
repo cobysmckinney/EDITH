@@ -234,7 +234,7 @@ export const SETTINGS = Object.freeze([
   { key: "KEEP_AWAKE", type: "boolean", default: true, env: envNames("KEEP_AWAKE"), field: "keepAwake", scope: "window",
     label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a bot or scheduled task is running (the display may still lock).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it." },
+    docs: "1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
     label: "Notify when a bot needs you", description: "1 flashes the taskbar and shows a notification when a bot finishes or needs you while Wingman is in the background.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",

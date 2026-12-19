@@ -35,7 +35,16 @@ function regularFolder(folder) {
 
 // A user can replace an existing folder with a link while Wingman is
 // running. Recheck the managed path before starting work or downloading.
-export const isManagedFolder = folder => dirname(folder) === join(homedir(), "Wingman", "Bots");
+const BOT_ROOTS = ["Orion", "Wingman"];
+export const isManagedFolder = folder => BOT_ROOTS.some(name => dirname(folder) === join(homedir(), name, "Bots"));
+
+// Only the host chooses a root. A saved computer without one predates
+// Orion and must still find its files after switching back from shared.
+function computerRoot(computer) {
+  const root = computer.root ?? "Wingman";
+  if (!BOT_ROOTS.includes(root)) throw new Error("Invalid working folder.");
+  return root;
+}
 
 export function checkBotFolder(folder) {
   const parent = dirname(folder);
@@ -72,7 +81,7 @@ export function withComputer(bot, options) {
   const computer = { ...(bot.computer ?? identity(bot)), ...checkComputerSettings(options) };
   const leaf = folderName(computer);
   const workspace = computer.ownFolder
-    ? childDirectory(homedir(), "Wingman", "Bots", leaf) : checkDirectory(computer.original);
+    ? childDirectory(homedir(), computerRoot(computer), "Bots", leaf) : checkDirectory(computer.original);
   return { ...bot, computer, workspace };
 }
 
@@ -86,7 +95,7 @@ export function botComputer(bot) {
   if (!bot) throw new Error("This bot is no longer available.");
   const { ownFolder, ownBrowser } = computerSettings(bot);
   const profile = ownBrowser ? checkProfileKey(bot.computer.key) : null;
-  const folder = ownFolder ? join(homedir(), "Wingman", "Bots", folderName(bot.computer)) : null;
+  const folder = ownFolder ? join(homedir(), computerRoot(bot.computer), "Bots", folderName(bot.computer)) : null;
   if (folder && normalizeDirectory(bot.workspace) !== folder) throw new Error("This bot's working folder has moved.");
   return { profile, folder };
 }

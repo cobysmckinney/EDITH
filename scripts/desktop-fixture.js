@@ -12,6 +12,7 @@ export function useDesktopFixture(app, root, { home = root, env = process.env } 
     return path;
   };
   const temp = folder("tmp");
+  delete env.ORION_HOME;
   delete env.WINGMAN_HOME;
   Object.assign(env, {
     HOME: home, USERPROFILE: home, TEMP: temp, TMP: temp, TMPDIR: temp,

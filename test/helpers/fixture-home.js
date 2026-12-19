@@ -51,6 +51,7 @@ export function fixtureHome(name, { workspace = false, env = {} } = {}) {
   const workspacePath = workspace ? join(root, "workspace") : null;
   if (workspacePath) mkdirSync(workspacePath);
   // An inherited data-folder override would take priority over this home.
+  delete process.env.ORION_HOME;
   delete process.env.WINGMAN_HOME;
   Object.assign(process.env, { HOME: home, USERPROFILE: home }, env);
   if (workspacePath) process.chdir(workspacePath);

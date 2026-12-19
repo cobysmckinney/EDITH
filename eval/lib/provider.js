@@ -16,7 +16,7 @@ import { envNames } from "../../src/env-names.js";
 // Environment names a run must not inherit from the shell `npm run eval`
 // was started in: they would choose another provider, key or data folder.
 // The settings registry names the rest (src/settings-registry.js `env`).
-const ALWAYS_CLEARED = /^(?:EDITH_|WINGMAN_)/i;
+const ALWAYS_CLEARED = /^(?:EDITH_|WINGMAN_|ORION_)/i;
 // Where Claude Code is (WINGMAN_CLAUDE_PATH or EDITH_CLAUDE_PATH, src/env-names.js).
 const KEPT = new Set(envNames("CLAUDE_PATH"));
 // Set for the run itself; NODE_TEST_CONTEXT (a test runner's) would turn

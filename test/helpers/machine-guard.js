@@ -32,6 +32,7 @@ function isolateTestHome() {
   const home = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), "wingman-test-home-")));
   process.once("exit", () => removeTreeSync(home, { maxRetries: 5, retryDelay: 100 }));
   if (process.platform === "win32") fs.mkdirSync(join(home, "AppData", "Local"), { recursive: true });
+  delete process.env.ORION_HOME;
   delete process.env.WINGMAN_HOME;
   process.env.HOME = home;
   process.env.USERPROFILE = home;

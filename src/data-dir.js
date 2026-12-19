@@ -17,13 +17,32 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 // or skill aimed at the other one is still caught.
 export const LEGACY_DATA_FOLDER_NAME = ".edith";
 export const DATA_FOLDER_NAME = ".wingman";
-export const DATA_FOLDER_NAMES = Object.freeze([LEGACY_DATA_FOLDER_NAME, DATA_FOLDER_NAME]);
+const CURRENT_FOLDER = ".orion", PREVIOUS_FOLDER = ".wingman";
+export const DATA_FOLDER_NAMES = Object.freeze([LEGACY_DATA_FOLDER_NAME, PREVIOUS_FOLDER, CURRENT_FOLDER]);
 // "wingman" is a common tool name, so ~/.wingman is Wingman's only when it
 // holds this file. A stranger's ~/.wingman is never adopted.
 export const DATA_FOLDER_MARKER = ".wingman-data";
 // The one WINGMAN_ variable this release reads: an absolute folder that
 // replaces the default.
 export const DATA_DIR_VARIABLE = "WINGMAN_HOME";
+export const DATA_DIR_VARIABLES = Object.freeze(["ORION_HOME", "WINGMAN_HOME"]);
+
+// 6.4 never had a home override. A relative path is never an override.
+export function chosenDataVariable(env) {
+  return DATA_DIR_VARIABLES.find(name => isAbsolute(String(env?.[name] ?? "").trim()));
+}
+
+export const folderMarker = path => basename(path) === PREVIOUS_FOLDER ? ".wingman-data" : ".orion-data";
+
+// An established installation stays where it is. Only a marked folder
+// belongs to the app. A similarly named directory may be another program's.
+export function markedDataDir(home, fileExists = isFile) {
+  for (const name of [CURRENT_FOLDER, PREVIOUS_FOLDER]) {
+    const folder = join(home, name);
+    if (fileExists(join(folder, folderMarker(folder)))) return folder;
+  }
+  return null;
+}
 
 function isFile(path) {
   try { return statSync(path).isFile(); } catch { return false; }
@@ -32,11 +51,9 @@ function isFile(path) {
 // The data folder, in order: WINGMAN_HOME (absolute paths only; anything
 // else is ignored); ~/.wingman when it holds the marker file; ~/.edith.
 export function dataDir({ home = homedir(), env = process.env, fileExists = isFile } = {}) {
-  const chosen = String(env?.[DATA_DIR_VARIABLE] ?? "").trim();
-  if (chosen && isAbsolute(chosen)) return resolve(chosen);
-  const moved = join(home, DATA_FOLDER_NAME);
-  if (fileExists(join(moved, DATA_FOLDER_MARKER))) return moved;
-  return join(home, LEGACY_DATA_FOLDER_NAME);
+  const name = chosenDataVariable(env);
+  if (name) return resolve(String(env[name]).trim());
+  return markedDataDir(home, fileExists) ?? join(home, LEGACY_DATA_FOLDER_NAME);
 }
 
 // Every folder that is Wingman's data folder or that dataDir() could pick on
@@ -44,9 +61,11 @@ export function dataDir({ home = homedir(), env = process.env, fileExists = isFi
 // is enough to move there) and an absolute WINGMAN_HOME. The file tools
 // protect them all (src/paths.js), whichever is in use.
 export function dataDirCandidates({ current = DATA_DIR, home = homedir(), env = process.env } = {}) {
-  const chosen = String(env?.[DATA_DIR_VARIABLE] ?? "").trim();
   const folders = [current, ...DATA_FOLDER_NAMES.map((name) => join(home, name))];
-  if (chosen && isAbsolute(chosen)) folders.push(resolve(chosen));
+  for (const name of DATA_DIR_VARIABLES) {
+    const value = String(env?.[name] ?? "").trim();
+    if (isAbsolute(value)) folders.push(value);
+  }
   return [...new Set(folders.map((folder) => resolve(folder)))];
 }
 

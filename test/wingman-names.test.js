@@ -2,8 +2,9 @@
 // the data folder comes from one resolver with name-agnostic guards (#761).
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,8 +13,9 @@ const fixture = mkdtempSync(join(tmpdir(), "edith-names-"));
 const home = join(fixture, "home");
 mkdirSync(home);
 process.env.HOME = home; process.env.USERPROFILE = home;
+delete process.env.ORION_HOME;
 delete process.env.WINGMAN_HOME;
-after(() => rmSync(fixture, { recursive: true, force: true }));
+after(() => removeTreeSync(fixture));
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dataDirModule = await import("../src/data-dir.js");
@@ -54,7 +56,7 @@ test("the data folder is ~/.edith unless WINGMAN_HOME or a marked ~/.wingman say
   // A folder named like the marker is not the marker.
   mkdirSync(join(place, ".wingman", DATA_FOLDER_MARKER));
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".edith"));
-  rmSync(join(place, ".wingman", DATA_FOLDER_MARKER), { recursive: true });
+  rmdirSync(join(place, ".wingman", DATA_FOLDER_MARKER));
   writeFileSync(join(place, ".wingman", DATA_FOLDER_MARKER), "");
   assert.equal(dataDir({ home: place, env: {} }), join(place, ".wingman"));
   // WINGMAN_HOME wins, when it is an absolute folder.
@@ -62,6 +64,20 @@ test("the data folder is ~/.edith unless WINGMAN_HOME or a marked ~/.wingman say
   assert.equal(dataDir({ home: place, env: { WINGMAN_HOME: chosen } }), chosen);
   assert.equal(dataDir({ home: place, env: { WINGMAN_HOME: "relative/folder" } }), join(place, ".wingman"));
   assert.equal(dataDir({ home: place, env: { WINGMAN_HOME: "  " } }), join(place, ".wingman"));
+});
+
+test("the resolver recognizes only marked Orion data and protects both configured locations", () => {
+  const home = join(fixture, "new-home");
+  const moved = join(home, ".orion");
+  mkdirSync(moved, { recursive: true });
+  assert.equal(dataDir({ home, env: {} }), join(home, ".edith"), "unrelated folder");
+  writeFileSync(join(moved, ".orion-data"), "");
+  assert.equal(dataDir({ home, env: {} }), moved);
+  const env = { ORION_HOME: join(home, "current"), WINGMAN_HOME: join(home, "previous") };
+  assert.equal(dataDir({ home, env }), env.ORION_HOME);
+  assert.equal(dataDir({ home, env: { ...env, ORION_HOME: "relative" } }), env.WINGMAN_HOME);
+  const protectedPaths = dataDirModule.dataDirCandidates({ current: moved, home, env });
+  for (const path of [moved, join(home, ".wingman"), join(home, ".edith"), ...Object.values(env)]) assert.ok(protectedPaths.includes(path));
 });
 
 test("no behaviour change on 6.4 data: the folder and its label are ~/.edith", () => {
@@ -77,7 +93,7 @@ test("no behaviour change on 6.4 data: the folder and its label are ~/.edith", (
 test("the guards' folder pattern names .edith, .wingman and the resolved folder's own name", () => {
   const pattern = (dir) => new RegExp(`(?:${dataFolderNamePattern(dir)})[\\\\/]`, "i");
   const custom = join(fixture, "Data", "Assistant");
-  for (const text of ["~/.edith/config", "C:\\Users\\a\\.wingman\\approvals.json", `${custom}${custom.includes("\\") ? "\\" : "/"}config`]) {
+  for (const text of ["~/.orion/config", "~/.edith/config", "C:\\Users\\a\\.wingman\\approvals.json", `${custom}${custom.includes("\\") ? "\\" : "/"}config`]) {
     assert.match(text, pattern(custom), text);
   }
   // A folder without a leading dot is matched only as a path segment.
@@ -86,7 +102,7 @@ test("the guards' folder pattern names .edith, .wingman and the resolved folder'
 
 test("command safety flags a command touching ~/.wingman/approvals.json", () => {
   const options = { shell: "powershell", workspace: "C:\\Users\\me\\project", cwd: "C:\\Users\\me\\project" };
-  for (const command of ["Set-Content $HOME\\.wingman\\approvals.json '{}'", "Get-Content ~/.wingman/config", "Get-Content ~/.edith/config"]) {
+  for (const command of ["Set-Content $HOME\\.wingman\\approvals.json '{}'", "Get-Content ~/.orion/config", "Get-Content ~/.wingman/config", "Get-Content ~/.edith/config"]) {
     const result = classifyCommand(command, options);
     assert.ok(result.findings.some((finding) => finding.category === "credentials"), command);
   }
@@ -97,6 +113,7 @@ test("command safety flags a command touching ~/.wingman/approvals.json", () => 
 });
 
 test("the learning safety check rejects a skill naming ~/.wingman/config", () => {
+  assert.ok(skillTextProblems("# Tidy\n\nOpen ~/.orion/config and change the model.").includes("wingman_settings"));
   assert.ok(skillTextProblems("# Tidy\n\nOpen ~/.wingman/config and change the model.").includes("wingman_settings"));
   assert.ok(checkSkillText("# Tidy\n\nAppend a line to ~/.wingman/approvals.json.").reasons.includes("wingman_settings"));
   assert.deepEqual(skillTextProblems("# Tidy\n\nSave the report in ~/.wingman/artifacts/report.html."), []);

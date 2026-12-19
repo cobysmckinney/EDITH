@@ -282,9 +282,9 @@ How many requests your bots can work on at once in the desktop app. Changes appl
 
 ### KEEP_AWAKE
 
-1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it.
+1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it.
 
-*Default: 1 · Values: 1 or 0 · Overridden by the environment variable WINGMAN_KEEP_AWAKE · Changed in: Settings, General*
+*Default: 1 · Values: 1 or 0 · Overridden by the environment variable ORION_KEEP_AWAKE · Changed in: Settings, General*
 
 ### NOTIFY_CHATS
 

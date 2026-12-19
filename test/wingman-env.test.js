@@ -26,10 +26,11 @@ after(() => rmSync(fixture, { recursive: true, force: true }));
 let folders = 0;
 const folder = () => { const path = join(fixture, String(++folders)); mkdirSync(path, { recursive: true }); return path; };
 
-// Each reader in the three cases the issue asks for: only the new name, only
-// the old one, and both (the new one wins).
+// Exercise the same consumers with each name alone and with conflicting values.
 function spellings(name, current, legacy) {
   return [
+    { env: { [`ORION_${name}`]: current }, expect: current },
+    { env: { [`ORION_${name}`]: current, [`WINGMAN_${name}`]: legacy, [`EDITH_${name}`]: legacy }, expect: current },
     { env: { [`WINGMAN_${name}`]: current }, expect: current },
     { env: { [`EDITH_${name}`]: legacy }, expect: legacy },
     { env: { [`WINGMAN_${name}`]: current, [`EDITH_${name}`]: legacy }, expect: current },
@@ -38,12 +39,14 @@ function spellings(name, current, legacy) {
 
 // --- The helpers ------------------------------------------------------------
 
-test("readEnv prefers WINGMAN_ and falls back to EDITH_; empty counts as unset", () => {
-  assert.deepEqual(envNames("NODE"), ["WINGMAN_NODE", "EDITH_NODE"]);
+test("readEnv prefers ORION_, then WINGMAN_ and EDITH_. Empty counts as unset", () => {
+  assert.deepEqual(envNames("NODE"), ["ORION_NODE", "WINGMAN_NODE", "EDITH_NODE"]);
+  assert.throws(() => envNames("ORION_NODE"), /name/);
   assert.throws(() => envNames("WINGMAN_NODE"), /name/);
   assert.throws(() => envNames("node"), /name/);
   for (const { env, expect } of spellings("NODE", "/new/node", "/old/node")) assert.equal(readEnv(env, "NODE"), expect);
   assert.equal(readEnv({}, "NODE"), undefined);
+  assert.equal(readEnv({ ORION_NODE: "", WINGMAN_NODE: "/previous" }, "NODE"), "/previous");
   assert.equal(readEnv({ WINGMAN_NODE: "", EDITH_NODE: "/old" }, "NODE"), "/old");
   assert.equal(envSource({ EDITH_NODE: "/old" }, "NODE"), "EDITH_NODE");
   assert.equal(envSource({ WINGMAN_NODE: "/n", EDITH_NODE: "/old" }, "NODE"), "WINGMAN_NODE");
@@ -62,7 +65,7 @@ test("a variable handed to a child is set under both names, so either release re
 // --- Each user-facing variable ------------------------------------------------
 
 test("KEEP_AWAKE: either name overrides the saved value, and Settings names the one that is set", () => {
-  assert.deepEqual(settingEnvNames("KEEP_AWAKE"), ["WINGMAN_KEEP_AWAKE", "EDITH_KEEP_AWAKE"]);
+  assert.deepEqual(settingEnvNames("KEEP_AWAKE"), ["ORION_KEEP_AWAKE", "WINGMAN_KEEP_AWAKE", "EDITH_KEEP_AWAKE"]);
   for (const { env, expect } of spellings("KEEP_AWAKE", "1", "0")) {
     assert.equal(readSetting("KEEP_AWAKE", { KEEP_AWAKE: expect === "1" ? "0" : "1" }, { env }), expect === "1");
     const source = settingSource("KEEP_AWAKE", {}, env);
@@ -70,7 +73,7 @@ test("KEEP_AWAKE: either name overrides the saved value, and Settings names the 
     assert.equal(source.raw, expect);
     const snapshot = desktopSettingsSnapshot({}, env, true);
     assert.equal(snapshot.keepAwakeFromEnvironment, true);
-    assert.equal(snapshot.keepAwakeVariable, `WINGMAN_KEEP_AWAKE` in env ? "WINGMAN_KEEP_AWAKE" : "EDITH_KEEP_AWAKE");
+    assert.equal(snapshot.keepAwakeVariable, Object.keys(env)[0]);
   }
   const saved = desktopSettingsSnapshot({ KEEP_AWAKE: "0" }, {}, true);
   assert.deepEqual([saved.keepAwakeFromEnvironment, saved.keepAwakeVariable], [false, ""]);
@@ -100,8 +103,8 @@ test("CLAUDE_PATH is read under either name", () => {
 test("CODEX_PATH is read under either name", async (t) => {
   const { createCodexClient } = await import("../src/model-runtimes/codex.js");
   for (const { env, expect } of spellings("CODEX_PATH", "C:\\new\\codex.exe", "C:\\old\\codex.exe")) {
-    const saved = { WINGMAN_CODEX_PATH: process.env.WINGMAN_CODEX_PATH, EDITH_CODEX_PATH: process.env.EDITH_CODEX_PATH };
-    delete process.env.WINGMAN_CODEX_PATH; delete process.env.EDITH_CODEX_PATH;
+    const saved = Object.fromEntries(envNames("CODEX_PATH").map(name => [name, process.env[name]]));
+    deleteEnv(process.env, "CODEX_PATH");
     Object.assign(process.env, env);
     let asked;
     try {
@@ -123,6 +126,7 @@ test("ELECTRON_PATH is read under either name, and a wrong one is reported by th
     assert.equal(await resolveElectronExecutable({ env }), expect);
   }
   const missing = join(directory, "missing");
+  await assert.rejects(resolveElectronExecutable({ env: { ORION_ELECTRON_PATH: missing } }), /^Error: ORION_ELECTRON_PATH does not point/);
   await assert.rejects(resolveElectronExecutable({ env: { EDITH_ELECTRON_PATH: missing } }), /^Error: EDITH_ELECTRON_PATH does not point/);
   await assert.rejects(resolveElectronExecutable({ env: { WINGMAN_ELECTRON_PATH: missing } }), /^Error: WINGMAN_ELECTRON_PATH does not point/);
 });
@@ -149,12 +153,13 @@ test("BROWSER_CHANNEL: a scheduled run takes the desktop's browser when either n
   assert.deepEqual(await createRunBrowserHost({ channel, env: { WINGMAN_BROWSER_CHANNEL: "0", EDITH_BROWSER_CHANNEL: "1" } }).run("tabs", {}),
     { error: NO_DESKTOP, not_executed: true }, "WINGMAN_ wins");
   for (const { env } of spellings("BROWSER_CHANNEL", "1", "1")) await createRunBrowserHost({ channel, env, limitMs: 1 }).run("tabs", {});
-  assert.deepEqual(sent, ["tabs", "tabs", "tabs"]);
+  assert.deepEqual(sent, Array(5).fill("tabs"));
 });
 
 test("the launch time is read from the new name or the one a release before 27.1 sets", () => {
   const now = 1_000_000_000;
   assert.equal(LAUNCHED_AT_ENV, "WINGMAN_LAUNCHED_AT");
+  assert.equal(launchOrigin({ ORION_LAUNCHED_AT: String(now - 12), WINGMAN_LAUNCHED_AT: String(now - 50) }, now, 1), now - 12);
   assert.equal(launchOrigin({ WINGMAN_LAUNCHED_AT: String(now - 50) }, now, 1), now - 50);
   assert.equal(launchOrigin({ EDITH_LAUNCHED_AT: String(now - 60) }, now, 1), now - 60);
   assert.equal(launchOrigin({}, now, 1), 1);
