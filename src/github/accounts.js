@@ -82,7 +82,7 @@ export function accountTarget(host, login) {
 // (ABCD-1234) copied to clipboard".
 export function signInPrompt(output) {
   const code = /one-time code(?::\s*|\s*\()([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(output)?.[1] ?? null;
-  const url = /(https:\/\/[A-Za-z0-9.-]+\/login\/device)\b/.exec(output)?.[1] ?? null;
+  const url = output.includes('https://github.com/login/device') ? 'https://github.com/login/device' : null;
   return { code, url };
 }
 
@@ -103,7 +103,7 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
 
   const plain = () => ({
     installed: snapshot?.installed ?? true, accounts: snapshot?.accounts ?? [], problem: snapshot?.problem ?? '',
-    phase: attempt && !attempt.cancelled ? 'signing-in' : 'idle', code: attempt?.code ?? null, url: attempt?.url ?? null, error: text(error, 600),
+    phase: attempt && !attempt.cancelled ? 'signing-in' : 'idle', code: attempt?.cancelled ? null : attempt?.code ?? null, url: attempt?.cancelled ? null : attempt?.url ?? null, error: text(error, 600),
   });
 
   // While a sign-in waits gh is not asked again: the page polls this.
@@ -117,7 +117,7 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
     const gh = status();
     if (!gh.installed) throw new Error(gh.problem);
     error = '';
-    const child = launch(gh.path, ['auth', 'login', '--hostname', DEFAULT_HOST, '--web', '--git-protocol', 'https'],
+    const child = launch(gh.path, ['auth', 'login', '--hostname', DEFAULT_HOST, '--web', '--clipboard=false'],
       { env: ghEnv(env), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const current = attempt = { child, code: null, url: null, cancelled: false };
     let output = '';
@@ -135,8 +135,9 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
       if (attempt !== current) return;
       attempt = null;
       if (!current.cancelled && code !== 0 && !error) {
-        const lines = output.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/one-time code|login\/device|Press Enter|copied to clipboard/i.test(line));
-        error = text(lines.slice(-2).join(' '), 400) || 'The GitHub sign-in did not finish.';
+        error = /unknown flag.*clipboard/i.test(output)
+          ? 'Update GitHub CLI or sign in with gh auth login in your terminal.'
+          : 'The GitHub sign-in did not finish. Try again or check gh auth status in your terminal.';
       }
       refresh();
     };

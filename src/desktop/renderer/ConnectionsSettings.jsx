@@ -174,7 +174,7 @@ function GitHubSettings({ onError }) {
     {state !== 'waiting' && githubAccounts(view).map(account => <GitHubAccount key={`${account.host}/${account.login}`} account={account}
       onSwitch={() => act(api.connections.github.switchAccount(account.host, account.login))}
       onSignOut={() => act(api.connections.github.signOut(account.host, account.login))} />)}
-    {(state === 'none' || state === 'signed-in') && <div className="connection-block">
+    {view && (state === 'none' || state === 'signed-in') && <div className="connection-block">
       {view.problem && <p className="settings-empty">{view.problem}</p>}
       <div className="update-row">
         <Button variant={state === 'none' ? 'primary' : 'outline'} small onClick={() => act(api.connections.github.signIn())}>

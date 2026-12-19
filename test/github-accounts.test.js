@@ -119,6 +119,7 @@ test("a web sign-in shows gh's code and page, and can be cancelled", async () =>
     { code: "AB12-CD34", url: "https://github.com/login/device" });
   assert.deepEqual(signInPrompt("! One-time code (AB12-CD34) copied to clipboard\n"), { code: "AB12-CD34", url: null });
 
+  assert.equal(signInPrompt("https://example.org/login/device").url, null);
   const launched = [];
   const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false });
   child.stdout.setEncoding = child.stderr.setEncoding = function () { return this; };
@@ -128,14 +129,17 @@ test("a web sign-in shows gh's code and page, and can be cancelled", async () =>
     launch: (file, args, options) => { launched.push({ file, args, options }); return child; } });
   const started = github.signIn();
   assert.equal(started.phase, "signing-in");
-  assert.deepEqual(launched[0].args, ["auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"]);
+  assert.deepEqual(launched[0].args, ["auth", "login", "--hostname", "github.com", "--web", "--clipboard=false"]);
   assert.equal(launched[0].options.shell, undefined);
   assert.throws(() => github.signIn(), /already waiting/);
   child.stderr.emit("data", "! One-time code (AB12-CD34) copied to clipboard\n");
   const waiting = await github.view();
   assert.deepEqual([waiting.code, waiting.url], ["AB12-CD34", "https://github.com/login/device"]);
   assert.equal(statusRuns, 0, "gh is not asked for status while the sign-in waits");
-  assert.equal(github.cancelSignIn().phase, "idle");
+  const cancelled = github.cancelSignIn();
+  assert.equal(cancelled.phase, "idle");
+  assert.equal(cancelled.code, null);
+  assert.equal(cancelled.url, null);
   assert.ok(child.killed);
   await new Promise(resolve => setTimeout(resolve, 5));
   const after = await github.view();
