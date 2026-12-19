@@ -32,14 +32,25 @@ export function settingsPointer(tab) {
 }
 
 // Only search static labels and aliases. Never index saved fields, messages,
-// accounts, paths or provider credentials. The id points to a section heading.
+// accounts, paths or provider credentials. A target names a heading, an
+// input or row id, or the configuration key on a row.
 const destinations = [
-  ['general', 'appearance', 'Appearance', 'theme system dark light mode animate animations motion reduced eyes bot avatars text size font zoom bigger smaller display'],
-  ['general', 'window', 'Window and notifications', 'notify chats close windows sleep mode keep stay awake while work power start startup launch logins sign tray autostart background alerts task bots'],
+  ['general', 'appearance', 'Appearance', 'theme system dark light mode display'],
+  ['general', 'animate-bots', 'Animate bot avatars', 'animations motion movement reduced moving eyes faces working'],
+  ['general', 'text-size', 'Text size', 'font zoom bigger larger smaller display'],
+  ['general', 'NOTIFY_CHATS', 'Bot notifications', 'notify chats background alerts finishes tasks'],
+  ['general', 'window', 'Window and notifications', 'close closing windows mode quit background keep working tasks'],
+  ['general', 'KEEP_AWAKE', 'Stay awake while bots work', 'keep sleep computer power screen task'],
+  ['general', 'start-at-sign-in', 'Start at sign-in', 'startup launch logins tray autostart background run scheduled tasks when closed'],
   ['general', 'dictation', 'Dictation', 'mic microphone voice typing input speak speech text audio download language stop when i pause filler words recognition remove dictate'],
   ['bots', 'current-bot', 'Selected bot', 'name avatar picture face profile color colour shape customize instructions local computer web browser sign ins folder edit brief daily'],
-  ['bots', 'scheduling', 'Scheduled tasks', 'scheduler enabled schedule schedules scheduling recurring pause all stop background runs running reminders concurrent max working chats parallel'],
-  ['bots', 'history', 'Messages and History', 'done mark idle chats work session recovery enabled save saved progress automatically restore crash resume checkpoint usage cost move'],
+  ['bots', 'scheduling', 'Scheduled tasks', 'scheduler enabled schedule schedules scheduling recurring pause all stop background runs running reminders'],
+  ['bots', 'MAX_WORKING_CHATS', 'Concurrent tasks', 'max working chats parallel simultaneous requests bots limit'],
+  ['bots', 'history', 'Messages and History', 'chats sessions'],
+  ['bots', 'auto-done-days', 'Move idle work to History', 'idle days auto done automatic chats sessions archive'],
+  ['bots', 'model-done', 'Mark work Done', 'model let finished move history automatically'],
+  ['bots', 'show-usage', 'Show usage under replies', 'cost display totals bot menu messages'],
+  ['bots', 'RECOVERY_ENABLED', 'Save progress automatically', 'recovery enabled saved restore crash restart resume checkpoint work'],
   ['bots', 'instructions', 'Folder instructions', 'agents enabled agents.md guidance project follow edit working'],
   ['safety', '', 'Approval mode', 'confirm tools asks auto autonomous plans first safety permissions default behavior security much'],
   ['models', 'providers', 'AI model and providers', 'add edit api key token model server connect endpoint api url codex claude openai routing load balance balancing across provider key'],

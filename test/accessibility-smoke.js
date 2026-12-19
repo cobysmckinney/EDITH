@@ -587,14 +587,28 @@ async function checkSettingsSearch() {
     };
     await focus();
     await window.webContents.insertText('launch at login');
-    await until("document.querySelector('.settings-results button')?.textContent.includes('Window and notifications')", 'search by phrase');
+    await until("document.querySelector('.settings-results button')?.textContent.includes('Start at sign-in')", 'search by phrase');
     await check('settings search', { keys: false });
     await press('Enter', 13);
-    await until("document.activeElement.id === 'settings-window-title'", 'jump to startup');
+    await until(`document.activeElement.closest('.setting-toggle')?.querySelector('#start-at-sign-in')
+      && document.activeElement.closest('.setting-toggle').getBoundingClientRect().bottom <= innerHeight`, 'jump to startup');
     await js("document.querySelector('.settings-panel').scrollTop = 10000");
     await until(`document.querySelector('.settings-panel').scrollTop > 0
       && document.querySelector('.settings-compact').getBoundingClientRect().top >= document.querySelector('.place-nav').getBoundingClientRect().bottom`,
       'compact navigation stays visible at the bottom');
+    // Storage can grow above a search result when the data folder arrives.
+    await js("a11yDemo.holdRequests('storage')");
+    try {
+      await focus();
+      await window.webContents.insertText('Custom tools');
+      await until("!!document.querySelector('.settings-results button')", 'find custom tools');
+      await press('Enter', 13);
+      const result = "document.activeElement.id === 'settings-custom-tools-title'";
+      await until(`${result} && a11yDemo.calls.length === 1`, 'custom tools before storage loads');
+      await js(`a11yDemo.calls.restore(); orion.diagnostics().then(data => a11yDemo.calls[0]({ ...data, dataFolder: 'Long folder name '.repeat(16) }))`);
+      await until(`document.getElementById('settings-storage').textContent.includes('Long folder name')
+        && ${result} && document.activeElement.getBoundingClientRect().bottom <= innerHeight`, 'result stays in view after storage loads');
+    } finally { await js("a11yDemo.calls.restore()"); }
     await focus();
     await window.webContents.insertText('dark mode');
     await until("document.querySelector('.settings-results button')?.textContent.includes('Appearance')", 'search again');

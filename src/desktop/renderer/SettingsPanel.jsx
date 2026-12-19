@@ -125,7 +125,7 @@ function BackgroundToggle() {
   const { run, saving, error } = useSubmission(async enabled => setData(await api.autostart.set(enabled)));
   if (!status && !loadingError) return null;
   return <>
-    <Toggle {...backgroundSwitchText(status)} disabled={saving || !status?.supported}
+    <Toggle id="start-at-sign-in" {...backgroundSwitchText(status)} disabled={saving || !status?.supported}
       checked={Boolean(status?.enabled)} onChange={run} />
     <FormError>{loadingError || error}</FormError>
   </>;
@@ -182,7 +182,7 @@ function BotSettings({ bot, onManageBot, values, commit, preferences, onPreferen
           value={preferences.autoDoneDays} onChange={days => onPreferences({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
         <Toggle id="model-done" label="Let Orion mark work Done" description="After you read the main bot’s reply and leave, move finished work to History. Pinned work stays open."
           checked={preferences.modelDone !== false} onChange={value => onPreferences({ modelDone: value })} />
-        <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu."
+        <Toggle id="show-usage" label="Show usage and cost" description="Show totals under replies and in the bot menu."
           checked={preferences.showUsage} onChange={value => onPreferences({ showUsage: value })} />
       </>}
       <Toggle setting="RECOVERY_ENABLED" label="Save progress automatically" description="Resume interrupted work from a checkpoint after a crash or restart."
@@ -248,7 +248,7 @@ export function Appearance({ preferences, onPreferences, textSize, onTextSize, b
     <Toggle id="animate-bots" label={<span className="motion-label inline-row">Animate bot avatars <BotAvatar id={bot?.id} state="working" size={26} /></span>}
       description="Eyes move while bots work. Reduced motion keeps them still."
       checked={animate} onChange={setAnimate} />
-    {onTextSize && <SettingRow label="Text size" description={`Use ${zoomHint} to adjust text size.${between}`}>
+    {onTextSize && <SettingRow id="text-size" label="Text size" description={`Use ${zoomHint} to adjust text size.${between}`}>
       <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={onTextSize} />
     </SettingRow>}
   </SettingsGroup>;
@@ -429,6 +429,45 @@ export function SettingsStatus({ saving, error, saved }) {
   </p>;
 }
 
+// Search results can name a whole page, a section or a single setting.
+// If an earlier section finishes loading later, keep the result visible
+// only until the user takes over.
+function revealSetting(page, anchor) {
+  const panel = page.querySelector('.settings-panel');
+  const title = panel.querySelector('.settings-panel-title');
+  const key = CSS.escape(anchor);
+  const find = () => document.getElementById(`settings-${anchor}-title`) ?? document.getElementById(`group-${anchor}-title`)
+    ?? (anchor.startsWith('update-') ? document.getElementById('settings-update-details-title') : null)
+    ?? panel.querySelector(`[id="${key}"], [data-setting="${key}"]`)?.closest('.setting-row, .setting-toggle');
+  const reveal = item => {
+    // A disabled switch still has a readable row. Never change its value.
+    const control = item.querySelector('input:enabled, select:enabled, button[aria-pressed=true]:enabled');
+    if (!control) item.tabIndex = -1;
+    (control ?? item).focus({ preventScroll: true });
+    const block = item.getBoundingClientRect().top > page.clientHeight / 2 ? 'start' : 'nearest';
+    item.scrollIntoView({ block: item.matches('.setting-row, .setting-toggle') ? 'center' : block, container: 'nearest' });
+  };
+  let item = find();
+  reveal(item ?? title);
+  if (!anchor) return;
+
+  const watch = new AbortController();
+  const observer = new MutationObserver(() => {
+    if (!(item ?? title).contains(document.activeElement)) return stop();
+    if (item) item.scrollIntoView({ block: 'nearest', container: 'nearest' });
+    else {
+      item = find();
+      if (item) reveal(item);
+    }
+  });
+  const stop = () => { observer.disconnect(); watch.abort(); };
+  for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    page.addEventListener(event, stop, { capture: true, passive: true, signal: watch.signal });
+  }
+  observer.observe(panel, { childList: true, subtree: true });
+  return stop;
+}
+
 export const SettingsPanel = memo(function SettingsPanel({ loads, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, values, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
   const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
@@ -447,28 +486,7 @@ export const SettingsPanel = memo(function SettingsPanel({ loads, target, onTab,
       input.select();
       return;
     }
-    const panel = page.current.querySelector('.settings-panel');
-    const title = panel.querySelector('.settings-panel-title');
-    const find = () => document.getElementById(`settings-${target.anchor}-title`) ?? document.getElementById(`group-${target.anchor}-title`)
-      ?? (target.anchor.startsWith('update-') ? document.getElementById('settings-update-details-title') : null);
-    const reveal = heading => {
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
-      const far = heading.getBoundingClientRect().top > page.current.clientHeight / 2;
-      heading.scrollIntoView({ block: far ? 'start' : 'nearest', container: 'nearest' });
-    };
-    const heading = find();
-    reveal(heading ?? title);
-    // Some groups load on demand. Never move focus again if the user moved on.
-    if (heading || !target.anchor) return;
-    const observer = new MutationObserver(() => {
-      const loaded = find();
-      if (loaded && document.activeElement === title) reveal(loaded);
-    });
-    const stop = () => observer.disconnect();
-    title.addEventListener('blur', stop, { once: true });
-    observer.observe(panel, { childList: true, subtree: true });
-    return () => { stop(); title.removeEventListener('blur', stop); };
+    return revealSetting(page.current, target.anchor);
   }, [target]);
   const settingsReady = Boolean(values);
   // The tabs whose settings come from the config (getSettings).

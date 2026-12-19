@@ -16,7 +16,7 @@ Start by messaging **Orion**. You can use this one bot for everything. If you wa
 - **History** keeps your earlier work. **Tools** opens search (Ctrl+K), **Upcoming**, [Skills](skills-and-subagents.md), [Memory](web-and-memory.md) and, on Windows, **Scripts** and **Changes**.
 - **Help** and **Settings** sit above the update notice. Use the back arrow, Escape or Ctrl+W to return.
 
-Use **Find a setting** in **Settings**. Try “notifications”, “schedule”, “backup” or a key such as `MAX_WORKING_CHATS`. Press Enter for the first match, use the arrow keys to pick another or press Escape to clear your search. Results include Advanced settings. The search uses a built-in list of names and terms. Saved values stay out of the search.
+Use **Find a setting** in **Settings**. Try “notifications”, “schedule”, “backup” or a key such as `MAX_WORKING_CHATS`. Press Enter for the first match, use the arrow keys to pick another or press Escape to clear your search. Search jumps directly to common controls and includes Advanced settings. The search uses a built-in list of names and terms. Saved values stay out of the search.
 
 - **General** changes the theme, avatar motion, text size, notifications, dictation and what happens when you close the window.
 - **Bots and tasks** starts with the selected bot. **Profile**, **Tasks** and **Computer** open that bot’s settings. Go back to return here. **All bots** controls scheduled runs and how many requests can run at once. You can still send messages when schedules are paused. Further down, choose how work moves to History, whether to show cost and usage, how to save progress and whether to include folder instructions.

@@ -125,15 +125,18 @@ test("a settings search favors direct matches and includes folded sections and c
   for (const [query, tab, anchor] of [
     ["model", "models", "providers"], ["API key", "models", "providers"], ["Web Search", "web", ""],
     ["Usage", "usage", ""], ["folder instructions", "bots", "instructions"], ["pause all", "bots", "scheduling"],
-    ["max_working_chats", "bots", "scheduling"], ["backup", "system", "transfer"], ["text SIZE", "general", "appearance"],
+    ["max_working_chats", "bots", "MAX_WORKING_CHATS"], ["backup", "system", "transfer"], ["text SIZE", "general", "text-size"],
     ["Microsoft", "connections", ""], ["KEY SEARCH", "web", ""], ["dictation", "general", "dictation"],
-    ["dark mode", "general", "appearance"], ["launch at login", "general", "window"],
+    ["dark mode", "general", "appearance"], ["launch at login", "general", "start-at-sign-in"],
     ["change avatar color", "bots", "current-bot"], ["profile picture", "bots", "current-bot"],
-    ["save progress automatically", "bots", "history"], ["stop when I pause", "general", "dictation"],
+    ["save progress automatically", "bots", "RECOVERY_ENABLED"], ["stop when I pause", "general", "dictation"],
     ["What's new", "updates", "release-notes"], ["what’s new", "updates", "release-notes"],
     ["voice typing", "general", "dictation"], ["sign out of Outlook", "connections", ""],
     ["turn off all scheduled tasks", "bots", "scheduling"], ["include API keys", "system", "transfer"],
-    ["Apearance", "general", "appearance"], ["notificatoins", "general", "window"],
+    ["Apearance", "general", "appearance"], ["notificatoins", "general", "NOTIFY_CHATS"],
+    ["idle work", "bots", "auto-done-days"], ["mark done", "bots", "model-done"],
+    ["reduced motion", "general", "animate-bots"], ["keep awake", "general", "KEEP_AWAKE"],
+    ["show usage and cost", "bots", "show-usage"], ["stay awake", "general", "KEEP_AWAKE"],
     ["usage and cost", "model-details", "prices"], ["API URL", "models", "providers"],
   ]) assert.deepEqual(findSettings(query)[0]?.slice(0, 2), [tab, anchor], query);
   for (const [id, label] of SETTINGS_TABS) {

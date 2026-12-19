@@ -60,7 +60,7 @@
     "src/desktop/renderer/ScheduleRow.jsx": "569c5fdf8ac02874944f9638921d1ea08f5522ffee7accdc175ce804af529d9f",
     "src/desktop/renderer/ScriptsPage.jsx": "42a45ee5dfa7de2b6ee3e69baa29c7cd8a6b0a5d1718b84b78c39ba43160c535",
     "src/desktop/renderer/SectionPage.jsx": "dd14ed65332e0fe7c7c3f5b34e30d24e489c4133fe5d3dd61ff5643fc2c9f899",
-    "src/desktop/renderer/SettingsPanel.jsx": "a2c583848475025660869bb5b49cdcbbc5da46136f80335cdd57df5a996a5adb",
+    "src/desktop/renderer/SettingsPanel.jsx": "743c9a86444393a3f8ca9bcd5e684d3a15f178e480771889badff92c863f702e",
     "src/desktop/renderer/SidePanel.jsx": "67346620f3e6326d3bb30a24ee9d372afa8a2c683da3750251d09b89fe34fd6c",
     "src/desktop/renderer/Sidebar.jsx": "cb8d16d4c8f5c58def91b96d894076997dd95fa4f72401654f39a95ed2f83ab5",
     "src/desktop/renderer/SkillsPage.jsx": "94393c157183c31ffeb5acfe5d67b8501ed99aa45181dbcedf3bdf95b36871ff",
@@ -118,7 +118,7 @@
     "src/desktop/renderer/scripts-view.js": "c6340823cab094cfd463bce0bede219f061184f8a1a7d69dfea258c091c9a6a6",
     "src/desktop/renderer/scroll-anchor.js": "b7719c9b63ca6cafbd062a9725b31ddd4016da4fe8f5c9dd6e5d1315de5d26e3",
     "src/desktop/renderer/search-view.js": "934ad778f334020c499d44cb6c2508f1e5f92c600f73819e4aa07135817b5145",
-    "src/desktop/renderer/settings-tabs.js": "023603588dc5080db3736d5990ed0371e2a94905f106021456b6a031be5568a4",
+    "src/desktop/renderer/settings-tabs.js": "72353aa1ee00bb38dc0fdd4530ff66038c3352af3dc8b359b53af27b99492f0c",
     "src/desktop/renderer/stored-flag.js": "d40fbec83d3cd829ec9b39fb74b6e2af52d6bb4e254184effd8bee5d3a653257",
     "src/desktop/renderer/text-format.js": "edfce8ec86a94c063cc7131da0fd4502b1a28dbd79491944bb78a999b5847e3e",
     "src/desktop/renderer/tour-layout.js": "62bd8bd511cf5fd603036b5144fe3ee27d151f80322abbede46480eff38e96a1",
@@ -156,9 +156,9 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-BHInfM5e.js": "6935aa8a1e82916b3c64fea1e90567789759041db6e7e47f7583a34ef97f721f",
     "assets/index-CPaVDAI1.css": "b82ebede9b134f70557911e0aaea0f5d616eb9e14746383072f4f70c81fedbda",
+    "assets/index-D7_vWVUN.js": "c16f4386ad413b832907c97be48208979fc3660c457d196b806f500a11716398",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "62f2ab2938683f3abb6b8349f6d8a136dba7e87f4c119d914e40ed63dad0885d"
+    "index.html": "f9ef4300f50d6c26919c87d3fff0037839fea070098029b90a4f0c8e91fe0d27"
   }
 }
