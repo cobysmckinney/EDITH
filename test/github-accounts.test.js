@@ -99,10 +99,13 @@ test("switching and signing out go to gh with checked names only", async () => {
   const github = createGitHubAccounts({ status: installed, run });
   assert.equal((await github.view()).accounts.length, 3);
   await github.switchAccount("github.com", "hubot");
-  await github.signOut("ghe.example.com", "mona");
+  await github.signOut("github.com", "octocat");
+  await assert.rejects(github.signOut("ghe.example.com", "mona"), /environment variable/);
+  await assert.rejects(github.switchAccount("ghe.example.com", "mona"), /environment variable/);
+  await assert.rejects(github.signOut("github.com", "missing"), /no longer listed/);
   assert.deepEqual(calls.filter(args => args[1] !== "status"), [
     ["auth", "switch", "--hostname", "github.com", "--user", "hubot"],
-    ["auth", "logout", "--hostname", "ghe.example.com", "--user", "mona"],
+    ["auth", "logout", "--hostname", "github.com", "--user", "octocat"],
   ]);
   for (const [host, login] of [["github.com", "--user"], ["-h", "octocat"], ["github.com", "a b"], ["github.com", 7]]) {
     assert.throws(() => accountTarget(host, login), /Invalid GitHub account/);
@@ -112,6 +115,56 @@ test("switching and signing out go to gh with checked names only", async () => {
   const refusing = createGitHubAccounts({ status: installed, run: async (path, args) => (args[1] === "switch"
     ? { code: 1, stdout: "", stderr: "not logged in to hubot" } : { code: 0, stdout: STATUS_JSON, stderr: "" }) });
   assert.equal((await refusing.switchAccount("github.com", "hubot")).error, "not logged in to hubot");
+});
+
+test("simultaneous account changes cannot race and delayed readers see the final account", async () => {
+  const started = Promise.withResolvers(), completed = Promise.withResolvers();
+  const { hosts } = JSON.parse(STATUS_JSON);
+  let reads = 0;
+  const github = createGitHubAccounts({ status: installed, run: async (_path, args) => {
+    if (args[1] === "status") {
+      reads++;
+      return { code: 0, stdout: JSON.stringify({ hosts }) };
+    }
+    assert.equal(args[1], "logout");
+    started.resolve();
+    await completed.promise;
+    hosts["github.com"].shift();
+    return { code: 0 };
+  } });
+  const changed = github.signOut("github.com", "octocat");
+  await started.promise;
+  try {
+    await assert.rejects(github.switchAccount("github.com", "hubot"), /in progress/);
+    assert.throws(() => github.signIn(), /in progress/);
+    const view = github.view();
+    completed.resolve();
+    assert.equal((await changed).accounts.length, 2);
+    assert.equal((await view).accounts.some(account => account.login === "octocat"), false);
+    assert.equal(reads, 2);
+  } finally { completed.resolve(); }
+});
+
+test("an older account status cannot displace the result of a web sign-in", async () => {
+  const previous = Promise.withResolvers();
+  const child = new EventEmitter();
+  let reads = 0;
+  const accounts = createGitHubAccounts({
+    status: installed, launch: () => child,
+    run: async () => ++reads === 1 ? previous.promise : { code: 0, stdout: STATUS_JSON },
+  });
+  const delayed = accounts.view();
+  accounts.signIn();
+  child.emit("close", 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  previous.resolve({ code: 0, stdout: JSON.stringify({ hosts: {} }) });
+  assert.equal((await delayed).accounts.length, 3);
+});
+
+test("an invalid account is never truncated into a different account", () => {
+  const account = { host: "github.com", login: "a".repeat(40), state: "success" };
+  assert.deepEqual(parseStatusJson(JSON.stringify({ hosts: { "github.com": [account] } })), []);
 });
 
 test("a web sign-in shows gh's code and page, and can be cancelled", async () => {
@@ -132,6 +185,7 @@ test("a web sign-in shows gh's code and page, and can be cancelled", async () =>
   assert.deepEqual(launched[0].args, ["auth", "login", "--hostname", "github.com", "--web", "--clipboard=false"]);
   assert.equal(launched[0].options.shell, undefined);
   assert.throws(() => github.signIn(), /already waiting/);
+  await assert.rejects(github.signOut('github.com', 'octocat'), /in progress/);
   child.stderr.emit("data", "! One-time code (AB12-CD34) copied to clipboard\n");
   const waiting = await github.view();
   assert.deepEqual([waiting.code, waiting.url], ["AB12-CD34", "https://github.com/login/device"]);

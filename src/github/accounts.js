@@ -14,8 +14,10 @@ const MAX_ACCOUNTS = 40;
 const text = (value, limit) => (typeof value === 'string' ? redact(value).trim().slice(0, limit) : '');
 
 function account(fields) {
-  const host = text(fields.host, 253).toLowerCase();
-  const login = text(fields.login, 39);
+  // Check complete names. Truncating a malformed identity could select
+  // another account when the user later switches or signs out.
+  const host = typeof fields.host === 'string' ? fields.host.trim().toLowerCase() : '';
+  const login = typeof fields.login === 'string' ? fields.login.trim() : '';
   if (!GITHUB_HOST.test(host) || !GITHUB_LOGIN.test(login)) return null;
   const scopes = (Array.isArray(fields.scopes) ? fields.scopes : String(fields.scopes ?? '').split(','))
     .map(scope => text(String(scope).replace(/'/g, ''), 60)).filter(Boolean).slice(0, 40);
@@ -93,12 +95,20 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
   let attempt = null;      // { child, code, url, cancelled } while a sign-in waits
   let error = '';
 
-  function refresh() {
-    reading ??= readAccounts({ status, run }).then(result => { snapshot = result; return result; }, problem => {
-      snapshot = { installed: true, accounts: snapshot?.accounts ?? [], problem: text(problem?.message, 300) };
-      return snapshot;
-    }).finally(() => { reading = null; });
-    return reading;
+  let changing = null;
+
+  // A sign-in can finish while an older status check is still pending.
+  // Only the latest request may publish its result.
+  function refresh(force = false) {
+    if (reading && !force) return reading;
+    const current = readAccounts({ status, run }).catch(problem => ({
+      installed: true, accounts: snapshot?.accounts ?? [], problem: text(problem?.message, 300) || 'GitHub CLI could not check your accounts.',
+    })).then(result => {
+      if (reading === current) { snapshot = result; reading = null; }
+      return result;
+    });
+    reading = current;
+    return current;
   }
 
   const plain = () => ({
@@ -108,11 +118,13 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
 
   // While a sign-in waits gh is not asked again: the page polls this.
   async function view() {
+    if (changing) return changing;
     if (!attempt) await refresh();
     return plain();
   }
 
   function signIn() {
+    if (changing) throw new Error('A GitHub account change is in progress.');
     if (attempt) throw new Error('A GitHub sign-in is already waiting to be finished.');
     const gh = status();
     if (!gh.installed) throw new Error(gh.problem);
@@ -139,7 +151,7 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
           ? 'Update GitHub CLI or sign in with gh auth login in your terminal.'
           : 'The GitHub sign-in did not finish. Try again or check gh auth status in your terminal.';
       }
-      refresh();
+      refresh(true);
     };
     child.on('error', problem => { error = `GitHub CLI could not be started: ${text(problem?.message, 300)}`; finish(-1); });
     child.on('close', finish);
@@ -160,28 +172,32 @@ export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = 
     if (!current.cancelled) current.child.kill();
   }
 
-  async function change(args, failure) {
+  async function applyChange(action, { host, login }) {
     const gh = status();
     if (!gh.installed) throw new Error(gh.problem);
     error = '';
-    const result = await run(gh.path, args);
-    if (result.code !== 0) error = text(result.stderr || result.stdout, 400) || failure;
-    await refresh();
+    const { accounts, problem } = await refresh();
+    if (problem) throw new Error(problem);
+    const target = accounts.find(item => item.host === host && item.login === login);
+    if (!target) throw new Error('That GitHub account is no longer listed. Check your accounts again.');
+    if (/_TOKEN$/.test(target.source)) throw new Error('This GitHub account is set by an environment variable.');
+    const result = await run(gh.path, ['auth', action, '--hostname', host, '--user', login]);
+    if (result.code !== 0) error = text(result.stderr || result.stdout, 400) ||
+      (action === 'switch' ? 'GitHub CLI could not switch accounts.' : 'GitHub CLI could not sign out.');
+    await refresh(true);
     return plain();
   }
 
-  // Makes another signed-in account the one gh (and so every bot's shell) uses.
-  const switchAccount = async (host, login) => {
+  // One change at a time across the desktop bridge and the CLI's shared store.
+  async function change(action, host, login) {
     const target = accountTarget(host, login);
-    return change(['auth', 'switch', '--hostname', target.host, '--user', target.login], 'GitHub CLI could not switch accounts.');
-  };
+    if (attempt || changing) throw new Error('A GitHub account change is in progress.');
+    changing = applyChange(action, target).finally(() => { changing = null; });
+    return changing;
+  }
 
-  // Removes gh's sign-in on this computer. The account and its tokens on
-  // GitHub are untouched.
-  const signOut = async (host, login) => {
-    const target = accountTarget(host, login);
-    return change(['auth', 'logout', '--hostname', target.host, '--user', target.login], 'GitHub CLI could not sign out.');
-  };
+  const switchAccount = (host, login) => change('switch', host, login);
+  const signOut = (host, login) => change('logout', host, login);
 
   return { view, signIn, cancelSignIn, switchAccount, signOut, dispose };
 }
