@@ -113,15 +113,18 @@ export function refreshSessionIndex({ maxReindex = MAX_REINDEX_PER_REFRESH } = {
 }
 
 // BM25 over the indexed sessions.
-export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
-  const terms = [...new Set(tokenize(query))];
-  const docs = Object.entries(index.docs).filter(([, doc]) => !doc.invalid);
+export function rankSessions(index, query, options) {
+  return rankEntries(Object.entries(index.docs).filter(([, doc]) => !doc.invalid), [...new Set(tokenize(query))], options);
+}
+
+function rankEntries(docs, terms, { k1 = 1.2, b = 0.75 } = {}) {
   if (!terms.length || !docs.length) return [];
   const average = docs.reduce((sum, [, doc]) => sum + doc.length, 0) / docs.length || 1;
   // Own entries only: "constructor" is a word in a query, not Object's.
   const count = (doc, term) => (Object.hasOwn(doc.tf, term) ? doc.tf[term] : 0);
   const idf = new Map(terms.map((term) => {
-    const frequency = docs.filter(([, doc]) => count(doc, term)).length;
+    let frequency = 0;
+    for (const [, doc] of docs) if (count(doc, term)) frequency++;
     return [term, Math.log(1 + (docs.length - frequency + 0.5) / (frequency + 0.5))];
   }));
   const scored = [];
@@ -139,25 +142,30 @@ export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
 
 // Only a message that holds a term is redacted, and its snippet is cut from
 // the redacted text (#526): a long session is not redacted whole for one line.
-function snippets(id, query, limit = 3, allowed = null) {
-  const terms = tokenize(query);
+function snippets(id, terms, allowed) {
   let texts;
   try {
     const session = loadSession(id);
-    if (allowed && !allowed(session)) return null;
+    if (!allowed(session)) return null;
     texts = rawMessageTexts(session.messages);
-  } catch { return allowed ? null : []; }
+  } catch { return null; }
   const found = [];
   const mentions = (text) => { const lower = text.toLowerCase(); return terms.some((term) => lower.includes(term)); };
   // What the user and Orion said first; tool output only if nothing else matches.
   for (const roles of [["user", "assistant"], ["tool"]]) {
     for (const entry of texts) {
-      if (found.length >= limit || !roles.includes(entry.role) || !mentions(entry.text)) continue;
+      if (found.length === 3) return found;
+      if (!roles.includes(entry.role) || !mentions(entry.text)) continue;
       const { role } = entry;
       const text = redactedText(entry);
       const lower = text.toLowerCase();
-      const at = terms.map((term) => lower.indexOf(term)).filter((position) => position >= 0).sort((x, y) => x - y)[0];
-      if (at === undefined) continue;
+      let at = -1;
+      for (const term of terms) {
+        const position = lower.indexOf(term);
+        if (position >= 0 && (at < 0 || position < at)) at = position;
+        if (!at) break;
+      }
+      if (at < 0) continue;
       const start = Math.max(0, at - 100);
       found.push({ role, text: `${start ? "…" : ""}${text.slice(start, at + 200).replace(/\s+/g, " ").trim()}${at + 200 < text.length ? "…" : ""}` });
     }
@@ -174,53 +182,22 @@ export function searchSessions(query, limit = 5) {
   const allowed = recallFilter();
   // Filter before scoring, deduplication and limits, so other bots' matches
   // cannot affect this bot's rankings or crowd its results out.
-  const docs = Object.fromEntries(Object.entries(index.docs).filter(([, doc]) => !doc.invalid && allowed(doc)));
+  const docs = Object.entries(index.docs).filter(([, doc]) => !doc.invalid && allowed(doc));
+  const terms = [...new Set(tokenize(query))];
   const seen = new Set();
   const results = [];
-  for (const { id, doc, score } of rankSessions({ docs }, query)) {
+  for (const { id, doc, score } of rankEntries(docs, terms)) {
     if (seen.has(doc.conversationId)) continue;
-    const excerpts = snippets(id, query, 3, allowed);
+    const excerpts = snippets(id, terms, allowed);
     if (!excerpts) continue;
     seen.add(doc.conversationId);
     results.push({ session_id: id, title: doc.title, date: doc.savedAt, score: Number(score.toFixed(3)),
       ...(doc.scheduled ? { scheduled: true } : {}), ...(doc.unresolved ? { unresolved: doc.unresolved } : {}), snippets: excerpts });
     if (results.length >= count) break;
   }
-  return { query, results, indexed: Object.keys(docs).length,
+  return { query, results, indexed: docs.length,
     ...(results.some((result) => result.unresolved) ? { note: "unresolved: task actions in that session never verified; the task may be unfinished (session_read to check)." } : {}),
     ...(pending ? { pending, pending_note: `${pending} older sessions are not indexed yet; search again to include them.` } : {}) };
-}
-
-// History's search (the desktop): the conversations whose saved text holds
-// every word of the query, best first, each with one redacted snippet.
-// group(id) names the History row a session belongs to, or null for one
-// History does not list (a bot's chat or runs); sessions of one row count
-// once. Each call indexes at most maxReindex changed sessions, so a search
-// over a large history does not hold the thread for long; pending says how
-// many are left for the next call.
-export const HISTORY_SEARCH_LIMIT = 20;
-export const HISTORY_REINDEX_PER_SEARCH = 25;
-export function searchConversations(query, { group = (id) => id, limit = HISTORY_SEARCH_LIMIT, maxReindex = HISTORY_REINDEX_PER_SEARCH } = {}) {
-  if (typeof query !== "string" || !query.trim() || query.length > 500) throw new Error("Search for 1 to 500 characters.");
-  const { index, pending } = refreshSessionIndex({ maxReindex });
-  const terms = [...new Set(tokenize(query))];
-  if (!terms.length) return { results: [], pending };
-  const scores = new Map(rankSessions(index, query).map(({ id, score }) => [id, score]));
-  const holds = (doc, term) => Object.hasOwn(doc.tf, term) || Object.keys(doc.tf).some((word) => termMatches(term, word));
-  const found = Object.entries(index.docs)
-    .filter(([, doc]) => !doc.invalid && terms.every((term) => holds(doc, term)))
-    .map(([id, doc]) => ({ id, doc, score: scores.get(id) ?? 0 }))
-    .sort((x, y) => y.score - x.score || String(y.doc.savedAt).localeCompare(String(x.doc.savedAt)));
-  const results = [];
-  const seen = new Set();
-  for (const { id } of found) {
-    const row = group(id);
-    if (!row || seen.has(row)) continue;
-    seen.add(row);
-    results.push({ id: row, snippet: snippets(id, query, 1)[0]?.text ?? "" });
-    if (results.length >= limit) break;
-  }
-  return { results, pending };
 }
 
 // session_read: an excerpt of one saved session's messages, redacted and
