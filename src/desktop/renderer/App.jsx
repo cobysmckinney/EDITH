@@ -106,7 +106,7 @@ function useFirstRun({ store, handlers, navigate }) {
   const finish = useCallback(async () => {
     await handlers.finishSetup();
   }, []);
-  const openSettings = useCallback(() => { setGuided(false); navigate('settings', 'models'); }, []);
+  const openSettings = useCallback(tab => { setGuided(false); navigate('settings', tab); }, []);
   const resumeGuided = useCallback(() => setGuided(true), []);
   return { shown: store.setupRequired && guided, finish, openSettings, resumeGuided };
 }
@@ -132,7 +132,7 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
-// Undo returns completed work from History.
+// Undo brings completed work back into the conversation.
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
@@ -270,7 +270,7 @@ export function App() {
   });
   // Orion marked a chat Done: the notice offers Undo (#748).
   useEffect(() => { if (store.doneByOrion) handlers.showDoneByOrion(store.doneByOrion); }, [store.doneByOrion]);
-  // Leaving the chat for a page (Settings, History, ...) counts as leaving it.
+  // Leaving the chat for a page (Settings, Usage, ...) counts as leaving it.
   useEffect(() => { api.chats.inView?.(page === 'chat')?.catch?.(() => {}); }, [page]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');

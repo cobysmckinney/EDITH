@@ -26,13 +26,13 @@ export function DataTransferSettings({ onError }) {
   });
   const busy = saving || restarting;
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
-    description="Move your bots, their skills and memory, conversations, scheduled tasks, tools, rules and settings in one folder. Choose your own export on the new computer to review it before importing."
+    description="Move your bots, their skills and memory, conversations, scheduled tasks, tools, rules and settings in one folder. On the new computer, choose Import setup on the welcome screen to review it."
     action={<span className="folder-list">
       <Button small icon="folder" disabled={busy} onClick={() => run('export')}> Export…</Button>
       <Button small disabled={busy} onClick={() => run('preview')}>Import…</Button>
     </span>}>
     <Toggle id="export-keys" label="Include API keys" checked={withKeys} disabled={busy} onChange={setWithKeys}
-      description="Off by default. When on, your provider and search keys are saved in the export in plain text: keep the folder private and delete it once imported." />
+      description="Off by default. When on, your provider and search keys are saved in plain text. Keep the folder private and delete it once imported." />
     <FormError>{error}</FormError>
     {busy && <p className="settings-empty" role="status">{restarting ? 'Importing your setup and restarting Orion…' : 'Preparing the transfer…'}</p>}
     {exported && <div className="transfer-result" role="status">

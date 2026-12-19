@@ -26,7 +26,7 @@ function Heading({ children }) {
   return <h1 id="first-run-title" ref={heading} tabIndex={-1}>{children}</h1>;
 }
 
-function WelcomeScreen({ onNext }) {
+function WelcomeScreen({ onNext, onImport }) {
   return <>
     <Heading>Welcome to Orion</Heading>
     <p className="first-run-lead">Research a question, prepare a document or handle a task on the web.</p>
@@ -37,6 +37,7 @@ function WelcomeScreen({ onNext }) {
     </ul>
     <div className="first-run-actions">
       <Button id="first-run-start" variant="primary" onClick={onNext}>Get started</Button>
+      <Button id="first-run-import" onClick={onImport}>Import setup</Button>
     </div>
   </>;
 }
@@ -192,7 +193,7 @@ function ReadyScreen({ onFinish }) {
 // providers: the providers view (its claudeCode says whether Claude Code is
 // installed). onProvidersChanged(view) after Connect saved one; onFinish()
 // ends setup (a promise; its failure is shown); onUseSettings leaves for
-// Settings, Models.
+// the selected Settings tab.
 export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSettings }) {
   const [screen, setScreen] = useState('welcome');
   const step = screen === 'welcome' ? 1 : screen === 'ready' ? 3 : 2;
@@ -201,9 +202,9 @@ export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSetting
   return <main className="first-run" aria-labelledby="first-run-title" data-screen={screen}>
     <div className="first-run-card">
       <div className="first-run-steps spread subtext"><LogoMark size={36} />Step {step} of 3</div>
-      {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} />}
+      {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} onImport={() => onUseSettings('system')} />}
       {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} savedId={savedId} onSaved={setSavedId} onConnected={connected} onNoKey={() => setScreen('no-key')}
-        onBack={() => setScreen('welcome')} onSettings={onUseSettings} />}
+        onBack={() => setScreen('welcome')} onSettings={() => onUseSettings('models')} />}
       {screen === 'no-key' && <NoKeyScreen onBack={() => setScreen('connect')} />}
       {screen === 'ready' && <ReadyScreen onFinish={onFinish} />}
     </div>

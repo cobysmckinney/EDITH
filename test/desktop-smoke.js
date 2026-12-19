@@ -1980,6 +1980,36 @@ try {
     assert.equal(await js("!!document.getElementById('sidebar')"), false, 'first run takes the window');
     assert.equal(await js("document.activeElement?.id"), 'first-run-title', 'each screen starts at its heading');
     await shot('setup-welcome');
+    // Move to a new computer before connecting a model. Real worker and IPC,
+    // isolated profile, local picker and a cancelled native confirmation.
+    await clickBot('#first-run-import');
+    await until("!!document.querySelector('#settings-transfer .folder-list button')");
+    assert.equal(await js("document.getElementById('export-keys').checked"), false);
+    const previousPicker = dialog.showOpenDialog, previousConfirm = dialog.showMessageBox;
+    const folder = mkdtempSync(join(fixture, 'welcome-transfer-'));
+    let picked = folder, warning;
+    try {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+      dialog.showMessageBox = async (_window, options) => { warning = options; return { response: 0 }; };
+      await clickBot('#settings-transfer .folder-list button:first-child');
+      await until("!!document.querySelector('#settings-transfer .transfer-result code')");
+      picked = await js("document.querySelector('#settings-transfer .transfer-result code').textContent");
+      assert.equal(dirname(picked), folder);
+      await clickBot('#settings-transfer .folder-list button:last-child');
+      await until("!!document.querySelector('#settings-transfer .transfer-result .tag-rose')");
+      await clickBot('#settings-transfer .transfer-result .primary-button');
+      await until("!document.querySelector('#settings-transfer .transfer-result .primary-button').disabled");
+      assert.equal(warning?.title, 'Import Orion setup', await js("document.querySelector('#settings-transfer .form-error')?.textContent"));
+      assert.equal(warning.cancelId, warning.defaultId);
+      assert.match(warning.detail, /back up and replace/);
+    } finally {
+      dialog.showOpenDialog = previousPicker;
+      dialog.showMessageBox = previousConfirm;
+      removeTreeSync(folder, { maxRetries: 5 });
+    }
+    await clickBot('#place-back');
+    await clickBot('#setup-guided');
+    await screen('welcome');
     await js("document.getElementById('first-run-start').click()");
     await screen('connect');
     // A preset needs only its key.
