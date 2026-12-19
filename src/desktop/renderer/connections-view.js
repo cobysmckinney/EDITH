@@ -3,6 +3,7 @@
 export const CLOUD_LABELS = {
   Global: 'Microsoft 365 (commercial)',
   USGov: 'US Government (GCC High)',
+  USGovDedicated: 'US Government (dedicated)',
   USGovDoD: 'US Government (dedicated)',
 };
 

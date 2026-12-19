@@ -20,7 +20,7 @@ export default [
     params: [arg('options', v.signIn(), { default: {} })],
     invalid: 'Invalid sign-in request.',
     returns: '`status()` result',
-    notes: '`{ cloud: \'Global\'\\|\'USGov\'\\|\'USGovDoD\', tenant?, method?: \'browser\'\\|\'device_code\', grantedOnly? }`; anything else is refused by the preload and again in main. Starts the sign-in and resolves at once with `phase: \'signing-in\'`. The client id and permissions are never taken from the renderer.',
+    notes: '`{ cloud: \'Global\'\\|\'USGov\'\\|\'USGovDedicated\', tenant?, method?: \'browser\'\\|\'device_code\', grantedOnly? }`; the previous identifier for the dedicated cloud is also accepted. Starts the sign-in and resolves at once with `phase: \'signing-in\'`. The client id and permissions are never taken from the renderer.',
     signature: 'signIn(options)',
   }),
   connections('cancelSignIn', 'connection-cancel', {

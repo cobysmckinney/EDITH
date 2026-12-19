@@ -630,7 +630,7 @@ or refresh token is ever part of it.
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `{ microsoft }` | See the view below. Poll it (the page uses 700 ms) while `phase` is not `idle`. |
-| `signIn(options)` | `status()` result | `{ cloud: 'Global'\|'USGov'\|'USGovDoD', tenant?, method?: 'browser'\|'device_code', grantedOnly? }`; anything else is refused by the preload and again in main. Starts the sign-in and resolves at once with `phase: 'signing-in'`. The client id and permissions are never taken from the renderer. |
+| `signIn(options)` | `status()` result | `{ cloud: 'Global'\|'USGov'\|'USGovDedicated', tenant?, method?: 'browser'\|'device_code', grantedOnly? }`; the previous identifier for the dedicated cloud is also accepted. Starts the sign-in and resolves at once with `phase: 'signing-in'`. The client id and permissions are never taken from the renderer. |
 | `cancelSignIn()` | `status()` result | Ends a sign-in started here. One started by `graph_sign_in` in a chat belongs to that chat. |
 | `signOut()` | `status()` result | Removes the sign-in from this computer. |
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
@@ -1105,7 +1105,7 @@ in main.
 | `updates.retry(restore?)` | `update-retry` | `restore`: `{ chatId, text }`: a chat id (`/^chat-[0-9a-f]{12}$/`) and text of at most 100000 characters, or `null` (default `null`) | Invalid restart request. |
 | `updates.dismissFallback()` | `update-dismiss-fallback` | none | |
 | `connections.status()` | `connections` | none | |
-| `connections.signIn(options)` | `connection-sign-in` | `options`: `{ cloud, tenant?, method?, grantedOnly? }`: cloud `Global`, `USGov` or `USGovDoD`; tenant text of at most 253 characters; method `browser` or `device_code`; grantedOnly a boolean (default `{}`) | Invalid sign-in request. |
+| `connections.signIn(options)` | `connection-sign-in` | `options`: `{ cloud, tenant?, method?, grantedOnly? }`: cloud `Global`, `USGov`, `USGovDedicated` or `USGovDoD`; tenant text of at most 253 characters; method `browser` or `device_code`; grantedOnly a boolean (default `{}`) | Invalid sign-in request. |
 | `connections.cancelSignIn()` | `connection-cancel` | none | |
 | `connections.signOut()` | `connection-sign-out` | none | |
 | `connections.refresh()` | `connection-refresh` | none | |

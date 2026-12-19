@@ -8,6 +8,10 @@ const GRAPH_CLOUDS = Object.freeze({
 });
 
 export const CLOUD_NAMES = Object.freeze(Object.keys(GRAPH_CLOUDS));
+// Existing token records use the original service identifier. Translate
+// only at presentation boundaries, leaving saved data and routes intact.
+export const publicCloudName = name => name === "USGovDoD" ? "USGovDedicated" : name;
+export const PUBLIC_CLOUD_NAMES = Object.freeze(CLOUD_NAMES.map(publicCloudName));
 export const DEFAULT_CLOUD = "Global";
 
 // The public client Microsoft publishes for signed-in command-line access to
@@ -29,8 +33,9 @@ const TENANT = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 const PERMISSION = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+){1,4}$/;
 
 export function cloudNamed(name = DEFAULT_CLOUD) {
-  const key = CLOUD_NAMES.find((candidate) => candidate.toLowerCase() === String(name).toLowerCase());
-  if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${CLOUD_NAMES.join(", ")}.`);
+  const requested = String(name).toLowerCase();
+  const key = CLOUD_NAMES.find(candidate => candidate.toLowerCase() === requested || publicCloudName(candidate).toLowerCase() === requested);
+  if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${PUBLIC_CLOUD_NAMES.join(", ")}.`);
   return { name: key, ...GRAPH_CLOUDS[key] };
 }
 

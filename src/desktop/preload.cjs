@@ -54,7 +54,7 @@ const MAX_BOUNDS = 20000;
 // The fields a bookmark's editor sets, with their longest length.
 const BOOKMARK_FIELDS = Object.freeze({ title: 200, note: 300, folder: 60 });
 const RENDERER_ERROR_KINDS = ['component', 'script', 'rejection'];
-const SIGN_IN_CLOUDS = ['Global', 'USGov', 'USGovDoD'];
+const SIGN_IN_CLOUDS = ['Global', 'USGov', 'USGovDedicated', 'USGovDoD'];
 const SIGN_IN_METHODS = ['browser', 'device_code'];
 // What Restart hands the next window: the open chat and its message box's
 // text, at most this long (src/desktop/restart-restore-store.js).

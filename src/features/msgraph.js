@@ -12,7 +12,7 @@
 // asks the user and is refused in unattended runs. Removing the sign-in always
 // asks too, and subagents can neither sign in nor out.
 import { recordDiagnostic } from "../diagnostics.js";
-import { CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
+import { publicCloudName, PUBLIC_CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
 import { SIGN_IN_METHODS, sameGraphAccount } from "../graph/session.js";
 import { sharedGraphConnection } from "../graph/connection.js";
 import { classifyGraphRequest, graphInspectionKey, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
@@ -25,7 +25,7 @@ import { toolDefinition as definition, param } from "./tool-definition.js";
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
 
 const SIGN_IN_PARAMETERS = {
-  cloud: param.string("Global (commercial Microsoft 365, the default), USGov (GCC High) or USGovDoD. A government account cannot sign in to Global; ask the user when unsure.", { enum: CLOUD_NAMES }),
+  cloud: param.string("Global (commercial Microsoft 365, the default), USGov (GCC High) or USGovDedicated. Ask which cloud to use if unsure.", { enum: PUBLIC_CLOUD_NAMES }),
   tenant: param.string("Optional tenant ID or domain (contoso.onmicrosoft.com). Needed for a guest account in another organization."),
   scopes: param.stringList(`Extra Microsoft Graph delegated permissions to request beyond the defaults (${DEFAULT_PERMISSIONS.join(", ")}), for example Files.ReadWrite.All or Chat.ReadWrite. While an account is signed in they are added to it: the user is not asked to choose the account again and only approves what is new. To use another account, graph_sign_out first.`, { maxItems: 30 }),
   granted_only: param.boolean("true asks only for permissions this account already has consent for. Use it when the sign-in page says admin approval is needed."),
@@ -95,10 +95,10 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
   function statusView() {
     const { signedIn, account, problem, persistent, storage } = session.status();
     if (!account) {
-      return { signed_in: false, ...(problem ? { problem } : {}), clouds: CLOUD_NAMES, note: "Call graph_sign_in to connect the user's Microsoft 365 account." };
+      return { signed_in: false, ...(problem ? { problem } : {}), clouds: PUBLIC_CLOUD_NAMES, note: "Call graph_sign_in to connect the user's Microsoft 365 account." };
     }
     return {
-      signed_in: signedIn, account: account.username, name: account.name, cloud: account.cloud, tenant: account.tenant,
+      signed_in: signedIn, account: account.username, name: account.name, cloud: publicCloudName(account.cloud), tenant: account.tenant,
       permissions: account.permissions, signed_in_at: account.signed_in_at,
       storage: storage || (persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Orion closes (no encrypted store on this platform yet)"),
       ...(problem ? { problem, sign_in_required: true } : {}),
@@ -245,7 +245,7 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
     // reachable without a status call. The address stays out of the prompt.
     context() {
       const { signedIn, account } = session.status();
-      return { title: "Microsoft 365", text: signedIn ? `Signed in (${account.cloud}). The user's mail, calendar, contacts, tasks and OneDrive are available through the graph tools (load_tools graph).` : "" };
+      return { title: "Microsoft 365", text: signedIn ? `Signed in (${publicCloudName(account.cloud)}). The user's mail, calendar, contacts, tasks and OneDrive are available through the graph tools (load_tools graph).` : "" };
     },
     guidance: GUIDANCE,
     // Long-lived Orion processes keep the sign-in fresh while they run.

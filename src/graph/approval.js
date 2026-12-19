@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { htmlToText } from "../web.js";
 import { isRecord as isObject } from "../is-record.js";
 import { batchRequests, classifyGraphRequest, isGraphBatch, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
+import { publicCloudName } from "./clouds.js";
 import { todoListReason } from "./todo-lists.js";
 
 const MAX_BODY_PREVIEW = 1_200;
@@ -426,7 +427,7 @@ async function graphApprovalText(args, review) {
   // A routine write to a shared To Do list asks too; it says why.
   const shared = effect === "write" ? await todoListReason(args, { lookup }) : null;
   const lines = [`Microsoft 365: ${method} ${clip(args.path, 300)}${version === "beta" ? " (beta)" : ""}`];
-  if (account?.username) lines.push(`Account: ${flat(account.username)} · ${flat(account.cloud)}`);
+  if (account?.username) lines.push(`Account: ${flat(account.username)} · ${flat(publicCloudName(account.cloud))}`);
   for (const reason of [...reasons, ...(shared ? [shared] : [])]) lines.push(`Always asks: ${reason}`);
   if (args.query && typeof args.query === "object" && Object.keys(args.query).length) lines.push(`Query: ${clip(JSON.stringify(args.query), 300)}`);
   if (isGraphBatch(segments)) {

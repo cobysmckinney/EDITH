@@ -4,7 +4,7 @@
 // store. Tokens stay in this module and the store. Nothing here returns one
 // to a tool result.
 import {
-  cloudNamed, normalizeClientId, normalizeTenant, normalizePermissions, scopeParameter, grantedOnlyScope, grantedPermissions,
+  cloudNamed, publicCloudName, normalizeClientId, normalizeTenant, normalizePermissions, scopeParameter, grantedOnlyScope, grantedPermissions,
   cloudForGraphHost, rescope, CLOUD_NAMES, DEFAULT_CLIENT_ID, DEFAULT_PERMISSIONS,
 } from "./clouds.js";
 import {
@@ -257,8 +257,8 @@ export function createGraphSession({
       renewed = await refreshTokens({ cloud: actual, tenant: request.tenant, clientId: request.clientId, refreshToken: signedIn.refreshToken, scope }, { fetch, signal, now });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new GraphAuthError(`This account's organization uses the ${actual.name} cloud, not ${request.cloud.name}, and Orion could not move the sign-in there ` +
-        `(${error.message}). Nothing was saved; sign in again with cloud ${actual.name}.`, { code: error.code || "wrong_cloud" });
+      throw new GraphAuthError(`This account uses the ${publicCloudName(actual.name)} cloud. Orion could not move the sign-in there ` +
+        `(${error.message}). Nothing was saved. Sign in again with cloud ${publicCloudName(actual.name)}.`, { code: error.code || "wrong_cloud" });
     }
     return { cloud: actual, scope, tokens: { ...renewed, refreshToken: renewed.refreshToken || signedIn.refreshToken, account: signedIn.account } };
   }
