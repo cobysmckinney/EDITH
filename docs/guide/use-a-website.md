@@ -10,11 +10,13 @@ Tell Orion which site to use and what to do there.
 On the supplier portal, download last month's invoices and list their totals.
 ```
 
-Orion opens the page in the bot's browser. **Browser** in the bot's header shows it in the panel beside the messages, where you can watch it click and type.
+Open **Browser** in the bot’s header to watch it work. You can also go to a site yourself and choose **Ask about this page**. Orion adds the tab number to your draft. Finish the request and send it when you’re ready.
 
 ## Take over
 
-You can click and type in the page yourself at any time. When Orion needs you (a sign-in, a one-time code, a CAPTCHA) it shows the tab with a banner saying what it needs and waits. Do it, then press **Done, continue**, or **I can't do this**. While Orion works in a tab, **Take over** in the line under the page gives the tab to you, and **Hand back** returns it.
+Use **Take over** below a page to pause the bot. Choose **Hand back** when you’re ready. You can leave a note about what you did.
+
+For a sign-in, one-time code or CAPTCHA, the bot waits until you choose **Done, continue** or **I can’t do this**. If you’re on a different tab, a banner takes you back to the request.
 
 A site that asks for a smart card or another client certificate waits for you to choose it in the Browser panel. Orion never chooses one for you, and the card's PIN is asked by the operating system, not by Orion.
 
@@ -22,7 +24,7 @@ A site that asks for a smart card or another client certificate waits for you to
 
 Select the bot that will use the site, then open **Browser** and sign in yourself. The bot can work with pages in that account while the sign-in lasts. Its scheduled tasks use the same sign-in, with fresh tabs that close at the end of each run.
 
-New specialists have separate browser profiles. Under **Manage → Computer** you can switch a bot to Orion’s shared sign-ins and history. Signing out or clearing browsing data affects every bot using that profile. Bookmarks are shared across profiles.
+New specialists have separate browser profiles. Select the bot’s name at the top of the browser to check which sign-ins it uses. **Computer settings** lets specialists switch to shared sign-ins and history. Signing out or clearing data affects every bot using that profile. Bookmarks are shared across profiles.
 
 ## Good to know
 

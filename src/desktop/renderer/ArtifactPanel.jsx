@@ -57,7 +57,9 @@ function useRequestedLink(artifactKey) {
 // (PanelHead). artifact: the one shown, or null when the chat has none;
 // artifacts: every artifact of the chat, for switching between them.
 export const FilesPanel = memo(function FilesPanel({ chatId, conversation, artifact, artifacts, head, onPick, onOpenLink, onError }) {
-  return <section id="artifact-panel" className="browser-panel vstack artifact-panel" aria-label="Files from this bot">
+  return <section id="artifact-panel" className="browser-panel vstack artifact-panel"
+    role={head.solo ? 'main' : undefined} aria-label={`Files from ${head.botName}`}>
+    {head.solo && <h1 className="sr-only">Files from {head.botName}</h1>}
     <PanelHead head={head} scope={head.botName} />
     {artifacts.length > 1 && <div id="files-list" className="files-list" role="group" aria-label="Files">
       {artifacts.map(item => <button key={item.id} type="button" className="files-item" data-artifact-id={item.id} aria-pressed={item.id === artifact?.id}
@@ -106,7 +108,7 @@ function FileView({ chatId, artifact, onOpenLink, onError }) {
     {saved && <p className="artifact-note" role="status">{saved}</p>}
     {link && <div className="artifact-link hstack" role="status">
       <span className="artifact-link-text vstack">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url truncate">{link.shown}</span></span>
-      <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Orion's browser</Button>
+      <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Browser</Button>
       <CloseButton label="Dismiss" onClick={dismissLink} />
     </div>}
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>

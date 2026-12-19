@@ -745,10 +745,26 @@ async function run() {
   await js("document.getElementById('cancel').click()");
   await until(idle, 'the denied run ends');
 
-  // The Browser panel, empty in the demo.
+  // Browser controls without loading any pages or opening a real profile.
   await js("document.getElementById('browser-toggle').click()");
   await until("!!document.getElementById('browser-panel')", 'the Browser panel');
-  await check('browser panel', { required: ['#panel-files', '#browser-address'] });
+  await check('browser panel', { required: ['#panel-files', '#browser-address', '#browser-library-toggle'] });
+  await js("document.getElementById('browser-profile').click()");
+  await until("!!document.getElementById('browser-more')", 'profile options');
+  await check('browser sign-ins', { required: ['#browser-more .outline-button', '#browser-more .danger-button'] });
+  await js("document.getElementById('browser-profile').click()");
+  await js(`(async () => {
+    const { activeChatId: chatId } = await window.orion.chats.list();
+    const tabs = Array.from({ length: 16 }, (_, i) => ({
+      id: 't' + (i + 1), title: 'Order ' + i, url: 'https://store.example.invalid/' + i, byAgent: i < 8,
+    }));
+    tabs[0].zoom = 125;
+    tabs[7].handoff = { reason: 'Check the order.', waiting: true };
+    window.a11yDemo.deliver({ type: 'browser-state', view: { chatId, tabs, activeTabId: 't1' } });
+  })()`);
+  await until("!!document.getElementById('browser-attention')", 'the offscreen tab requests help');
+  await check('browser waiting tab', { required: ['#browser-attention', '#browser-more-tabs', '#browser-library-toggle'] });
+  await js("window.a11yDemo.deliver({type:'browser-state', view:{tabs:[]}})");
   await js("document.getElementById('browser-toggle').click()");
   await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
 

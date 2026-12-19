@@ -324,10 +324,12 @@ export function App() {
   const { toggleWide, closeBrowser, pickArtifact, switchPanel, showChatInView, openLink: openArtifactLink } = layout;
   const artifactCount = chat?.artifacts.length ?? 0;
   // The panel's head: one object per change, so the memoized panels keep still.
-  const botName = shownBot?.name ?? orion.name;
-  const ownBrowser = shownBot?.computer?.ownBrowser === true;
-  const panelHead = useMemo(() => ({ botName, ownBrowser, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
-    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [botName, ownBrowser, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
+  const botId = summary?.botId ?? orion.id;
+  const botName = shownBot?.name ?? (botId === orion.id ? orion.name : 'Bot');
+  const bound = browser.view.chatId === selectedId ? browser.view.ownBrowser : undefined;
+  const ownBrowser = bound ?? (botId === orion.id ? false : shownBot?.computer?.ownBrowser);
+  const panelHead = useMemo(() => ({ botId, botName, ownBrowser, onManage: handlers.manageBot, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
+    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [botId, botName, ownBrowser, handlers.manageBot, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Orion" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
   const askOrion = useStableCallback(text => {

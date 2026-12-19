@@ -400,13 +400,14 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
         onMouseDown={event => event.preventDefault()} onClick={() => active ? dismissBots() : insertBot()}>@</IconButton>}
       <ModeChip mode={mode} onMode={onMode} />
       <FolderChip folder={folder} locked={waiting || busy} />
-      <span className="composer-tools-spacer" />
-      {model}
-      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
-      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || tooMany || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
-        aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
-        title={aside ? `${recipient} answers separately while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
+      <div className="composer-actions hstack">
+        {model}
+        <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
+        <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || tooMany || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
+        <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
+          aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
+          title={aside ? `${recipient} answers separately while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
+      </div>
     </div>
   </form>;
 }

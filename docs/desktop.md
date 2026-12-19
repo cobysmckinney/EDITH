@@ -32,7 +32,7 @@ An empty message area shows the bot's face, a message box and a few ways to star
 
 The header shows the bot's name and status. **Stop** interrupts work. Under **⋯** you can copy messages, check activity and diagnostics or see usage. A specialist also has a **Notebook** and **Run history**. Its messages and reports stay with the bot, even after you end a session.
 
-Open **Browser** or **Files** (when there are documents) beside the messages. Switch views at the top of the panel. **Expand** gives the panel the whole window. **Bot** brings the messages back. The panel fills a narrow window automatically. If a request needs an answer, the panel offers a way back to it.
+Open **Browser** or **Files** beside the bot’s messages. Use the switch at the top of the panel to change views. **Expand** fills the window, and the back arrow returns to the bot. If a request needs an answer, the panel offers a way back to it.
 
 Closing the panel with × or Ctrl+W keeps the pages open. Switching bots shows the selected bot's panel. Orion remembers the size and visibility of Browser and Files across launches.
 
@@ -90,23 +90,30 @@ Activity and diagnostics, in the bot's ⋯ menu, opens a drawer: what Orion did 
 
 ## Orion's browser
 
-Browser in the bot header opens the bot's browser in the panel on the right, beside its messages, or with the whole window when it is narrow. It has its own page tabs, an address bar (a web address, or words to search for; your bookmarks are suggested as you type), back, forward and reload.
+Open **Browser** in the selected bot’s header to browse beside your messages. On a narrow window, use the back arrow to return to the bot. Closing the panel leaves its tabs open. Switching bots changes which tabs you see.
 
-Keys in the browser: Ctrl+T opens a new tab, Ctrl+W closes the tab, Ctrl+Shift+T opens the tab closed last again (the last 10 are remembered while Orion runs), Ctrl+PageDown and Ctrl+PageUp go to the next and previous tab, Ctrl+L goes to the address bar, Ctrl+R or F5 reloads, Alt+Left and Alt+Right go back and forward, and Ctrl+F finds text in the page (Enter and Shift+Enter go to the next and previous match, Esc closes it; the magnifier in the panel does the same). On macOS, Cmd works as Ctrl. A middle click on a tab closes it. Right-click in a page for its menu: open a link in a new tab or copy its address, copy or open an image, cut, copy and paste in a field (with spelling suggestions), search the web for the selected text, or back, forward, reload and copy the page's address. When a page cannot be opened (no connection, a site that does not exist or refuses, a certificate problem) the panel says why, keeps the address, and "Try again" loads it again.
+- **Find a page.** Enter a URL or a web search. Suggestions include the bot’s open tabs, shared bookmarks and pages visited in this profile. Choose **Ask** to put your words in the message box for review.
+- **Work on a page.** Choose **Ask about this page** below an idle page, finish your request and send it. The draft references the tab without copying its URL or text. Keep the tab open until the bot finishes.
+- **Take over.** Click or type in the page yourself. Use **Take over** to pause the bot on that tab, then **Hand back** with an optional note. When the bot asks you to sign in, select **Done, continue** or **I can’t do this**. A banner links to a request in another tab. Only you can choose a client certificate. For a smart card such as a CAC, the operating system asks for the PIN.
+- **Manage sign-ins.** Click the bot’s name at the top of Browser. New specialists start with separate profiles. **Computer settings** lets a specialist use the shared profile instead. **Clear browsing data** signs out of sites and clears history for every bot using the selected profile.
+- **Save a page.** Press the star to bookmark the current page or edit its name, note and folder. Open **Library** to see all tabs, bookmarks, history and downloads. The **Bot** label marks bookmarks saved by a bot. Check the site beneath each title. Bookmarks survive clearing a profile. A bot with its own folder keeps downloads in its Downloads subfolder. Other downloads go to your usual Downloads folder.
 
-Each session has its own tabs. Switching bots changes the visible tabs. A popup belongs to its opener's session. Bots cannot read or type into another session's tabs. Work in the background leaves the visible panel alone. If a browser needs your help with a hand-off, dialog or certificate, check the bot's status or **Needs you** in History. Orion can open up to eight tabs per session. Tabs you open yourself do not count toward that limit.
+Each bot sees its own tabs. Popups stay with their opener. Each session can have eight bot-created tabs plus the ones you open. After 24 loaded pages, Orion can unload idle background tabs. A tab with work, a request for help or an active download stays loaded. Unloaded tabs keep their address and title, but reloading can lose unsaved entries. Finishing a task with **Done**, ending a session, deleting it or restarting Orion closes its tabs.
 
-Orion keeps up to 24 pages loaded before it starts unloading the least recently used tabs from idle sessions in the background. Unloaded tabs keep their address and title. They reload on use and may lose unsaved form entries. Active tasks, hand-offs, page dialogs, certificate requests and downloads keep their tabs loaded. Marking work Done, ending a session or deleting it closes its tabs. Reopening it or restarting Orion does not restore them.
+Scheduled tasks use their bot’s sign-ins in fresh tabs when the open desktop app runs them. These tabs close when the run ends. The terminal and scheduler daemon have no browser. See [Tools](tools.md#browser).
 
-Open **Browser** while the bot you want is selected. You can watch, click and type in the same tabs. The active tab is marked while Orion works on it. Closing the panel leaves the tabs open. A page's alert, confirmation or prompt appears in the panel.
+| Action | Shortcut |
+| --- | --- |
+| New, close or reopen tab | Ctrl+T, Ctrl+W or Ctrl+Shift+T |
+| Next or previous tab | Ctrl+PageDown or Ctrl+PageUp |
+| Go to the address | Ctrl+L |
+| Back or forward | Alt+Left or Alt+Right |
+| Reload | Ctrl+R or F5 |
+| Find in page | Ctrl+F, then Enter or Shift+Enter. Esc closes Find. |
+| Bookmark or open Library | Ctrl+D or Ctrl+H |
+| Take over or hand back | Ctrl+Shift+P |
 
-New specialists have their own browser profiles. Their tasks use those same sign-ins. Open **Manage → Computer** to choose separate or shared sign-ins. **Clear browsing data** signs out of sites and clears history for everyone using the current profile. Bookmarks are shared across bots and survive a clear. A bot with its own working folder keeps downloads in its Downloads subfolder. Other downloads go to your usual Downloads folder.
-
-The star beside the address bar bookmarks the page you are on (press it again to remove the bookmark), and Bookmarks next to it lists the saved pages; with no tab open the list is on the panel itself. Opening one uses the tab you are on while it is blank, otherwise a new tab. Orion saves pages to the same list when you ask it to keep a site for later, and can open them again; those are marked "Orion". Each bookmark shows the site it leads to under its title. Bookmarks are kept in `~/.orion/bookmarks.json`, apart from the sign-ins, so clearing browsing data keeps them.
-
-When Orion needs you in a tab (a sign-in, a CAPTCHA, a code) it shows the tab with a banner saying what it needs and waits; press "Done, continue" when you have done it, or "I can't do this". A site that asks for a client certificate (a smart card such as a CAC) waits for you to choose it in the panel; Orion never chooses one, and the card's PIN is asked by the operating system.
-
-The browser exists only in the desktop app. Scheduled tasks and bots the open desktop app runs use it too, in tabs of their own that close when the run ends; runs started by the terminal or the scheduler daemon do not have it. What the tool can do is in [Tools](tools.md#browser).
+On macOS, use Cmd for Ctrl. Middle-click a tab to close it. The last ten closed tabs can be reopened during this session. Right-click a page for link, image, text, search and navigation commands. If a page fails to load, check the address and press **Try again**.
 
 ### Browser hardening
 

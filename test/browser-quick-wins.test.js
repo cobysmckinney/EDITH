@@ -257,7 +257,7 @@ test("bookmark chips narrow the list to a folder or to Orion's; an import says w
     { id: "b1", url: "https://c.example/", title: "C" },
   ]);
   assert.deepEqual(bookmarkFolders(list), ["Travel", "Work"]);
-  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by Orion"]]);
+  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by a bot"]]);
   assert.deepEqual(bookmarksIn(list, "folder:Work").map((bookmark) => bookmark.id), ["b3"]);
   assert.deepEqual(bookmarksIn(list, "agent").map((bookmark) => bookmark.id), ["b3"]);
   assert.equal(bookmarksIn(list, "all").length, 3);
@@ -269,7 +269,7 @@ test("bookmark chips narrow the list to a folder or to Orion's; an import says w
   ]);
   const chips = bookmarkChips(named);
   assert.equal(new Set(chips.map(([key]) => key)).size, chips.length, "every chip has a key of its own");
-  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by Orion"]]);
+  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by a bot"]]);
   assert.deepEqual(bookmarksIn(named, "folder:all").map((bookmark) => bookmark.id), ["b1"]);
   assert.deepEqual(bookmarksIn(named, "folder:agent").map((bookmark) => bookmark.id), ["b2"]);
   assert.deepEqual(bookmarksIn(named, "agent").map((bookmark) => bookmark.id), ["b3"]);

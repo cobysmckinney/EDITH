@@ -430,8 +430,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // What the Browser panel shows: the tabs of the chat in view.
   function view() {
     const scope = viewScope();
+    const ownBrowser = profiles.ownBrowser(scope);
     return {
-      chatId: chatInView, ownBrowser: profiles.ownBrowser(scope), tabs: tabsIn(scope).map(tabView),
+      chatId: chatInView, ...(ownBrowser === undefined ? {} : { ownBrowser }), tabs: tabsIn(scope).map(tabView),
       activeTabId: activeIn(scope),
       // The tabs Orion may open in a chat: its tabs on the strip count toward it.
       maxAgentTabs: maxChatTabs,

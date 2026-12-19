@@ -1,1 +1,1 @@
-Orion checks which browser profile you confirmed before clearing sign-ins or history. A late click after switching a bot between shared and separate sign-ins leaves the new profile alone.
+The browser shows which bot is working and whether its sign-ins are separate or shared. Start with a search, address or bookmark. Use **Ask about this page** to draft a request for the current tab. If another tab needs you, a banner takes you there. Orion checks the profile again before clearing sign-ins or history.

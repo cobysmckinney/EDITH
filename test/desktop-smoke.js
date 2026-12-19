@@ -568,6 +568,16 @@ try {
     const separate = await visit('specialist');
     assert.equal((await browserState()).ownBrowser, true);
     const previous = JSON.stringify((await browserState()).chatId);
+    await clickBot('#browser-toggle');
+    await until("document.querySelector('#browser-profile .caption')?.textContent === 'Separate sign-ins'");
+    assert.equal(await js("document.querySelector('#browser-profile .panel-scope').textContent"), `${bot.name} · 1 tab`);
+    await clickBot('#browser-ask');
+    const draft = `Keep this draft with this bot\n\nIn browser tab ${separate.tab}, `;
+    await until(`document.getElementById('input')?.value === ${JSON.stringify(draft)}`);
+    assert.ok(!draft.includes(separate.url), 'refer to the tab without copying its contents or URL');
+    await fill('#input', 'Keep this draft with this bot');
+    if (await js("!!document.getElementById('browser-panel')")) await clickBot('#browser-toggle');
+    await until("!document.getElementById('browser-panel')");
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
     await until("document.getElementById('input')?.value !== 'Keep this draft with this bot'");
     const main = await visit('orion');
@@ -1139,6 +1149,13 @@ try {
     assert.equal(await js("document.querySelector('.app-shell').classList.contains('browser-solo')"), false, 'chat and browser sit side by side');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     await shot('browser-empty');
+    assert.equal(await js("document.querySelector('#browser-profile .caption').textContent"), 'Shared sign-ins');
+    await clickBot('#browser-profile');
+    await until("document.querySelector('#browser-more h2')?.textContent === 'Shared with other bots'");
+    await shot('browser-profile');
+    await key({ key: 'Escape' }, "document.getElementById('browser-profile')");
+    await until("!document.getElementById('browser-more') && document.activeElement.id === 'browser-profile'");
+    assert.ok(await js("!!document.getElementById('browser-panel')"));
 
     // The user opens a page from the address bar: it shows over the stage.
     await fill('#browser-address', `${site}/site/form`);
@@ -1302,7 +1319,7 @@ try {
     const groups = await js("[...document.querySelectorAll('#browser-suggest .browser-group')].map(node => node.textContent)");
     assert.equal(groups[0], 'Bookmarks', JSON.stringify(groups));
     assert.equal(groups.at(-1), 'More');
-    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Orion: "smoke"']);
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Orion about “smoke”']);
     await pageShown(false);
     await shotAcross('browser-suggestions', typeSmoke);
     await typeSmoke();
@@ -1522,7 +1539,7 @@ try {
     // The tabs in two groups (#848): Orion's, with the 8 it may open, then
     // the user's. A tab's tooltip says who opened it and what Orion did there.
     const agentTabId = (await browserState()).tabs.find(tab => tab.byAgent).id;
-    assert.equal(await js("document.getElementById('browser-group-orion')?.textContent"), "Orion's tabs: 1/8");
+    assert.equal(await js("document.getElementById('browser-group-orion')?.textContent"), "Tabs opened by Orion 1/8");
     assert.equal(await js("document.querySelector('#browser-group-orion + .browser-tab')?.dataset.tabId"), agentTabId, "Orion's tab comes first");
     assert.equal(await js("document.querySelector('#browser-group-yours')?.textContent"), 'Yours');
     assert.equal(await js("document.querySelector('#browser-group-yours + .browser-tab .browser-tab-title')?.textContent"), 'Smoke portal');
@@ -1556,7 +1573,7 @@ try {
     // one Orion saved, marked as its own. One opens in a tab; × removes one.
     await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 2");
     assert.deepEqual(await js("[...document.querySelectorAll('.browser-empty .browser-bookmark')].map(row => [row.dataset.bookmarkId, row.querySelector('.browser-bookmark-title').textContent, row.querySelector('.tag')?.textContent ?? ''])"),
-      [['b2', 'Open orders', 'Orion'], ['b1', 'Smoke portal', '']]);
+      [['b2', 'Open orders', 'Bot'], ['b1', 'Smoke portal', '']]);
     assert.equal(await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-detail').textContent"), `${new URL(site).host} · Check order 1042`);
     await shot('browser-bookmarks-empty');
     await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-open').click()");
@@ -1772,7 +1789,7 @@ try {
     window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
-    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Orion needs you: Sign in to the smoke portal'");
+    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Orion needs you Sign in to the smoke portal'");
     const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
     assert.ok(handedTab, 'the tab says it is handed to the user');
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
@@ -1785,6 +1802,17 @@ try {
     await until("document.querySelector('.app-shell').classList.contains('browser-solo')");
     assert.equal(await js("!!document.querySelector('.browser-handoff')?.offsetParent"), true);
     await shot('browser-handoff');
+    // A second tab should never strand the request, even inside Library.
+    const breakaway = await js("window.orion.browser.open('')");
+    await until("!!document.getElementById('browser-attention') && !!document.querySelector('.browser-empty')");
+    assert.equal((await browserState()).activeTabId, breakaway);
+    await clickBot('#browser-library-toggle');
+    await until("!!document.getElementById('browser-library')");
+    await shot('browser-attention');
+    await clickBot('#browser-attention');
+    await until("!document.getElementById('browser-library') && !!document.querySelector('.browser-handoff')");
+    assert.equal((await browserState()).activeTabId, handedTab);
+    await js(`window.orion.browser.close(${JSON.stringify(breakaway)})`);
     // Even when the chat is hidden, a size change is a polite notice
     // above the native page, and dismissing it leaves the handoff alone.
     await key({ key: '0', ctrlKey: true });
@@ -1818,7 +1846,7 @@ try {
     assert.equal(await js(`window.orion.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
     const pausedRead = edith('read', { tab: handedTab });
     await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
-    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Orion is waiting for you to hand it back.'");
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Orion is waiting for you.'");
     await shotAcross('browser-taken-over');
     await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
     await js("document.getElementById('browser-hand-back').click()");

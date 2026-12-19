@@ -36,7 +36,7 @@ export function bookmarkChips(bookmarks) {
   return [
     ['all', 'All'],
     ...bookmarkFolders(bookmarks).map(name => [`${FOLDER_CHIP}${name}`, name]),
-    ...(bookmarks.some(bookmark => bookmark.byAgent) ? [['agent', 'Saved by Orion']] : []),
+    ...(bookmarks.some(bookmark => bookmark.byAgent) ? [['agent', 'Saved by a bot']] : []),
   ];
 }
 
@@ -161,8 +161,8 @@ const named = (target, otherwise) => (target ? `"${target}"` : otherwise);
 
 // The activity line's words for what Orion is doing: "Orion is reading
 // this page", 'Orion is clicking "Save"'.
-export function activityText(activity) {
-  if (!activity) return 'Orion is working in this tab. You can still click and type.';
+export function activityText(activity, name = 'Orion') {
+  if (!activity) return `${name} is working in this tab. You can still click and type.`;
   const { operation, target, host, count, key, download } = activity;
   const doing = {
     open: `opening ${host || 'a page'}`, navigate: `going to ${host || 'a page'}`, back: 'going back a page', forward: 'going forward a page',
@@ -172,7 +172,7 @@ export function activityText(activity) {
     fill: `filling in ${count ? plural(count, 'field') : 'a form'}`, scroll: 'scrolling the page', upload: `attaching ${count ? plural(count, 'file') : 'a file'}`,
     wait_for: download ? 'waiting for a download' : 'waiting for the page', dialog: "answering the page's dialog",
   }[operation];
-  return `Orion is ${doing}`;
+  return `${name} is ${doing}`;
 }
 
 // What Orion did, in the past tense, for a tab's tooltip.
@@ -187,11 +187,11 @@ export function clockTime(at) {
 
 // A tab's tooltip: its name, its site, who opened it and when, what Orion
 // last did there, and whether it reloads when opened.
-export function tabTooltip(tab, label) {
+export function tabTooltip(tab, label, name = 'Orion') {
   const host = hostOf(tab.url);
-  const opened = tab.byAgent ? `Opened by Orion${tab.openedAt ? ` at ${clockTime(tab.openedAt)}` : ''}` : '';
-  const last = tab.lastAction ? `Orion ${DONE[tab.lastAction.operation]} at ${clockTime(tab.lastAction.at)}` : '';
-  return [label, host && host !== label ? host : '', opened, last, tab.unloaded ? 'reloads when opened' : '', tab.agent ? 'Orion is working here' : '']
+  const opened = tab.byAgent ? `Opened by ${name}${tab.openedAt ? ` at ${clockTime(tab.openedAt)}` : ''}` : '';
+  const last = tab.lastAction ? `${name} ${DONE[tab.lastAction.operation]} at ${clockTime(tab.lastAction.at)}` : '';
+  return [label, host && host !== label ? host : '', opened, last, tab.unloaded ? 'reloads when opened' : '', tab.agent ? `${name} is working here` : '']
     .filter(Boolean).join(' · ');
 }
 
@@ -483,12 +483,12 @@ export function byteSize(bytes) {
 
 // The line under a download's name in the list: how far it is, or how it
 // ended, and the site it came from.
-export function downloadDetail(download) {
+export function downloadDetail(download, name = 'Orion') {
   const state = download.state === 'progressing'
     ? (download.total > 0 ? `${byteSize(download.received)} of ${byteSize(download.total)}` : byteSize(download.received))
     : download.state === 'completed' ? `${byteSize(download.received || download.total)} · in Downloads`
       : download.state === 'cancelled' ? 'Cancelled' : 'Failed';
-  return [state, download.host, download.byAgent ? 'Orion downloaded it' : ''].filter(Boolean).join(' · ');
+  return [state, download.host, download.byAgent ? `${name} downloaded it` : ''].filter(Boolean).join(' · ');
 }
 
 // How much of a download is done, 0 to 100; null when its size is unknown.
@@ -523,8 +523,8 @@ export function timelineOf(list) {
 }
 
 // One timeline entry in words: "Orion opened Fabrikam pricing", "You closed G2 reviews".
-export function timelineText(entry) {
-  const who = entry.byAgent ? 'Orion' : 'You';
+export function timelineText(entry, { botName = 'Orion' } = {}) {
+  const who = entry.byAgent ? botName : 'You';
   const page = entry.title || hostOf(entry.url) || 'a page';
   return entry.kind === 'closed' ? `${who} closed ${page}` : `${who} opened ${page}`;
 }

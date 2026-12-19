@@ -165,7 +165,7 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   const inFolder = markup(Composer, { ...base, busy: false, waiting: false, folder: { ready: true, onPick: NOOP, onClear: NOOP, directory: "C:\\Users\\Ana\\Reports" } });
   assert.match(inFolder, /<span class="folder-chip"[^>]*>[^]*?<span class="folder-name">Reports<\/span><button id="folder-clear"[^>]* aria-label="Stop working in C:\\Users\\Ana\\Reports"/);
   const model = React.createElement("span", { id: "model-stand-in" });
-  assert.match(markup(Composer, { ...base, busy: false, waiting: false, model }), /<span class="composer-tools-spacer"><\/span><span id="model-stand-in"><\/span><button id="send"/, "the model picker sits beside Send without dictation");
+  assert.match(markup(Composer, { ...base, busy: false, waiting: false, model }), /<div class="composer-actions hstack"><span id="model-stand-in"><\/span><button id="send"/, "the model picker sits beside Send without dictation");
   assert.deepEqual(MODES.map((mode) => `${mode.id}:${mode.label}:${mode.description}`),
     Object.entries(MODE_NAMES).map(([id, { label, description }]) => `${id}:${label}:${description}`), "the chip uses the names Settings and /mode use");
   const done = markup(Composer, { ...base, busy: false, waiting: false, done: true });

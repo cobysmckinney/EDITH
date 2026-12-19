@@ -522,7 +522,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .choices { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .choice { width: 100%; padding: 10px 14px; border: 1px solid transparent; border-radius: var(--radius); background: var(--raised); text-align: left; }
 .choice:hover, .choice:focus-visible { background: var(--hover); border-color: var(--focus); }
-/* A question from EDITH mid-task (ask_user): the question reads as text, not a caption. */
+/* Keep the bot’s question legible in the middle of a task. */
 .ask-card .prompt-head p.ask-question { color: var(--ink); font-size: var(--t-body); }
 .approval-risky, .approval-elevated { border-left-color: var(--danger); }
 .approval-risky .prompt-icon, .approval-elevated .prompt-icon { background: var(--danger); color: var(--on-primary); }
@@ -622,10 +622,12 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 #composer:has(#input:disabled:placeholder-shown) { gap: 4px; padding: 6px 10px; border-radius: 14px; box-shadow: none; }
 #input:disabled:placeholder-shown { min-height: 28px; max-height: 28px; font-size: var(--t-ui); }
 .composer-dock:has(#input:disabled)::before { display: none; }
-.composer-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: flex-end; anchor-name: --tools; }
+.composer-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; anchor-name: --tools; }
 .composer-tools .icon-button[aria-expanded=true] { background: var(--raised); color: var(--ink); }
 #attach { border-radius: 50%; border: 1px solid var(--line); }
-.composer-tools-spacer { flex: 1; }
+.composer-actions { flex: 1 1 152px; min-width: 0; gap: 6px; justify-content: flex-end; }
+.composer-actions:has(.update-button:not([hidden])) { flex-basis: 212px; }
+.composer-actions > .model-trigger { overflow: hidden; text-align: left; }
 .mode-chip { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border-radius: var(--radius); font-size: var(--t-ui); white-space: nowrap; }
 .mode-chip:hover, .mode-chip[aria-expanded=true] { background: var(--hover); }
 .mode-chip svg { color: var(--faint); }
@@ -728,9 +730,10 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .model-trigger:hover:not(:disabled), .model-trigger[aria-expanded=true] { background: var(--hover); color: var(--ink); }
 .model-provider { flex-shrink: 0; color: var(--faint); }
 .model-provider::before { content: 'via '; }
-.model-balanced { flex-shrink: 0; color: var(--attention); }
+.model-balanced, .model-limited { flex: 0 1 auto; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.model-balanced { color: var(--attention); }
 .model-balanced::before { content: 'balanced · '; }
-.model-limited { flex-shrink: 0; color: var(--danger); }
+.model-limited { color: var(--danger); }
 /* The model does not report its context window (#742): a small mark, and in the menu a note with Set context window. */
 .model-window-mark { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--muted); font-size: var(--t-small); font-weight: 700; line-height: 1; }
 .model-window-note { gap: 8px 12px; margin: 8px 0 4px; padding: 10px 12px; border-radius: var(--radius); background: var(--well); color: var(--muted); font-size: var(--t-small); }
@@ -1386,8 +1389,6 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 }
 /* The window: the sidebar becomes an overlay; the drawer takes the width. */
 @media (max-width: 760px) {
-  .panel-head { padding-left: 6px; }
-  .panel-scope { display: none; }
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(292px, 86vw); box-shadow: 20px 0 50px var(--shadow); }
   .sidebar-scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--scrim); }
   .drawer { width: 100%; }
@@ -1405,7 +1406,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .chat-heading .status-pill, .model-provider, .composer-tools .folder-chip .folder-name { display: none; }
   .header-button { padding: 0 8px; }
   .mode-chip { padding: 0 6px 0 8px; }
-  .model-trigger { max-width: 140px; }
+  .model-picker { max-width: min(150px, 100%); }
+  .composer-tools, .composer-actions { gap: 4px; }
   #conversation { padding: 18px 14px 12px; }
   .chat-body { --gutter: 12px; }
   .chat-footer { padding-bottom: 12px; }
@@ -1429,8 +1431,9 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 }
 @container chat-column (max-width: 455px) {
   .chat-header { flex-wrap: wrap; gap: 4px; }
-  .chat-heading { flex-basis: 75%; }
-  .chat-tools { flex: 1 1 auto; justify-content: flex-end; flex-wrap: wrap; }
+  .chat-heading { flex-basis: 120px; }
+  .chat-heading:has(.admin-pill, .chat-rename) { flex-basis: 100%; }
+  .chat-tools { flex: 0 1 auto; justify-content: flex-end; flex-wrap: wrap; margin-left: auto; }
   .chat-tools .header-menu { max-height: calc(100dvh - 120px); }
   .chat-tools .header-button { padding: 0 6px; }
   .chat-heading .bot-avatar { width: 30px; height: 30px; }
@@ -1447,39 +1450,42 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   #composer { gap: 4px; padding: 8px 10px; }
   #input { min-height: 34px; }
 }
-/* EDITH's browser: a panel beside the chat (or in its place when the window
-   is narrow). The page itself is a native view laid over .browser-stage. */
-.browser-panel { flex: 1.25 1 0; min-width: 0; background: var(--rail); border-left: 1px solid var(--line); }
+/* Browser and Files share the same space. A native page sits over the stage. */
+.browser-panel { container: pane / inline-size; flex: 1.25 1 0; min-width: 0; background: var(--rail); border-left: 1px solid var(--line); }
 .browser-open .main-pane { flex: 1 1 0; }
 .browser-solo .main-pane { display: none; }
 .browser-solo .browser-panel { border-left: 0; }
 .browser-open:not(.browser-solo) .model-provider, .browser-open:not(.browser-solo) .chat-heading .status-pill { display: none; }
 .browser-open:not(.browser-solo) .header-button { padding: 0 8px; }
-.browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
-.browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
-/* The panel's head (board M1): the switch between the chat's Browser and its
-   Files, whose they are, then expand and close; "Chat" with the whole place. */
-.panel-head { flex: none; gap: 8px; min-height: 46px; padding: 6px 8px 2px 12px; }
-.panel-switch { flex: none; border-radius: 10px; }
-.panel-switch button { display: inline-flex; align-items: center; gap: 6px; height: 28px; border-radius: 7px; }
-.panel-count { color: var(--faint); font-weight: 500; }
-.panel-scope { flex: 1 1 auto; min-width: 0; }
+.browser-open:not(.browser-solo) .chat-header { padding-left: 14px; gap: 5px; min-height: 52px; }
+.browser-open:not(.browser-solo) .chat-heading .bot-avatar { width: 30px; height: 30px; }
+/* Keep the active bot and its profile visible even with the whole window. */
+.panel-head { flex: none; gap: 10px; padding: 6px 10px; min-height: 52px; }
+.panel-owner { min-width: 0; flex: 1; gap: 8px; }
+.panel-name { min-width: 0; line-height: 1.35; text-align: left; }
+.panel-scope { color: var(--ink); font-size: var(--t-ui); font-weight: 600; }
+#browser-profile { min-width: 0; padding: 3px 7px; gap: 8px; border-radius: 10px; color: var(--faint); }
+#browser-profile:hover, #browser-profile[aria-expanded=true] { background: var(--hover); color: var(--ink); }
+#browser-profile[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.panel-switch { flex: none; background: var(--panel); border-radius: 11px; }
+.panel-switch button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding-inline: 10px; border-radius: 8px; }
+.panel-switch button[aria-pressed=true] { background: var(--hover); box-shadow: none; }
+.panel-count { color: var(--muted); font-weight: 500; }
 .panel-head-actions { flex: none; gap: 2px; }
-.panel-chat { flex: none; gap: 6px; padding: 0 10px 0 6px; color: var(--ink); font-weight: 600; }
-/* At large text sizes even the minimum window can be under 300 CSS pixels. */
-@media (max-width: 440px) {
-  .panel-switch button { padding-inline: 6px; }
+@container pane (width < 462px) {
+  .panel-switch button { height: 30px; padding-inline: 8px; }
+  .panel-switch button span { display: none; }
   .panel-head { gap: 3px; padding-inline: 6px; }
+  #browser-profile { gap: 5px; padding-inline: 4px; }
 }
-@media (max-width: 360px) {
-  .panel-switch button svg { display: none; }
+@container pane (width < 320px) {
+  #browser-profile > svg { display: none; }
+  .panel-head .icon-button { width: 26px; }
 }
-/* The tab strip (direction C, #848): Orion's tabs with its count, then the
-   user's after a line. Close shows on the shown tab and on hover. */
-.browser-head { flex: none; gap: 6px; min-height: 40px; padding: 4px 8px 0 10px; }
-.browser-tabs { flex: 1; min-width: 0; gap: 2px; overflow: hidden; }
-.browser-tab { flex: 0 1 170px; min-width: 56px; height: 30px; border-radius: var(--radius); color: var(--muted); }
-.browser-tab.selected { background: var(--raised); color: var(--ink); }
+/* Bot tabs, then personal tabs. Only the current or hovered tab shows Close. */
+.browser-tabs { flex: none; gap: 3px; margin: 0 10px; padding: 1px 0 0; min-width: 0; overflow: hidden; }
+.browser-tab { flex: 0 1 186px; min-width: 56px; height: 32px; border-radius: 9px 9px 0 0; color: var(--muted); }
+.browser-tab.selected { background: var(--panel); color: var(--ink); }
 .browser-tab:hover:not(.selected) { background: var(--hover); color: var(--ink); }
 .browser-tab:not(.selected):not(:hover):not(:focus-within) .browser-tab-close { visibility: hidden; }
 .browser-tab-open { flex: 1; min-width: 0; height: 100%; gap: 7px; padding: 0 2px 0 8px; font-size: var(--t-small); text-align: left; }
@@ -1491,7 +1497,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-tab.unloaded .browser-site-letter { opacity: .55; }
 .browser-tab-group { flex: none; gap: 4px; margin: 0 4px 0 2px; font-weight: 600; white-space: nowrap; }
 .browser-tab-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line-strong); }
-@media (max-width: 760px) { .browser-tab-sep + .browser-tab-group { display: none; } }
+@container pane (width < 440px) { .browser-tab-sep + .browser-tab-group { display: none; } }
 /* A tab whose page was unloaded to save memory: its title in italics. */
 .browser-tab.unloaded .browser-tab-title { font-style: italic; }
 /* "+n": the tabs the strip has no room for, in the Library. */
@@ -1500,18 +1506,25 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-tab-close { width: 24px; height: 24px; margin-right: 3px; font-size: var(--t-body); color: var(--faint); }
 .browser-head-actions { flex: none; gap: 2px; padding-bottom: 2px; }
 .browser-agent-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--working); }
-.browser-toolbar { flex: none; position: relative; gap: 4px; padding: 6px 8px; background: var(--ground); }
+.browser-toolbar { flex: none; position: relative; gap: 3px; padding: 6px 9px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.browser-toolbar .icon-button { width: 29px; height: 30px; }
+@container pane (width < 430px) {
+  .browser-toolbar { flex-wrap: wrap; padding: 6px 8px 3px; }
+  .browser-toolbar .browser-address { order: -1; flex-basis: 100%; }
+  .browser-toolbar .icon-button { width: 32px; }
+  #browser-find-toggle { margin-left: auto; }
+}
 /* The loading line: a hairline along the toolbar's foot, in stages. It is
    inside the toolbar, so it never moves the page. */
 .browser-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; }
 .browser-progress > span, .browser-download-meter > span { display: block; height: 100%; background: var(--working); transition: width .3s ease; }
 .browser-downloading { color: var(--working); }
 /* The page's zoom, while not 100 %: press to reset. */
-.browser-zoom-chip { position: absolute; right: 6px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: var(--t-small); font-weight: 600; }
+.browser-zoom-chip { position: absolute; right: 5px; height: 25px; padding: 0 8px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: var(--t-small); font-weight: 600; }
 .browser-zoom-chip:hover { color: var(--ink); }
 .browser-address.zoomed input { padding-right: 62px; }
 .browser-address { flex: 1; min-width: 0; position: relative; }
-.browser-address input { min-height: 32px; padding: 5px 12px; border-radius: 16px; border-color: var(--line); background: var(--panel); font-size: var(--t-ui); }
+.browser-address input { min-width: 0; min-height: 32px; padding: 5px 12px; border-radius: 10px; border-color: var(--line); background: var(--ground); font-size: var(--t-ui); }
 .browser-security { position: absolute; left: 11px; display: inline-flex; color: var(--faint); pointer-events: none; }
 .browser-security.secure { color: var(--success); }
 .browser-security + input { padding-left: 30px; }
@@ -1527,8 +1540,10 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-security + input + .browser-address-rest { left: 31px; }
 .browser-security.insecure + input + .browser-address-rest { left: 97px; }
 .browser-address.zoomed .browser-address-rest { right: 63px; }
-.browser-more { flex: none; gap: 10px 16px; padding: 10px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--muted); }
-.browser-more p { flex: 1 1 260px; }
+.browser-more { flex: none; gap: 7px; padding: 6px 16px 14px; background: var(--panel); font-size: var(--t-ui); color: var(--muted); max-height: 45%; overflow: auto; }
+.browser-more .hstack { justify-content: space-between; }
+.browser-more h2 { font-size: var(--t-body); color: var(--ink); }
+.browser-more .wrap-row { gap: 8px; margin-top: 5px; }
 /* Bookmarks: the star in the toolbar, and the list of saved pages under it
    (or on the empty panel). */
 .browser-star[aria-pressed=true] { color: var(--attention); }
@@ -1541,23 +1556,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-bookmark-open { flex: 1; min-width: 0; gap: 1px; padding: 5px 8px; text-align: left; }
 .browser-bookmark-title, .browser-download-name { font-size: var(--t-ui); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-bookmark-remove { width: 24px; height: 24px; margin-right: 4px; font-size: var(--t-body); color: var(--faint); }
-.browser-empty-bookmarks { width: min(100%, 440px); margin-top: 10px; gap: 6px; text-align: left; }
+.browser-empty-bookmarks { width: min(100%, 480px); margin-top: 18px; gap: 6px; }
 /* The line under the page: the link under the pointer (the user's or
    Orion's), what Orion is doing, loading, downloads, zoom. Always there
    while a tab is shown, so the page never jumps. */
-.browser-status { flex: none; gap: 8px; height: 32px; padding: 0 6px 0 12px; background: var(--ground); border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.browser-status { flex: none; gap: 8px; height: 36px; padding: 0 8px 0 12px; background: var(--rail); border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
 .browser-status.working, .browser-status.agent-link { color: var(--working); }
 .browser-status .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
 .browser-status-clock { font-variant-numeric: tabular-nums; }
-.browser-status .small-button { flex: none; height: 24px; margin-left: auto; padding: 0 10px; font-size: var(--t-small); }
+.browser-status .small-button { flex: none; height: 26px; margin-left: auto; padding: 0 10px; font-size: var(--t-small); }
+.browser-status #browser-ask { margin-left: -6px; }
 /* The user took the tab over: the line turns grey, with Hand back. */
 .browser-status.yours { background: var(--raised); color: var(--ink); }
 .browser-status.yours > svg { flex: none; }
 /* Hand back with a note: a strip in the line's place, never over the page. */
 .browser-hand-back { flex: none; gap: 8px 10px; padding: 8px 10px 8px 12px; border-top: 1px solid var(--line); background: var(--raised); font-size: var(--t-ui); }
-.browser-hand-back-label { flex: none; font-weight: 600; color: var(--ink); }
+.browser-hand-back-label { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: var(--ink); }
 .browser-hand-back input { flex: 1 1 220px; min-width: 0; min-height: 30px; padding: 4px 10px; font-size: var(--t-ui); }
-.browser-status-lead { flex: none; color: var(--faint); }
+.browser-status-lead { flex: 0 0 auto; max-width: 25%; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
 .browser-status-lead.agent { color: var(--working); font-weight: 600; }
 .browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
 .browser-status-path { flex: 0 1 auto; min-width: 0; margin-left: -8px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
@@ -1577,14 +1593,23 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-bookmark-edit { width: 24px; height: 24px; color: var(--faint); }
 .browser-bookmarks-foot { flex: none; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--line); }
 .browser-bookmarks-foot .browser-bookmarks-note { padding: 0; }
-/* EDITH handed the tab to the user (show with a reason). */
+/* The bot has asked for help with this tab. */
 .browser-handoff { flex: none; gap: 8px 12px; padding: 8px 14px; border-top: 1px solid var(--attention); border-bottom: 1px solid var(--attention); background: var(--attention-tint); color: var(--ink); font-size: var(--t-ui); }
-.browser-handoff-text { flex: 1 1 220px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.browser-handoff-text { flex: 1 1 200px; min-width: 0; margin: 0; max-height: 22vh; overflow: auto; overflow-wrap: anywhere; }
+.browser-handoff-text strong { display: block; font-weight: 600; }
+.browser-handoff-text span { color: var(--muted); }
 .browser-handoff-actions { display: flex; gap: 8px; }
+.browser-attention { flex: none; background: var(--attention-tint); }
+#browser-attention { gap: 8px; padding: 8px 12px; width: 100%; font-size: var(--t-ui); color: var(--ink); }
+#browser-attention strong { flex: none; font-weight: 600; }
+#browser-attention bdi { color: var(--muted); }
+#browser-attention svg { margin-left: auto; flex: none; }
+#browser-attention:hover { box-shadow: inset 0 -2px var(--attention); }
 .browser-tab-alert { flex: 0 0 16px; width: 16px; height: 16px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--attention); color: var(--on-primary); font-size: var(--t-small); font-weight: 700; }
-.browser-dialog { flex: none; gap: 8px; padding: 12px 14px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--attention); }
+.browser-dialog form { gap: 8px; }
+.browser-dialog { flex: 0 1 auto; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 12px 14px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--attention); }
 .browser-dialog-message { max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.browser-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.browser-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .browser-certificate-list { gap: 2px; max-height: 13.5em; overflow: auto; }
 .browser-certificate-choice { display: flex; align-items: flex-start; gap: 10px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; }
 .browser-certificate-choice:hover, .browser-certificate-choice:has(input:checked) { background: var(--hover); }
@@ -1607,10 +1632,25 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-failed-suggestion { padding: 0 2px; text-decoration: underline; }
 .browser-failed-actions { display: flex; gap: 8px; }
 .browser-stage-note { padding: 16px; text-align: center; }
-.browser-empty { flex: 1; min-height: 0; overflow: auto; align-items: center; justify-content: safe center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
+.browser-empty { flex: 1; min-height: 0; overflow: auto; align-items: center; justify-content: safe center; padding: 24px clamp(12px, 5cqi, 40px); background: var(--ground); color: var(--muted); }
 .browser-empty > * { flex: none; }
-.browser-empty h2 { font-family: var(--display); font-size: var(--t-page); font-weight: 600; letter-spacing: -.025em; color: var(--ink); }
-.browser-empty p { max-width: 30em; color: var(--muted); }
+.files-empty { gap: 10px; text-align: center; }
+.files-empty p { max-width: 30em; }
+.browser-intro { gap: 12px; align-items: center; margin-bottom: 12px; }
+.browser-intro h2, .files-empty h2 { font: 600 clamp(20px, 5cqi, 26px)/1.25 var(--display); color: var(--ink); letter-spacing: -.035em; overflow-wrap: anywhere; text-align: center; }
+.browser-launcher { width: min(100%, 480px); gap: 10px; }
+.browser-launcher .browser-address input { padding: 0 48px 0 42px; border-radius: 16px; height: 52px; background: var(--panel); font-size: var(--t-body); box-shadow: 0 3px 12px color-mix(in srgb, var(--shadow) 28%, transparent); }
+.browser-launcher .browser-address > svg { position: absolute; left: 15px; pointer-events: none; }
+.browser-launcher .icon-button { position: absolute; right: 10px; border-radius: 50%; background: var(--primary); color: var(--on-primary); }
+.browser-launcher .icon-button:hover:enabled { background: var(--primary-hover); color: var(--on-primary); }
+.browser-places { justify-content: center; gap: 4px; }
+.browser-empty.searching { padding: 12px 0 0; justify-content: flex-start; }
+.browser-empty.searching .browser-launcher { width: calc(100% - 24px); }
+.browser-empty .browser-suggestions { width: 100%; flex: 1 1 auto; padding-top: 6px; }
+@container pane (width < 400px) {
+  .browser-places .text-button { font-size: var(--t-small); padding-inline: 6px; }
+  .browser-launcher .browser-address input { font-size: var(--t-ui); }
+}
 /* The Library, and the address bar's suggestions: in the page's place while
    open (the page is out of view), never over it. */
 .browser-library { flex: 1; min-height: 0; background: var(--ground); color: var(--ink); text-align: left; }
@@ -1619,6 +1659,10 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-lib-head .search-field { height: 32px; min-width: 0; }
 .browser-lib-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .browser-lib-tabs button { height: 28px; gap: 5px; }
+@container pane (width < 400px) {
+  .browser-lib-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .browser-lib-tabs button { justify-content: center; padding-inline: 4px; }
+}
 .browser-lib-count { color: var(--faint); font-weight: 500; }
 .browser-lib-body { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 8px 8px; list-style: none; }
 .browser-lib-foot { flex: none; padding: 7px 14px; border-top: 1px solid var(--line); }

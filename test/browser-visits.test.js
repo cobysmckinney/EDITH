@@ -246,6 +246,7 @@ test("the panel takes only web visits and timeline entries, and words them", () 
     { at: 4, kind: "opened-something", by: "user" }, { at: "x", kind: "visited" }]);
   assert.equal(entries.length, 1);
   assert.equal(timelineText(entries[0]), "Orion closed Login");
+  assert.equal(timelineText(entries[0], { botName: "Research" }), "Research closed Login");
   assert.equal(timelineText({ kind: "visited", byAgent: false, title: "", url: "" }), "You opened a page");
 });
 
