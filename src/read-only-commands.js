@@ -1,9 +1,6 @@
-// The one read-only test of the Windows admin pack: does this command change
-// anything? run_remote (read-only hosts, unattended runs; src/remote.js),
-// custom health checks (src/health.js) and change_preview (src/changes.js,
-// which adds its -WhatIf dimension on top) all decide with these tables. A
-// command passes only when nothing in it is known, or suspected, to change
-// the system. Imported only by pack modules.
+// Windows health checks and read-only remote commands share these checks.
+// A command passes only when nothing in it can be identified as a write
+// and every operation is known to be read-only.
 //
 // bashReadOnlyProblem(text) tests a command for an SSH host. For
 // PowerShell, two halves that are used together:
@@ -29,11 +26,7 @@ import { ipCommandProblem, systemctlVerb } from "./command-verbs.js";
 
 // Commands that change nothing outside the running PowerShell although their
 // verb (or a verb Orion does not otherwise trust) says they might.
-// Decision: run_remote accepted the location and variable cmdlets, which
-// change_preview refused (they would "really run", in PowerShell itself);
-// change_preview accepted Out-Host, Out-Default, New-Guid and the Import
-// cmdlets that read data into memory, which run_remote refused. Both lists
-// are accepted, except Import-Clixml: it rebuilds objects from a file.
+// Import-Clixml is deliberately absent. It rebuilds objects from a file.
 const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
   "out-string", "out-null", "out-host", "out-default", "set-location", "push-location", "pop-location", "set-strictmode", "import-module",
   "set-variable", "new-object", "new-timespan", "new-guid", "start-sleep", "format-table", "format-list", "format-wide", "format-custom",
@@ -51,15 +44,14 @@ const DEFAULT_PARAMETERS = /psdefaultparametervalues/i;
 
 // The conservative read-only test of a command's text: the safety
 // classifier, state-changing verbs, .NET write methods and file redirection.
-// Returns null or the reason, ending in suffix. redirection: false leaves
-// redirection to the caller (change_preview judges each one on its own).
-export function readOnlyCommandProblem(command, suffix = "The command must be read-only.", { redirection = true } = {}) {
+// Returns null or the reason, ending in suffix.
+export function readOnlyCommandProblem(command, suffix = "The command must be read-only.") {
   const risk = classifyCommand(command, { shell: "powershell" });
   if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
   const verbs = mutatingVerbs(command);
   if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
   if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
-  if (redirection && FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
+  if (FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
   if (DEFAULT_PARAMETERS.test(command)) return `Refused: the command names $PSDefaultParameterValues, which adds parameters to other commands. ${suffix}`;
   return null;
 }
@@ -73,11 +65,6 @@ function mutatingVerbs(text) {
 
 // ---------------------------------------------------------------------------
 // The parsed commands
-//
-// One table for every caller. Where the earlier tables of run_remote, the
-// health checks and change_preview disagreed, the decision is written next
-// to the entry; test/read-only-commands.test.js runs the cases of all three
-// through it.
 
 // Native programs, by name (lowercase, without .exe), and what makes a use
 // of one read-only. An entry without a rule only reports, whatever its
@@ -95,8 +82,6 @@ const NATIVE_PROGRAMS = {
   hostname: {}, whoami: {}, systeminfo: {}, netstat: {}, ping: {}, nslookup: {}, tracert: {}, pathping: {}, getmac: {},
   tasklist: {}, driverquery: {}, quser: {}, qwinsta: {}, where: {}, findstr: {}, more: {}, type: {}, ver: {}, echo: {},
   // /release, /renew, /flushdns and /registerdns change the network state.
-  // Decision: /allcompartments is refused, and so is anything but these
-  // two switches (change_preview never accepted more).
   ipconfig: { only: /^\/(all|displaydns)$/i },
   // -d and -s edit the ARP table.
   arp: { first: /^(\/[ag])?$/i, switches: /^\/[vn]$/i },
@@ -112,29 +97,18 @@ const NATIVE_PROGRAMS = {
     switches: /^\/(status$|source$|peers$|configuration$|verbose$|dataonly$|packetinfo$|nowarn$|rdtsc$|computers?:|domain:|samples:|period:|ipprotocol:|threads:)/i },
   dcdiag: { mutating: /^\/(fix|fixmachineaccount|recreatemachineaccount)$/i },
   sort: { mutating: /^\/o/i },
-  // From change_preview, which accepted these; run_remote and the health
-  // checks refused them only because their list did not have them.
-  // Decision: accepted everywhere, under the stricter of the two ways of
-  // reading arguments (run_remote's: written out, every switch on a list).
-  // reg and sc keep change_preview's "the first word decides": no reg query
-  // or sc query option writes anything, so the key or service may be a variable.
+  // Only the verb decides for reg and sc. The key or service may be a variable.
   reg: { first: /^query$/i, rest: "any" },
   sc: { first: /^(query|queryex|qc|qdescription|qfailure|qfailureflag|qsidtype|qprivs|qtriggerinfo|qpreferrednode|qmanagedaccount|qprotection|sdshow|getdisplayname|getkeyname|enumdepend|showsid)$/i, rest: "any" },
-  // change_preview accepted any /get or /list command line; now its options
-  // must be the reading ones too.
   auditpol: { first: /^\/(get|list)$/i, switches: /^\/((user|category|subcategory|option)(:.*)?|sd|r|v)$/i },
-  // change_preview accepted anything after /enum; now only /v and /store.
   bcdedit: { first: /^(\/enum)?$/i, switches: /^\/(v|store)$/i },
   // /save, /restore, /grant, /deny, /remove, /setowner, /reset ... change ACLs.
   icacls: { check: (texts) => texts.length > 0 && texts.every((text) => !text.startsWith("/") || /^\/(t|c|l|q)$/i.test(text)) },
   dism: { check: (texts) => texts.some((text) => /^\/get-/i.test(text))
     && texts.every((text) => !text.startsWith("/") || /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/i.test(text)) },
-  // change_preview refused only /h and /x (report files); now only the
-  // switches that choose what to report are accepted.
+  // /h and /x can write a report file.
   gpresult: { check: (texts) => texts.every((text) => !text.startsWith("/") || /^\/(r|v|z|s|u|p|user|scope)$/i.test(text)) },
-  // change_preview accepted any line with "show" and none of set, add,
-  // delete, reset, dump, install, uninstall ("netsh exec file show" passed).
-  // Now every word before "show" must name a context.
+  // Every word before "show" must name a context.
   netsh: { check: (texts) => {
     const words = texts.map((text) => text.toLowerCase());
     const show = words.indexOf("show");
@@ -147,8 +121,7 @@ const NETSH_CONTEXTS = new Set(["advfirewall", "firewall", "consec", "mainmode",
   "lan", "mbn", "namespace", "nap", "p2p", "ras", "routing", "rpc", "trace", "wcn", "wfp", "winhttp", "winsock", "wlan", "netio"]);
 
 // A program named with a folder is only the system's own when it is in
-// System32: C:\Tools\ping.exe could be anything. change_preview and
-// run_remote both went by the file name alone.
+// System32. A file like C:\Tools\ping.exe could be anything.
 const SYSTEM32 = /^c:[\\/]windows[\\/]system32[\\/][^\\/]+$/i;
 
 function nativeName(command) {
@@ -205,9 +178,8 @@ function nativeProblem(command) {
 // something can never be complete (Close-SmbSession, Use-WindowsUnattend, a
 // module's own Purge-Cache), and a program whose name merely contains a dash
 // (ssh-keygen) is not a cmdlet at all.
-// Decision: change_preview also accepted format, join, split, trace, wait and
-// watch as verbs. Format-Volume and Trace-Command -FilePath write, so only
-// the commands named in READ_ONLY_VERBS keep them.
+// Format-Volume and Trace-Command -FilePath write. Only trust explicitly
+// listed commands for these verbs.
 const READING_VERBS = new Set(["get", "test", "measure", "select", "where", "sort", "group", "compare", "convertto", "convertfrom",
   "resolve", "find", "search"]);
 
@@ -285,10 +257,7 @@ const isReadOnlyMember = (name) => READ_ONLY_MEMBERS.has(name.toLowerCase()) || 
 
 // ForEach-Object runs script blocks (whose commands are checked on their
 // own) or, given a member name, reads that property or calls that method.
-// Decision: run_remote accepted any member name ("% Stop" stopped every
-// service piped to it); change_preview refused every one. A name on
-// READ_ONLY_MEMBERS is accepted, any other is not, and arguments for the
-// method (-ArgumentList) mean a call.
+// Only known read-only members are safe. Arguments imply a method call.
 function forEachObjectProblem(command) {
   const elements = command.elements ?? [];
   for (let index = 0; index < elements.length; index++) {
@@ -441,7 +410,7 @@ const WINDOWS_POWERSHELL_ALIASES = {
   swmi: "Set-WmiInstance", rwmi: "Remove-WmiObject", asnp: "Add-PSSnapin", gsnp: "Get-PSSnapin", rsnp: "Remove-PSSnapin",
 };
 
-export function commandProblem(command) {
+function commandProblem(command) {
   const name = String(command?.resolved ?? command?.name ?? "");
   if (!name || command?.kind === "dynamic") return "a dynamically named command";
   // command.alias === false: the parser looked the name up and this
@@ -466,8 +435,6 @@ const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|St
 // object (Add, Remove, Run, Exec, Terminate, RegWrite, DownloadFile,
 // Format...). So every instance method is refused except these, which only
 // read or compute whatever the object is.
-// Decision: run_remote and the health checks refused only a few names
-// (Delete, Kill, Stop, SetValue...); change_preview's list is used for all.
 const PURE_INSTANCE_METHODS = new Set([
   "tostring", "tolower", "toupper", "tolowerinvariant", "toupperinvariant", "tochararray", "toarray", "trim", "trimstart", "trimend",
   "split", "substring", "startswith", "endswith", "contains", "containskey", "containsvalue", "indexof", "lastindexof", "padleft", "padright",
@@ -489,7 +456,7 @@ const IN_MEMORY_ACL = new Set([
 // out at the start of the call's text and on READ_ONLY_TYPES, with no other
 // static access after it (in "[A]::new(x)::new()" the outer call's type is
 // whatever the inner one returned) and its text not cut short.
-export function memberCallProblem(member) {
+function memberCallProblem(member) {
   const name = String(member?.name ?? "");
   if (member?.static && name.toLowerCase() === "new") {
     const text = String(member.text ?? "").trim();
@@ -511,15 +478,14 @@ export function memberCallProblem(member) {
 const READ_ONLY_IO_TYPES = new Set(["io.path", "io.file", "io.directory", "io.fileinfo", "io.directoryinfo", "io.driveinfo", "io.filesysteminfo",
   "io.fileattributes", "io.searchoption", "io.streamreader", "io.stringreader", "io.stringwriter", "io.memorystream", "io.textreader", "io.stream"]);
 
-export function typeConversionProblem(type) {
+function typeConversionProblem(type) {
   if (type?.member) return null;
   const key = typeKey(type?.name);
   return key.startsWith("io.") && !READ_ONLY_IO_TYPES.has(key) ? `[${String(type.name).slice(0, 60)}]` : null;
 }
 
 // One file redirection ({ target }): only to $null does it write nothing.
-// Decision: change_preview refused 2>$null too; it writes no file.
-export function redirectionProblem(redirect) {
+function redirectionProblem(redirect) {
   return /^\$null$/i.test(String(redirect?.target ?? "").trim()) ? null : `redirection to ${String(redirect?.target ?? "a file").slice(0, 60)}`;
 }
 
@@ -533,7 +499,7 @@ export function redirectionProblem(redirect) {
 // under another name), as an instance method is called on one.
 const SESSION_VARIABLE = /^(?:(?:global|script|local|private|variable):)*([^:]+)$/i;
 
-export function assignmentProblem(assignment) {
+function assignmentProblem(assignment) {
   const shown = String(assignment?.text ?? "").slice(0, 60);
   if (assignment?.target !== "variable") return `setting a property or an element (${shown})`;
   const name = SESSION_VARIABLE.exec(String(assignment.variable ?? ""))?.[1];
