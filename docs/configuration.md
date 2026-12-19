@@ -2,7 +2,9 @@
 
 <!-- help: administrators -->
 
-Most settings are in the desktop app's Settings. They are saved in `~/.orion/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Orion re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+Use the desktop app’s **Settings** to change how Orion works. Your choices are saved in `~/.orion/config` on every platform. The file has one `KEY=value` per line. Lines starting with `#` are comments. You can also edit it directly. Orion checks request limits and other tuning settings before each request.
+
+Orion works on its own, saves progress automatically and prevents idle sleep while the desktop app is working. Your display can still turn off or lock. Installed copies start at sign-in. Use **Settings → Behavior** to change the default limit of eight concurrent tasks or pause scheduled tasks. Expand **Advanced** if Behavior is hidden. For actions that require your review, see [Approvals](approvals.md).
 
 Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Orion does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
 
@@ -29,7 +31,6 @@ These are read from the environment only:
 | `ORION_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
 | `ORION_CODEX_PATH`, `ORION_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Orion cannot find it. A full path, not a shell command. Orion does not include Claude Code; see [Providers and models](providers.md). |
 | `ORION_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
-| `ORION_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `ORION_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
 | `ORION_UPDATE_URL` | Another update server (https:// or http://). |
 | `ORION_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |

@@ -1,14 +1,10 @@
-# Approvals and modes
+# Approvals
 
-## Approval modes
+## When Orion asks
 
-Use `/mode` or the button below the message box to choose how much the bot asks before acting. You can change this while a task runs. In Settings, Asking and safety, **Default approval mode** applies to sessions without a choice of their own.
+Orion works on its own. Routine changes run automatically, including edits to files and ordinary shell commands. Use **Settings → Rules** to ask before a particular action or block it. For example, you can require approval for every edit in a shared folder.
 
-- **Asks first** (`ask`): every call that can change something waits for your approval.
-- **Works on its own** (`auto`): changes run without asking.
-- **Plans first** (`plan`): read-only. The host refuses anything that would change state (including subagents that can make changes) before anyone is asked. Orion investigates, then presents a plan with `propose_plan`. **Approve for this session** switches the current session to Works on its own and Orion carries the plan out in the same turn. Other sessions keep their own mode. "Change the plan" leaves it in Plans first for your feedback.
-
-In every mode, commands Orion flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A session without a chosen mode follows `CONFIRM_TOOLS` (Asks first when it is 1, else Works on its own). A new install starts in Asks first: the configuration Orion creates has `CONFIRM_TOOLS=1`. An existing configuration keeps its mode; one without the key stays in Works on its own, as before. The mode is saved with the conversation and restored by `/resume`; `/new` keeps the current mode. The commands keep their words: `/mode ask`, `/mode auto` and `/mode plan`.
+Orion still asks before Administrator actions, actions that require review under a managed policy, and changes such as sending a Microsoft 365 message. A risky shell command prompts for review unless an exact approval already covers that command, its working folder and the scripts it runs. An explicit block always wins.
 
 ## What an approval says
 
@@ -25,7 +21,7 @@ On the desktop card "Don't allow" has the focus for risky and Administrator acti
 
 In the terminal, only y (or Yes chosen with the arrow keys and Enter) approves; n or Esc denies, and No is chosen at first. The plain line-by-line terminal denies anything but y. `edit_file` approvals show a readable diff; every other tool shows its full arguments. Risky approvals list each finding and default to Deny.
 
-Unattended runs (bots and scheduled tasks) have no one to ask: anything that would ask is denied. Each bot and scheduled task has its own approval mode for its runs, Works on its own or Asks first (never Plans first), which takes the place of `CONFIRM_TOOLS` for them: in Works on its own a run carries out changes, and what always asks (risky commands, Administrator actions, Microsoft 365 writes that always ask, tools that always ask) is still refused, as are deny rules. See [Bots and scheduled tasks](bots-and-schedules.md#approval-mode).
+A scheduled task cannot wait for your answer. It skips any step that requires approval and explains it in the task report. You can ask the bot to complete that step while you are there. See [Approvals for scheduled tasks](bots-and-schedules.md#approvals).
 
 ## Approval rules
 
@@ -34,13 +30,17 @@ Unattended runs (bots and scheduled tasks) have no one to ask: anything that wou
 ```json
 { "rules": [
   { "tool": "run_shell", "command": "^git (status|diff|log)\\b", "decision": "allow" },
-  { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
+  { "tool": "edit_file", "path": "~/Work/**", "decision": "ask" },
   { "tool": "browser", "operation": "click", "decision": "ask" },
   { "tool": "delete_path", "decision": "deny" } ] }
 ```
 
-The first matching rule wins. `tool` is a name or `*`; `command` is a regular expression for `run_shell`; `path` is a glob (`**` crosses folders): an allow rule applies when every path argument matches it, a deny or ask rule as soon as one does, so a copy or move with only one end in a blocked folder is blocked too; `operation` matches browser operations. deny blocks a tool even with `CONFIRM_TOOLS=0`; allow and ask refine `CONFIRM_TOOLS=1`. Without a matching rule nothing changes. A command rule never allows a command chained to or substituted into another.
+A matching `deny` blocks the action wherever the rule appears. For routine actions, the first matching `ask` or `allow` rule applies. A general allow rule cannot bypass a mandatory review.
 
-"Always allow" in an approval (a in the terminal) adds the narrowest rule: that exact command, that browser operation, that path for deletes and moves, otherwise the tool. Settings, Rules lists, reorders and removes the rules. Orion's file tools refuse to change this file. Like the other path policies that is a guard, not a sandbox.
+Use a tool name or `*` in `tool`. For `run_shell`, `command` takes a regular expression. A command rule cannot allow a command chained to another or substituted into it. For browser actions, `operation` matches the requested operation.
+
+A `path` uses a glob, with `**` matching across folders. All path arguments must match for an allow rule to apply. A single match triggers a block or a request for approval, so a move into or out of a protected folder is covered.
+
+When offered, **Always allow** shows the permission Orion would save. For shell commands this includes the exact command, folder and script contents. Review the scope before you approve. In **Settings → Rules** you can reorder or remove rules. Orion’s file tools refuse to change the rules file. Other programs running under your account can still access it.
 
 Microsoft 365 has its own rules about what always asks; see [Microsoft 365](microsoft-365.md#what-needs-your-approval).

@@ -1,29 +1,23 @@
 # How much Orion asks
 
-The button below the message box shows how much the bot asks before acting. Select it to change the mode, even while a task runs.
+Orion works on its own. You can ask it to compare options, prepare a document or update files, and it can complete the ordinary steps without stopping at each one. If you want to review a plan, ask the bot to describe the steps and wait for your feedback.
 
-## The three modes
+## When to expect a question
 
-- **Asks first**: every step that could change something waits for your approval. A new install starts here.
-- **Works on its own**: changes run without asking.
-- **Plans first**: Orion only looks around, then shows a plan. **Approve for this session** carries it out; **Change the plan** keeps it in Plans first for your feedback.
+Orion asks when it needs information, permission for an Administrator action, or approval for a step such as sending an email through Microsoft 365. It checks risky commands and follows the rules your administrator set.
 
-In every mode, commands Orion flags as risky, Administrator actions, and anything in Microsoft 365 that reaches other people or cannot be undone still ask.
-
-Settings, Asking and safety, **Default approval mode** sets the starting mode.
+Use **Settings → Rules** to require approval or block an action. For example, you can have Orion ask before deleting files. A block applies even if another rule allows the same action.
 
 ## Answering a request
 
-When Orion needs you, a card appears above the message box and the message box waits. The card says what will happen, where, and whether it can be undone. Orion's own explanation comes last, marked as its own.
+Look for the bot waiting for you in the sidebar. Open its chat to see the request above the message box. An approval shows what will happen, where, and whether it can be undone. Orion’s own explanation comes last.
 
 - **Allow once** lets this step run.
-- **Don't allow**: the step does not run, and Orion is told.
-- **Always allow…** first shows what a saved rule would cover, and saves it only when you confirm.
-
-Look for the bot's status in the sidebar. Requests from earlier work also appear under **Needs you** in History.
+- **Don’t allow** stops this step and tells the bot.
+- When available, **Always allow…** shows what the saved rule would cover. Review the details and confirm to save it.
 
 ## Bots and scheduled tasks
 
-Nobody is there to approve during a run, so each bot and scheduled task has its own mode, **Works on its own** or **Asks first**, chosen in its editor on the Bots page. What would ask is skipped and reported.
+A scheduled task skips any step that would require your approval. Check the report under **Scheduled tasks** or in your specialist’s chat. Ask the bot to complete that step with you present. Older tasks keep any stricter limits you set when you created them.
 
-The reference is in [Approvals and modes](../approvals.md).
+See [Approvals](../approvals.md) for the full rules.
