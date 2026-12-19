@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { basicDocx, contentTypes, documentXml, docxZip, paragraph } from './fixtures/docx-package.js';
-import { temporaryFolder } from './helpers/fixture-home.js';
+import { temporaryFolder, fileWriter } from './helpers/fixture-home.js';
 const root = temporaryFolder('orion-docx-');
 // file() writes the documents of the tests that name their folder workspace.
 const workspace = root;
@@ -98,11 +98,7 @@ test('DOCX section break inside a paragraph belongs to the preceding section', (
     { section: 2, paragraph: 2, text: 'After' }]);
 });
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
 // 3. Office-saved ZIP flags, data descriptors and common workbook parts.
 test("DOCX with Office general-purpose flags or data descriptors is extracted", () => {

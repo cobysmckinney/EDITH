@@ -1,7 +1,7 @@
 // Bots and scheduled runs: what a run leaves behind (its record, its report
 // in the bot's chat, its notification) when it ends in an unusual way, and
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 import fs, { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";

@@ -12,7 +12,7 @@ import { syncBuiltinESMExports } from "node:module";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { fixtureHome, baseConfig, modelEnv, removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, baseConfig, modelEnv, removeTree, fileWriter, spyOnFs } from "./helpers/fixture-home.js";
 
 // Isolate the home folder and the start directory before any module reads them.
 const { root: fixture, workspace } = fixtureHome("file-tools", { workspace: "home", env: modelEnv });
@@ -626,17 +626,8 @@ test("/agents shows and edits the guidance file the chat reads", async () => {
   } finally { await agent.quit?.(); }
 });
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
 
 // 12. read_file pages fit the budget and report the exact next line.
 test("read_file pages below the result budget with exact next_start, and accepts path", () => {
@@ -670,7 +661,7 @@ test("read_file pages below the result budget with exact next_start, and accepts
 test("read_file reuses its line index until the file changes", (t) => {
   const path = file("cached.txt", "a\nb\n");
   readFileTool({ path });
-  const reads = spyOn(t, "readFileSync");
+  const reads = spyOnFs(t, "readFileSync");
   try {
     assert.equal(readFileTool({ path, start_line: 2 }).content, "b\n");
     assert.equal(reads.spy.mock.callCount(), 0);

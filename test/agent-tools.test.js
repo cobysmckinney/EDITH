@@ -2,23 +2,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { writeFileSync, readFileSync, existsSync, readdirSync, linkSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, fileWriter, spyOnFs } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.
 const { workspace } = fixtureHome("test agent-tools", { workspace: true });
 const { createAgentToolHandlers } = await import("../src/agent-tools.js");
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
+const file = fileWriter(workspace);
 
 test("view_image reads the image file once", (t) => {
   const png = Buffer.alloc(33);
@@ -27,7 +15,7 @@ test("view_image reads the image file once", (t) => {
   const path = file("tiny.png", png);
   const queued = [];
   const handlers = createAgentToolHandlers({ setPlan() {}, findSkill() {}, activateSkill() {}, queueImage: (message) => queued.push(message), delegate() {} });
-  const reads = spyOn(t, "readFileSync");
+  const reads = spyOnFs(t, "readFileSync");
   let result;
   try { result = handlers.view_image({ path }); } finally { reads.restore(); }
   assert.equal(result.action, "image_queued", JSON.stringify(result));

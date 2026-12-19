@@ -2,7 +2,7 @@
 // view helpers). Real powershell.exe cases run on Windows only. ~/.edith
 // points at a temp home for the imports; the real profile is restored so
 // powershell.exe children keep their normal environment.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

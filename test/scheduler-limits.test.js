@@ -3,7 +3,7 @@
 //   its limit stops itself first, saving its conversation and its record (#769);
 // - a run that needs the model waits for the network after sleep, without
 //   using its slot, and a silent provider shows on the live status line (#777).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

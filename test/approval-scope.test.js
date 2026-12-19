@@ -3,7 +3,7 @@
 // it saves for file changes, dated notes, how rules read and move in
 // Settings, Rules, and the overwrite diff and delete size shown on file
 // change approvals (src/file-change-preview.js).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";

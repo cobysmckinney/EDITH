@@ -1,7 +1,7 @@
 // The task flow of one chat: ask_user (a question that does not end the
 // task, #220), what counts as an unfinished task (#221), continuing one with
 // a plain message (#222), and the request's time budget (#224).
-import test, { after, beforeEach, mock } from "node:test";
+import test, { beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";

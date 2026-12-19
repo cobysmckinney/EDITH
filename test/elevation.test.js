@@ -17,7 +17,7 @@ const windows = process.platform === "win32";
 // the harness runs the teardowns below, restores the environment and
 // removes the folder with retries (a child can still hold it on Windows).
 const harness = fixtureHome("elevation", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+const { root: fixture, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");

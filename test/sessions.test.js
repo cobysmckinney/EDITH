@@ -8,13 +8,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { fixtureHome, removeTree } from './helpers/fixture-home.js';
 fixtureHome('sessions', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, SESSION_DIR, OPEN_CHATS_PATH } = await import('../src/constants.js');
-const schedule = await import('../src/schedule.js');
 const sessions = await import('../src/sessions.js');
 const { PROCESS_STARTED_AT } = await import('../src/process-owner.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 const state = (text = 'fixture task') => ({ messages: [{ role: 'user', content: text }], model: 'm', toolMode: 'native' });
-const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
-  next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });
 
 // What a listing holds of a loaded session: the listed fields, no task state.
 const LISTED = ['id', 'file', 'title', 'customTitle', 'savedAt', 'model', 'workspace', 'directory', 'toolMode', 'conversationId',

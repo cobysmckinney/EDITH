@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixtureHome } from "./helpers/fixture-home.js";
+import { fixtureHome, fileWriter } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const { root: fixture, teardown } = fixtureHome("script-import");
@@ -57,11 +57,7 @@ const utf8Bom = (text) => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(t
 const utf16le = (text) => Buffer.from(`\ufeff${text}`, "utf16le");
 const utf16be = (text) => Buffer.from(`\ufeff${text}`, "utf16le").swap16();
 
-function file(name, bytes) {
-  const path = join(folder, name);
-  writeFileSync(path, bytes);
-  return path;
-}
+const file = fileWriter(folder);
 
 const savedText = (name) => {
   const raw = readFileSync(scripts.scriptFiles(name).script);

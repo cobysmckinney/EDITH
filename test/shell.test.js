@@ -4,7 +4,6 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, readdirSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fixtureHome } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.

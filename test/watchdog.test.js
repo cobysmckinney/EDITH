@@ -1,5 +1,5 @@
 // The watchdog (src/watchdog.js) and the incident cap (src/incidents.js), #770.
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';

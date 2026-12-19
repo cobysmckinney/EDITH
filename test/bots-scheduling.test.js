@@ -2,7 +2,7 @@
 // closed (#227), changing a task in place, its run history and turning it
 // into a bot (#228), what a run's notification says and where the welcome
 // brief leads (#230), and a bot's notebook history (#232).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";

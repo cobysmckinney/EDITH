@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, rmSync, existsSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
@@ -18,11 +18,6 @@ const { canonicalPath, isProtectedPath, isPrivateConfigFile, describeProtection,
 const { globToRegExp: nameGlob } = await import("../src/file-tools.js");
 const { globToRegExp: pathGlob } = await import("../src/approvals.js");
 const windows = process.platform === "win32";
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
 function shortPath(path) {
   if (!windows) return null;
   const result = spawnSync("cmd.exe", ["/d", "/s", "/c", `"for %I in ("${path}") do @echo %~sI"`],

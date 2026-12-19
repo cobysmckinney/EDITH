@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { agentFixture, baseConfig, modelEnv as FIXTURE_ENV } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
-const { root: fixture, workspace } = agentFixture("provider-setup");
+const { workspace } = agentFixture("provider-setup");
 const originalFetch = globalThis.fetch;
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");

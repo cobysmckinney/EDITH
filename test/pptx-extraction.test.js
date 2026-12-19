@@ -8,7 +8,7 @@ import { pptxZip, slide, shape, table, P, R } from './fixtures/pptx-package.js';
 import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { docxZip } from './fixtures/docx-package.js';
-import { temporaryFolder } from './helpers/fixture-home.js';
+import { temporaryFolder, fileWriter } from './helpers/fixture-home.js';
 const root = temporaryFolder('orion-pptx-');
 // file() writes the decks of the tests that name their folder workspace.
 const workspace = root;
@@ -147,11 +147,7 @@ test('genuine deck with an extension the reader does not know is extracted, and 
 
 const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
 test("PPTX hyperlinks keep their text instead of failing the deck", () => {
   const linked = slide(shape("Plain") + `<p:sp><p:txBody><a:p><a:r><a:rPr><a:hlinkClick r:id="rLink"/></a:rPr><a:t>Linked text</a:t></a:r></a:p></p:txBody></p:sp>`);

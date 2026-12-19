@@ -10,7 +10,7 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 const windows = process.platform === "win32";
 const { root, teardown } = fixtureHome("admin-hosts-health");
 const { parsedReadOnlyProblem, readOnlyCommandProblem, powerShellReadOnlyProblem } = await import("../src/read-only-commands.js");
-const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
+const { disposeScriptCheck } = await import("../src/script-check.js");
 const hosts = await import("../src/hosts.js");
 const health = await import("../src/health.js");
 const { assessHealthRun } = await import("../src/features/health.js");

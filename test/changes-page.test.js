@@ -10,7 +10,6 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 
 fixtureHome("changes-page");
 const { CHANGES_DIR } = await import("../src/constants.js");
-const changes = await import("../src/changes.js");
 const records = await import("../src/change-records.js");
 const data = await import("../src/desktop/changes-data.js");
 const desktopData = await import("../src/desktop/data.js");

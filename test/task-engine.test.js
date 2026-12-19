@@ -15,7 +15,7 @@ const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, MAX_SESSION_BYTES, MAX_SESSION_
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { final } = await import("./helpers/model-replies.js");
-const { createTaskEvidence, validTaskEvidence, taskOutcome } = await import("../src/task-evidence.js");
+const { createTaskEvidence, validTaskEvidence } = await import("../src/task-evidence.js");
 const { exceedsStorage, fitRequestHistory, shortenEarlierResults } = await import("../src/context.js");
 const sessions = await import("../src/sessions.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");

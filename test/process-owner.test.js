@@ -1,7 +1,7 @@
 // Process ownership (src/process-owner.js).
 
 process.env.TZ = 'America/New_York';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fixtureHome } from './helpers/fixture-home.js';

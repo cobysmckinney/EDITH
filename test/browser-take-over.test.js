@@ -4,7 +4,7 @@
 // (or, when nothing waited, the tab's chat: onHandBackNote), never
 // diagnostics. The manager runs on a stand-in for Electron
 // (test/helpers/browser-stand-in.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";

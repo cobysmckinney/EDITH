@@ -3,7 +3,7 @@
 // host as one failed row) and the tools that set them up. Nothing here
 // reaches a remote host: the checks are stand-ins and the inventories are
 // lists in memory or a hosts.json in a temp home.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

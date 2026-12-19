@@ -10,7 +10,8 @@
 // On Windows a child process that has just exited, or one still shutting
 // down, can hold a file open briefly. Retry on EPERM and EBUSY.
 import { after } from "node:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "../../src/core/remove-tree.js";
@@ -28,6 +29,21 @@ export const baseConfig = Object.entries(modelEnv).map(([key, value]) => `${key}
 
 export function agentFixture(name) {
   return fixtureHome(name, { workspace: true, env: modelEnv });
+}
+
+export function fileWriter(folder) {
+  return (name, content) => {
+    const path = join(folder, name);
+    writeFileSync(path, content);
+    return path;
+  };
+}
+
+// Named imports must see both the spy and its restoration.
+export function spyOnFs(t, name) {
+  const spy = t.mock.method(fs, name);
+  syncBuiltinESMExports();
+  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
 }
 
 // Removes a folder (or file) and everything in it, retrying while Windows

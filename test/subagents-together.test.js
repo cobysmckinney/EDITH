@@ -4,13 +4,13 @@
 // in native and bridge tool mode, and check what happens to all of them
 // together: stopping the parent, a task update, the request's shared time
 // budget running out, and a restart while they work.
-import test, { after, beforeEach, mock } from "node:test";
+import test, { beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { agentFixture } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
-const { workspace } = agentFixture("subagents-together");
+agentFixture("subagents-together");
 // Every action of the task: its own and its subagents' records.
 const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");

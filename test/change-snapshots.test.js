@@ -15,7 +15,7 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 // the harness runs the teardowns below, restores the environment and
 // removes the folder with retries (a child can still hold it on Windows).
 const harness = fixtureHome("change-snapshots", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+const { root: fixture, home } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");

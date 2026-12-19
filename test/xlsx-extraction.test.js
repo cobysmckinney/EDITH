@@ -8,7 +8,7 @@ import { xlsxZip } from './fixtures/xlsx-package.js';
 import { readFileSync } from 'node:fs';
 import { zipParts } from '../src/ooxml-package.js';
 import { docxZip } from './fixtures/docx-package.js';
-import { temporaryFolder } from './helpers/fixture-home.js';
+import { temporaryFolder, fileWriter } from './helpers/fixture-home.js';
 const root = temporaryFolder('orion-xlsx-');
 // The moved tests name this folder workspace (file()) or fixture.
 const workspace = root;
@@ -177,11 +177,7 @@ const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationship
 
 const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
 function excelLikeWorkbook({ drawing = false } = {}) {
   const types = `<Types xmlns="${CONTENT_TYPES}"><Default Extension="xml" ContentType="application/xml"/>` +

@@ -1,6 +1,6 @@
 // Several chats (agents) running at once in one process, as the desktop app
 // runs them: no Electron, real agents, mock model clients.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { removeTreeSync } from "../src/core/remove-tree.js";
