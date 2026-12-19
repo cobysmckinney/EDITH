@@ -4,20 +4,13 @@
 // run's browsing is not on it, that "Clear browsing data" and Clear history
 // forget it, and that it reaches neither diagnostics nor the browser tool.
 // The manager runs on a stand-in for Electron (test/helpers/browser-stand-in.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-browser-visits-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-visits");
 
 const { createVisitStore, visitUrl, visitMatches, VISIT_DAYS, VISITS_PATH } = await import("../src/browser/visits.js");
 const { standInBrowser } = await import("./helpers/browser-stand-in.js");

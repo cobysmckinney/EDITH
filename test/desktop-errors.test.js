@@ -1,23 +1,18 @@
 // The window's errors (#771): the preload's error text, the renderer's error
 // reports and what main keeps of them, and the crash page's links.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import vm from "node:vm";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = fs.mkdtempSync(join(tmpdir(), "edith-desktop-errors-"));
-const home = join(fixture, "home");
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = "1";
+fixtureHome("desktop-errors", { env: { EDITH_LOG: "1" } });
 const { CONFIG_DIR, DEBUG_DIR } = await import("../src/constants.js");
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 const { checkRendererError, rendererIncidentError, createReportGate, crashPageAction, crashLoop } = await import("../src/desktop/renderer-errors.js");
 const { stackFrames, rendererErrorReport, reportRendererError } = await import("../src/desktop/renderer/error-report.js");
 const { reportIncident } = await import("../src/incidents.js");
 const { decodeDebugPack, describeDebugPack, PACK_BEGIN, PACK_END } = await import("../src/debug.js");
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
 // The preload run as Electron would run it, with ipcRenderer.invoke answered by `answer`.
 function bridgeWith(answer) {

@@ -1,22 +1,18 @@
 // The schedule store and cron parsing (src/schedule.js).
 
 process.env.TZ = 'America/New_York';
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-schedule-'));
-const home = join(fixture, 'home');
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
+import { fixtureHome } from './helpers/fixture-home.js';
+const { root: fixture } = fixtureHome('schedule', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, SCHEDULE_PATH } = await import('../src/constants.js');
 const schedule = await import('../src/schedule.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 const local = (...parts) => new Date(...parts).getTime();
 const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
   next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });

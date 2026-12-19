@@ -2,14 +2,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // Modules that read ~/.edith load after HOME points at a fixture.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const home = mkdtempSync(join(tmpdir(), "edith-activity-view-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("activity-view");
 for (const key of ["API_URL", "API_KEY", "MODEL", "MODEL_RUNTIME"]) delete process.env[key];
-test.after(() => rmSync(home, { recursive: true, force: true }));
 const { logView, entryParts, contextSegments, cachedPercent, formatCost, clockLabel } = await import("../src/desktop/renderer/activity-view.js");
 
 test("the activity log folds details away and counts problems, newest first", () => {

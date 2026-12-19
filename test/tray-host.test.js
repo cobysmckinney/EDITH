@@ -1,16 +1,14 @@
 // The tray host (src/desktop/tray-host.js, #775, #776): what closing the
 // window does, the hidden host's idle rule on a fake clock, the tray menu,
 // the one-time explanation and the icon itself (with a fake Electron).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-tray-host-"));
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const { home: fixture } = fixtureHome("tray-host");
 const tray = await import("../src/desktop/tray-host.js");
 const { closePromptOptions } = await import("../src/desktop/close-prompt.js");
 const { trackQuitRequests } = await import("../src/desktop/quit-teardown.js");

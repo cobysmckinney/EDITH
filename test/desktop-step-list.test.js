@@ -3,14 +3,11 @@
 // with its whole path in the details.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Nothing here may touch the real data folder: the desktop UI module records diagnostics.
-const home = mkdtempSync(join(tmpdir(), "orion-step-list-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => rmSync(home, { recursive: true, force: true }));
+fixtureHome("step-list");
 const { markup } = await import("./fixtures/renderer-components.js");
 
 const { Turn } = await import("../src/desktop/renderer/Turn.jsx");

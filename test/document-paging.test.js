@@ -2,9 +2,8 @@
 // page says comes next must end up with every item exactly once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import fs, { writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { boundToolResult } from '../src/tool-results.js';
@@ -14,11 +13,11 @@ import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pptxZip, slide, shape } from './fixtures/pptx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
-const root = mkdtempSync(join(tmpdir(), 'edith-paging-'));
+const root = temporaryFolder('orion-paging-');
 // file() writes the documents of the tests that name their folder workspace.
 const workspace = root;
-test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 
 // Reads a document the way a model does: the first call, then whatever each

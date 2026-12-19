@@ -6,27 +6,20 @@
 // browser manager runs on a stand-in for Electron, as in
 // test/browser-view-tabs.test.js. Pages themselves are exercised in the real
 // app by test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import module from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBookmarkStore, bookmarkMatches, MAX_BOOKMARKS } from "../src/browser/bookmarks.js";
 import { parseBookmarksHtml, decodeEntities, looksLikeBookmarksFile } from "../src/browser/bookmark-import.js";
 import { nextPageZoom, linkAddress, PAGE_ZOOM_FACTORS } from "../src/browser/addresses.js";
 import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkChips, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
   browserViewOf, addressParts, failureKind } from "../src/desktop/renderer/browser-panel-view.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-quick-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-quick");
 let files = 0;
 const newPath = (name) => join(fixture, `${name}-${++files}.json`);
 const at = (iso) => () => Date.parse(iso);

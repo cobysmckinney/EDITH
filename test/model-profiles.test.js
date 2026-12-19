@@ -1,17 +1,12 @@
 // Model profiles (#788): one place that decides layout, caching and caps
 // per provider. One test per profile, detection from each preset, the
 // choice saved with a provider, and the request layout each field gives.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-profiles-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("profiles");
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { PROFILE_IDS, detectProfileId, effectiveProfileId, modelFamily, modelProfile, defaultProfile, profileChoices, profileView } = await import("../src/model-profiles.js");
@@ -26,11 +21,6 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\n");
   rmSync(PROVIDERS_PATH, { force: true });
-});
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 // The API profiles (#791): Orion's instructions as a system message in

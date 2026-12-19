@@ -3,22 +3,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, readFileSync, existsSync, readdirSync, linkSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.
-const home = mkdtempSync(join(tmpdir(), "edith binary "));
-process.env.HOME = home; process.env.USERPROFILE = home;
-const workspace = join(home, "workspace");
-mkdirSync(workspace);
-process.chdir(workspace);
+const { workspace } = fixtureHome("test binary", { workspace: true });
 const { decodeText, encodeText, isProbablyBinaryFile } = await import("../src/binary.js");
 const { TOOL_REGISTRY, readFileTool, editFileTool } = await import("../src/tools.js");
 const { searchFilesTool } = await import("../src/file-tools.js");
 const { storeAttachmentFromPath, describeAttachments } = await import("../src/attachments.js");
-test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 const windows = process.platform === "win32";
 function file(name, content) {
   const path = join(workspace, name);

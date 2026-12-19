@@ -3,20 +3,12 @@
 // under the page that says what Orion is doing in the shown tab. Pure
 // helpers run as they are; the browser manager runs on a stand-in for
 // Electron (test/helpers/browser-stand-in.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-browser-groups-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-groups");
 
 const { activityOf, targetName, ACTIVITY_OPERATIONS } = await import("../src/browser/activity.js");
 const { groupedTabs, statusOf, activityText, tabTooltip, waitedFor, siteLetter, browserViewOf } = await import("../src/desktop/renderer/browser-panel-view.js");

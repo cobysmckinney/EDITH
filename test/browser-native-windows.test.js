@@ -1,11 +1,10 @@
 // Orion's browser opens no window for a page, and keeps what it writes and
 // holds to itself: what a page asked for and did not get, screenshots, the
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createScreenshotStore } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
@@ -13,6 +12,7 @@ import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, P
 import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
 import { browserViewOf } from "../src/desktop/renderer/browser-panel-view.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
 const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
@@ -64,8 +64,7 @@ function standInTab() {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-native-windows-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const fixture = temporaryFolder("orion-native-windows-");
 const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path); return path; };
 
 test("what a page asked for and did not get is told once each, in words", () => {

@@ -1,15 +1,14 @@
 // The desktop's own preferences (src/desktop/preferences.js, #748, #749):
 // automatic Done and whether usage figures show. A new install starts with
 // usage off; an install used before keeps the figures it always showed.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPreferences, existingInstall, preferencesView, checkPreferenceChanges, DEFAULT_AUTO_DONE_DAYS, THEMES } from "../src/desktop/preferences.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-preferences-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const fixture = temporaryFolder("orion-preferences-");
 let serial = 0;
 // A data folder of its own: files names what is in it before the first start.
 function dataFolder(files = {}) {

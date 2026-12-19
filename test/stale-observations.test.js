@@ -1,19 +1,18 @@
 // Stale observations and old screenshots (#795): a superseded look at a
 // browser tab is sent as a one-line stub, only where the provider's cached
 // prefix is not lost, and a request carries one image.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stubStaleObservations, staleObservationStub } from "../src/stale-observations.js";
 import { leanResults } from "../src/context.js";
 import { browserObservation } from "../src/features/browser.js";
 import { latestImageOnly } from "../src/agent/request-builder.js";
 import { imageMessageForFile } from "../src/agent-tools.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
-const folder = mkdtempSync(join(tmpdir(), "orion-observations-"));
-after(() => rmSync(folder, { recursive: true, force: true }));
+const folder = temporaryFolder("orion-observations-");
 
 const OLD = 3_000;
 const key = (name, args, result) => (name === "browser" ? browserObservation(args, result) : null);

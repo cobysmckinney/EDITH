@@ -1,22 +1,17 @@
 // Saved sessions and recovery checkpoints (src/sessions.js).
 
 process.env.TZ = 'America/New_York';
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-sessions-'));
-const home = join(fixture, 'home');
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
+import { fixtureHome } from './helpers/fixture-home.js';
+fixtureHome('sessions', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, SESSION_DIR, OPEN_CHATS_PATH } = await import('../src/constants.js');
 const schedule = await import('../src/schedule.js');
 const sessions = await import('../src/sessions.js');
 const { PROCESS_STARTED_AT } = await import('../src/process-owner.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 const state = (text = 'fixture task') => ({ messages: [{ role: 'user', content: text }], model: 'm', toolMode: 'native' });
 const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
   next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });

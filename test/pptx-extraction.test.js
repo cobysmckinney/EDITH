@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
@@ -9,11 +8,11 @@ import { pptxZip, slide, shape, table, P, R } from './fixtures/pptx-package.js';
 import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { docxZip } from './fixtures/docx-package.js';
-const root = mkdtempSync(join(tmpdir(), 'edith-pptx-'));
+import { temporaryFolder } from './helpers/fixture-home.js';
+const root = temporaryFolder('orion-pptx-');
 // file() writes the decks of the tests that name their folder workspace.
 const workspace = root;
 const PPTX_REL = R;
-test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 test('PPTX preserves slide order, text blocks, table coordinates, notes and empty slides', () => {
   const bytes = pptxZip([slide(shape('Title') + table('Cell')), slide(''), slide(shape('Third'))], { notes: { 1: shape('Presenter only') } });

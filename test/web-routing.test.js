@@ -4,13 +4,9 @@
 // browser route is declared by hand where a test needs it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const home = mkdtempSync(join(tmpdir(), "edith-web-routing-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => rmSync(home, { recursive: true, force: true }));
+fixtureHome("web-routing");
 
 const { declareInteractiveWebRoute, interactiveWebRoute, hasOwnBrowser, mentionsWebWork, interactiveWebHint } =
   await import("../src/web-routing.js");

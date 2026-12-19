@@ -1,17 +1,13 @@
 // A memory or skill holding a control character the stores read as damage is
 // refused when it is saved, so a save never leaves a file the next read sets
 // aside together with its .bak (#989).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-stored-text-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("stored-text");
 
 const { CONFIG_DIR, MEMORY_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { saveMemory, readMemory, listMemories } = await import("../src/memory.js");
@@ -22,11 +18,6 @@ const { holdsControlCharacters } = await import("../src/plain-text.js");
 beforeEach(() => {
   rmSync(CONFIG_DIR, { recursive: true, force: true });
   mkdirSync(SKILLS_DIR, { recursive: true });
-});
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 const TERMINAL = "Build output: \x1b[32mOK\x1b[0m";

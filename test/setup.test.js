@@ -2,14 +2,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // Modules that read ~/.edith load after HOME points at a fixture.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const home = mkdtempSync(join(tmpdir(), "edith-setup-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("setup");
 for (const key of ["API_URL", "API_KEY", "MODEL", "MODEL_RUNTIME"]) delete process.env[key];
-test.after(() => rmSync(home, { recursive: true, force: true }));
 const { interactiveSetup } = await import("../src/agent/setup.js");
 
 test("dismissing the first-run runtime choice cancels setup instead of continuing as API setup", async () => {

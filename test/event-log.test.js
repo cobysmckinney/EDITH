@@ -1,20 +1,16 @@
 // The diagnostics event log (src/event-log.js).
 
 process.env.TZ = 'America/New_York';
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-event-log-'));
-const home = join(fixture, 'home');
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
+import { fixtureHome } from './helpers/fixture-home.js';
+const { root: fixture } = fixtureHome('event-log', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, LOG_DIR } = await import('../src/constants.js');
 const { appendEventLine, readRecentEvents, eventLogPath } = await import('../src/event-log.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
 test('readRecentEvents reads only the tail of a heavy log file', () => {
   fs.mkdirSync(LOG_DIR, { recursive: true });

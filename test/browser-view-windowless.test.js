@@ -3,22 +3,14 @@
 // a tab any more, so nothing waits for them (#397). The browser manager runs
 // here on a stand-in for Electron, just enough for its tabs to exist; pages
 // themselves are exercised in the real app by test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
 import module from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-windowless-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-windowless");
 
 // A tab's webContents: no page, a DevTools connection that answers nothing.
 class StandInContents extends EventEmitter {

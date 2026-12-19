@@ -3,15 +3,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
-} from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-// A home directory with spaces gets its own 8.3 short name on Windows.
-const home = mkdtempSync(join(tmpdir(), "edith paths "));
-process.env.HOME = home; process.env.USERPROFILE = home;
+import { fixtureHome } from "./helpers/fixture-home.js";
+
+// Exercise Windows 8.3 paths and reach the private folder through ../.edith.
+const { home } = fixtureHome("test paths");
 const workspace = join(home, "workspace");
 mkdirSync(workspace);
 process.chdir(workspace);
@@ -19,7 +17,6 @@ const constants = await import("../src/constants.js");
 const { canonicalPath, isProtectedPath, isPrivateConfigFile, describeProtection, wildcardToRegExp } = await import("../src/paths.js");
 const { globToRegExp: nameGlob } = await import("../src/file-tools.js");
 const { globToRegExp: pathGlob } = await import("../src/approvals.js");
-test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 const windows = process.platform === "win32";
 function file(name, content) {
   const path = join(workspace, name);

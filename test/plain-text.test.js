@@ -1,17 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // The bots and schedule modules resolve ~/.edith on load: point HOME at a fixture.
-const home = mkdtempSync(join(tmpdir(), "edith-plain-text-"));
-const originalHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => {
-  for (const [key, value] of Object.entries(originalHome)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-  rmSync(home, { recursive: true, force: true });
-});
+fixtureHome("plain-text");
 
 const { oneLine, clipLine, firstProseParagraph } = await import("../src/plain-text.js");
 const { checkJobName, checkJobPrompt } = await import("../src/schedule.js");

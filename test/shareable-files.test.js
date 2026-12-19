@@ -1,18 +1,12 @@
 // Orion's own configuration never leaves the computer through an upload
 // (src/shareable-files.js), whether to a web page or to Microsoft 365.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-shareable-"));
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  process.env.HOME = realEnv.HOME; process.env.USERPROFILE = realEnv.USERPROFILE;
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("shareable");
 
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { isOrionPrivateFile } = await import("../src/shareable-files.js");

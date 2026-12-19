@@ -3,22 +3,15 @@
 // the panel shows. The browser manager runs here on a stand-in for Electron,
 // just enough for its tabs to exist; the real app is exercised by
 // test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import module from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-bookmarks-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-bookmarks");
 
 const { createBookmarkStore, bookmarkUrl, bookmarkMatches, MAX_BOOKMARKS, BOOKMARKS_PATH } = await import("../src/browser/bookmarks.js");
 const { validateBrowserCall, browserOperationEffect, browserOperationGuide, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS } = await import("../src/browser/operations.js");

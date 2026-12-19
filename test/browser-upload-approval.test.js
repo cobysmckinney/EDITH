@@ -1,19 +1,12 @@
 // What an approval shows for an upload (src/browser/upload-approval.js): the
 // full path of every file, and that the site receives them (#907).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-upload-approval-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("upload-approval");
 
 const { shownPath, uploadApprovalText, uploadEffect, UPLOAD_RISK, MAX_SHOWN_PATH_CHARS } = await import("../src/browser/upload-approval.js");
 const { effectLines } = await import("../src/approval-wording.js");

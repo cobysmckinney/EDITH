@@ -2,20 +2,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
-} from "node:fs";
+import fs, { writeFileSync, readFileSync, existsSync, readdirSync, linkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.
-const home = mkdtempSync(join(tmpdir(), "edith agent-tools "));
-process.env.HOME = home; process.env.USERPROFILE = home;
-const workspace = join(home, "workspace");
-mkdirSync(workspace);
-process.chdir(workspace);
+const { workspace } = fixtureHome("test agent-tools", { workspace: true });
 const { createAgentToolHandlers } = await import("../src/agent-tools.js");
-test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 function file(name, content) {
   const path = join(workspace, name);
   writeFileSync(path, content);

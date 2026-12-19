@@ -2,20 +2,16 @@
 // (~/.edith/usage.json) are stored: writes that several Orion processes make
 // at once, files that cannot be read, and where a saved API key may be sent.
 // The keys in this file are made-up fixtures and are never printed.
-import test, { after, beforeEach, mock } from "node:test";
+import test, { beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-provider-store-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root: fixture } = fixtureHome("provider-store");
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const providers = await import("../src/providers.js");
@@ -28,11 +24,6 @@ const source = (name) => pathToFileURL(join(import.meta.dirname, "..", "src", na
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\n");
   for (const name of readdirSync(CONFIG_DIR)) if (name !== "config") rmSync(join(CONFIG_DIR, name), { recursive: true, force: true });
-});
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 const leftovers = () => readdirSync(CONFIG_DIR).filter((name) => name.endsWith(".tmp") || name.endsWith(".lock"));

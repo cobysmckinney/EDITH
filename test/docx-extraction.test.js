@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { basicDocx, contentTypes, documentXml, docxZip, paragraph } from './fixtures/docx-package.js';
-const root = mkdtempSync(join(tmpdir(), 'edith-docx-'));
+import { temporaryFolder } from './helpers/fixture-home.js';
+const root = temporaryFolder('orion-docx-');
 // file() writes the documents of the tests that name their folder workspace.
 const workspace = root;
-test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 

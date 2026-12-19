@@ -2,21 +2,17 @@
 // preview (#793, src/result-store.js): what a request carries, what the
 // file holds, and that the folder goes with the conversation and never
 // reaches a debug pack.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-result-store-"));
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("result-store");
 const { CONFIG_DIR, SENT_RESULT_CHARS, TOOL_RESULTS_DIR } = await import("../src/constants.js");
 const { referenceLargeResult, sweepToolResults, removeConversationResults, textOutline, UNSAVED_KEEP_MS } = await import("../src/result-store.js");
 const sessions = await import("../src/sessions.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }));
 
 const conversationId = sessions.makeSessionId();
 const sentSize = (value) => JSON.stringify(value).length;

@@ -3,13 +3,10 @@
 // fetch, also from the cache.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const home = mkdtempSync(join(tmpdir(), "edith-web-source-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => rmSync(home, { recursive: true, force: true }));
+fixtureHome("web-source");
 
 const { webFetchTool, pageSource, clearWebFetchCache, userAgent } = await import("../src/web.js");
 

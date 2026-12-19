@@ -2,17 +2,16 @@
 // content that is either extracted or reported as left out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { contentTypes, documentXml, docxZip, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pptxZip, slide, shape, P, R } from './fixtures/pptx-package.js';
 import { powerpointDeck, slideXml, textShape, transition } from './fixtures/powerpoint-package.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
-const root = mkdtempSync(join(tmpdir(), 'edith-office-'));
-test.after(() => rmSync(root, { recursive: true, force: true }));
+const root = temporaryFolder('orion-office-');
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 const extract = (name, bytes, args = {}) => TOOL_REGISTRY.extract_document({ path: source(name, bytes), ...args });
 const SHEET = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';

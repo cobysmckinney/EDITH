@@ -2,20 +2,13 @@
 // checks, the feature module and its hooks, page dialogs, key events and the
 // panel's view rules. The browser itself (tabs, pages, input) is exercised in
 // the real desktop app by test/desktop-smoke.js.
-import test, { after, mock } from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-tool-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-tool");
 
 const operations = await import("../src/browser/operations.js");
 const { setBrowserHost, browserHost } = await import("../src/browser/host.js");

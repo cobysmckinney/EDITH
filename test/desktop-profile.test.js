@@ -1,13 +1,12 @@
 // Orion's own Electron profile (#763): src/desktop/profile.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adoptOwnProfile, copyLocalStorageOnce, desktopProfileDir, profileHeld, APP_NAME } from "../src/desktop/profile.js";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-profile-"));
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const fixture = temporaryFolder("orion-profile-");
 let count = 0;
 
 // An old shared profile with Local Storage as Chromium keeps it.

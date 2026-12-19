@@ -1,18 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const home = mkdtempSync(join(tmpdir(), "edith-presentation-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("presentation");
 const { featureList } = await import("../src/features/index.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { toolStepSummary, toolStepDetail, declareToolPresentations } = await import("../src/tool-presentation.js");
 const { summarizeToolResult } = await import("../src/agent/tool-dispatch.js");
 const { MAX_TOOL_DETAIL_CHARS } = await import("../src/tool-results.js");
-test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const featureToolNames = () => featureList().flatMap((feature) => (feature.definitions ?? []).map((definition) => definition.function.name));
 
