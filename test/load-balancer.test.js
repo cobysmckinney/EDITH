@@ -299,7 +299,7 @@ test("a chat that chose its own provider is not sent to the default endpoint whe
   const hosts = [];
   globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return sse("ok"); };
   await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "local", model: "llama" } }, { env, read }),
-    /not valid JSON.*This chat uses its own provider, so the request was not sent to the default one/s);
+    /not valid JSON.*You selected a specific provider.*Orion did not send the request to the default one/s);
   assert.deepEqual(hosts, []);
   // Without a selection the default endpoint is still used.
   process.env.API_URL = env.API_URL; process.env.API_KEY = env.API_KEY; process.env.MODEL = env.MODEL; process.env.MODEL_RUNTIME = "api";

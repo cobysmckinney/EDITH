@@ -94,7 +94,7 @@ export function resumeSummary({ savedModel, currentModel, savedWorkspace, foreig
     const several = interrupted.length > 1;
     lines.push(`Outcome unknown: ${listed(interrupted)} ${several ? "were" : "was"} still running when Orion closed. Check before trying again; Orion does not repeat ${several ? "them" : "it"}.`);
   }
-  if (savedModel && savedModel !== currentModel) lines.push(`It was saved with ${savedModel}; this chat keeps using ${currentModel}.`);
+  if (savedModel && savedModel !== currentModel) lines.push(`Saved with ${savedModel}. You’re still using ${currentModel}.`);
   if (foreignWorkspace) lines.push(`It was saved in ${savedWorkspace || "an unknown folder"}, so its file paths and results may not apply here.`);
   if (toolMode !== previousToolMode) lines.push(`Tool mode for this conversation: ${toolMode}.`);
   return lines.join("\n");

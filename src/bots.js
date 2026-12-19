@@ -662,7 +662,7 @@ export function runReportPost(run = {}) {
   const task = run.taskName ? ` · ${clipLine(String(run.taskName), 200).replace(/[\\*`_\[\]<>~]/g, "\\$&")}` : "";
   const refused = refusedStepsLine(run.approval);
   const footer = (refused ? `\n\n_${refused}_` : "") + (Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
-    ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "");
+    ? `\n\n_Notebook changed (version ${run.notebookVersion}). Open this bot’s Runs to see what changed._` : "");
   return {
     note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Orion placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",

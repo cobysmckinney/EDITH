@@ -227,7 +227,7 @@ test("closing a tab and showing it wait too; a tab handed to the user cannot be 
     await handOff;
 
     browser.showChat("chat-b");
-    assert.throws(() => browser.user.takeOver(shown.tab), /not open in this chat/);
+    assert.throws(() => browser.user.takeOver(shown.tab), /not open for this bot/);
     browser.showChat("chat-a");
     assert.throws(() => browser.user.handBack(shown.tab, "x".repeat(501)), /Invalid note/);
   } finally { browser.dispose(); }

@@ -303,12 +303,12 @@ function blockedError(provider, model) {
 
 function unreadableProvidersError(cause) {
   const reason = cause?.message ? `${cause.message} ` : "The saved providers could not be read. ";
-  return new Error(`${reason}This chat uses its own provider, so the request was not sent to the default one.`, { cause });
+  return new Error(`${reason}You selected a specific provider. Orion did not send the request to the default one.`, { cause });
 }
 
 function missingProviderError() {
-  return new Error("The provider this chat uses is no longer saved (it was deleted in Settings, AI model), so the request was not " +
-    "sent to the default one. Choose a provider and model for this chat in the model picker.");
+  return new Error("The selected provider is no longer saved. The request was not sent to the default one. " +
+    "Choose a provider and model in the model picker.");
 }
 
 // The saved provider whose usage limit an endpoint reported: a route or a

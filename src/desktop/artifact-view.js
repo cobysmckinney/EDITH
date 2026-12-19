@@ -122,7 +122,7 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     if (disposed) throw new Error("Orion is closing.");
     if (typeof id !== "string" || !ARTIFACT_ID.test(id)) throw new Error("Invalid artifact.");
     const record = lookup(chatId, id);
-    if (!record) throw new Error("That artifact is no longer listed in this chat.");
+    if (!record) throw new Error("That artifact is no longer listed in Files.");
     const request = ++loadId;
     await artifacts.ready;
     // The panel may already be closed or showing a different chat.

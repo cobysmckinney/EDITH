@@ -9,7 +9,7 @@ import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTER
 export const MAX_OPEN_CHATS = 24;
 export const MAX_SAVED_CHATS = MAX_OPEN_CHATS + MAX_BOTS;
 export const MAX_TITLE_CHARS = 80;
-export const NEW_CHAT_TITLE = "New chat";
+export const NEW_CHAT_TITLE = "New task";
 
 // A chat's own provider and model, as saved in the open-chat list.
 export function validSelection(value) {
@@ -100,7 +100,7 @@ export function createChatListStore(path) {
       return { activeChatId, chats };
     },
     save(data) {
-      if (state.blocked) throw new Error("The saved chat list could not be read; it is left as it is.");
+      if (state.blocked) throw new Error("Orion couldn’t read the list of open sessions. The saved list is unchanged.");
       // Keep the selected item and general work in the part older desktops
       // can open. Most lists fit there unchanged.
       const rank = row => row.id === data.activeChatId ? 0 : row.botId ? 2 : 1;

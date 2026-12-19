@@ -124,7 +124,7 @@ export function installModes(ctx) {
       return { action: "plan_not_approved", note: `The user did not approve the plan. Stop here and wait for their feedback.${modeNote}` };
     }
     setApprovalMode("auto");
-    ui.message("SYSTEM", "Plan approved. This chat now works on its own (other chats are not affected); Orion is carrying it out.");
+    ui.message("SYSTEM", `Plan approved. Orion is carrying it out in “${modeName("auto")}” mode. Other bots keep their approval settings.`);
     return { action: "plan_approved", mode: "auto",
       note: "The user approved the plan and the chat is now in auto mode. Carry it out now, step by step, keeping update_plan current." };
   }

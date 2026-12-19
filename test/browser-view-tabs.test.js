@@ -414,7 +414,7 @@ test("a page's popup belongs to its opener's chat, and an open in a chat out of 
     assert.deepEqual(browser.view().tabs.map((tab) => tab.id).sort(), listedA.map((tab) => tab.tab).sort());
     const shown = await browser.run("show", { tab: opened.tab }, b);
     assert.equal(shown.ok, true);
-    assert.match(shown.note, /when the user views this chat/);
+    assert.match(shown.note, /when they return to this bot/);
     assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "show does not take the panel from chat A");
     // The user switches to chat B: the panel has chat B's tab, shown.
     browser.showChat(b.chat);
@@ -435,8 +435,8 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
     browser.showChat(b.chat);
     assert.deepEqual(browser.view().tabs, [], "chat B's panel is empty");
     assert.equal(browser.view().activeTabId, null);
-    for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open in this chat/, action);
-    assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open in this chat/);
+    for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open for this bot/, action);
+    assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open for this bot/);
     assert.equal(contentsOf("https://news-808.example/").isDestroyed(), false);
     // A tab closed in chat A is not reopened in chat B.
     browser.showChat(a.chat);
@@ -475,11 +475,11 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
     assert.deepEqual(requests[1], { chatId: b.chat, kind: "certificate" }, "no site, certificate or prompt details");
     // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
-    assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
-    assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);
-    assert.throws(() => browser.user.handBack(tabB, ""), /not open in this chat/);
-    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open in this chat/);
-    await assert.rejects(browser.user.answerDialog(tabB, true), /not open in this chat/);
+    assert.throws(() => browser.user.handoff(tabB, true), /not open for this bot/);
+    assert.throws(() => browser.user.takeOver(tabB), /not open for this bot/);
+    assert.throws(() => browser.user.handBack(tabB, ""), /not open for this bot/);
+    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open for this bot/);
+    await assert.rejects(browser.user.answerDialog(tabB, true), /not open for this bot/);
     assert.equal(answered, null, "no certificate was chosen for the user");
     // The user views chat B: its tab is the panel's, with the request; they answer there.
     browser.showChat(b.chat);
@@ -503,7 +503,7 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const before = created.length;
     const refused = await browser.run("open", { url: "https://three.example/" }, a);
     assert.equal(refused.not_executed, true);
-    assert.match(refused.error, /Orion has 2 tabs open in this chat, the most allowed\..*close_tab.*Nothing was opened/);
+    assert.match(refused.error, /Orion has 2 tabs open for this bot, the most allowed\..*close_tab.*Nothing was opened/);
     assert.deepEqual(refused.tabs.map((tab) => tab.tab), [first, second]);
     assert.equal(created.length, before, "no page was made");
     assert.equal((await browser.run("status", {}, a)).max_tabs, 2);
@@ -513,7 +513,7 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const answer = contentsOf("https://one.example/").openHandler({ url: "https://popup.example/" });
     assert.equal(answer.action, "deny");
     const next = await browser.run("press", { tab: first, key: "Tab" }, a);
-    assert.match(next.page_requests_refused.join(" "), /Orion already has 2 tabs open in this chat/);
+    assert.match(next.page_requests_refused.join(" "), /Orion already has 2 tabs open here/);
   } finally { browser.dispose(); }
 });
 
@@ -531,7 +531,7 @@ test("the user's own tabs are never refused by the chat's limit and do not count
     for (let index = 0; index < 8; index++) assert.equal((await browser.run("open", { url: `https://agent-${index}.example/` }, a)).ok, true, `Orion's tab ${index + 1}`);
     const refused = await browser.run("open", { url: "https://agent-8.example/" }, a);
     assert.equal(refused.not_executed, true);
-    assert.match(refused.error, /Orion has 8 tabs open in this chat/);
+    assert.match(refused.error, /Orion has 8 tabs open for this bot/);
     assert.equal(refused.tabs.length, 17);
     // The user can still open a tab of their own.
     assert.ok(browser.user.open("https://user-9.example/"));

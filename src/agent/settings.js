@@ -173,7 +173,7 @@ export function installSettings(ctx) {
     ctx.selection = { providerId: provider.id, model: chosen };
     ctx.toolMode = providerToolMode(provider);
     publishMeta();
-    ui.activity(`This chat now uses ${chosen} via ${provider.name} (${ctx.toolMode} tool mode)`);
+    ui.activity(`Now using ${chosen} via ${provider.name} (${ctx.toolMode} tool mode)`);
     return { ...ctx.selection };
   }
 
@@ -262,7 +262,7 @@ export function installSettings(ctx) {
     if (selectedProvider()) {
       const { model } = useChatModel({ providerId: ctx.selection.providerId, model: id }, { within });
       try { updateActiveProvider({ model }, undefined, ctx.selection.providerId); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`, "warning"); }
-      if (ui.viewMode === "conversation") ui.message("SYSTEM", `Active model for this chat: ${model}`);
+      if (ui.viewMode === "conversation") ui.message("SYSTEM", `Active model: ${model}`);
       return;
     }
     assertNoOtherWork();

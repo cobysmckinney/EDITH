@@ -89,7 +89,7 @@ test("Always allow on a file change inside the chat's folder saves a rule for th
   const move = offer({ name: "move_path", args: { source: join(workspace, "a.txt"), destination: join(workspace, "b", "a.txt") } });
   assert.equal(move.rule.path, `${canonical(workspace)}/**`);
   assert.match(offer({ name: "move_path", args: { source: join(workspace, "a.txt"), destination: join(elsewhere, "a.txt") } }).unavailable,
-    /outside this chat's folder/);
+    /outside the working folder/);
 });
 
 test("a folder rule covers edits in the folder and below it; edits outside it still ask", () => {

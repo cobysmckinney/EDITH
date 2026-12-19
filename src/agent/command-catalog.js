@@ -99,7 +99,7 @@ export const COMMANDS = [
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
-    "follows the chat's approval mode: in ask mode you see every skill first.\n" +
+    "follows the current approval mode. In ask mode you see every skill first.\n" +
     "Skills with passwords or keys, or that tell Orion to skip approvals, are refused.\n" +
     "Afterwards Orion follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
@@ -166,7 +166,7 @@ export const COMMANDS = [
     "The model's context window and where it comes from, how much of the request\n" +
     "budget the conversation uses (instructions and tools, conversation, tool\n" +
     "results), and how often older turns were compacted. /context window <tokens>\n" +
-    "saves the window of this chat's model on its provider when Orion cannot\n" +
+    "saves the current model's window on its provider when Orion cannot\n" +
     "detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
     `List debug packs saved in ${DATA_DIR_LABEL}/debug, or take a snapshot now. Orion saves\n` +
@@ -260,7 +260,7 @@ ${CONFIG_TUNING}
 
 PROJECT GUIDANCE
 
-Orion reads AGENTS.md from the folder a chat works in, and from the folders
+Orion reads AGENTS.md from the current working folder and from the folders
 above it, before each request when AGENTS is enabled. /agents path shows the
 file /agents edits. The model cannot change these files itself. This is
 project guidance, not a replacement system prompt. The provider's own identity,

@@ -25,7 +25,7 @@ export function updateTaskNotes(notes, args = {}) {
   if (args.action !== "add") throw new Error("action must be add, remove or clear.");
   const [note] = normalizeTaskNotes([{ text: args.text, source: args.source }]);
   if (!note) throw new Error("add needs text.");
-  if (notes.length >= MAX_TASK_NOTES) throw new Error(`The chat already has ${MAX_TASK_NOTES} notes. Remove or merge some first.`);
+  if (notes.length >= MAX_TASK_NOTES) throw new Error(`You already have ${MAX_TASK_NOTES} notes here. Remove or merge some first.`);
   return [...notes, note];
 }
 

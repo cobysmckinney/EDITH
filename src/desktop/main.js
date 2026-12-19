@@ -579,7 +579,7 @@ function installChatHandlers() {
   handle('chats:reveal-file', (chatId, fileId) => {
     if (!Number.isSafeInteger(fileId) || fileId < 1) throw new Error('Invalid file.');
     const path = chats.get(chatId).ui.recordedFile?.(fileId);
-    if (!path) throw new Error('That file is not one this chat recorded.');
+    if (!path) throw new Error('This bot has no record of that file.');
     if (!existsSync(path)) throw new Error('That file is no longer there. It may have been moved or deleted.');
     shell.showItemInFolder(path);
     return true;
@@ -811,7 +811,7 @@ function installArtifactHandlers() {
   };
   const required = async (chatId, id) => {
     const found = record(chatId, id);
-    if (!found) throw new Error('That artifact is no longer listed in this chat.');
+    if (!found) throw new Error('That artifact is no longer listed in Files.');
     await requireArtifactFile(found.path);
     return found;
   };

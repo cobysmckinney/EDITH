@@ -1076,7 +1076,7 @@ try {
     });
     await closeMenu();
     // Show in folder takes only an id this chat recorded.
-    assert.match(await js(`window.orion.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
+    assert.match(await js(`window.orion.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /This bot has no record of that file/);
     await openMenuFor('folder-open', 'attach');
     assert.match(await js("document.getElementById('folder-open').textContent"), /^Open /, 'the attach menu opens the folder');
     await closeMenu('attach');
@@ -2442,7 +2442,7 @@ try {
   await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"Orion\"");
   await js("document.getElementById('panel-close').click()");
   await until("!document.getElementById('browser-panel')");
-  assert.match(await js(`window.orion.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
+  assert.match(await js(`window.orion.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open for this bot/);
   await openEarlier(secondChat);
   await until(`document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
   await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);

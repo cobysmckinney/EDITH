@@ -87,7 +87,7 @@ test("the resume notice is one line unless the user needs to know more", () => {
   const changed = resumeSummary({ ...same, savedModel: "older-model", foreignWorkspace: true, savedWorkspace: "/elsewhere", toolMode: "bridge" });
   assert.deepEqual(changed.split("\n"), [
     "Conversation resumed. Nothing from it was run again.",
-    "It was saved with older-model; this chat keeps using fixture.",
+    "Saved with older-model. You’re still using fixture.",
     "It was saved in /elsewhere, so its file paths and results may not apply here.",
     "Tool mode for this conversation: bridge.",
   ]);

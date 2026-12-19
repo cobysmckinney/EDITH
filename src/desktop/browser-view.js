@@ -771,9 +771,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // The tabs of a chat or run that Orion opened: what its limit counts.
   const agentOpened = (scope) => tabsIn(scope).filter((tab) => tab.owner === "agent").length;
-  const atTabLimit = (scope) => `Orion has ${maxChatTabs} tabs open in ${scope.startsWith("run:") ? "this run" : "this chat"}, the most allowed. Close one first.`;
-  const LOADED_LIMIT = `Orion's browser has ${maxLoadedTabs} pages loaded, the most at once, and every one is in use by a chat that is working or waiting for the user. ` +
-    "Close a tab first.";
+  const atTabLimit = (scope) => `Orion has ${maxChatTabs} tabs open ${scope.startsWith("run:") ? "in this run" : "for this bot"}, the most allowed.`;
+  const LOADED_LIMIT = `All ${maxLoadedTabs} browser pages are in use. Close a tab first.`;
 
   // --- Unloading idle chats' tabs (#810) -------------------------------------
 
@@ -1104,7 +1103,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // cannot act on another chat's tab by its id. wake: an unloaded tab loads.
   function userTab(id, { wake: load = true } = {}) {
     const tab = isTabId(id) ? tabs.get(id) : null;
-    if (!tab || !present(tab) || tab.scope !== viewScope()) throw new Error("That tab is not open in this chat.");
+    if (!tab || !present(tab) || tab.scope !== viewScope()) throw new Error("That tab is not open for this bot.");
     if (load) wake(tab);
     return tab;
   }
@@ -1372,7 +1371,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       tab.handoff = reason ? { reason, waiting: false } : null;
       publish();
       return { ok: true, ...describeTab(tab), note: shown ? "The Browser panel now shows this tab to the user."
-        : "The Browser panel shows this tab when the user views this chat; the user is looking at another chat now." };
+        : "The user is working elsewhere. The Browser panel will show this tab when they return to this bot." };
     }
     signal?.throwIfAborted();
     const before = { url: tab.driver.location().url, loads: tab.loads };
@@ -1406,8 +1405,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     }
     const now = tab.driver.location();
     const result = { ok: true, handed_back: outcome === "done", ...describeTab(tab), navigated: tab.loads !== before.loads || now.url !== before.url };
-    if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask in the chat before trying again.` };
-    if (outcome === "declined") return { ...result, note: "The user says they cannot do this. Ask them in the chat how to continue." };
+    if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask the user before trying again.` };
+    if (outcome === "declined") return { ...result, note: "The user says they cannot do this. Ask them how to continue." };
     return result;
   }
 

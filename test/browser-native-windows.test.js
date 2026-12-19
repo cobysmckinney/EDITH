@@ -70,7 +70,7 @@ const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path
 test("what a page asked for and did not get is told once each, in words", () => {
   assert.deepEqual(pageRequestNotes([]), []);
   const [limit] = pageRequestNotes(new Set(["tab_limit"]), { maxTabs: 8 });
-  assert.match(limit, /Orion already has 8 tabs open in this chat, the most allowed, so none was opened/);
+  assert.match(limit, /Orion already has 8 tabs open here, the most allowed, so none was opened/);
   assert.match(pageRequestNotes(["loaded_limit"], { maxLoaded: 24 })[0], /already has 24 pages loaded, the most at once/);
   assert.match(limit, /close_tab/);
   const [address] = pageRequestNotes(["not_web", "not_web"]);
@@ -424,6 +424,6 @@ test("one Orion process at a time holds the browser's profile", () => {
   assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
 
   // Each side is told what holds the browser, in its own words.
-  assert.match(PROFILE_HELD_BY_BACKGROUND, /keep the browser until they finish; it is available here after that/);
+  assert.match(PROFILE_HELD_BY_BACKGROUND, /using this browser profile in the background.*when that work finishes/);
   assert.match(PROFILE_HELD_BY_WINDOW, /continues without the browser/);
 });

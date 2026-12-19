@@ -373,7 +373,7 @@ export function createChatManager(options) {
     let found = Boolean(id);
     if (id) {
       try { loadSession(id); }
-      catch { found = false; chat.ui.message("SYSTEM", "The saved conversation for this chat could not be found. It starts empty."); }
+      catch { found = false; chat.ui.message("SYSTEM", "Orion couldn’t restore the previous messages. You can still send this bot a message."); }
     }
     if (found) {
       await chat.agent.submit(`/resume ${id}`);
@@ -392,7 +392,7 @@ export function createChatManager(options) {
     chat.savedDirectory = undefined;
     if (saved === undefined || saved === (chat.agent.directory ?? null)) return;
     try { chat.agent.setDirectory?.(saved); }
-    catch (error) { chat.ui.message("SYSTEM", `This chat's folder is not available (${error.message}). It works in the default workspace.`); }
+    catch (error) { chat.ui.message("SYSTEM", `The working folder is unavailable (${error.message}). Orion is using the default workspace.`); }
   }
 
   // Starts a chat's agent once. The first start may run first-time setup

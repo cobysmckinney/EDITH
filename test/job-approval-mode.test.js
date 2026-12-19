@@ -81,7 +81,7 @@ test("a job in Asks first refuses a step that would ask, says so in its record a
   const { results, run, markdown } = await runJob(job, ["fixture_change"]);
   assert.equal(ran.changed, 0, "the step did not run");
   assert.match(results[0].error, /needs the user's approval \(this task runs in Asks first\)/);
-  assert.match(results[0].error, /set this task to Works on its own on the Bots page/);
+  assert.match(results[0].error, /set this task to Works on its own under Tasks for this bot/);
   assert.deepEqual(run.approval, { mode: "ask", refused: 1 });
   const line = refusedStepsLine(run.approval);
   assert.equal(line, "1 step that needed approval was not run: nobody was there to approve. This run worked in Asks first.");

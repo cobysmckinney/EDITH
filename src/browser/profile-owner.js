@@ -23,8 +23,8 @@ export const PROFILE_REFRESH_MS = 15_000;
 const PROFILE_SILENT_MS = 90_000;
 
 // For a process with a window, and for one finishing chats without one.
-export const PROFILE_HELD_BY_BACKGROUND = "Orion's browser is still open in another Orion process, and only one can use its sign-ins at a time. "
-  + "Chats that were working when Orion's window was closed keep the browser until they finish; it is available here after that.";
+export const PROFILE_HELD_BY_BACKGROUND = "Orion is still using this browser profile in the background. "
+  + "You can use it here when that work finishes.";
 export const PROFILE_HELD_BY_WINDOW = "Orion's browser is now open in another Orion window, and only one Orion process can use its sign-ins at a time. "
   + "This task continues without the browser.";
 

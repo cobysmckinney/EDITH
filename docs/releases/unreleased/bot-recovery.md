@@ -1,0 +1,1 @@
+Browser handoffs, closed tabs and recovery prompts now refer to the bot you’re working with. When a request reaches the model’s limit, Orion explains how to check that limit and warns that `/new` clears the active message history.

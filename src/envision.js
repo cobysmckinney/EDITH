@@ -143,7 +143,7 @@ function fitHistory(history, modelChoice) {
     list[list.indexOf(target)] = sized({ ...target.message, content: shortenText(target.message.content, excess) });
     shortened++;
   }
-  if (excessBytes(kept(), base)) throw new Error("This request cannot be shortened to fit Envision's 256 KiB limit. Start a new chat.");
+  if (excessBytes(kept(), base)) throw new Error("This request cannot be shortened to fit Envision's 256 KiB limit. Use /new to clear the active message history.");
   return { history: kept().map((entry) => entry.message), dropped, shortened };
 }
 

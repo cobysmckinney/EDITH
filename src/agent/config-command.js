@@ -78,7 +78,7 @@ function unknownKey(key) {
 function change(entry, value, config, env, { busy, onSaved }) {
   if (entry.scope === "provider") return `${entry.key} is part of the model connection. ${SCOPE_NOTES.provider}`;
   if (entry.type === "secret") return `${entry.key} is a secret. Set it in ${entry.changedIn || "Settings"} instead of typing it in a message.`;
-  if (busy) return "This chat is working. Change settings once its task has finished.";
+  if (busy) return "A task is running. Wait until it finishes to change settings.";
   const cleared = /^default$/i.test(value.trim());
   let text;
   try { text = cleared ? "" : validateSettingText(entry, value); } catch (error) { return error.message; }

@@ -121,7 +121,7 @@ function requireBot(id) {
 // A run's save refused because the notebook changed while it worked.
 const notebookConflict = (id, current) => ({
   action: "notebook_not_saved", id, not_executed: true,
-  error: "Not saved: the notebook changed while this run was working (saved from the bot's chat or the Bots page). " +
+  error: "Not saved: the notebook changed during this run. " +
     "Merge what you learned into current_notebook, keeping what was changed there, and call bot_notebook again with the result.",
   current_notebook: current || "(empty)",
 });
@@ -157,7 +157,7 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while Orion is open, or while it is closed when \"Run when Orion is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
+      note: "Starts within a minute while Orion is open, or while it is closed when \"Run when Orion is closed\" is on. You’ll get a notification and a report from this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);

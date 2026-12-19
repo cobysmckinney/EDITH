@@ -181,7 +181,7 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(guidanceSharingEnabled(), true, "the older name is cleared with it");
   assert.match(configCommandText("MODEL other"), /part of the model connection/);
   assert.match(configCommandText("SEARCH_API_KEY abc"), /secret/);
-  assert.match(configCommandText("MAX_TOOL_ROUNDS 9", { busy: true }), /This chat is working/);
+  assert.match(configCommandText("MAX_TOOL_ROUNDS 9", { busy: true }), /A task is running/);
   assert.equal(readSavedConfig().MODEL, "fixture");
   assert.equal(readSavedConfig().SEARCH_API_KEY, undefined);
 });

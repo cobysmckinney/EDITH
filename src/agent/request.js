@@ -92,7 +92,7 @@ export function installRequests(ctx) {
   // refused plain text goes back to the input so it is not lost.
   function refuseWhenBusy(raw, isCommand) {
     if (!ctx.operation) return false;
-    display("Busy", "A request is active. Use /stop to cancel it or /new to start fresh.");
+    display("Busy", "A request is active. Use /stop to cancel it and keep earlier messages. Use /new to clear the active message history.");
     if (!isCommand) ui.restoreInput(raw);
     return true;
   }

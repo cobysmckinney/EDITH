@@ -139,7 +139,7 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   return {
     error: `Not executed: ${tool.name} needs the user's approval for every call${elevated ? " (it runs as Administrator)" : ""}, `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + "in an interactive Orion chat.",
+      + "directly with a bot in Orion.",
     denied: true, not_executed: true,
   };
 }
@@ -168,8 +168,8 @@ function headlessApprovalDenial(tool, source, jobMode = null) {
     : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
   return {
     error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
-      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive Orion chat"
-      + `${ownMode ? `, set this task to ${modeName("auto")} on the Bots page` : ""}`
+      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it directly with a bot in Orion"
+      + `${ownMode ? `, set this task to ${modeName("auto")} under Tasks for this bot` : ""}`
       + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
     denied: true, not_executed: true,
   };

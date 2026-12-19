@@ -473,7 +473,7 @@ function pathAlwaysAllowRule(tool, workspace) {
     return { tool: tool.name, path: `${literalGlob(folder)}/**`, decision: "allow" };
   }
   if (paths.length === 1) return { tool: tool.name, path: literalGlob(paths[0]), decision: "allow" };
-  throw new Error("it reaches outside this chat's folder, and one rule cannot name both of its paths. A rule for more can be added in Settings, Rules.");
+  throw new Error("it reaches outside the working folder, and one rule cannot name both paths. A rule for more can be added in Settings, Rules.");
 }
 
 // The narrowest useful rule for "always allow": one exact shell command in
