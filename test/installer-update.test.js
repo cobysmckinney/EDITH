@@ -361,33 +361,32 @@ test("the installer says what it did: installed, updated, or nothing to do", () 
 // records its arguments and exits with STUB_EXIT, as install.mjs would.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-function runInstallSh(t, env = {}, installDirectory = (directory) => join(directory, "edith")) {
-  const directory = folder(t);
+function runInstallSh(directory, env = {}) {
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
   writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   mkdirSync(join(directory, "edith", "src"), { recursive: true });
   writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
-  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
-    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
+  const result = spawnSync("bash", [join(import.meta.dirname, "../site/public/install.sh")], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
   return { ...result, directory, passed: existsSync(join(directory, "arguments")) ? readFileSync(join(directory, "arguments"), "utf8").trim() : "" };
 }
 
 test("install.sh run again updates: it asks for a channel only when one was given, and says what happened", unixOnly, (t) => {
-  const updated = runInstallSh(t);
+  const updated = runInstallSh(folder(t));
   assert.equal(updated.status, 0, updated.stdout + updated.stderr);
   assert.match(updated.stdout, /Updating Orion/);
   assert.equal(updated.passed, `--dir ${join(updated.directory, "edith")}`, "no --channel: the copy keeps the one it follows");
   assert.match(updated.stdout, /Orion is updated\./);
   assert.ok(existsSync(join(updated.directory, "bin", "edith")), "the edith command is written again");
 
-  const current = runInstallSh(t, { STUB_EXIT: "3", EDITH_CHANNEL: "beta" });
+  const current = runInstallSh(folder(t), { STUB_EXIT: "3", EDITH_CHANNEL: "beta" });
   assert.equal(current.status, 0, current.stdout + current.stderr);
   assert.equal(current.passed, `--dir ${join(current.directory, "edith")} --channel beta`);
   assert.match(current.stdout, /Orion is installed\. Nothing needed to change\./);
 
-  const failed = runInstallSh(t, { STUB_EXIT: "1" });
+  const failed = runInstallSh(folder(t), { STUB_EXIT: "1" });
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /Nothing was changed\./);
   assert.doesNotMatch(failed.stdout + failed.stderr, /Nothing was installed|Orion is installed/);
@@ -395,39 +394,39 @@ test("install.sh run again updates: it asks for a channel only when one was give
 
 test("install.sh writes the edith command with the install folder's real path", unixOnly, (t) => {
   // The launcher of a copy installed earlier does nothing when it is reached through a link.
-  const result = runInstallSh(t, {}, (directory) => {
-    symlinkSync(join(directory, "edith"), join(directory, "linked"));
-    return join(directory, "linked");
-  });
+  const directory = folder(t);
+  const linked = join(directory, "linked");
+  symlinkSync(join(directory, "edith"), linked);
+  const result = runInstallSh(directory, { EDITH_INSTALL_DIR: linked });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const command = readFileSync(join(result.directory, "bin", "edith"), "utf8");
   assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
-test("install.sh reads the WINGMAN_ settings and writes all three aliases; another program's wingman stays", unixOnly, (t) => {
-  // Only WINGMAN_ names: the harness's EDITH_ ones are cleared.
-  const renamed = (directory) => ({ EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: join(directory, "wbin") });
-  const both = runInstallSh(t);
-  assert.equal(both.status, 0, both.stdout + both.stderr);
-  for (const name of ["orion", "wingman", "edith"]) assert.match(readFileSync(join(both.directory, "bin", name), "utf8"), /src\/main\.js "\$@"/);
-  assert.match(both.stdout, /Start it with: orion/);
-
-  const directory = folder(t);
-  const stubs = join(directory, "stubs");
-  mkdirSync(stubs);
-  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nexit 0\n`, { mode: 0o755 });
-  writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
-  mkdirSync(join(directory, "edith", "src"), { recursive: true });
-  writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
-  mkdirSync(join(directory, "wbin"));
-  writeFileSync(join(directory, "wbin", "wingman"), "#!/bin/sh\necho another program\n", { mode: 0o755 });
-  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
-    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, ...renamed(directory) } });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(readFileSync(join(directory, "wbin", "wingman"), "utf8"), "#!/bin/sh\necho another program\n");
-  assert.match(result.stdout, /Left the existing command at .*wingman in place/);
-  assert.ok(existsSync(join(directory, "wbin", "edith")), "WINGMAN_BIN_DIR is where the commands go");
-  assert.match(result.stdout, /Start it with: edith/);
+test("install.sh honors WINGMAN_ settings and recommends the first available command without replacing other programs", unixOnly, (t) => {
+  const names = ["orion", "wingman", "edith"];
+  const other = "#!/bin/sh\necho another program\n";
+  for (const [taken, preferred] of [[[], "orion"], [["wingman"], "orion"], [["orion"], "wingman"], [["orion", "wingman"], "edith"], [names, null]]) {
+    const directory = folder(t);
+    const bin = join(directory, "wbin");
+    mkdirSync(bin);
+    for (const name of taken) writeFileSync(join(bin, name), other, { mode: 0o755 });
+    const result = runInstallSh(directory, {
+      EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: bin,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Updating Orion/);
+    for (const name of names) {
+      const path = join(bin, name);
+      const command = readFileSync(path, "utf8");
+      if (taken.includes(name)) {
+        assert.equal(command, other);
+        assert.ok(result.stdout.includes(`Left the existing command at ${path} in place`), result.stdout);
+      } else assert.match(command, /src\/main\.js "\$@"/);
+    }
+    if (preferred) assert.ok(result.stdout.includes(`Start it with: ${preferred}\n`), result.stdout);
+    else assert.match(result.stdout, /Start it with: .*\/stubs\/node .*\/src\/main\.js/);
+  }
 });
 
 // install.ps1 in each PowerShell this computer has (test/powershells.js)
