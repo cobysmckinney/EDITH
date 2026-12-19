@@ -30,6 +30,7 @@ import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
 import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
 import { adoptOwnProfile } from './profile.js';
+import { BEFORE_ORION } from '../legacy-names.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
 import { reportUncleanExit } from './unclean-exit.js';
@@ -321,7 +322,7 @@ const quitGracefully = () => {
 };
 process.on('SIGINT', quitGracefully);
 process.on('SIGTERM', quitGracefully);
-process.on('message', message => { if (message?.type === 'wingman:quit') quitGracefully(); });
+process.on('message', message => { if (message?.type === 'orion:quit' || message?.type === BEFORE_ORION.launcherQuit) quitGracefully(); });
 // Node removes these once it owns the launcher's IPC channel; never pass them
 // on to tool subprocesses.
 delete process.env.NODE_CHANNEL_FD;

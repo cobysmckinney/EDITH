@@ -113,6 +113,8 @@ export const WRITTEN_FOR_64 = Object.freeze({
 // preferences, reply role and bridge requests in saved work. The same
 // names in the data and installer formats are documented above.
 export const BEFORE_ORION = Object.freeze({
+  // An earlier launcher may ask a new desktop to quit during an update.
+  launcherQuit: "wingman:quit",
   storageKeyPrefix: "wingman.",
   replyRole: "WINGMAN",
   bridgePrefix: "wingman",
