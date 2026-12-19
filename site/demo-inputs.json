@@ -134,10 +134,10 @@
     "src/model-profiles.js": "f0dc4517d2bdcc32f75961f03c35a283a06f2548ccd2b9467aa4d6f6e13776a5",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "09d6977966d502d63f700f7b77beeba7e402db6599e64e5fa057d5bdc2bc20cf",
-    "src/search-terms.js": "71451571493c9ef6d22ea6e97fd6d83da55d2506f55b6a2cd6482ba3625bc610",
+    "src/search-terms.js": "e67217d21ee6dc67b3dcd108c1b09613b69d62051e5244d7a2d920c0dcc2845b",
     "src/ui-roles.js": "886d08adc97e52dfbccc33d27bb9321d28bc6739c2bbacbbeb3c636323c9ca66",
     "src/unreadable-sessions.js": "61cfd1c77bf5771de8468b7d4e8b7320af0dbf81d75775ff38d07ef850248d99",
-    "src/update/version-scheme.js": "1a412bf62bd411d52b2eaef9119e7ccbf6e50276680e594d0e5aef57ff642ad3"
+    "src/update/version-scheme.js": "252cb0df4337d25e9e72bc59212c165ddba209d705ba690b92d992862ede6940"
   },
   "packages": {
     "react": "19.3.1",

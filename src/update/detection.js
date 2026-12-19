@@ -1,5 +1,5 @@
 // The detection value for deployment tools (#737, docs/deploying.md): an
-// organization's Intune or Configuration Manager tells whether Wingman is
+// organization's Intune or Configuration Manager tells whether Orion is
 // installed, and which version, by HKLM\SOFTWARE\Wingman, value Version.
 // Only a copy installed for every user (under Program Files) has it: the
 // website's install.ps1 writes it after installing or updating such a copy

@@ -3,11 +3,11 @@
 // may not get through the network's proxy the way the signed-in user does,
 // so the desktop downloads for it.
 //
-//   %ProgramData%\Orion\inbox\
+//   %ProgramData%\Wingman\inbox\
 //     blob-<sha256>-<id>             a file the signed manifest lists by that SHA-256
 //     envelope-<channel>-<id>.json   a channel's signed release envelope (format 3)
 //     .keep-<id>                     keeps the folder from ever being empty
-//   %ProgramData%\Orion\running\  the running-copy records of a copy under
+//   %ProgramData%\Wingman\running\  the running-copy records of a copy under
 //                                    Program Files (src/update/running-folder.js, #953)
 //
 // Who may do what:

@@ -84,7 +84,7 @@ export function lineOrVersion(version) {
   return versionLine(version) ?? version;
 }
 
-// The version as people read it (without "Wingman"). commit and checkout
+// The version as people read it (without "Orion"). commit and checkout
 // come from currentRelease: a checkout's "-beta" shows its commit.
 export function displayVersion(version, { commit = null, checkout = false } = {}) {
   const parsed = parseVersion(version);

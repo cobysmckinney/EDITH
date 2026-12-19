@@ -1,4 +1,4 @@
-// EDITH installer (install.ps1 checks for this first line), for Wingman, which was
+// EDITH installer (install.ps1 checks for this first line), for Orion, which was
 // called EDITH before 5.5. Shared by install.ps1 (Windows) and install.sh (macOS,
 // Linux), which run it with Node.js 22.13+:
 //   node install.mjs --dir <folder> [--channel stable|beta] [--base <url>] [--runtime-dir <folder>]
@@ -6,7 +6,7 @@
 // brings the copy installed in <folder> up to date. This file is only the
 // bootstrap; the release installs itself:
 //   1. downloads the channel's signed release information, and refuses it
-//      unless the Ed25519 signature is from the Wingman release key below
+//      unless the Ed25519 signature is from the Orion release key below
 //      (the same keys as src/update/release-key.js) and it has not expired:
 //      the format-3 envelope https://agent.ascii.computer/releases/<channel>.json,
 //      else (where there is none yet) channels/<channel>.json and its .sig
@@ -26,7 +26,7 @@
 //      the desktop app does.
 // Nothing downloaded runs before steps 1 and 2 have checked it. A new copy
 // is moved into --dir in one step; an installed copy is never written over
-// (the newer release goes beside it and Wingman starts it the next time it
+// (the newer release goes beside it and Orion starts it the next time it
 // is started). Without --channel an installed copy keeps the channel it
 // follows. Releases published before the shared installer (no source
 // archive, or no src/update/install-release.js) are refused.
@@ -37,7 +37,7 @@
 // any program running as the user could swap a folder for a junction (#983).
 // Exit codes: 0 installed or updated, 3 nothing to do (already up to date,
 // or a git checkout), 1 failed.
-// Node.js built-ins only: this runs before Wingman and its dependencies exist.
+// Node.js built-ins only: this runs before Orion and its dependencies exist.
 import { spawn } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -143,7 +143,7 @@ export function glyphsFor(isTerminal, env = process.env, platform = process.plat
 // The installer's output: one line per finished step. On a terminal the
 // running step is a single line that redraws (spinner, progress bar);
 // anywhere else only finished steps are written. install.ps1, install.sh and
-// scripts/install-wingman.ps1 print their steps in the same shape. The
+// scripts/install-orion.ps1 print their steps in the same shape. The
 // release's installer reports through it too.
 export function createReporter(stream = process.stdout, env = process.env) {
   const live = Boolean(stream.isTTY);
@@ -215,7 +215,7 @@ export function verifySignature(bytes, signatureText, publicKeys = RELEASE_PUBLI
 class Expired extends Error {}
 class NotFound extends Error {}
 
-// Where releases are read, from the format-2 base (--base, WINGMAN_UPDATE_URL
+// Where releases are read, from the format-2 base (--base, ORION_UPDATE_URL
 // or DEFAULT_BASE), as src/update/release-envelope.js's updateSources: the
 // default base gives the website and GitHub Releases; any other serves both
 // layouts itself (releases/<channel>.json, releases/download/<tag>/<asset>).
@@ -235,7 +235,7 @@ const segment = (pattern, text) => typeof text === "string" && pattern.test(text
 // assets ("<asset>" in its own tag, or "<tag>/<asset>"); throws when it
 // names anything else.
 export function assetAddress(assets, path, prefix = RELEASE_ASSET_URL) {
-  const outside = () => new Error("The release manifest names a file outside Wingman's releases.");
+  const outside = () => new Error("The release manifest names a file outside Orion's releases.");
   const files = assets?.files;
   if (!assets || !segment(TAG, assets.tag) || !files || typeof files !== "object" || !Object.hasOwn(files, path) || typeof files[path] !== "string") throw outside();
   const parts = files[path].split("/");
@@ -255,12 +255,12 @@ export function assetAddress(assets, path, prefix = RELEASE_ASSET_URL) {
 export function checkManifest(bytes, channel, now = Date.now(), { format = 2, assetBase = RELEASE_ASSET_URL } = {}) {
   let manifest;
   try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
-  // "EDITH": the name releases were signed under before the rename to Wingman. It stays, so every installed copy keeps accepting them.
+  // "EDITH": the name releases were signed under before the rename to Orion. It stays, so every installed copy keeps accepting them.
   const valid = manifest && manifest.format === format && manifest.name === "EDITH" && manifest.channel === channel &&
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Array.isArray(manifest.files);
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
-  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes Wingman to republish it.`);
+  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes Orion to republish it.`);
   const listed = manifest.source ?? null;
   if ((listed === null && format === ENVELOPE_FORMAT) || (listed !== null && !(listed && SHA256.test(listed.sha256 ?? "") &&
     listed.file === `source/${listed.sha256}.zip` && Number.isSafeInteger(listed.size) && listed.size > 0 && listed.size <= MAX_ARCHIVE_BYTES))) {
@@ -368,7 +368,7 @@ async function envelopeManifest(sources, channel, options, cached) {
   }
   const manifest = Buffer.from(envelope.manifest, "utf8");
   if (manifest.length > MAX_MANIFEST_BYTES || !verifySignature(manifest, envelope.signature, options.publicKeys)) {
-    throw new Error(`The ${channel} release on ${new URL(url).host} is not signed by the Wingman release key, so nothing was installed.`);
+    throw new Error(`The ${channel} release on ${new URL(url).host} is not signed by the Orion release key, so nothing was installed.`);
   }
   cached.set(url, bytes);
   return checkManifest(manifest, channel, options.now?.() ?? Date.now(), { format: ENVELOPE_FORMAT, assetBase: sources.assets });
@@ -390,7 +390,7 @@ async function signedManifest(base, channel, options, cached) {
       cached.set(url, bytes).set(`${url}.sig`, signature);
       return checkManifest(bytes, channel, options.now?.() ?? Date.now());
     }
-    if (attempt >= 2) throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Wingman release key, so nothing was installed.`);
+    if (attempt >= 2) throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Orion release key, so nothing was installed.`);
     await new Promise((done) => setTimeout(done, options.signatureRetryMs ?? SIGNATURE_RETRY_MS));
   }
 }
@@ -400,7 +400,7 @@ async function signedManifest(base, channel, options, cached) {
 // that is missing or has expired leaves the other; an expired manifest is
 // never used.
 export async function latestRelease(base, channel, options = {}, cached = new Map()) {
-  const unpublished = () => new Error(`No Wingman release has been published at ${base} yet.`);
+  const unpublished = () => new Error(`No Orion release has been published at ${base} yet.`);
   const expired = {};
   const usable = (name) => signedManifest(base, name, options, cached).catch((error) => {
     if (error instanceof NotFound) return null;
@@ -553,7 +553,7 @@ function removeEntryNoFollow(path) {
 // change the archive or the installer before it runs.
 async function runReleaseInstaller(release, { target, installed, channel, root, cached, settings }) {
   const { report } = settings;
-  const work = mkdtempSync(join(tmpdir(), "wingman-install-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-install-"));
   try {
     report.start("Downloading", "the release archive");
     const archive = join(work, "source.zip");
@@ -567,7 +567,7 @@ async function runReleaseInstaller(release, { target, installed, channel, root, 
     report.start("Unpacking", "checking every file");
     await checkUnpacked(code, release.files, report);
     const { installRelease } = await import(pathToFileURL(entry).href);
-    if (typeof installRelease !== "function") throw new Error(`Wingman ${displayVersion(release.version)} cannot be installed by this installer. Download the installer again.`);
+    if (typeof installRelease !== "function") throw new Error(`Orion ${displayVersion(release.version)} cannot be installed by this installer. Download the installer again.`);
     const { publicKeys, report: _, fetchImpl, curl, ...passed } = settings;
     return await installRelease({ ...passed, directory: target, installed, channel, base: root, publicKeys, cached, sourceArchive: archive, report, node: process.execPath });
   } finally { removeTreeNoFollow(work); }
@@ -587,7 +587,7 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
     // Copies from before 5.2 have a launcher that never looks in versions/.
     if (!existsSync(join(target, "src", "update", "versions.js"))) return { status: "too-old", directory: target };
   } else if (existsSync(target) && readdirSync(target).length) {
-    throw new Error(`${target} already exists and is not a Wingman install. Choose another folder.`);
+    throw new Error(`${target} already exists and is not an Orion install. Choose another folder.`);
   }
   const active = installed ? activeOf(target) : null;
   const followed = channel ?? active?.channel ?? "stable";
@@ -601,10 +601,10 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
       return { status: "up-to-date", directory: target, channel: followed, version: running.version ?? release.version, commit: running.commit };
     }
     if (!release.source || !release.installer) {
-      throw new Error(`Wingman ${displayVersion(release.version)} (${followed}) was published before this installer and cannot be installed by it; nothing was changed. ` +
-        "Ask whoever publishes Wingman to publish a newer release.");
+      throw new Error(`Orion ${displayVersion(release.version)} (${followed}) was published before this installer and cannot be installed by it; nothing was changed. ` +
+        "Ask whoever publishes Orion to publish a newer release.");
     }
-    report.done(`Wingman ${displayVersion(release.version)} (${release.commit.slice(0, 7)})`, "signature verified");
+    report.done(`Orion ${displayVersion(release.version)} (${release.commit.slice(0, 7)})`, "signature verified");
     return await runReleaseInstaller(release, { target, installed, channel, root, cached, settings });
   } finally { report.stop(); }
 }
@@ -612,25 +612,25 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
 // Says what install() did and returns the exit code.
 export function reportResult(result, report) {
   if (result.status === "checkout") {
-    report.done("This Wingman is a git checkout", result.directory);
+    report.done("This Orion is a git checkout", result.directory);
     report.note("Update it with git pull; nothing was changed.");
     return NOTHING_TO_DO;
   }
   if (result.status === "too-old") {
-    report.done("This Wingman is too old to be updated from here", result.directory);
+    report.done("This Orion is too old to be updated from here", result.directory);
     report.note("Update it from Settings, Updates in the desktop app, or delete the folder and install again; nothing was changed.");
     return NOTHING_TO_DO;
   }
   if (result.status === "up-to-date") {
-    report.done(`Wingman ${displayVersion(result.version)} is up to date`, `${result.channel} channel, ${result.directory}`);
+    report.done(`Orion ${displayVersion(result.version)} is up to date`, `${result.channel} channel, ${result.directory}`);
     return NOTHING_TO_DO;
   }
   if (result.status === "updated") {
-    report.done(`Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}`, result.directory);
-    report.note("A Wingman that is running keeps its release until it is closed; the new one starts the next time Wingman does.");
+    report.done(`Updated Orion${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}`, result.directory);
+    report.note("The update takes effect the next time you start Orion.");
     return 0;
   }
-  report.done(`Installed Wingman ${displayVersion(result.version)}`, result.directory);
+  report.done(`Installed Orion ${displayVersion(result.version)}`, result.directory);
   return 0;
 }
 
@@ -645,8 +645,8 @@ const USAGE = "Usage: node install.mjs --dir <folder> [--channel stable|beta] [-
 export function installOptions(argv, env = process.env) {
   const directory = argument(argv, "--dir");
   if (!directory) throw new Error(USAGE);
-  // WINGMAN_UPDATE_URL, or EDITH_UPDATE_URL, the name it had before.
-  const base = argument(argv, "--base") ?? (env.WINGMAN_UPDATE_URL || env.EDITH_UPDATE_URL || DEFAULT_BASE);
+  // Allow existing deployment settings to select the same server.
+  const base = argument(argv, "--base") ?? (env.ORION_UPDATE_URL || env.WINGMAN_UPDATE_URL || env.EDITH_UPDATE_URL || DEFAULT_BASE);
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
   const runtimeDirectory = argument(argv, "--runtime-dir");
   if (runtimeDirectory === "") throw new Error(`--runtime-dir needs a folder.\n${USAGE}`);
@@ -672,7 +672,7 @@ function isEntryPoint(script = process.argv[1]) {
 
 if (isEntryPoint()) {
   main().then((code) => { process.exitCode = code; }, (error) => {
-    createReporter(process.stderr).fail(`Wingman install failed: ${error.message}`);
+    createReporter(process.stderr).fail(`Orion install failed: ${error.message}`);
     process.exitCode = 1;
   });
 }

@@ -43,7 +43,7 @@ const MAX_OUTPUT_CHARS = 64_000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // How often the program's output is read while it runs.
 const OUTPUT_POLL_MS = 500;
-// The elevated output folders in Program Files\Orion: .elevated-<guid>.
+// The elevated output folders in Program Files\Wingman: .elevated-<guid>.
 export const OUTPUT_FOLDER_PREFIX = ".elevated-";
 const OUTPUT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Well-known accounts, by SID so they work in any language: Administrators,

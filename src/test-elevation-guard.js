@@ -1,5 +1,5 @@
 // No test may ask Windows for an administrator. Two test runs on the
-// owner's computer once did: a test reached the real Program Files\Orion,
+// owner's computer once did: a test reached the real Program Files\Wingman,
 // and the code asked Windows to elevate. Node's test runner sets
 // NODE_TEST_CONTEXT in every test file's process (and processes started
 // from it inherit it), so the code that would start a UAC prompt

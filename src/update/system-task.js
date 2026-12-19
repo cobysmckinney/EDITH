@@ -4,7 +4,7 @@
 // start it (Settings, Updates does). A standard user's copy then updates
 // with no administrator prompt.
 //
-// What the task runs is only ever under Program Files\Orion: the pinned,
+// What the task runs is only ever under Program Files\Wingman: the pinned,
 // signed electron.exe (#827) as Node, and the install folder's launcher,
 // with `update --runtime-dir <Program Files\Wingman\electron>`, the options
 // every release since 6.x accepts. Its environment is SYSTEM's, which no

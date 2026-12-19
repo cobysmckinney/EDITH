@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { removeTree } from "./helpers/fixture-home.js";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +29,7 @@ const DAY = 86_400_000;
 const LOCK = JSON.stringify({ name: "edith", version: "9.9.9", packages: { "": { version: "9.9.9" }, "node_modules/dep": { version: "1.0.0" } } });
 // A release: a few files of its own, and this checkout's installer and
 // updater, which install.mjs runs from the release's source archive.
-const FILES = { "src/main.js": "// Wingman", "package.json": "{\"name\":\"Wingman\",\"type\":\"module\"}", "package-lock.json": LOCK,
+const FILES = { "src/main.js": "// Orion", "package.json": "{\"name\":\"Orion\",\"type\":\"module\"}", "package-lock.json": LOCK,
   "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "", ...installerSources() };
 const COUNT = Object.keys(FILES).length;
 
@@ -51,7 +52,7 @@ async function server(t, files) {
 
 function folder(t) {
   const directory = mkdtempSync(join(tmpdir(), "edith-site-test-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(() => removeTree(directory));
   return directory;
 }
 
@@ -64,7 +65,7 @@ test("the installer trusts the same release keys and server as the app, and runs
   assert.equal(INSTALLER_ENTRY, RELEASE_INSTALLER);
 });
 
-test("the release's installer needs nothing but Node.js and Wingman's own files", () => {
+test("the release's installer needs nothing but Node.js and Orion's own files", () => {
   // It runs from the unpacked source archive, before node_modules exists.
   const files = Object.keys(installerSources());
   for (const path of [INSTALLER_ENTRY, "src/update/updater.js", "src/update/versions.js", "src/update/signing.js", "src/update/curl.js"]) {
@@ -130,7 +131,7 @@ test("the installer reports each finished step on one line, and nothing else whe
   assert.equal(result.status, "installed");
   const size = Object.values(FILES).reduce((sum, content) => sum + Buffer.byteLength(content), 0);
   assert.deepEqual(stream.text.split("\n"), [
-    "  + Wingman 9.9.9 (abcdef1)  signature verified",
+    "  + Orion 9.9.9 (abcdef1)  signature verified",
     `  + ${COUNT} files, ${(size / 1_000_000).toFixed(1)} MB  every file matches its signed SHA-256`,
     "  + Dependencies  installed with npm ci",
     "",
@@ -157,9 +158,9 @@ test("on a terminal the running step redraws on one line that fits, then gives w
   second.update("7.1 of 12.3 MB", 0.5);
   second.start("Downloading", "412 files");
   second.update("7.1 of 12.3 MB", 0.5);
-  second.fail("Wingman install failed: no\nnpm said why");
+  second.fail("Orion install failed: no\nnpm said why");
   assert.doesNotMatch(waiting.text, /\x1b\[\d+m/, "NO_COLOR leaves the colours out");
-  assert.ok(waiting.text.endsWith("  ✗ Wingman install failed: no\n    npm said why\n"));
+  assert.ok(waiting.text.endsWith("  ✗ Orion install failed: no\n    npm said why\n"));
 });
 
 test("symbols follow what the terminal can draw", () => {
@@ -173,7 +174,7 @@ test("symbols follow what the terminal can draw", () => {
 test("the installer scripts are plain ASCII, however they are downloaded and read", () => {
   // irm, curl.exe and Windows PowerShell (a .ps1 without a byte-order mark)
   // each assume a different encoding for anything else.
-  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-wingman.ps1", "../scripts/install-wingman.sh", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
+  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-orion.ps1", "../scripts/install-wingman.ps1", "../scripts/install-orion.sh", "../scripts/install-wingman.sh", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
   }
 });
@@ -204,14 +205,14 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
     ["New-WebServiceProxy", /\bNew-WebServiceProxy\b/i],
     ["Add-PSSnapin", /\bAdd-PSSnapin\b/i],
   ];
-  for (const file of ["../site/public/install.ps1", "../scripts/install-wingman.ps1", "../scripts/install-edith.ps1"]) {
+  for (const file of ["../site/public/install.ps1", "../scripts/install-orion.ps1", "../scripts/install-wingman.ps1", "../scripts/install-edith.ps1"]) {
     const code = readFileSync(new URL(file, import.meta.url), "utf8").replace(/<#[\s\S]*?#>/g, "")
       .split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
     for (const [what, pattern] of sevenOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which Windows PowerShell 5.1 does not have`);
     for (const [what, pattern] of fiveOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which PowerShell 7 does not have`);
     // pwsh 7 already drops its module folders; 5.1 started from pwsh must.
-    // The forwarder runs install-wingman.ps1 in its own session, which does.
-    if (!file.endsWith("install-edith.ps1")) assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
+    // The forwarder runs install-orion.ps1 in its own session, which does.
+    if (!/install-(?:wingman|edith)\.ps1$/.test(file)) assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
   }
   // The check itself finds each of them.
   for (const sample of ["$a = $b ?? 'c'", "${a}?.Name", "$x = $y ? 1 : 2", "git pull && npm ci", "Get-Content $p -AsByteStream",
@@ -269,7 +270,7 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
 test("the installer does not report a copy that lost a release file while its dependencies were added", async (t) => {
   const site = await server(t, release(FILES));
   const parent = folder(t);
-  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true, maxRetries: 5, retryDelay: 100 }); mkdirSync(join(directory, "node_modules")); };
+  const losing = async (directory) => { removeTree(join(directory, "src")); mkdirSync(join(directory, "node_modules")); };
   await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet, install: losing }),
     /lost src\/.+ while its dependencies were added, so nothing was installed/);
   assert.deepEqual(readdirSync(parent), [], "nothing is left behind");
@@ -285,10 +286,10 @@ test("the installer refuses unsigned, tampered, unsafe and expired releases and 
   const { "src/main.js": _, ...withoutMain } = FILES;
   const cases = [
     [tampered, /The release archive did not match its signed checksum/],
-    [unsigned, /not signed by the Wingman release key/],
+    [unsigned, /not signed by the Orion release key/],
     [release({ ...FILES, "../outside.txt": "x" }, { archived: FILES }), /invalid path/],
     [release(FILES, { expires: new Date(Date.now() - DAY).toISOString() }), /expired/],
-    [release(withoutMain), /does not contain Wingman/],
+    [release(withoutMain), /does not contain Orion/],
   ];
   for (const [files, error] of cases) {
     const site = await server(t, files);
@@ -305,7 +306,7 @@ test("the installer will not write into a folder that holds something else", asy
   const target = join(folder(t), "Busy");
   mkdirSync(target);
   writeFileSync(join(target, "mine.txt"), "keep");
-  await assert.rejects(install({ directory: target, base: site.base, ...quiet }), /not a Wingman install/);
+  await assert.rejects(install({ directory: target, base: site.base, ...quiet }), /not an Orion install/);
   assert.equal(readFileSync(join(target, "mine.txt"), "utf8"), "keep");
   assert.deepEqual(site.requests, [], "the release server is not even asked");
 });
@@ -336,7 +337,7 @@ test("a beta install uses the other channel when one channel's release informati
   await assert.rejects(installed(expiredBeta), /beta release information expired/);
   await assert.rejects(installed({ ...expiredStable, ...beta }, "stable"), /stable release information expired/, "a stable install has no other channel");
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
-  await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Wingman release key/, "only expiry and absence are tolerated");
+  await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Orion release key/, "only expiry and absence are tolerated");
 });
 
 test("the installer reads a manifest whose signature does not match once more before refusing it", async () => {
@@ -358,7 +359,7 @@ test("the installer reads a manifest whose signature does not match once more be
   assert.equal(once.reads.length, 4);
   const twice = serve([old["channels/stable.json.sig"]]);
   await assert.rejects(latestRelease("https://updates.invalid/", "stable", twice.options),
-    /^Error: The stable release on updates\.invalid is not signed by the Wingman release key, so nothing was installed\.$/);
+    /^Error: The stable release on updates\.invalid is not signed by the Orion release key, so nothing was installed\.$/);
   assert.equal(twice.reads.length, 4, "one retry only");
 });
 
@@ -471,7 +472,7 @@ test(`install.ps1 passes an install folder with a space and a trailing backslash
 }
 
 // #565: install.ps1 fetches the desktop runtime before any JavaScript runs,
-// so it pins the runtime itself. It must be the one Wingman pins.
+// so it pins the runtime itself. It must be the one Orion pins.
 test("install.ps1 pins the same desktop runtime as src/desktop/electron-runtime.json", () => {
   const pinned = JSON.parse(readFileSync(new URL("../src/desktop/electron-runtime.json", import.meta.url), "utf8"));
   const block = /\$runtimePin = @\{([\s\S]*?)\n\s*\}/.exec(installPs1)?.[1] ?? "";
@@ -593,15 +594,15 @@ const inheritedModulePath = [
   String.raw`C:\Program Files (x86)\Microsoft SQL Server\150\Tools\PowerShell\Modules\ `,
 ].join(";");
 for (const host of everyPowerShell()) {
-test(`the installers drop the same PowerShell 7 module folders as Wingman (${host.image})`, windowsOnly, () => {
+test(`the installers drop the same PowerShell 7 module folders as Orion (${host.image})`, windowsOnly, () => {
   const expected = withoutPowerShell7ModulePaths(inheritedModulePath);
   assert.equal(expected.split(";").length, 4);
-  for (const file of ["site/public/install.ps1", "scripts/install-wingman.ps1"]) {
+  for (const file of ["site/public/install.ps1", "scripts/install-orion.ps1"]) {
     const definition = /^function Remove-PowerShell7ModulePaths\b[\s\S]*?^\}/m.exec(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"))?.[0];
     assert.ok(definition, file);
-    const script = `${definition}\r\n[Console]::Out.Write((Remove-PowerShell7ModulePaths $env:WINGMAN_TEST_MODULE_PATH))\r\n`;
+    const script = `${definition}\r\n[Console]::Out.Write((Remove-PowerShell7ModulePaths $env:ORION_TEST_MODULE_PATH))\r\n`;
     const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-      "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", env: { ...process.env, WINGMAN_TEST_MODULE_PATH: inheritedModulePath } });
+      "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", env: { ...process.env, ORION_TEST_MODULE_PATH: inheritedModulePath } });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, expected, file);
   }
@@ -717,12 +718,12 @@ test(`Test-UnderProgramFiles finds Program Files as Windows names it, whatever t
 });
 
 test(`the elevated output folder is new, and only administrators may change it (${host.image})`, windowsOnly, (t) => {
-  const programFiles = mkdtempSync(join(tmpdir(), "wingman program files "));
+  const programFiles = mkdtempSync(join(tmpdir(), "orion program files "));
   const wingman = join(programFiles, "Wingman");
   t.after(() => {
     // Limited to administrators, the test can remove it only once the folder's own permissions are back.
     spawnSync(icaclsPath, [wingman, "/reset", "/T", "/Q"]);
-    rmSync(programFiles, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTree(programFiles);
   });
   mkdirSync(join(wingman, ".elevated-earlier"), { recursive: true });
   const script = [
@@ -782,7 +783,7 @@ test("install.ps1 runs as an administrator only a copy under Program Files with 
 // reuse its variable, or that command would remove the wrong file after.
 test("install.ps1 installs under Program Files as an administrator, running only the install.mjs it checked", () => {
   const installer = /function Invoke-InstallerElevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
-  // All of Wingman in one folder: the copy in app, the runtime in electron, where the launcher looks.
+  // All of Orion in one folder: the copy in app, the runtime in electron, where the launcher looks.
   assert.match(installPs1, /\$machineFolder = Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'/, "Program Files through Windows, not the environment (#945)");
   // Only Find-Node, which runs as the user (a release's setup from before #565), reads %ProgramFiles%.
   assert.doesNotMatch(installPs1.replace(/function Find-Node \{[\s\S]*?\n  \}\r?\n/, ""), /\$env:Program(?:Files|W6432|Data)/);
@@ -793,7 +794,7 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
   assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);
   assert.doesNotMatch(installer, /elevatedStepsCopy|`\$copy\b/);
-  // Every Wingman records the release it runs. Outside Program Files in
+  // Every Orion install records the release it runs. Outside Program Files in
   // versions\running, made safe before install.mjs reads it and after it
   // installed (#924); under Program Files no user may write there (#953): a
   // link is removed before, and after the update task moved the records to
@@ -806,7 +807,7 @@ test("install.ps1 installs under Program Files as an administrator, running only
   // Then the Wingman Update task (#729): the installed copy's own launcher on
   // the runtime under Program Files, only after install.mjs succeeded.
   assert.match(installer, /\$taskLauncher = Join-Path \$directory 'src\\main\.js'\r?\n\s+\$taskArguments = \(@\(\$taskLauncher, 'update-task', 'on', '--runtime-dir', \$runtimes\)/);
-  assert.ok(installer.includes("\"      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\\src\\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\\*\\electron.exe'))) {\","),
+  assert.ok(installer.includes("\"      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$orionFolder 'app\\src\\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$orionFolder 'electron\\*\\electron.exe'))) {\","),
     "only the launcher and runtime under the Program Files Windows names");
   assert.ok(installer.includes("\"        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru"), installer);
   assert.ok(installer.indexOf("$task = Start-Process") > installer.indexOf("$process.WaitForExit()"), "after install.mjs");
@@ -842,7 +843,7 @@ test("install.ps1's elevated steps write and unpack only in a new folder under P
   const output = part("New-ElevatedOutput");
   assert.ok(output.includes('$name = ".elevated-$([guid]::NewGuid())"'), output);
   assert.ok(output.includes("Path = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') $name"), output);
-  assert.ok(output.includes("\"`$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'\""), "the elevated steps find Program Files through Windows too");
+  assert.ok(output.includes("\"`$orionFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'\""), "the elevated steps find Program Files through Windows too");
   assert.ok(output.includes("'$null = New-Item -ItemType Directory -Path $elevatedOutput'"), "never a folder that is there already");
   assert.ok(output.includes("/inheritance:r /grant:r $grants /Q"), output);
   assert.ok(output.includes("$grants = \"'*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'\""), output);
@@ -875,7 +876,7 @@ test("install.sh stops on Node.js 22 and says which version is needed", unixOnly
   const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
     env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin") } });
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout + result.stderr, /Wingman needs Node\.js 24 or newer \(found 22\.13\.0\)\./);
+  assert.match(result.stdout + result.stderr, /Orion needs Node\.js 24 or newer \(found 22\.13\.0\)\./);
   assert.match(result.stdout + result.stderr, /https:\/\/nodejs\.org|brew install node/);
   assert.equal(existsSync(join(directory, "curl-called")), false, "nothing is downloaded");
   assert.equal(existsSync(join(directory, "bin", "edith")), false);
@@ -892,7 +893,7 @@ test("install.sh writes absolute paths into the edith command when given relativ
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const launcher = readFileSync(join(directory, "bin", "edith"), "utf8");
   assert.ok(launcher.includes(`exec ${join(stubs, "node")} ${join(directory, "edith", "src", "main.js")} "$@"`), launcher);
-  assert.match(result.stdout, /Wingman is installed\./);
+  assert.match(result.stdout, /Orion is installed\./);
 });
 
 for (const host of everyPowerShell()) {

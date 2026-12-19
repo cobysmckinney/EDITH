@@ -169,7 +169,7 @@ function statusProgress(root, status, write, { intervalMs = 500, now = Date.now 
 }
 
 // The update as the task runs it (ORION_UPDATE_TASK=1, as SYSTEM): only
-// from Program Files\Orion; files from the inbox when it is the recorded
+// from Program Files\Wingman; files from the inbox when it is the recorded
 // one; its progress and result in the status file every user can read.
 async function runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect, folders }) {
   const paths = machineTaskPaths({ root, runtime: execPath, runtimeDirectory: options.runtimeDirectory, folders });

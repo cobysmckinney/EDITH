@@ -110,7 +110,7 @@ export function knownMachineFolders(folders = null) {
 
 // { programFiles, programData } from Windows, read once per process (it
 // starts reg.exe twice). Code that runs as an administrator or SYSTEM finds
-// Program Files\Orion and ProgramData\Orion with this, never with an
+// Program Files\Wingman and ProgramData\Wingman with this, never with an
 // environment variable a user could set (#945). Where the registry cannot
 // say, the standard folders on Windows' own drive.
 export function machineFolders() {
