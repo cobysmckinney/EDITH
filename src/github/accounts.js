@@ -1,0 +1,177 @@
+// The GitHub accounts the user's own GitHub CLI is signed in to, read and
+// changed only through gh itself: status, a web sign-in the user finishes
+// in their browser, switching the active account and signing out on this
+// computer. Nothing here calls GitHub, changes an account on GitHub or
+// reads a token; a sign-out removes only gh's local copy of the sign-in.
+import { spawn } from 'node:child_process';
+import { ghEnv, ghStatus, redact, runGh } from './gh-cli.js';
+
+export const GITHUB_HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+export const DEFAULT_HOST = 'github.com';
+const SIGN_IN_TIMEOUT_MS = 15 * 60_000;
+const MAX_ACCOUNTS = 40;
+const text = (value, limit) => (typeof value === 'string' ? redact(value).trim().slice(0, limit) : '');
+
+function account(fields) {
+  const host = text(fields.host, 253).toLowerCase();
+  const login = text(fields.login, 39);
+  if (!GITHUB_HOST.test(host) || !GITHUB_LOGIN.test(login)) return null;
+  const scopes = (Array.isArray(fields.scopes) ? fields.scopes : String(fields.scopes ?? '').split(','))
+    .map(scope => text(String(scope).replace(/'/g, ''), 60)).filter(Boolean).slice(0, 40);
+  return { host, login, active: fields.active === true, ok: fields.ok === true, source: text(fields.source, 40),
+    protocol: text(fields.protocol, 10), scopes, problem: fields.ok === true ? '' : text(fields.problem, 300) || 'This sign-in no longer works.' };
+}
+
+// `gh auth status --json hosts` (gh 2.6x and later).
+export function parseStatusJson(stdout) {
+  let data;
+  try { data = JSON.parse(stdout); } catch { return null; }
+  if (!data || typeof data.hosts !== 'object' || data.hosts === null) return null;
+  return Object.values(data.hosts).flatMap(list => (Array.isArray(list) ? list : [])).map(entry => account({
+    host: entry?.host, login: entry?.login, active: entry?.active === true, ok: entry?.state === 'success',
+    source: entry?.tokenSource, protocol: entry?.gitProtocol, scopes: entry?.scopes, problem: entry?.error,
+  })).filter(Boolean).slice(0, MAX_ACCOUNTS);
+}
+
+// The text `gh auth status` prints, for a gh too old for --json. The token
+// line is never read.
+export function parseStatusText(output) {
+  const accounts = [];
+  let current = null;
+  for (const raw of String(output ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    const signedIn = /Logged in to (\S+) (?:account|as) (\S+) \(([^)]*)\)/.exec(line);
+    const failed = /Failed to log in to (\S+) (?:account|using token) ?(\S*)(?: \(([^)]*)\))?/.exec(line);
+    if (signedIn || failed) {
+      const [, host, login, source] = signedIn || failed;
+      current = { host, login, source, ok: Boolean(signedIn), active: false, scopes: '', protocol: '', problem: '' };
+      accounts.push(current);
+    } else if (current && /^- Active account: true/.test(line)) current.active = true;
+    else if (current && /^- Git operations protocol: /.test(line)) current.protocol = line.slice(line.indexOf(':') + 1).trim();
+    else if (current && /^- Token scopes: /.test(line)) current.scopes = line.slice(line.indexOf(':') + 1);
+    else if (current && !current.ok && !current.problem && /^- /.test(line) && !/^- (Active account|Git operations protocol|Token)/.test(line)) current.problem = line.slice(2);
+  }
+  return accounts.map(account).filter(Boolean).slice(0, MAX_ACCOUNTS);
+}
+
+const NOT_SIGNED_IN = /not logged in(to)? (to )?any/i;
+
+// { installed, accounts, problem }: what gh says, read-only.
+export async function readAccounts({ status = ghStatus, run = runGh } = {}) {
+  const gh = status();
+  if (!gh.installed) return { installed: false, accounts: [], problem: gh.problem };
+  const json = await run(gh.path, ['auth', 'status', '--json', 'hosts']);
+  const fromJson = json.code === 0 ? parseStatusJson(json.stdout) : null;
+  if (fromJson) return { installed: true, accounts: fromJson, problem: '' };
+  const plain = await run(gh.path, ['auth', 'status']);
+  const output = `${plain.stdout}\n${plain.stderr}`;
+  const accounts = parseStatusText(output);
+  const problem = accounts.length || NOT_SIGNED_IN.test(output) ? '' : text(plain.stderr || plain.stdout, 300);
+  return { installed: true, accounts, problem };
+}
+
+// Checked { host, login } of an account gh already knows.
+export function accountTarget(host, login) {
+  if (typeof host !== 'string' || !GITHUB_HOST.test(host) || typeof login !== 'string' || !GITHUB_LOGIN.test(login)) throw new Error('Invalid GitHub account.');
+  return { host, login };
+}
+
+// What gh prints while a web sign-in waits: the one-time code and the page.
+// "First copy your one-time code: ABCD-1234", or in newer gh "One-time code
+// (ABCD-1234) copied to clipboard".
+export function signInPrompt(output) {
+  const code = /one-time code(?::\s*|\s*\()([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(output)?.[1] ?? null;
+  const url = /(https:\/\/[A-Za-z0-9.-]+\/login\/device)\b/.exec(output)?.[1] ?? null;
+  return { code, url };
+}
+
+// The sign-in, switch and sign-out, plus a cached status for the page.
+export function createGitHubAccounts({ status = ghStatus, run = runGh, launch = spawn, env = process.env } = {}) {
+  let snapshot = null;     // the last readAccounts() result
+  let reading = null;      // its promise while gh runs
+  let attempt = null;      // { child, code, url, cancelled } while a sign-in waits
+  let error = '';
+
+  function refresh() {
+    reading ??= readAccounts({ status, run }).then(result => { snapshot = result; return result; }, problem => {
+      snapshot = { installed: true, accounts: snapshot?.accounts ?? [], problem: text(problem?.message, 300) };
+      return snapshot;
+    }).finally(() => { reading = null; });
+    return reading;
+  }
+
+  const plain = () => ({
+    installed: snapshot?.installed ?? true, accounts: snapshot?.accounts ?? [], problem: snapshot?.problem ?? '',
+    phase: attempt && !attempt.cancelled ? 'signing-in' : 'idle', code: attempt?.code ?? null, url: attempt?.url ?? null, error: text(error, 600),
+  });
+
+  // While a sign-in waits gh is not asked again: the page polls this.
+  async function view() {
+    if (!attempt) await refresh();
+    return plain();
+  }
+
+  function signIn() {
+    if (attempt) throw new Error('A GitHub sign-in is already waiting to be finished.');
+    const gh = status();
+    if (!gh.installed) throw new Error(gh.problem);
+    error = '';
+    const child = launch(gh.path, ['auth', 'login', '--hostname', DEFAULT_HOST, '--web', '--git-protocol', 'https'],
+      { env: ghEnv(env), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const current = attempt = { child, code: null, url: null, cancelled: false };
+    let output = '';
+    const read = chunk => {
+      output = (output + redact(chunk)).slice(-8000);
+      const prompt = signInPrompt(output);
+      current.code ??= prompt.code;
+      current.url ??= prompt.url ?? (prompt.code ? `https://${DEFAULT_HOST}/login/device` : null);
+    };
+    child.stdout?.setEncoding('utf8').on('data', read);
+    child.stderr?.setEncoding('utf8').on('data', read);
+    const timer = setTimeout(() => { error = 'The GitHub sign-in took too long and was stopped.'; child.kill(); }, SIGN_IN_TIMEOUT_MS);
+    const finish = code => {
+      clearTimeout(timer);
+      if (attempt !== current) return;
+      attempt = null;
+      if (!current.cancelled && code !== 0 && !error) {
+        const lines = output.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/one-time code|login\/device|Press Enter|copied to clipboard/i.test(line));
+        error = text(lines.slice(-2).join(' '), 400) || 'The GitHub sign-in did not finish.';
+      }
+      refresh();
+    };
+    child.on('error', problem => { error = `GitHub CLI could not be started: ${text(problem?.message, 300)}`; finish(-1); });
+    child.on('close', finish);
+    return plain();
+  }
+
+  function cancelSignIn() {
+    if (attempt && !attempt.cancelled) { attempt.cancelled = true; attempt.child.kill(); }
+    return plain();
+  }
+
+  async function change(args, failure) {
+    const gh = status();
+    if (!gh.installed) throw new Error(gh.problem);
+    error = '';
+    const result = await run(gh.path, args);
+    if (result.code !== 0) error = text(result.stderr || result.stdout, 400) || failure;
+    await refresh();
+    return plain();
+  }
+
+  // Makes another signed-in account the one gh (and so every bot's shell) uses.
+  const switchAccount = async (host, login) => {
+    const target = accountTarget(host, login);
+    return change(['auth', 'switch', '--hostname', target.host, '--user', target.login], 'GitHub CLI could not switch accounts.');
+  };
+
+  // Removes gh's sign-in on this computer. The account and its tokens on
+  // GitHub are untouched.
+  const signOut = async (host, login) => {
+    const target = accountTarget(host, login);
+    return change(['auth', 'logout', '--hostname', target.host, '--user', target.login], 'GitHub CLI could not sign out.');
+  };
+
+  return { view, signIn, cancelSignIn, switchAccount, signOut };
+}

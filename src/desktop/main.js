@@ -52,6 +52,7 @@ import { saveRestartRestore, takeRestartRestore, restartWaitsMessage } from './r
 import { createTourStore } from './tour.js';
 import { releaseNotesOf } from '../update/release.js';
 import { createConnectionsController } from './connections.js';
+import { createGitHubAccounts } from '../github/accounts.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
@@ -768,6 +769,13 @@ function installConnectionHandlers() {
   handle('connection-cancel', () => connections.cancelSignIn());
   handle('connection-sign-out', () => connections.signOut());
   handle('connection-refresh', () => connections.refresh());
+  // Settings, Accounts, GitHub: the user's own gh, never a token (src/github/accounts.js).
+  const github = createGitHubAccounts();
+  handle('github-accounts', () => github.view());
+  handle('github-sign-in', () => github.signIn());
+  handle('github-cancel', () => github.cancelSignIn());
+  handle('github-switch', (host, login) => github.switchAccount(host, login));
+  handle('github-sign-out', (host, login) => github.signOut(host, login));
 }
 
 // Where a native page (a browser tab, an artifact) is drawn: an area inside
