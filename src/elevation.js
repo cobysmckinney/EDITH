@@ -59,10 +59,8 @@
 //   helper relies on it exiting when the pipe closes (it stops the running
 //   command's children first); taskkill is tried afterwards and may be denied.
 //
-// JS API for other features (for example safe changes):
-//   runElevated(owner, script, { signal, timeoutMs, cwd, onOutput, maxTimeoutMs }) -> run_shell-style result
-//     (maxTimeoutMs lets timeoutMs exceed run_shell's 300 s: Orion's own
-//     long runs, such as a change's apply script; never a tool argument)
+// API for the Windows elevation feature
+//   runElevated(owner, script, { signal, timeoutMs, cwd, onOutput }) -> run_shell-style result
 //     (onOutput(text) receives output as it arrives, for the user's view only)
 //     owner: the elevation feature state, an agent id, or any object with
 //     agentId (a feature handler's context). It starts the helper (UAC) when
@@ -72,8 +70,6 @@
 //     is locked (when a start is needed), and off Windows; such refusals and a
 //     declined UAC prompt come back as { error, not_executed: true, elevation }.
 //   elevatedSessionStatus(owner), closeElevatedSession(owner, reason)
-//   Safe changes (src/change-runners.js) use runElevated for change_* calls the
-//   user approved as "Runs as Administrator" (see assessChangeTool there).
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
@@ -439,7 +435,7 @@ function refusal(code, message, command) {
 }
 
 // Runs one script in the chat's elevated session; see the API notes on top.
-export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOutput, maxTimeoutMs } = {}) {
+export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOutput } = {}) {
   const state = resolveState(owner);
   if (process.platform !== "win32") return refusal("unsupported", "Administrator sessions are only available on Windows.", script);
   if (!state) return refusal("no_state", "No chat owns this elevated session request.", script);
@@ -454,7 +450,7 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   state.busy++;
   let result;
   try {
-    result = await session.run({ command: script, ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }), ...(cwd ? { cwd } : {}) }, { signal, onOutput, maxTimeoutMs });
+    result = await session.run({ command: script, ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }), ...(cwd ? { cwd } : {}) }, { signal, onOutput });
   } finally {
     state.busy--;
   }
