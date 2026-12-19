@@ -920,6 +920,25 @@ function hostsReportMarkdown({ job, at, summary, sections }) {
   return `${lines.join("\n")}\n`;
 }
 
+// Local jobs and each inventory host compare against their own history.
+function compareRun(run, previous, pathForRun) {
+  let baseline;
+  try { baseline = readBaseline(pathForRun()); } catch { /* missing or unreadable */ }
+  return {
+    changes: diffResults(previous?.results ?? baseline?.checks ?? {}, run.results),
+    baselineChanges: baseline && previous ? diffResults(baseline.checks, run.results) : null,
+    reference: previous ? `previous run (${previous.at})` : baseline ? `baseline (${baseline.created_at})` : "nothing (first run)",
+  };
+}
+
+function healthReport({ at, summary }, changes, markdown, writeOutput) {
+  let reportPath = null;
+  if (writeOutput) {
+    try { reportPath = writeOutput({ kind: "health-report", text: markdown, extension: "md" }).path; } catch { /* keep the inline report */ }
+  }
+  return { at, summary, changes: changes.length, change_lines: changes.slice(0, 5).map(change => change.message.slice(0, 200)), report_path: reportPath };
+}
+
 // Runs one scheduled health job: checks, comparison with the job's previous
 // run (else the baseline), report file, history entry and notify decision.
 // A job with hosts runs per host instead (runScheduledHealthOnHosts); its
@@ -929,18 +948,9 @@ export async function runScheduledHealth(job, { runChecks = runHealthChecks, wri
   if (Array.isArray(options.hosts)) return runScheduledHealthOnHosts(job, { runChecks, writeOutput, historyDir, localBaselinePath: baselinePath, now, ...hostOptions });
   const run = await runChecks({ checks: options.checks ?? undefined, thresholds: options.thresholds });
   const previous = lastHistoryRun(job.id, { directory: historyDir });
-  let baseline = null;
-  try { baseline = readBaseline(baselinePath); } catch { baseline = null; }
-  const reference = previous?.results ?? baseline?.checks ?? {};
-  const referenceLabel = previous ? `previous run (${previous.at})` : baseline ? `baseline (${baseline.created_at})` : "nothing (first run)";
-  const changes = diffResults(reference, run.results);
-  const baselineChanges = baseline && previous ? diffResults(baseline.checks, run.results) : null;
-  const markdown = reportMarkdown({ job, run, changes, baselineChanges, reference: referenceLabel });
-  let reportPath = null;
-  if (writeOutput) {
-    try { reportPath = writeOutput({ kind: "health-report", text: markdown, extension: "md" }).path; } catch { reportPath = null; }
-  }
-  const health = { at: run.at, summary: run.summary, changes: changes.length, change_lines: changes.slice(0, 5).map((change) => change.message.slice(0, 200)), report_path: reportPath };
+  const { changes, baselineChanges, reference } = compareRun(run, previous, () => baselinePath);
+  const markdown = reportMarkdown({ job, run, changes, baselineChanges, reference });
+  const health = healthReport(run, changes, markdown, writeOutput);
   appendHistory({ at: run.at, job_id: job.id, job_name: job.name, summary: run.summary, changes: changes.map(({ check, type, message }) => ({ check, type, message })), results: compactResults(run.results) },
     { directory: historyDir, now: now() });
   const policy = options.notify ?? "changes";
@@ -988,17 +998,10 @@ function compareHost(checked, { job, historyDir, baselineDir, localBaselinePath 
     return { ...checked, changes };
   }
   const previous = last?.results ? last : lastHistoryRun(job.id, { directory, host, withResults: true });
-  let baseline = null;
-  try { baseline = readBaseline(baselinePathFor(host, { directory: baselineDir, localPath: localBaselinePath })); } catch { baseline = null; }
-  const reference = previous?.results ?? baseline?.checks ?? {};
-  const changes = [
-    ...(last?.error ? [{ check: "host", type: "host_reachable", message: "could be checked again" }] : []),
-    ...diffResults(reference, checked.run.results),
-  ];
-  return {
-    ...checked, changes, baselineChanges: baseline && previous ? diffResults(baseline.checks, checked.run.results) : null,
-    reference: previous ? `previous run (${previous.at})` : baseline ? `baseline (${baseline.created_at})` : "nothing (first run)",
-  };
+  const path = () => baselinePathFor(host, { directory: baselineDir, localPath: localBaselinePath });
+  const comparison = compareRun(checked.run, previous, path);
+  if (last?.error) comparison.changes.unshift({ check: "host", type: "host_reachable", message: "could be checked again" });
+  return { ...checked, ...comparison };
 }
 
 // Runs a scheduled health job with hosts: each host is checked (a few at a
@@ -1026,10 +1029,7 @@ async function runScheduledHealthOnHosts(job, {
   }
   const changes = sections.flatMap((section) => section.changes.map((change) => ({ ...change, host: section.host, message: `${section.host}: ${change.message}` })));
   const markdown = hostsReportMarkdown({ job, at, summary, sections });
-  let reportPath = null;
-  if (writeOutput) {
-    try { reportPath = writeOutput({ kind: "health-report", text: markdown, extension: "md" }).path; } catch { reportPath = null; }
-  }
+  const health = healthReport({ at, summary }, changes, markdown, writeOutput);
   for (const section of sections) {
     const entry = { at: section.run?.at ?? at, job_id: job.id, job_name: job.name, host: section.host,
       changes: section.changes.map(({ check, type, message }) => ({ check, type, message })) };
@@ -1037,8 +1037,7 @@ async function runScheduledHealthOnHosts(job, {
       : { ...entry, summary: section.run.summary, results: compactResults(section.run.results) }, { directory: hostHistoryDir(section.host, historyDir), now: now() });
   }
   const unreachable = sections.filter((section) => section.error).length;
-  const health = { at, summary, changes: changes.length, change_lines: changes.slice(0, 5).map((change) => change.message.slice(0, 200)), report_path: reportPath,
-    hosts: { total: sections.length, unreachable } };
+  health.hosts = { total: sections.length, unreachable };
   const policy = options.notify ?? "changes";
   const ranAny = sections.some((section) => section.run?.results.some((result) => result.status !== "error"));
   // A host that could not be checked counts as a failure for notify: failures.

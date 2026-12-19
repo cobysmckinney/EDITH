@@ -107,27 +107,32 @@ function scheduleHealth({ name, schedule, checks, notify, thresholds, hosts }) {
 }
 
 // The comparison of a run with the baseline saved at `path`, for a result.
-function baselineComparison(run, path) {
+function checkedResult(run, pathFor, args) {
+  if (args.compare_baseline === false) return { ...run };
+  const path = pathFor?.();
   let baseline;
-  try { baseline = readBaseline(path); } catch (error) { return { error: error.message }; }
-  if (!baseline) return null;
-  const note = editionChangeNote(baseline, run);
-  return { created_at: baseline.created_at, ...(note ? { note } : {}),
-    changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
+  try { baseline = readBaseline(path); } catch (error) { return { ...run, baseline: { error: error.message } }; }
+  if (!baseline) return path ? { ...run } : { ...run, baseline: { note: "No baseline saved yet; health_baseline records one for drift detection." } };
+  const note = path && editionChangeNote(baseline, run);
+  const changes = diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed }));
+  return { ...run, baseline: { created_at: baseline.created_at, ...(note ? { note } : {}), changes } };
 }
 
-// health_check_run on inventory hosts: the same checks run remotely
-// (Invoke-Command), a few hosts at a time, one result per host, each
-// compared with that host's own baseline when one is saved.
-export async function healthOnHosts(targets, args, { signal, runChecks = runHealthChecks, baselineDir } = {}) {
-  const results = await mapLimit(targets, 4, async (target) => {
+// Each inventory host has its own baseline. A failed host contributes a
+// row without preventing the remaining checks or changing their order.
+function runOnHosts(targets, args, { signal, runChecks = runHealthChecks, baselineDir } = {}, resultFor) {
+  return mapLimit(targets, 4, async target => {
     if (target.error) return { host: target.name, error: target.error };
     try {
       const run = await runChecks({ checks: args.checks, thresholds: args.thresholds, signal, ...(target.remote ? { remote: target.remote } : {}) });
-      const baseline = args.compare_baseline === false ? null : baselineComparison(run, baselinePathFor(target.remote ? target.name : LOCAL_HOST, baselineDir ? { directory: baselineDir } : {}));
-      return { host: target.name, ...run, ...(baseline ? { baseline } : {}) };
+      const pathFor = () => baselinePathFor(target.remote ? target.name : LOCAL_HOST, baselineDir ? { directory: baselineDir } : {});
+      return { host: target.name, ...resultFor(run, pathFor, args) };
     } catch (error) { return { host: target.name, error: error.message }; }
   });
+}
+
+export async function healthOnHosts(targets, args, options) {
+  const results = await runOnHosts(targets, args, options, checkedResult);
   return { hosts: results.length, results };
 }
 
@@ -171,31 +176,26 @@ export function assessHealthRun(args = {}, options = {}, executing = false) {
   return checkRemoteCall(args, [args.host], assessHealthInventory, options, { executing });
 }
 
-async function healthCheckRun(args = {}, { signal, headless } = {}) {
-  // Defense in depth: the dispatcher already assessed this call.
-  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal }, true);
-  if (assessment?.blocked) return assessment.blocked;
-  if (args.host !== undefined) {
-    let targets;
-    try { targets = remoteTargets(args.host, assessment?.hosts); } catch (error) { return { error: error.message }; }
-    if (targets.length !== 1 || targets[0].remote || targets[0].error) return healthOnHosts(targets, args, { signal });
-  }
-  let run;
-  try { run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal }); }
-  catch (error) { return { error: error.message }; }
-  const result = { ...run };
-  if (args.compare_baseline !== false) {
-    let baseline = null;
-    try { baseline = readBaseline(); } catch (error) { result.baseline = { error: error.message }; }
-    if (baseline) result.baseline = { created_at: baseline.created_at, changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
-    else if (!result.baseline) result.baseline = { note: "No baseline saved yet; health_baseline records one for drift detection." };
-  }
-  return result;
+function healthAction(onHosts, resultFor) {
+  return async (args = {}, { signal, headless } = {}) => {
+    // Recheck the inventory and approvals when executing either action.
+    const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal }, true);
+    if (assessment?.blocked) return assessment.blocked;
+    try {
+      if (args.host !== undefined) {
+        const targets = remoteTargets(args.host, assessment?.hosts);
+        if (targets.length !== 1 || targets[0].remote || targets[0].error) return onHosts(targets, args, { signal });
+      }
+      const run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal });
+      return resultFor(run, undefined, args);
+    } catch (error) { return { error: error.message }; }
+  };
 }
 
 // Saves one computer's run as its baseline (at `path`). Checks that could
 // not run are left out, so they keep what the baseline had.
-function savedBaselineResult(run, path) {
+function savedBaselineResult(run, pathFor) {
+  const path = pathFor ? pathFor() : BASELINE_PATH;
   const usable = run.results.filter((result) => result.status !== "error");
   if (!usable.length) return { error: "No check produced a usable result; the baseline was not changed.", results: run.results };
   const baseline = saveBaseline({ ...run, results: usable }, path);
@@ -204,32 +204,14 @@ function savedBaselineResult(run, path) {
 }
 
 // health_baseline with host: each host's baseline is its own file.
-export async function hostBaselines(targets, args, { signal, runChecks = runHealthChecks, baselineDir } = {}) {
-  const results = await mapLimit(targets, 4, async (target) => {
-    if (target.error) return { host: target.name, error: target.error };
-    try {
-      const run = await runChecks({ checks: args.checks, thresholds: args.thresholds, signal, ...(target.remote ? { remote: target.remote } : {}) });
-      return { host: target.name, ...savedBaselineResult(run, baselinePathFor(target.remote ? target.name : LOCAL_HOST, baselineDir ? { directory: baselineDir } : {})) };
-    } catch (error) { return { host: target.name, error: error.message }; }
-  });
+export async function hostBaselines(targets, args, options) {
+  const results = await runOnHosts(targets, args, options, savedBaselineResult);
   const saved = results.filter((result) => result.action === "baseline_saved").length;
   return { action: saved ? "baselines_saved" : "baselines_not_saved", saved, hosts: results.length, results };
 }
 
-async function healthBaseline(args = {}, { signal, headless } = {}) {
-  // Defense in depth, as for health_check_run.
-  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal }, true);
-  if (assessment?.blocked) return assessment.blocked;
-  if (args.host !== undefined) {
-    let targets;
-    try { targets = remoteTargets(args.host, assessment?.hosts); } catch (error) { return { error: error.message }; }
-    if (targets.length !== 1 || targets[0].remote || targets[0].error) return hostBaselines(targets, args, { signal });
-  }
-  try {
-    const run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal });
-    return savedBaselineResult(run, BASELINE_PATH);
-  } catch (error) { return { error: error.message }; }
-}
+const healthCheckRun = healthAction(healthOnHosts, checkedResult);
+const healthBaseline = healthAction(hostBaselines, savedBaselineResult);
 
 async function healthCheckDefine(args = {}, { signal } = {}) {
   try {
