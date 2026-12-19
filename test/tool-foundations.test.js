@@ -440,10 +440,12 @@ test("custom registration rejects invalid/duplicate/builtin names and unsupporte
     "06-effect.mjs": module("bad_effect", ',effect:"harmless"'),
     "07-schema.mjs": 'export default {name:"bad_schema",description:"x",parameters:{type:"object",oneOf:[]},execute(){}};',
     "08-prototype.mjs": module("__proto__"), "09-empty-name.mjs": module(""), "10-null-name.mjs": module(null),
+    "11-script.mjs": module("script_run"), "12-change.mjs": module("change_apply"),
   };
   for (const [name, content] of Object.entries(sources)) writeFileSync(join(constants.TOOLS_DIR, name), content);
   const tools = await loadCustomTools();
-  assert.equal(tools.filter((tool) => tool.error).length, 8);
+  assert.equal(tools.filter((tool) => tool.error).length, 10);
+  for (const file of ["11-script.mjs", "12-change.mjs"]) assert.match(tools.find((tool) => tool.filename === file).error, /reserved/);
   assert.equal(tools.filter((tool) => tool.name === "unique").length, 1);
   assert.equal(tools.find((tool) => tool.name === "unique").definition.effect, "mutating");
   assert.equal(tools.find((tool) => tool.name === "custom_read").definition.effect, "read-only");
@@ -487,6 +489,7 @@ test("/tools new writes a template that loads cleanly and never overwrites a fil
   assert.throws(() => createCustomToolFile("foo"), /already exists/);
   assert.equal(readFileSync(path, "utf8"), "// mine\n");
   assert.throws(() => createCustomToolFile("read_file"), /built-in/);
+  for (const name of ["script_run", "change_apply", "microsoft_graph", "__proto__"]) assert.throws(() => createCustomToolFile(name), /reserved/);
   assert.throws(() => createCustomToolFile("../escape"), /Usage/);
   assert.throws(() => createCustomToolFile(""), /Usage/);
   assert.match(customToolTemplate("bar"), /workspace[\s\S]*onOutput/);

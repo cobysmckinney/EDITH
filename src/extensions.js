@@ -3,7 +3,7 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SKILLS_DIR, TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
-import { TOOL_DEFINITIONS } from "./tool-definitions.js";
+import { isReservedToolName } from "./tool-definitions.js";
 import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
@@ -160,8 +160,7 @@ export async function loadCustomTools(policy = machinePolicy()) {
   if (policy.disableCustomTools) return [];
   ensureExtensionDirs();
   const customTools = [];
-  // Retired compatibility tombstone: old approvals must not authorize a new custom tool.
-  const names = new Set([...TOOL_DEFINITIONS.map((tool) => tool.function.name), "microsoft_graph"]);
+  const names = new Set();
   try {
     const files = readdirSync(TOOLS_DIR, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const file of files) {
@@ -177,7 +176,7 @@ export async function loadCustomTools(policy = machinePolicy()) {
         if (typeof name !== "string" || !TOOL_NAME_PATTERN.test(name)) {
           throw new Error("Invalid custom tool name: use 1-64 ASCII letters, digits, underscores; start with a letter or underscore.");
         }
-        if (names.has(name) || Object.hasOwn(Object.prototype, name)) {
+        if (names.has(name) || isReservedToolName(name)) {
           throw new Error(`Duplicate, reserved, or built-in custom tool name: ${name}.`);
         }
         const effect = toolDef.effect ?? "mutating";

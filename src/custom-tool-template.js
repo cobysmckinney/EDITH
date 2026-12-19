@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_DIR, TOOL_NAME_PATTERN } from "./constants.js";
-import { TOOL_DEFINITIONS } from "./tool-definitions.js";
+import { isReservedToolName } from "./tool-definitions.js";
 import { ensureExtensionDirs } from "./config.js";
 
 export function customToolTemplate(name) {
@@ -57,7 +57,7 @@ export function createCustomToolFile(name, { directory = TOOLS_DIR } = {}) {
   if (typeof name !== "string" || !TOOL_NAME_PATTERN.test(name)) {
     throw new Error("Usage: /tools new <name>  (1-64 letters, digits or _, starting with a letter or _)");
   }
-  if (TOOL_DEFINITIONS.some((definition) => definition.function.name === name)) throw new Error(`${name} is a built-in tool; choose another name.`);
+  if (isReservedToolName(name)) throw new Error(`${name} is a built-in or reserved tool name. Choose another name.`);
   if (directory === TOOLS_DIR) ensureExtensionDirs();
   const path = join(directory, `${name}.mjs`);
   try { writeFileSync(path, customToolTemplate(name), { flag: "wx" }); }
