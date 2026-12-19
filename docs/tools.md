@@ -126,11 +126,17 @@ Shows a desktop notification: a Windows toast, notify-send on Linux, or osascrip
 
 ## Windows admin pack
 
-Windows only; the tool groups load on demand: scripts (the script library and `check_script`), health (health checks, baselines and model-free scheduled health jobs), eventlog, changes (recorded, reversible system changes), admin (`run_shell_elevated`, whose Administrator session closes after `ADMIN_IDLE_MINUTES` unused) and hosts (inventory hosts, `run_remote`). On Linux and macOS the pack is not loaded: its groups, tools and the desktop Scripts page are absent, and a saved health job fails instead of running.
+On Windows, Orion loads these tool groups on demand.
 
-When a command stops before its result arrives, check the computer's state before trying again. A recorded change interrupted during apply needs `change_verify`. If the check fails, review the difference, then decide whether to roll back or plan a new change.
+- `powershell` checks a script for syntax errors, compatibility and risks with `check_script` without running it.
+- `health` runs health checks, records baselines and schedules checks that need no model.
+- `eventlog` queries Windows event logs.
+- `admin` runs commands as Administrator with `run_shell_elevated`. The session closes after `ADMIN_IDLE_MINUTES` of inactivity.
+- `hosts` manages the host inventory and runs commands with `run_remote`.
 
-One Orion process at a time can work on a recorded change. If a rollback stops before it finishes, take a fresh `change_snapshot` with phase `after`. Orion compares each target to the original snapshot. If everything matches, the rollback is complete. If differences remain, review them before approving another attempt. An incomplete comparison keeps the retry on hold.
+Linux and macOS omit these groups. A saved Windows health job on those platforms reports a failure.
+
+If a command stops before Orion receives its result, check the computer’s state before trying again.
 
 ## Bridge and native tool modes
 

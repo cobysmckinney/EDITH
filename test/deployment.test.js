@@ -45,7 +45,7 @@ test("the deployment example is a working Windows policy", () => {
   assert.ok(policy.managed && !policy.invalid);
   assert.equal(toolDisabled("run_shell_elevated", policy), true);
   assert.equal(toolDisabled("run_remote", policy), false);
-  assert.deepEqual(policy.requireApproval, ["run_remote", "script_run"]);
+  assert.deepEqual(policy.requireApproval, ["run_remote"]);
   assert.ok(policy.disableCustomTools && policy.disableScheduledRuns);
 });
 

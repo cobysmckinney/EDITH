@@ -16,7 +16,7 @@ This policy requires approval for each remote command and prevents custom JavaSc
 {
   "version": 1,
   "disabledTools": ["run_shell_elevated"],
-  "requireApproval": ["run_remote", "script_run"],
+  "requireApproval": ["run_remote"],
   "disableCustomTools": true,
   "disableScheduledRuns": true
 }
