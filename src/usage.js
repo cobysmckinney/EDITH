@@ -7,6 +7,8 @@ import { dirname } from "node:path";
 import { USAGE_PATH } from "./constants.js";
 import { defineStore } from "./core/store.js";
 import { isRecord as isBucketMap } from "./is-record.js";
+import { cachedPercent, formatCost, formatTokens } from "./usage-format.js";
+export { formatTokens };
 
 const LEDGER_DAYS = 400;
 const LEDGER_HOURS = 96;
@@ -69,20 +71,14 @@ function add(total, usage, cost) {
   };
 }
 
-export function formatTokens(count) {
-  if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
-}
-
 export function formatUsage(total) {
   if (!total?.requests) return "";
   // Estimated counts are marked: "~" when some are, "(estimated)" when all are.
   const estimated = count(total.estimated);
   const all = estimated >= total.requests;
   const parts = [`${estimated ? "~" : ""}${formatTokens(total.input + total.output)} tokens${all && estimated ? " (estimated)" : ""}`];
-  if (total.cached) parts.push(`${Math.round((total.cached / Math.max(1, total.input)) * 100)}% cached`);
-  if (total.priced && total.cost > 0) parts.push(`$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`);
+  if (total.cached && total.input) parts.push(`${cachedPercent(total)}% cached`);
+  if (total.priced && total.cost > 0) parts.push(formatCost(total));
   return parts.join(" · ");
 }
 

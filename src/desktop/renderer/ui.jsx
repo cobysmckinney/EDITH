@@ -412,10 +412,3 @@ export function whenLabel(iso, now = Date.now()) {
   const otherYear = new Date(time).getFullYear() !== new Date(now).getFullYear();
   return formatDate(new Date(time), { month: 'short', day: 'numeric', ...(otherYear ? { year: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' });
 }
-
-export function formatTokens(count) {
-  if (!count) return '0';
-  if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
-}

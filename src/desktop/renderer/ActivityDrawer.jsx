@@ -2,8 +2,9 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { trapTab } from './focus-policy.js';
 import { escapeClosesDrawer } from './place-keys.js';
 import { Icon, CloseButton } from './Icons.jsx';
-import { Button, useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
-import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
+import { Button, useLoader, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
+import { clockLabel, contextSegments, entryParts, logView } from './activity-view.js';
+import { cachedPercent, formatCost, formatTokens } from '../../usage-format.js';
 import { plural } from './text-format.js';
 
 const api = window.orion;
@@ -52,17 +53,19 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
     <div className="stat-tiles">
       <StatTile value={formatTokens(session.input + session.output)} label="session tokens" />
       <StatTile value={cached === null ? '–' : `${cached}%`} label="cached" />
-      {data.priced ? <StatTile value={formatCost(session.cost)} label="estimated" />
+      {data.priced ? <StatTile value={formatCost(session)} label="estimated" />
         : <StatTile value={session.requests ?? 0} label={session.requests === 1 ? 'request' : 'requests'} />}
     </div>
     <table className="usage-table"><tbody>
       {data.periods.map(period => <tr key={period.id ?? period.label}>
         <td>{period.label}</td>
         <td>{formatTokens(period.total.input + period.total.output)}</td>
-        {data.priced && <td>{formatCost(period.total.cost)}</td>}
+        {data.priced && <td>{formatCost(period.total)}</td>}
       </tr>)}
     </tbody></table>
     {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
+    {data.priced && (!session.priced || data.periods.some(period => !period.total.priced)) &&
+      <p className="drawer-note">A dash means some requests had no price.</p>}
   </section>;
 }
 

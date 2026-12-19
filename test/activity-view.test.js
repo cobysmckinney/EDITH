@@ -6,7 +6,8 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 // Modules that read ~/.edith load after HOME points at a fixture.
 fixtureHome("activity-view");
 for (const key of ["API_URL", "API_KEY", "MODEL", "MODEL_RUNTIME"]) delete process.env[key];
-const { logView, entryParts, contextSegments, cachedPercent, formatCost, clockLabel } = await import("../src/desktop/renderer/activity-view.js");
+const { logView, entryParts, contextSegments, clockLabel } = await import("../src/desktop/renderer/activity-view.js");
+const { cachedPercent, formatCost, formatTokens } = await import("../src/usage-format.js");
 
 test("the activity log folds details away and counts problems, newest first", () => {
   const entries = [
@@ -33,11 +34,18 @@ test("the context meter's segments add up to the share of the budget in use", ()
   assert.deepEqual(segments.map((segment) => segment.id), ["instructions", "conversation", "results"]);
   assert.deepEqual(contextSegments(null), []);
   assert.deepEqual(contextSegments({ percent: 250, parts: [{ id: "results", chars: 5, tokens: 1 }] }).map((segment) => segment.width), [100]);
+});
+
+test("usage distinguishes a free request from a partial estimate and rounds at one million", () => {
+  assert.equal(formatTokens(999_499), "999k");
+  assert.equal(formatTokens(999_500), "1.0M");
   assert.equal(cachedPercent({ input: 200, cached: 50 }), 25);
   assert.equal(cachedPercent({ input: 0, cached: 0 }), null);
-  assert.equal(formatCost(0.004), "$0.0040");
-  assert.equal(formatCost(1.239), "$1.24");
-  assert.equal(formatCost(0), "$0.00");
+  assert.equal(formatCost({ priced: true, cost: 0.004 }), "$0.0040");
+  assert.equal(formatCost({ priced: true, cost: 1.239 }), "$1.24");
+  assert.equal(formatCost({ priced: true, cost: 0 }), "$0.00");
+  assert.equal(formatCost({ priced: false, cost: 1.239 }), "—");
+  assert.equal(formatCost({ priced: false, cost: 0 }), "—");
 });
 
 test("a log time shows the date only for another day", () => {

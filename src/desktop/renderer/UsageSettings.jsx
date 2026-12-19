@@ -1,15 +1,10 @@
 import React, { memo, useState } from 'react';
 import { LoadError } from './LoadError.jsx';
-import { Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
-import { cachedPercent, formatCost } from './activity-view.js';
+import { Empty, useLoader, onMenuKeys, SettingsLink } from './ui.jsx';
+import { cachedPercent, formatCost, formatTokens } from '../../usage-format.js';
 
 const api = window.orion;
 const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
-
-function money(total) {
-  if (!total.priced || !total.cost) return '—';
-  return formatCost(total.cost);
-}
 
 // Hours use local time. Daily totals cover a UTC calendar day.
 function bucketLabel(start, unit, long = false) {
@@ -27,9 +22,9 @@ function StatTiles({ report }) {
     ['Total tokens', formatTokens(totals.input + totals.output)],
     ['Input', formatTokens(totals.input)],
     ['Output', formatTokens(totals.output)],
-    ['Cached input', totals.input ? `${Math.round((totals.cached / totals.input) * 100)}%` : '—'],
+    ['Cached input', totals.input ? `${cachedPercent(totals)}%` : '—'],
     ['Requests', totals.requests.toLocaleString()],
-    ...(report.priced ? [['Estimated cost', money(totals)]] : []),
+    ...(report.priced ? [['Estimated cost', formatCost(totals)]] : []),
   ];
   return <dl className="usage-tiles">
     {tiles.map(([label, value]) => <div key={label} className="usage-tile"><dt>{label}</dt><dd>{value}</dd></div>)}
@@ -121,7 +116,8 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         {report.totals.estimated > 0 && <p className="page-note">
           {report.totals.estimated === 1 ? 'One request' : `${report.totals.estimated.toLocaleString('en-US')} requests`} went to a provider that reports no token counts, such as Envision. Their tokens are estimated from the text, at about four characters a token.
         </p>}
-        {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="model-details" />, to see cost estimates.</p>}
+        {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
+        {report.priced && !report.totals.priced && <p className="page-note">Some requests in this period had no prices, so the total cost is unavailable.</p>}
         {report.unit === 'hour' && <p className="page-note">Hourly totals are kept for the last four days.</p>}
       </>
       : <Empty title="No usage recorded in this period">
