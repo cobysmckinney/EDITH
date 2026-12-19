@@ -335,10 +335,10 @@ from `next`, a stable by hand from `master` (`--ref master`, behind
    Node (#803). Nightly also needs the full Windows run (#803) to be green.
 4. **build** (windows-2025, environment `signing`, permissions
    `id-token: write`, `contents: read`):
-   1. `npm ci`; `node scripts/release-build.js --stage` (today's
-      `release-ftp.js` build without upload) writes the release tree and
-      `to-sign.txt`, the PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) and,
-      with #741, the unsigned PE files in the dependencies tree;
+   1. `node scripts/release-build.js --stage` writes the release tree and
+      `to-sign.txt`, the PowerShell scripts (`.ps1`, `.psm1`, `.psd1`).
+      It reuses signed manifest references to published dependencies
+      or installs production dependencies in a fresh folder.
    2. `azure/login` (OIDC: `client-id`, `tenant-id`, `subscription-id`);
    3. `azure/artifact-signing-action` (`@v2`, pinned by SHA) with `endpoint`,
       `signing-account-name`, `certificate-profile-name`,
@@ -353,7 +353,7 @@ from `next`, a stable by hand from `master` (`--ref master`, behind
       hashes, zips the source archive (and the dependencies archive when its
       fingerprint is new) and writes the **unsigned** format-2 and format-3
       manifests;
-   5. uploads the result as a workflow artifact (retention 7 days).
+   5. uploads the sealed result as a workflow artifact for three days.
 
    If the action cannot sign `.ps1` through its catalog (its README shows
    only exe, dll and msix), step 3 runs `scripts/code-signing.js` with SignTool
@@ -410,7 +410,7 @@ Environment `release`; stable actions and `bridge-target` also need
 
 ### 3.4 `pages.yml`
 
-Triggers: `push` to `master` touching `site/**`, `workflow_dispatch` (from
+Triggers: `push` to `master` touching `site/public/**`, `workflow_dispatch` (from
 the two workflows above), and `schedule` (daily, so the site follows a
 renewal even if a dispatch was missed).
 

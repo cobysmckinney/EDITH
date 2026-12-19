@@ -106,6 +106,9 @@ test("every artifact expires and Pages caches only the files used by the bridge"
     }
   }
   const pages = workflows["pages.yml"];
+  assert.match(pages, /push:\n\s+branches: \[master\]\n\s+paths: \['site\/public\/\*\*'\]/);
+  assert.match(pages, /\n  schedule:\n/);
+  assert.match(pages, /\n  workflow_dispatch:\n/);
   const key = /key: pages-files-(.*)/.exec(pages)[1];
   assert.match(key, /live\/stable\.json.*live\/beta\.json.*bridge\.json.*electron-runtime\.json/);
   assert.doesNotMatch(key, /\*|\.release\.json/);

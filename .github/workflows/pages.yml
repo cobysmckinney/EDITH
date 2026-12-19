@@ -10,7 +10,7 @@ name: Pages
 #                             against its signed manifest, and the signed
 #                             desktop runtime at its old address
 # The release and management workflows start it after they change
-# release-state; it also runs daily and when site/ changes on master.
+# release-state. It also runs daily and when site/public changes on master.
 #
 # It runs from next, which has the scripts that build the site, and takes the
 # site's own pages (site/public: the pages and install scripts) from master,
@@ -23,7 +23,7 @@ name: Pages
 on:
   push:
     branches: [master]
-    paths: ['site/**']
+    paths: ['site/public/**']
   schedule:
     - cron: '23 14 * * *'
   workflow_dispatch:
