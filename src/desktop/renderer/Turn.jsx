@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { botExpression } from './bot-appearance.js';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
-import { CopyButton, usePreferences } from './ui.jsx';
+import { CopyButton, useClock, usePreferences } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
@@ -14,18 +15,6 @@ import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from '.
 // tool steps and a live status line as they happen, with the answer so far
 // below it. Once it finishes, the work folds into one summary line and the
 // answer stands on its own.
-
-// Re-renders every second while `active`, for elapsed-time labels.
-function useNow(active) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
-}
 
 export const Spinner = () => <span className="spinner" aria-hidden="true" />;
 const Disclosure = ({ open }) => <span className={`disclosure${open ? ' open' : ''}`} aria-hidden="true"><Icon name="chevron" size={14} /></span>;
@@ -74,7 +63,7 @@ function LiveOutput({ text, id }) {
 // nested: a subagent's own steps, listed under its row. They show while it
 // works and fold with the row's details once it has finished. A running
 // step expands to its live output; once it finishes, the result replaces it.
-const StepRow = memo(function StepRow({ entry, nested = [] }) {
+const StepRow = memo(function StepRow({ entry, nested = [], elapsed }) {
   const [open, setOpen] = useState(false);
   const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';
@@ -93,7 +82,7 @@ const StepRow = memo(function StepRow({ entry, nested = [] }) {
       {target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
       {entry.summary && !running && <span className="step-summary">{entry.summary}</span>}
       {liveLine && <span className="step-summary step-live-line">{liveLine}</span>}
-      <span className="step-duration">{running ? '' : formatStepDuration(entry.duration_ms)}</span>
+      <span className={elapsed ? 'step-duration live-time' : 'step-duration'}>{running ? elapsed : formatStepDuration(entry.duration_ms)}</span>
     </button>
     {open && running && expandable && <LiveOutput text={entry.live ?? ''} id={detailId} />}
     {open && !running && <div className="step-detail" id={detailId}>
@@ -124,27 +113,25 @@ function ThinkingRow({ entry, duration, active, showReasoning }) {
   </li>;
 }
 
-function WorkItem({ entries, index, endAt, active, showReasoning, nested }) {
-  const entry = entries[index];
-  if (entry.role === 'THINKING') {
-    return <ThinkingRow entry={entry} duration={thinkingDuration(entries, index, endAt)} active={active && index === entries.length - 1}
-      showReasoning={showReasoning} />;
-  }
-  if (entry.role === 'STEP') return <StepRow entry={entry} nested={nested} />;
-  return <li className="work-line interim"><Markdown text={entry.text} /></li>;
-}
-
-// A subagent's steps render inside its row, not at the top level.
-function WorkList({ entries, count, endAt, active, showReasoning }) {
+// The running step is the live status line when it already says exactly
+// what the bot is doing. Parallel work and browser handoffs keep their own
+// status. Nested steps stay with their parent.
+function WorkList({ work, entries, endAt, active, showReasoning, status, since }) {
   const children = childSteps(entries);
-  return <ol className="work-list">
-    {entries.slice(0, count).map((entry, index) => entry.parent ? null : <WorkItem key={entry.id} entries={entries} index={index} endAt={endAt}
-      active={active} showReasoning={showReasoning} nested={children.get(entry.id)} />)}
-  </ol>;
-}
-
-function LiveStatus({ label, since, now }) {
-  return <div className="live-status"><Spinner /><span>{label}</span><span className="live-time">{formatElapsed(now - since)}</span></div>;
+  const current = status && work.find(entry => entry.role === 'STEP' && !entry.parent && entry.status === 'running' && entry.label === status);
+  const elapsed = status && formatElapsed(endAt - since);
+  return <div className={active ? 'work work-live' : 'work'}>
+    {work.length > 0 && <ol className="work-list">
+      {work.map((entry, index) => {
+        if (entry.parent) return null;
+        if (entry.role === 'THINKING') return <ThinkingRow key={entry.id} entry={entry} duration={thinkingDuration(entries, index, endAt)}
+          active={active && index === entries.length - 1} showReasoning={showReasoning} />;
+        if (entry.role === 'STEP') return <StepRow key={entry.id} entry={entry} nested={children.get(entry.id)} elapsed={entry === current ? elapsed : ''} />;
+        return <li key={entry.id} className="work-line interim"><Markdown text={entry.text} /></li>;
+      })}
+    </ol>}
+    {status && !current && <div className="live-status"><Spinner /><span>{status}</span><span className="live-time">{elapsed}</span></div>}
+  </div>;
 }
 
 function Answer({ entries }) {
@@ -181,19 +168,21 @@ function ReplyFiles({ files, onReveal }) {
   </section>;
 }
 
-function OutcomeBadge({ outcome }) {
-  const view = outcomeView(outcome);
-  return view ? <span className={`outcome outcome-${view.tone}`}>{view.label}</span> : null;
-}
-
 // Memoized: only the active turn receives the changing phase, so a finished
 // turn re-renders only when its own entries or details change.
 // author: who replies (a bot's name in the chat with that bot).
 // onRevealFile(id): "Show in folder" for a file the reply wrote.
 // onOpenArtifact(id): show one of the reply's documents in the Files panel.
-export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, showReasoning, author = BRAND, onRevealFile, onOpenArtifact }) {
+export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, needsUser, showReasoning, author = BRAND, onRevealFile, onOpenArtifact }) {
   const active = !turn.finishedAt;
-  const now = useNow(active);
+  const now = useClock(active ? 1000 : 0);
+  // A live reply gives one finishing nod. Reopening history never replays it.
+  const [live, setLive] = useState(active);
+  useEffect(() => {
+    if (active || !live) return;
+    const timer = setTimeout(() => setLive(false), 1800);
+    return () => clearTimeout(timer);
+  }, [active, live]);
   const [open, setOpen] = useState(false);
   // Tokens and cost on the fold line only when the user wants them.
   const { showUsage } = usePreferences();
@@ -204,35 +193,28 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
   // Reasoning alone has nothing to list unless it is shown.
   const listed = work.some(entry => entry.role !== 'THINKING' || (showReasoning && entry.text.trim()));
 
-  if (active) {
-    const status = liveLabel(entries, phase);
-    return <article className="turn turn-active" aria-label={`${author} reply, in progress`} aria-busy="true">
-      <Author label={author} />
-      <div className="work work-live">
-        {listed && <WorkList entries={entries} count={work.length} endAt={endAt} active showReasoning={showReasoning} />}
-        {status && status !== 'Ready' && <LiveStatus label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
-      </div>
-      <Answer entries={answer} />
-      <Artifacts entries={all} onOpen={onOpenArtifact} />
-    </article>;
-  }
-
-  if (!all.length) {
-    if (!outcomeView(turn.outcome)) return null;
-    return <article className="turn"><Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
-  }
-  const summary = foldSummary(entries, turn, { showUsage });
-  return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${author} reply`}>
-    <Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author>
-    {work.length > 0 && <div className={`work work-folded${summary.attention ? ' work-attention' : ''}`}>
-      {listed ? <button type="button" className="work-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+  const outcome = !active && outcomeView(turn.outcome);
+  if (!active && !all.length && !outcome) return null;
+  const status = active && liveLabel(entries, phase);
+  const summary = !active && work.length > 0 && foldSummary(entries, turn, { showUsage });
+  const summaryClass = summary?.attention ? 'work-summary work-attention' : 'work-summary';
+  const tone = active ? 'active' : outcome?.tone ?? 'done';
+  const face = active ? botExpression(needsUser ? 'attention' : 'working', status)
+    : live && turn.outcome === 'Finished' ? 'done' : 'still';
+  return <article className={`turn turn-${tone}`} aria-label={`${author} reply${active ? ', in progress' : ''}`} aria-busy={active || undefined}>
+    <Author label={author} state={face}>
+      {outcome && <span className={`outcome outcome-${tone}`}>{outcome.label}</span>}
+      {summary && (listed ? <button type="button" className={summaryClass} aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <Disclosure open={open} /><span>{summary.text}</span>
-      </button> : <p className="work-summary">{summary.text}</p>}
-      {open && listed && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
-    </div>}
+      </button> : <p className={summaryClass}>{summary.text}</p>)}
+    </Author>
+    {(active || (open && listed)) && <WorkList work={listed ? work : []} entries={entries} endAt={endAt} active={active}
+      showReasoning={showReasoning} status={status} since={Math.max(phaseSince ?? 0, turn.startedAt)} />}
     <Answer entries={answer} />
     <Artifacts entries={all} onOpen={onOpenArtifact} />
-    <ReplyFiles files={turn.files} onReveal={onRevealFile} />
-    <MessageActions text={replyMarkdown(entries)} />
+    {!active && all.length > 0 && <>
+      <ReplyFiles files={turn.files} onReveal={onRevealFile} />
+      <MessageActions text={replyMarkdown(entries)} />
+    </>}
   </article>;
 });

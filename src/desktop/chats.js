@@ -164,6 +164,8 @@ export function createChatManager(options) {
       // A chat not opened yet (only the shown chat starts at launch) is not
       // ready; it names the session it will reopen, and starts when shown.
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null, ready: Boolean(chat.agent?.ready),
+      // Also matches a manual save when the current recovery record was never written.
+      conversationId: chat.agent?.conversation.length ? chat.agent.conversationId : null,
       // Pin; a chat not opened yet says what its saved conversation says.
       kept: chat.agent?.conversation.length ? Boolean(chat.agent.kept)
         : Boolean(chat.restoreSessionId && savedSessionInfo(chat.restoreSessionId)?.kept === true),

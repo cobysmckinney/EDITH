@@ -73,7 +73,7 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
   // and the model use, shown when the title does not already say it.
   const id = skillIdText(skill);
   return <ExpandableRow data-skill-name={skill.name}
-    title={<><span>{skillTitle(skill)}</span>{id && <code className="skill-id">{id}</code>}{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</>}
+    title={<><span>{skillTitle(skill)}</span>{id && <code className="skill-id">{id}</code>}{badge && <span className={skill.builtIn ? 'sr-only' : `tag ${badge.tone}`}>{badge.label}</span>}</>}
     sub={<>
       <div className="row-sub">{skillSummaryText(skill)}</div>
       {stats && <div className="row-sub skill-stats">{stats}</div>}
@@ -84,7 +84,7 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
       ? <SkillEditor name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
       : <div className="report"><Markdown text={skill.content} /></div>}
     <div className="row-actions">
-      <button type="button" className="primary-button small-button" onClick={() => onUse(skill)}>Use in chat</button>
+      <button type="button" className="primary-button small-button" onClick={() => onUse(skill)}>Use skill</button>
       {canEditSkill(skill) && !editing && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit</button>}
       {skill.learned && <button type="button" className="outline-button small-button" aria-expanded={history} onClick={() => setHistory(value => !value)}>History</button>}
       {skill.learned && skill.learned.version > 0 && <button type="button" className="text-button small-button" onClick={undo}>Undo last change</button>}
@@ -128,8 +128,7 @@ function Suggestion({ item, onDecide, onError }) {
 // named, with a link there.
 function LearningMode({ mode }) {
   return <p className="page-note learning-mode">
-    Learning from your work: <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong>. After multi-step tasks Wingman reviews what it did and keeps what is reusable.
-    Change it in <SettingsLink tab="learning" />.
+    Learning from your work · <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong> · <SettingsLink tab="learning" />
   </p>;
 }
 
@@ -174,7 +173,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
   const builtIn = shown.filter(skill => skill.builtIn);
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
-    <PageHeader title="Skills" description="Step-by-step workflows Wingman follows. It picks a matching one on its own, or you can start one here.">
+    <PageHeader description="Wingman picks a skill when it fits your request. You can also start one here.">
       <button className="outline-button" onClick={() => api.openFolder('skills').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
       <button className="outline-button" title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
       <button className="primary-button" onClick={() => onCompose('/author-skill ')}><Icon name="plus" size={16} /> Teach a new skill</button>
@@ -191,7 +190,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
       <SkippedFiles files={skippedSkillFiles(learning)} />
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
-        : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have Wingman learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}
+        : <Empty title="No skills of your own yet">Describe a task you repeat, or teach Wingman from a document, folder or web page.</Empty>}
     </>}
     {data && (!searching || builtIn.length > 0) && <>
       <h2 className="section-title">Built in</h2>

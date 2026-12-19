@@ -23,7 +23,7 @@ const draw = (value, props = {}) => markup(UpdateLine, { view: value, now: NOW, 
 test("ready: Wingman 27.2 is ready, Restart, and working chats keep going", () => {
   const html = draw(readyView(0));
   assert.match(html, /^<div id="update-line" class="update-line" role="status" data-state="ready" data-level="0">/);
-  assert.match(html, /Wingman 27\.2 is ready<small>Working chats keep going\.<\/small>/);
+  assert.match(html, /Wingman 27\.2 is ready<small>Running tasks continue\.<\/small>/);
   assert.match(html, /<button type="button" class="primary-button small-button">Restart<\/button>/);
   assert.match(html, /aria-label="Remind me in 3 days"/);
   assert.doesNotMatch(html, /Install…/);
@@ -55,7 +55,7 @@ test("snoozed: nothing until three days have passed", () => {
 test("escalated: amber after two days, and no × after seven", () => {
   const amber = draw(readyView(2));
   assert.match(amber, /class="update-line insist"[^>]*data-level="1"/);
-  assert.match(amber, /Ready for 2 days\. Working chats keep going\./);
+  assert.match(amber, /Ready for 2 days\. Running tasks continue\./);
   assert.match(amber, /Remind me in 3 days/);
   const firm = draw(readyView(8), { snooze: { key: latest.commit, until: NOW + DAY } });
   assert.match(firm, /class="update-line insist"[^>]*data-level="2"/);

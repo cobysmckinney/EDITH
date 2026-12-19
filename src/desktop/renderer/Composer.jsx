@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Icon } from './Icons.jsx';
+import { Icon, CloseButton, IconButton } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
-import { useDismiss, onMenuKeys } from './ui.jsx';
+import { useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { finishDictation, insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { acceptsAttachments } from '../../message-input.js';
@@ -17,7 +17,7 @@ function AttachmentChips({ attachments, note, onRemove }) {
     <ul className="attachment-chips" aria-label="Attachments">
       {attachments.map(item => <li className="attachment-chip" key={item.id}>
         <Icon name="clip" size={13} /><span className="attachment-name">{item.name}</span>
-        <button type="button" className="icon-button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>×</button>
+        <CloseButton label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} />
       </li>)}
     </ul>
     {note && <p className="attachment-note">{note}</p>}
@@ -38,31 +38,21 @@ function AttachmentChips({ attachments, note, onRemove }) {
 // live in src/approval-wording.js.
 export const MODES = Object.entries(MODE_NAMES).map(([id, { label, description }]) => ({ id, label, description }));
 
-// A menu under (here: over) its button that closes on Escape or a press
-// outside it, giving the keyboard back to the button.
-function useToolMenu() {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  useDismiss(open, root, () => setOpen(false), { escape: true, returnTo: trigger });
-  return { open, setOpen, root, trigger };
-}
-
 // The mode chip: the chat's mode by name, and a menu that says what each does.
 function ModeChip({ mode, onMode }) {
-  const { open, setOpen, root, trigger } = useToolMenu();
+  const { open, setOpen, root, trigger, act } = useMenu();
   if (!mode) return null;
   const current = MODES.find(item => item.id === mode) ?? MODES[0];
   return <div className="tool-menu-root" ref={root}>
     <button ref={trigger} id="mode-chip" type="button" className={`mode-chip mode-${current.id}`} aria-haspopup="menu" aria-expanded={open}
       aria-label={`How much Wingman asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
-      {current.label}<Icon name="chevron" size={14} /></button>
-    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How much Wingman asks in this chat" onKeyDown={onMenuKeys}>
-      <p className="tool-menu-head">This chat</p>
-      {MODES.map(item => <button key={item.id} type="button" role="menuitemradio" aria-checked={item.id === current.id}
-        className={`header-menu-item mode-option mode-${item.id}`} onClick={() => { setOpen(false); if (item.id !== current.id) onMode(item.id); }}>
+      <Icon name="shield" size={16} />{current.label}<Icon name="chevron" size={14} /></button>
+    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How often the bot asks before acting" onKeyDown={onMenuKeys}>
+      <p className="tool-menu-head">This session</p>
+      {MODES.map(item => <MenuItem key={item.id} role="menuitemradio" aria-checked={item.id === current.id} autoFocus={item.id === current.id}
+        className={`header-menu-item mode-option mode-${item.id}`} onClick={act(() => { if (item.id !== current.id) onMode(item.id); })}>
         <span>{item.label}<small>{item.description}</small></span>{item.id === current.id && <Icon name="check" size={16} />}
-      </button>)}
+      </MenuItem>)}
     </div>}
   </div>;
 }
@@ -79,19 +69,18 @@ function folderName(path) {
 // folder: { directory, ready, onPick, onClear, onOpen }. locked: a task runs
 // or a question waits, when neither files nor the folder can change.
 function AttachMenu({ folder, locked, onAttach }) {
-  const { open, setOpen, root, trigger } = useToolMenu();
-  const act = action => () => { setOpen(false); action(); };
+  const { open, setOpen, root, trigger, act } = useMenu();
   const lockedNote = locked ? 'Finish or stop the current task first' : '';
   return <div className="tool-menu-root" ref={root}>
-    <button ref={trigger} id="attach" type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open}
-      aria-label="Attach files or work in a folder" title="Attach files, or choose a folder to work in" onClick={() => setOpen(value => !value)}><Icon name="clip" /></button>
+    <IconButton ref={trigger} id="attach" icon="clip" size={18} label="Attach files or work in a folder" title="Attach files, or choose a folder to work in"
+      aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} />
     {open && <div className="tool-menu attach-menu" role="menu" aria-label="Attach" onKeyDown={onMenuKeys}>
-      <button id="attach-files" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(onAttach)}>
-        <Icon name="clip" size={16} /><span>Attach files…<small>{lockedNote || 'Or drop or paste them on the message box'}</small></span></button>
-      {folder?.ready && <button id="folder-pick" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(folder.onPick)}>
-        <Icon name="folder" size={16} /><span>{folder.directory ? 'Work in a different folder…' : 'Work in a folder…'}<small>{lockedNote || 'Wingman reads and saves files there'}</small></span></button>}
-      {folder?.ready && folder.onOpen && <button id="folder-open" type="button" role="menuitem" className="header-menu-item" onClick={act(folder.onOpen)}>
-        <Icon name="external" size={16} /><span>{folder.directory ? `Open ${folderName(folder.directory)}` : "Open Wingman's workspace"}</span></button>}
+      <MenuItem id="attach-files" autoFocus disabled={locked} onClick={act(onAttach)}>
+        <Icon name="clip" size={16} /><span>Attach files…<small>{lockedNote || 'Or drop or paste them on the message box'}</small></span></MenuItem>
+      {folder?.ready && <MenuItem id="folder-pick" disabled={locked} onClick={act(folder.onPick)}>
+        <Icon name="folder" size={16} /><span>{folder.directory ? 'Work in a different folder…' : 'Work in a folder…'}<small>{lockedNote || 'Wingman reads and saves files there'}</small></span></MenuItem>}
+      {folder?.ready && folder.onOpen && <MenuItem id="folder-open" autoFocus={locked} onClick={act(folder.onOpen)}>
+        <Icon name="external" size={16} /><span>{folder.directory ? `Open ${folderName(folder.directory)}` : "Open Wingman's workspace"}</span></MenuItem>}
     </div>}
   </div>;
 }
@@ -102,13 +91,14 @@ function FolderChip({ folder, locked }) {
   if (!folder?.ready || !folder.directory) return null;
   return <span className="folder-chip" title={`Wingman works in ${folder.directory}`}>
     <Icon name="folder" size={14} /><span className="folder-name">{folderName(folder.directory)}</span>
-    <button id="folder-clear" type="button" className="icon-button" onClick={folder.onClear} disabled={locked}
-      aria-label={`Stop working in ${folder.directory}`} title={locked ? 'Finish or stop the current task to change the folder' : 'Stop working in this folder (back to the default workspace)'}>×</button>
+    <CloseButton id="folder-clear" label={`Stop working in ${folder.directory}`}
+      title={locked ? 'Finish or stop the current task to change the folder' : 'Stop working in this folder (back to the default workspace)'}
+      onClick={folder.onClear} disabled={locked} />
   </span>;
 }
 
 // recipient: who the message goes to (a bot's name in the chat with that bot).
-// done: the chat is Done; a message brings it back to Chats.
+// Sending a message resumes work marked Done.
 // folder: the chat's folder and its actions (AttachMenu, FolderChip).
 // model: the model picker, or null when there is nothing to choose.
 // sentHistory(): this chat's own sent messages, oldest first, for Up-arrow
@@ -168,9 +158,11 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     shownAttachRequest.current = attachRequest;
     addAttachments(api.chats.attachDialog(chatId));
   }, [attachRequest]);
+  // The desktop sizes the draft as lines wrap, including on resize. Keep
+  // the demo usable in browsers without field-sizing.
   useEffect(() => {
     const field = input.current;
-    if (!field) return;
+    if (!field || CSS.supports('field-sizing: content')) return;
     field.style.height = 'auto';
     field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
   }, [displayedText]);
@@ -291,7 +283,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   };
   const aside = sideQuestion(text) !== null;
   const placeholder = dictating ? 'Listening… your words appear here as you speak' : answering ? ANSWER_PLACEHOLDER : waiting ? `${recipient} is finishing this task in the background…` : busy ? 'Send a follow-up, or /btw to ask a side question'
-    : done ? `Message ${recipient} to continue this chat…` : `Message ${recipient}…`;
+    : done ? `Message ${recipient} to continue…` : `Message ${recipient}…`;
   const inputLabel = aside ? 'Ask a side question' : busy ? 'Follow up on the running task' : `Message ${recipient}`;
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
@@ -308,23 +300,21 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       </button>)}
     </div>}
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
-    <div className="composer-row">
-      <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
+    <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
-      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
-        aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
-        title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
-    </div>
     <div className="composer-tools">
       <AttachMenu folder={folder} locked={waiting || busy} onAttach={() => addAttachments(api.chats.attachDialog(chatId))} />
-      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
       <ModeChip mode={mode} onMode={onMode} />
       <FolderChip folder={folder} locked={waiting || busy} />
       <span className="composer-tools-spacer" />
       {model}
+      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
+      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
+        aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
+        title={aside ? `${recipient} answers separately while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>
   </form>;
 }

@@ -12,7 +12,7 @@
 //   - at 200% zoom, checks that the page does not scroll sideways (reflow);
 //   - tabs through the screen and checks that each stop is on screen and
 //     visibly marked.
-// Screens: the chat with a finished reply, a risky approval, every place in
+// Screens: a new chat, a finished reply, a risky approval, every place in
 // the sidebar (Settings with each of its tabs, Help, History, Memory,
 // Skills, Bots, Upcoming), Browser, Remote Desktop and first-run setup.
 //
@@ -107,15 +107,14 @@ async function namesWithoutTitles(screen) {
   }
 }
 
-// Zoom changes innerWidth before the renderer handles resize. Give the
-// responsive controls a frame to update before measuring or tabbing.
+// A pending window resize can arrive before the zoom's own resize. Wait
+// for the actual dimensions, then let the responsive controls catch up.
 async function zoomTo(factor) {
-  await js(`window.a11yResized = false;
-    window.addEventListener('resize', () => {
-      requestAnimationFrame(() => { window.a11yResized = true; });
-    }, { once: true }); true`);
+  const [width, height] = window.getContentSize();
   window.webContents.setZoomFactor(factor);
-  await until('window.a11yResized', `the viewport resizes at ${factor * 100}% zoom`);
+  await until(`Math.abs(innerWidth - ${width / factor}) <= 1 && Math.abs(innerHeight - ${height / factor}) <= 1`,
+    `the ${width}×${height} viewport at ${factor * 100}% zoom`);
+  await js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
 }
 
 // Reflow at 200%: the page does not scroll sideways.
@@ -123,9 +122,12 @@ async function reflow(screen) {
   await zoomTo(2);
   try {
     const overflow = await js(`(() => {
-      const root = document.documentElement;
-      if (root.scrollWidth <= root.clientWidth + 1) return '';
-      const wide = [...document.querySelectorAll('body *')].filter(node => node.getBoundingClientRect().right > root.clientWidth + 1 && node.getClientRects().length)
+      // The app shell clips overflow. A page can be too wide even when
+      // the document itself has no horizontal scrollbar.
+      const root = [...document.querySelectorAll('html, .app-shell, .workspace, .place, .page')].find(el => el.scrollWidth > el.clientWidth + 1);
+      if (!root) return '';
+      const edge = root.getBoundingClientRect().right;
+      const wide = [...root.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1 && node.getClientRects().length)
         .slice(0, 3).map(node => node.id ? '#' + node.id : node.tagName.toLowerCase() + '.' + [...node.classList].join('.'));
       return root.scrollWidth + ' > ' + root.clientWidth + ' (' + wide.join(', ') + ')';
     })()`);
@@ -198,6 +200,112 @@ async function check(screen, { keys = true, required = [], from } = {}) {
   console.log(`checked: ${screen}`);
 }
 
+// A centered composer has much less space below it at large text sizes.
+// Its menus must fit in the chat, even when the toolbar wraps.
+async function checkNewChat() {
+  await until("!!document.getElementById('mode-chip') && !!document.querySelector('.model-trigger')", 'the chat controls load');
+  await check('new chat', { from: 'settings', required: ['#input', '#attach', '#mode-chip', '.model-trigger', '.starter', '.brief-row'] });
+  // Reusing an empty chat schedules focus for its next frame. Opening a
+  // menu in that frame takes precedence over the older focus request.
+  await js(`document.querySelector('[data-bot-id=main] .chat-open').click();
+    document.getElementById('attach').click();
+    new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+  await until("document.activeElement.id === 'attach-files'", 'the next frame keeps focus in the open menu');
+  await press('Escape', 27);
+  await until("!document.querySelector('.attach-menu')", 'the attachment menu closes');
+  const size = window.getContentSize();
+  const draft = 'Arrange a meeting with the supplier team. '.repeat(5);
+  let compactHeight;
+  window.setContentSize(680, 860);
+  await zoomTo(2);
+  try {
+    await until("!!document.querySelector('.show-sidebar')", 'the compact sidebar gives way to the chat');
+    await js("document.querySelector('.show-sidebar').focus()");
+    await press(' ', 32);
+    const sidebarFocus = "document.activeElement.matches('.sidebar-top button')";
+    await until(`${sidebarFocus} && document.querySelector('.workspace').inert`, 'the overlay has focus');
+    await press('Tab');
+    await until("document.activeElement.id === 'sidebar-search'", 'Find a bot follows Hide sidebar');
+    await press('Tab');
+    await until("document.activeElement.id === 'new-bot'", 'New bot follows search');
+    await press('Tab');
+    await until("document.activeElement.matches('[data-bot-id=main] .chat-open')", 'Wingman is first in the roster');
+    await press('Tab');
+    await until("document.activeElement.getAttribute('aria-label') === 'Manage Wingman'", 'Wingman settings follow the bot');
+    await js("document.getElementById('settings').focus()");
+    await press('Tab');
+    await until(sidebarFocus, 'Tab wraps inside the sidebar');
+    await press('Escape', 27);
+    await until("document.activeElement.matches('.show-sidebar') && !document.querySelector('.workspace').inert",
+      'Escape closes the sidebar and returns focus');
+    for (const [button, popup, target, selection] of [
+      ['#attach', '.attach-menu', '#attach-files'],
+      ['#mode-chip', '.mode-menu', '[aria-checked=true]', '[aria-checked=true]'],
+      ['.model-trigger', '.model-menu', 'input[type=search]', '.model-option[aria-selected=true]'],
+      ['#chat-menu-toggle', '.header-menu', '#copy-conversation'],
+    ]) {
+      await js(`document.querySelector('${button}').focus()`);
+      await press(' ', 32);
+      await until(`!!document.querySelector('${popup}')`);
+      await until(`document.activeElement.matches('${popup} ${target}')`, `opening ${popup} focuses ${target}`);
+      const fits = await js(`(() => {
+        const menu = document.querySelector('${popup}');
+        const bounds = menu.getBoundingClientRect();
+        const chat = document.querySelector('.chat').getBoundingClientRect();
+        return bounds.left >= chat.left && bounds.right <= chat.right && bounds.top >= 0 &&
+          bounds.bottom <= innerHeight && bounds.height > 0 && menu.scrollWidth <= menu.clientWidth + 1;
+      })()`);
+      if (!fits) failures.push(`new chat: ${popup} does not fit at 200% zoom`);
+      await press('Escape', 27);
+      await until(`!document.querySelector('${popup}') && document.activeElement.matches('${button}')`, `Escape returns to ${button}`);
+      if (selection) {
+        await press(' ', 32);
+        await until(`!!document.querySelector('${popup} ${selection}')`, `the current choice in ${popup}`);
+        await js(`document.querySelector('${popup} ${selection}').focus()`);
+        await press(' ', 32);
+        await until(`!document.querySelector('${popup}') && document.activeElement.matches('${button}')`, `choosing returns to ${button}`);
+      }
+    }
+    await js("document.getElementById('attach').focus()");
+    await press(' ', 32);
+    await until("document.activeElement.id === 'attach-files'", 'the attachment actions reopen');
+    await press('Tab');
+    await until("document.activeElement.id === 'mode-chip' && !document.querySelector('.attach-menu')", 'Tab leaves the attachment actions');
+    await js("document.getElementById('input').focus()");
+    await window.webContents.insertText('/');
+    await until("!!document.getElementById('suggestions')", 'the command list');
+    if (!await js("document.getElementById('suggestions').scrollWidth <= document.getElementById('suggestions').clientWidth + 1")) {
+      failures.push('new chat: commands scroll sideways at 200% zoom');
+    }
+    await press('Escape', 27);
+    await until("!document.getElementById('suggestions')", 'Escape closes commands');
+    await send('/btw What can I do here?');
+    await until("document.querySelector('#side-panel')?.getAttribute('aria-busy') === 'false'", 'the side answer');
+    const reachable = await js(`(() => {
+      const close = document.querySelector('.side-close');
+      const { x, y, width, height } = close.getBoundingClientRect();
+      return close.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })()`);
+    if (!reachable) failures.push('new chat: side answer Close is out of reach');
+    await press('Escape', 27);
+    await until("!document.getElementById('side-panel') && document.activeElement.id === 'input'", 'Escape closes the answer');
+    await js("document.getElementById('input').select()");
+    await window.webContents.insertText(draft);
+    await until(`document.getElementById('input').value === ${JSON.stringify(draft)}`, 'the compact draft');
+    compactHeight = await js("document.getElementById('input').clientHeight");
+  } finally {
+    await zoomTo(1);
+    window.setContentSize(...size);
+    await until("!document.querySelector('.show-sidebar')", 'the wide sidebar comes back');
+  }
+  const field = "document.getElementById('input')";
+  await until(`${field}.value === ${JSON.stringify(draft)} && ${field}.clientHeight < ${compactHeight} && ${field}.scrollHeight <= ${field}.clientHeight + 1`,
+    'the same draft shrinks to fit a wider message box');
+  await js(`${field}.focus(); ${field}.select()`);
+  await press('Backspace', 8);
+  await until(`!${field}.value`, 'clear the draft');
+}
+
 // Types a request into the composer and sends it, as the demo's driver does.
 async function send(text) {
   await js(`(() => { const input = document.getElementById('input');
@@ -220,17 +328,21 @@ async function closeDesktopPanel() {
   await until("!document.getElementById('rdp-panel')", 'the Remote Desktop panel closes');
 }
 
-async function newChat() {
-  await js("document.getElementById('new-chat').click()");
-  await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'a new chat');
+async function selectWork(id) {
+  await js("document.getElementById('nav-history').click()");
+  const item = `document.querySelector('.session-row[data-work-id="${id}"] .session-open')`;
+  await until(`!!${item}`, 'History includes the earlier work');
+  await js(`${item}.click()`);
+  await until(`!!document.querySelector('[data-chat-id="${id}"].selected') && !!document.getElementById('input')`, 'the selection opens in Wingman');
 }
 
 async function checkDictation() {
-  const previous = await js("document.querySelector('.chat-item.selected').dataset.chatId");
-  const select = id => js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
+  const previous = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
   await js("window.a11yDemo.enableDictation()");
-  await newChat();
-  await until("!!document.getElementById('dictate')", 'the simulated microphone');
+  // Simulate work left open by an earlier version. Switch through History,
+  // including when the only thing identifying this session is a draft.
+  const active = await js("window.wingman.chats.create().then(item => item.id)");
+  await until(`!!document.querySelector('[data-chat-id="${active}"].selected') && !!document.getElementById('dictate')`, 'the simulated microphone');
   const input = "document.getElementById('input')";
   const mic = 'window.a11yDemo.mic';
   const button = "document.getElementById('dictate')";
@@ -258,10 +370,10 @@ async function checkDictation() {
   await until(ready, 'cancelling the final decode restores the draft');
   await js(`${mic}.words.resolve('late')`);
   await speak();
-  const chat = await js("document.querySelector('.chat-item.selected').dataset.chatId");
-  await select(previous);
+  const chat = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
+  await selectWork(previous);
   await until(`${mic}.stops === 2 && ${input}.value === ''`, 'changing chats releases the microphone');
-  await select(chat);
+  await selectWork(chat);
   await until(ready, 'partial words were never saved over the original draft');
   await speak();
   await js("window.a11yDemo.deliver({ type: 'dictation-stop' })");
@@ -274,17 +386,49 @@ async function checkDictation() {
   await js("document.querySelector('#welcome .starter').click()");
   await until(`${mic}.stops === 5 && !${input}.readOnly && ${input}.value === 'Research ' &&
     ${button}.getAttribute('aria-pressed') === 'false'`, 'a starter replaces the preview and stops recording');
+  await js("document.getElementById('settings').click()");
+  const devices = "document.querySelector('#settings-dictation select[aria-label=Microphone]')";
+  await until(`!!${devices}`, 'dictation controls in General');
+  await js(`${mic}.devices = Promise.withResolvers();
+    ${mic}.devices.resolve([{ kind: 'audioinput', deviceId: 'test', label: 'Desk microphone' }]);
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange')); true`);
+  await until(`${devices}?.textContent.includes('Desk microphone')`, 'the microphone list refreshes');
+  await check('dictation settings', { keys: false });
+  await js("document.getElementById('place-back').click()");
+  await until(`${input}?.value === 'Research ' && ${mic}.opens === 5`, 'settings leave the microphone off and the draft intact');
   await js(`${mic}.restore()`);
-  await select(previous);
+  await selectWork(previous);
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
 }
 
+// A long range still takes one Tab stop. Use the same horizontal keys a
+// toolbar uses and leave the selected column visible at both edges.
+async function checkUsageKeys() {
+  const bars = "document.querySelectorAll('.usage-bar')";
+  await js("document.querySelector('#settings-usage .segmented button:last-child').click()");
+  await until(`${bars}.length === 90`, '90 days of usage');
+  await js("document.querySelector('#settings-usage .segmented button:last-child').focus()");
+  for (const [key, code, index] of [['Tab', 9, 0], ['ArrowRight', 39, 1], ['End', 35, 89], ['ArrowLeft', 37, 88], ['Home', 36, 0]]) {
+    await press(key, code);
+    await until(`document.activeElement === ${bars}[${index}] && document.activeElement.classList.contains('active')`, `${key} focuses day ${index + 1}`);
+    const fits = await js(`(() => {
+      const plot = document.querySelector('.usage-plot').getBoundingClientRect();
+      const tip = document.querySelector('.usage-tooltip').getBoundingClientRect();
+      const bar = document.activeElement.getBoundingClientRect();
+      return tip.left >= plot.left && tip.right <= plot.right && (tip.left >= bar.right || tip.right <= bar.left);
+    })()`);
+    if (!fits) failures.push(`usage: tooltip hides day ${index + 1} or extends outside the chart`);
+  }
+  await press('Tab');
+  if (await js("!!document.activeElement.closest('.usage-plot')")) failures.push('usage: Tab stays in the chart');
+}
+
 async function checkAttachments() {
-  const original = await js("document.querySelector('.chat-item.selected').dataset.chatId");
-  const other = await js("document.querySelector('.chat-item:not(.selected)').dataset.chatId");
+  const original = await js("document.querySelector('#bots-list .bot-item.selected').dataset.botId");
+  const other = await js("document.querySelector('#bots-list .bot-item:not(.selected)').dataset.botId");
   const select = async id => {
-    await js(`document.querySelector('[data-chat-id="${id}"] .chat-open').click()`);
-    await until(`document.querySelector('.chat-item.selected').dataset.chatId === '${id}'`, 'the selected chat');
+    await js(`document.querySelector('[data-bot-id="${id}"] .chat-open').click()`);
+    await until(`document.querySelector('.bot-item.selected')?.dataset.botId === '${id}' && !!document.getElementById('input')`, 'the selected bot');
   };
   const files = 'window.a11yDemo.files';
   const chips = "document.querySelectorAll('#composer .attachment-chip').length";
@@ -305,6 +449,113 @@ async function checkAttachments() {
   await js(`${files}.restore()`);
 }
 
+async function checkBotProfiles() {
+  const click = async selector => {
+    const node = `document.querySelector(${JSON.stringify(selector)})`;
+    await until(`!!${node}`, selector);
+    await js(`${node}.click()`);
+  };
+  await click('.bots-page .page-actions button');
+  await until("!!document.querySelector('.bot-editor input')", 'the profile loads');
+  await check('new bot', { from: 'place-back', required: ['.bot-starters button', '.bot-editor input', '.preview-button', '.avatar-shapes button', '.avatar-colors button', '.bot-editor [type=submit]'] });
+  await click('.bot-editor details summary');
+  await check('bot options', { from: 'place-back', required: ['#bot-approval-mode', '#bot-learns'] });
+  await js("document.querySelector('.preview-button').focus()");
+  await press(' ', 32);
+  await until("!!document.querySelector('dialog[open] .avatar-editor')", 'the avatar preview');
+  await check('avatar preview', { keys: false });
+  await press('Escape', 27);
+  await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
+  await click('#place-back');
+  await click('.bots-page .row[data-bot-id] .row-controls button:last-child');
+  await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
+  for (const index of [1, 2, 3, 4]) {
+    const selector = '.bot-sections button:nth-child(' + index + ')';
+    await click(selector);
+    await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');
+    await check('bot ' + await js(`document.querySelector('${selector}').textContent`), { from: 'place-back' });
+  }
+  await click('#place-back');
+  await click('.bots-page .row:first-child .row-controls button');
+  await check('Wingman appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
+  await click('#place-back');
+  await click('#bots-view-upcoming');
+  await check('Upcoming');
+}
+
+// A resource is part of the server address. An older answer must not
+// populate the edited resource's status or model choices.
+async function checkProviderEdit() {
+  await js("document.querySelector('.add-provider')?.click()");
+  await until("!!document.getElementById('provider-service')", 'provider editor');
+  await js(`(() => {
+    const service = document.getElementById('provider-service');
+    service.value = 'azure';
+    service.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const resource = "document.querySelector('.editor input[placeholder=my-resource]')";
+  await until(`!!${resource}`, 'Azure resource');
+  await js(`${resource}.focus()`);
+  await window.webContents.insertText('first');
+  await js("window.a11yDemo.holdProviderCheck(); document.querySelector('.editor .check-row button').click()");
+  await until("!!document.querySelector('.editor .check-result')", 'the check is running');
+  await js(`${resource}.focus(); ${resource}.select()`);
+  await window.webContents.insertText('second');
+  await until(`${resource}.value === 'second' && !document.querySelector('.editor .check-result')`, 'the address changed');
+  await js("window.a11yDemo.connection.resolve({ message: 'Earlier reply', models: ['earlier-model'] })");
+  await settle();
+  if (await js("!!document.querySelector('.editor .check-result, .editor .model-choices')")) failures.push('an earlier provider check reached the edited address');
+}
+
+// A snapshot from the first save must not reset the second control or
+// announce that everything has been saved. A refusal rolls back its own edit.
+async function checkSaving() {
+  const edits = 'window.a11yDemo.edits';
+  const limit = "document.querySelector('[data-setting=MAX_WORKING_CHATS] select')";
+  const recovery = "document.querySelector('[data-setting=RECOVERY_ENABLED] input')";
+  const status = "document.querySelector('.settings-status')";
+  const prior = await js(`${recovery}.checked`);
+  const original = await js(`Number(${limit}.value)`);
+  const next = original === 2 ? 3 : 2;
+  const changeLimit = number => `${limit}.value = ${number}; ${limit}.dispatchEvent(new Event('change', { bubbles: true }))`;
+  await js("window.a11yDemo.holdSettings()");
+  try {
+    await js(`${changeLimit(next)}; ${recovery}.click()`);
+    await until(`${edits}.length === 2 && ${edits}[0].changes.maxWorkingChats === ${next} && ${edits}[1].changes.recoveryEnabled === ${!prior}`, 'two typed settings changes');
+    await js(`${edits}[0].save()`);
+    await settle();
+    if (!await js(`${status}.textContent.includes('Saving') && ${recovery}.checked === ${!prior}`)) failures.push('the first save lost the pending change');
+    await js(`${edits}[1].reject(new Error('Sample refusal'))`);
+    await until(`${status}.role === 'alert' && ${recovery}.checked === ${prior} && Number(${limit}.value) === ${next}`, 'the refused change alone reverts');
+    await js(changeLimit(original));
+    await until(`${edits}.length === 3`, 'restoring the chat limit');
+    await js(`${edits}[2].save()`);
+    await until(`${status}.textContent.includes('Saved') && Number(${limit}.value) === ${original}`, 'the next save clears the error');
+  } finally {
+    await js(`${edits}.restore()`);
+  }
+}
+
+const media = forced => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
+  { name: 'prefers-reduced-motion', value: 'reduce' },
+  { name: 'forced-colors', value: forced ? 'active' : 'none' },
+] });
+
+// Native controls carry the checked state when the system replaces our fills.
+async function checkForcedColors(selector) {
+  await media(true);
+  try {
+    await until("matchMedia('(forced-colors: active)').matches", 'high contrast is active');
+    const visible = await js(`(() => {
+      const controls = [...document.querySelectorAll('${selector}')];
+      return controls.length > 0 && controls.every(control => control.checkVisibility({ checkOpacity: true }));
+    })()`);
+    if (!visible) failures.push(`high contrast: missing ${selector}`);
+  } finally {
+    await media(false);
+  }
+}
+
 async function run() {
   const server = await serveDemo();
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -318,17 +569,26 @@ async function run() {
     webPreferences: { session: demoSession, backgroundThrottling: false, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
   window.webContents.debugger.attach('1.3');
   await window.loadURL(`${origin}/index.html`);
+  // The hidden window needs real focus changes for Tab, menus and chart keys.
+  await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   // Reduced motion, which the app supports: nothing is part way through a
   // transition (a theme change, a panel sliding in) when axe measures it.
   // (Sent once the page is there: before that the command never answers.)
-  await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await media(false);
   await until("!!document.getElementById('input') && !document.getElementById('input').disabled && !document.querySelector('.splash')", 'the demo starts');
   await js(`${AXE}\n;true`);
+  await checkNewChat();
 
   // The chat, with a finished reply.
   await send("Remember that I prefer morning meetings and never before 9:00.");
   await until(`${idle} && !!document.querySelector('#messages .turn .answer')`, 'a finished reply');
   await check('chat');
+  const summary = "document.querySelector('.turn .message-author button.work-summary')";
+  await js(`${summary}.focus(); true`);
+  await press(' ', 32);
+  await until(`${summary}.getAttribute('aria-expanded') === 'true' && !!document.querySelector('.turn .work-list')`, 'the step summary opens');
+  await press(' ', 32);
+  await until(`document.activeElement === ${summary} && !document.querySelector('.turn .work-list')`, 'folding the steps keeps focus');
   // The chat's menus open over it, and the Activity drawer beside it.
   for (const [toggle, item, screen] of [['chat-menu-toggle', 'copy-conversation', 'chat: its menu'], ['attach', 'folder-pick', 'chat: the attach menu']]) {
     await js(`document.getElementById('${toggle}').click()`);
@@ -353,12 +613,38 @@ async function run() {
   await checkDictation();
   await checkAttachments();
 
-  // A risky approval, waiting in the chat.
-  await newChat();
+  // Finish this work before asking Wingman for something else.
+  await js("document.getElementById('settle-chat').click()");
+  await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'Wingman is ready again');
   await send("Clear out last year's build folders under builds.");
   await until("!!document.getElementById('prompt')", 'the approval');
   await check('approval', { keys: false });
   await keyboard('approval');
+  // Every full-width panel keeps the route to a waiting approval in view.
+  const size = window.getContentSize();
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!!document.getElementById('panel-close')", 'Browser beside the approval');
+  window.setContentSize(1010, 760);
+  const split = "!!document.querySelector('#prompt')?.offsetHeight && !!document.getElementById('panel-close') && !!document.querySelector('#sidebar.collapsed')";
+  await until(`innerWidth < 1180 && ${split}`, 'the sidebar makes room when an open panel gets narrower');
+  for (const route of ['#panel-chat', '.browser-waiting-bar button']) {
+    await js("document.querySelector('.chat-header .show-sidebar').click()");
+    await until(`!!document.querySelector('${route}')?.offsetHeight`, `opening the sidebar reveals ${route}`);
+    await js(`document.querySelector('${route}').focus()`);
+    await press(' ', 32);
+    await until(`${split} && document.activeElement.id === 'prompt'`, `${route} brings back the question without selecting an answer`);
+  }
+  window.setContentSize(...size);
+  await until("innerWidth >= 1180 && !document.querySelector('#sidebar.collapsed')", 'the sidebar returns when there is room');
+  window.setContentSize(620, 640);
+  await until("innerWidth <= 620", 'a narrow workspace');
+  await until("!!document.querySelector('.browser-solo .browser-waiting-bar[role=alert]')?.offsetHeight", 'a reminder above the browser');
+  await js("document.getElementById('panel-files').click()");
+  await until("!!document.getElementById('artifact-panel') && !!document.querySelector('.browser-waiting-bar')?.offsetHeight", 'a reminder above Files');
+  await js("document.querySelector('.browser-waiting-bar button').click()");
+  await until("!!document.getElementById('prompt')?.offsetHeight && !document.querySelector('.browser-waiting-bar')", 'the unanswered approval is visible again');
+  window.setContentSize(...size);
+  await until("innerWidth > 760", 'the full workspace');
   await js("document.getElementById('cancel').click()");
   await until(idle, 'the denied run ends');
 
@@ -384,7 +670,7 @@ async function run() {
   await js("document.getElementById('rdp-connect').click()");
   await until(`document.querySelector('#rdp-panel form [role="alert"]')?.textContent === 'Disconnect the current remote desktop first.'`,
     'the connection refusal explains how to proceed');
-  const chatId = await js("document.querySelector('.chat-item.selected').dataset.chatId");
+  const chatId = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
   const showDesktop = phase => js(`window.a11yDemo.deliver(${JSON.stringify({ type: 'rdp-state', chatId,
     view: { id: 1, address: 'lab.example.invalid', port: 3389, phase } })})`);
   await showDesktop('signed-in');
@@ -424,18 +710,47 @@ async function run() {
   await until("!document.querySelector('.managed-notice')", 'the managed policy sample closes');
   await until("!document.getElementById('rdp-toggle') && !document.getElementById('rdp-panel')", 'the demo closes Remote Desktop');
 
-  // Every place in the sidebar; Settings tab by tab.
-  const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
-  if (places.length < 6) failures.push(`only ${places.length} places in the sidebar: ${places.join(', ')}`);
-  for (const id of places) {
+  // Frequent destinations and Tools, then Settings tab by tab.
+  const openTools = async () => {
+    await js("document.querySelector('.sidebar-tools > button').click()");
+    await until("!!document.querySelector('.sidebar-tools [role=menu]')", 'Tools opens');
+  };
+  await openTools();
+  await check('Tools', { keys: false });
+  const tools = await js("[...document.querySelectorAll('.sidebar-tools [id^=nav-]')].map(row => row.id)");
+  if (tools.join() !== 'nav-upcoming,nav-skills,nav-memory') failures.push(`Unexpected tools: ${tools.join()}`);
+  await press('Escape', 27);
+  await until("!document.querySelector('.sidebar-tools [role=menu]')", 'Tools closes');
+  const places = await js("[...document.querySelectorAll('#places > .place-row, .sidebar-foot .place-row')].map(row => row.id)");
+  if (places.join() !== 'nav-bots,nav-history,nav-help,settings') failures.push(`Unexpected sidebar: ${places.join()}`);
+  for (const id of [...tools, ...places]) {
+    if (tools.includes(id)) await openTools();
     await js(`document.getElementById(${JSON.stringify(id)}).click()`);
-    await until(`document.getElementById(${JSON.stringify(id)})?.getAttribute('aria-current') === 'page'`, `${id} opens`);
-    if (id !== 'settings') { await check(id.replace(/^nav-/, '')); continue; }
+    const place = id === 'nav-upcoming' ? 'bots' : id.replace(/^nav-/, '');
+    await until(`document.querySelector('.place')?.dataset.place === '${place}'`, `${id} opens`);
+    if (id === 'nav-upcoming') await until("document.querySelector('#bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'", 'Upcoming is selected');
+    if (id !== 'settings') {
+      await check(id.replace(/^nav-/, ''));
+      if (id === 'nav-bots') {
+        const size = window.getContentSize();
+        window.setContentSize(520, 800);
+        try { await reflow('compact bots'); } finally { window.setContentSize(...size); }
+        await checkBotProfiles();
+      }
+      continue;
+    }
     const tabs = await js("[...document.querySelectorAll('.settings-tabs [role=tab]')].map(tab => tab.id)");
     for (const tab of tabs) {
       await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
       await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
       await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
+      if (tab === 'settings-tab-general') {
+        await checkForcedColors('.setting-toggle input');
+        await checkSaving();
+      }
+      if (tab === 'settings-tab-models') await checkProviderEdit();
+      if (tab === 'settings-tab-updates') await checkForcedColors('.channel-option input');
+      if (tab === 'settings-tab-usage') await checkUsageKeys();
     }
   }
 
@@ -451,7 +766,8 @@ async function run() {
   await check('first run: no key');
   await js("[...document.querySelectorAll('.first-run button')].find(button => button.textContent === 'Back').click()");
   await until("document.querySelector('.first-run')?.dataset.screen === 'connect'", 'back to Connect');
-  await js("document.querySelector('.first-run-service[data-service=codex]').click()");
+  await js(`(() => { const service = document.getElementById('first-run-service');
+    service.value = 'codex'; service.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await js(`(() => { const input = document.getElementById('first-run-model');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a11y-model');
     input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

@@ -1,18 +1,18 @@
 # Make documents and files
 
-Wingman makes documents as real files: web pages, PDFs, PowerPoint presentations, Excel workbooks and Word documents. All but Word documents open beside the chat in the **Files** panel; open a Word document from its folder.
+Wingman makes documents as real files: web pages, PDFs, PowerPoint presentations, Excel workbooks and Word documents. All but Word documents open beside the messages in the **Files** panel; open a Word document from its folder.
 
 ## Ask
 
 ```
-Make a one-page PDF summary of this chat's findings, with a table of the prices.
+Make a one-page PDF summary of your findings, with a table of the prices.
 ```
 
 ```
 Turn the attached notes into a five-slide presentation.
 ```
 
-The reply shows a card for the document, and the Files panel opens on it. **Files** in the chat's header (it appears once the chat has documents, with how many) opens the panel again.
+The reply shows a card for the document, and the Files panel opens on it. **Files** in the bot's header (it appears once the bot has documents, with how many) opens the panel again.
 
 ## In the Files panel
 
@@ -23,7 +23,7 @@ The reply shows a card for the document, and the Files panel opens on it. **File
 
 ## Where they are saved
 
-Documents are saved in Wingman's data folder, unless you name a place ("save it to my Documents folder") or the chat works in a folder you chose: then they go there. They stay when the chat is closed.
+Documents are saved in Wingman's data folder, unless you name a place ("save it to my Documents folder") or the bot works in a folder you chose: then they go there. They stay when you end the session.
 
 ## Working with your own files
 

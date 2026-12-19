@@ -11,14 +11,13 @@ export function placeToShow(target, featurePacks) {
   return isPlace(target) && placeOffered(target, featurePacks) ? target : null;
 }
 
-// The shown chat when it is empty, idle and not a bot's chat (which keeps to
-// its bot): a new or resumed conversation may take it over. A chat still
-// opening its saved conversation (sessionId) is not empty.
-export function reusableChat({ chats, list, selectedChatId }) {
+// Opening History can reuse a blank Wingman session. A draft, including
+// a staged file, stays attached to its original session.
+export function reusableChat({ chats, list, selectedChatId }, draft) {
   const current = chats[selectedChatId];
   const listed = list.find(item => item.id === selectedChatId);
-  const usable = current && !current.entries.length && !current.busy && !current.prompt && !listed?.botId && !listed?.sessionId;
-  return usable ? current : null;
+  if (!current || current.entries.length || current.busy || current.prompt || current.restoreInput) return null;
+  return listed?.botId || listed?.sessionId || listed?.customTitle || draft?.text?.trim() || draft?.attachments?.length ? null : current;
 }
 
 // A chat that can run a command now: the shown one if it is idle, otherwise

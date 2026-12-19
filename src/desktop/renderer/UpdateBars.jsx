@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CloseButton } from './Icons.jsx';
 import { fallbackHeadline } from './updates-view.js';
 
 const api = window.wingman;
@@ -19,6 +20,6 @@ export function FallbackBar({ view, onError, onBeforeRestart }) {
   return <div className="update-ready-bar is-fallback" role="status">
     <span><strong>{fallbackHeadline(view)}.</strong> It starts again when a newer release is installed.</span>
     <button type="button" className="primary-button small-button" onClick={retry} disabled={restarting}>{restarting ? 'Restarting…' : 'Try again'}</button>
-    <button type="button" className="icon-button" onClick={dismiss} aria-label="Close">×</button>
+    <CloseButton onClick={dismiss} />
   </div>;
 }

@@ -2,7 +2,7 @@
 // bots (#757), kept out of JSX so it can be tested in Node.
 import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
-import { formatDate } from './date-format.js';
+import { formatDate, formatTime } from './date-format.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
 // --- A schedule's text and the When fields (the Bots page's editor) -------------
@@ -10,7 +10,7 @@ import { readStoredText, writeStoredText } from './stored-flag.js';
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function clock(hour, minute) {
-  return formatDate(new Date(2000, 0, 1, Number(hour), Number(minute)), { hour: 'numeric', minute: '2-digit' });
+  return formatTime(new Date(2000, 0, 1, Number(hour), Number(minute)));
 }
 
 // A schedule in words, for the common shapes; anything else shows as written.
@@ -173,7 +173,7 @@ export function schedulerNotice(scheduler, background = null) {
     const who = state.here ? 'This window runs scheduled tasks while it is open.'
       : state.role === 'background' ? 'Wingman\'s background scheduler runs scheduled tasks, also while this window is open.'
         : 'Another Wingman window or terminal runs scheduled tasks.';
-    return { tone: 'note', text: `${who} ${closed} Each run is saved as a conversation and ends with a notification.` };
+    return { tone: 'note', text: `${who} ${closed} Each run saves a report and sends a notification.` };
   }
   return { tone: 'note', text: `Scheduled tasks run while Wingman is open. ${closed}` };
 }

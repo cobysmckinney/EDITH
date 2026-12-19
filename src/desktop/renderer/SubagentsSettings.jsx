@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, Toggle, Switch, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
+import { Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
 
 const api = window.wingman;
 
@@ -35,9 +35,9 @@ function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
   const reset = () => setValues({ model: '', maxRounds: String(profile.defaultMaxRounds), maxToolCalls: String(profile.defaultMaxToolCalls) });
   return <form className="editor subagent-editor" onSubmit={submit} aria-label={`Customize ${profile.name}`}>
     <div className="editor-grid">
-      <div className="wide"><Field label="Model" hint="A saved, enabled provider must serve it; otherwise the chat's model is used.">
+      <div className="wide"><Field label="Model" hint="Choose a model from an enabled provider or use the bot’s model.">
         <input value={values.model} onChange={event => change('model', event.target.value)} list="subagent-models"
-          placeholder={profile.defaultModel ? `${profile.defaultModel} (from its file)` : 'Same as the chat'} aria-label="Model" />
+          placeholder={profile.defaultModel ? `${profile.defaultModel} (from its file)` : 'Same as the bot'} aria-label="Model" />
       </Field></div>
       <Field label="Replies" hint={`At most ${limits.maxRounds}. Default ${profile.defaultMaxRounds}.`}>
         <input type="number" min="1" max={limits.maxRounds} value={values.maxRounds} onChange={event => change('maxRounds', event.target.value)} required />
@@ -72,7 +72,7 @@ function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, on
       <button type="button" className="text-button small-button" aria-expanded={expanded} onClick={onExpand}>
         <Icon name="pencil" size={14} /> Customize
       </button>
-      <Switch label={`Use ${profile.name}`} checked={profile.enabled} onChange={onToggle} />
+      <Toggle hideLabel label={`Use ${profile.name}`} checked={profile.enabled} onChange={onToggle} />
     </div>
     {expanded && <SubagentEditor profile={profile} limits={limits} onSave={onSave} onDelete={onDelete} onCancel={onExpand} />}
   </div>;
@@ -115,7 +115,7 @@ function SubagentCreator({ onCreated, onCancel }) {
       {values.tools === 'list' ? <Field label="Tool names" hint="Separated by commas.">
         <input value={values.toolList} onChange={event => change('toolList', event.target.value)} placeholder="web_search, web_fetch, read_file" required />
       </Field> : <span />}
-      <div className="wide"><Field label="Instructions" hint="Its role and how to work. It cannot talk to you or see the chat.">
+      <div className="wide"><Field label="Instructions" hint="Its role and how to work. It cannot contact you or see your messages.">
         <textarea rows={6} value={values.instructions} onChange={event => change('instructions', event.target.value)} required maxLength={8000} />
       </Field></div>
     </div>
@@ -144,7 +144,7 @@ export function SubagentsSettings({ providers, onError }) {
   return <>
     <SettingsGroup title="Delegation">
       <Toggle label="Let Wingman use subagents" checked={data.enabled}
-        description="Wingman can hand self-contained work to a subagent with its own context, tools and budget. Only its report comes back to the chat."
+        description="Wingman can hand self-contained work to a subagent with its own context, tools and budget. Your bot gets the report."
         onChange={enabled => report(save({ ...settingsFrom(data), enabled }))} />
     </SettingsGroup>
     <SettingsGroup id="settings-subagents" title="Subagents" action={newButton}

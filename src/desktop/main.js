@@ -467,8 +467,8 @@ function desktopHealthFacts() {
 // bytes: what the conversation takes on disk, every record of it together.
 // kept: History's budget never removes it. customTitle: the title is a name
 // the user gave it. directory: the folder it worked in, when one was chosen.
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
-  ({ id, ids, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
+const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, conversationId, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
+  ({ id, ids, conversationId, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));

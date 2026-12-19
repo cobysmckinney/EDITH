@@ -90,7 +90,7 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   assert.deepEqual(overview.policy, restricted);
   assert.equal(overview.next, null);
   const { schedulerNotice } = await import("../src/desktop/renderer/schedule-view.js");
-  const { botSidebarView, taskSidebarView, upcomingDays } = await import("../src/desktop/renderer/bots-view.js");
+  const { botSidebarView, botStatus, upcomingDays } = await import("../src/desktop/renderer/bots-view.js");
   const { trayMenuTemplate } = await import("../src/desktop/tray-host.js");
   const { markup } = await import("./fixtures/renderer-components.js");
   const { BotBar } = await import("../src/desktop/renderer/BotChat.jsx");
@@ -99,7 +99,8 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   assert.equal(item.nextRunAt, null);
   assert.deepEqual(upcomingDays([{ item }]), []);
   assert.match(schedulerNotice(schedulerView(restricted)).text, /paused by your administrator/i);
-  for (const sidebar of [botSidebarView, taskSidebarView]) assert.match(sidebar(item).sub, /Paused by administrator/);
+  assert.match(botSidebarView(item).sub, /Paused by administrator/);
+  assert.match(botStatus(item).label, /Paused by administrator/);
   const tray = trayMenuTemplate({ runsDisabled: true });
   assert.equal(tray[1].enabled, false);
   assert.equal(tray[1].click, undefined);

@@ -151,11 +151,11 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.equal(shortcutKeys("new-chat"), "Ctrl+N");
   assert.equal(shortcutKeys("new-chat", { mac: true }), "Cmd+N");
   assert.equal(shortcutKeys("next-chat", { mac: true }), "Ctrl+Tab");
-  assert.equal(withShortcut("New chat", "new-chat"), "New chat (Ctrl+N)");
+  assert.equal(withShortcut("New bot", "new-chat"), "New bot (Ctrl+N)");
   assert.equal(withShortcut("Plain", "no-such-shortcut"), "Plain");
   const topic = shortcutsTopic();
   for (const shortcut of SHORTCUTS) assert(topic.markdown.includes(`| ${shortcut.keys} | ${shortcut.label} |`), shortcut.id);
-  assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New chat |"));
+  assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New bot |"));
   // While dictating only text size acts: leaving the chat page ends the
   // recording and throws it away, and the list of shortcuts is a Help page (#665).
   assert.equal(allowedWhileDictating("zoom-in"), true);
@@ -165,12 +165,12 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
-test("the chat shortcuts walk the sidebar, and Ctrl+W closes a place or the panel (#754)", () => {
+test("the bot shortcuts follow the roster, and Ctrl+W closes a place or the panel (#754)", () => {
   const label = id => SHORTCUTS.find((shortcut) => shortcut.id === id).label;
-  assert.equal(label("next-chat"), "Next chat in the sidebar");
-  assert.equal(label("previous-chat"), "Previous chat in the sidebar");
-  assert.equal(label("chat-number"), "Go to the first … ninth chat in the sidebar");
-  assert.match(label("close-tab"), /^Go back to the chat from a place, or close the panel/);
+  assert.equal(label("next-chat"), "Next bot");
+  assert.equal(label("previous-chat"), "Previous bot");
+  assert.equal(label("chat-number"), "Switch to bot 1–9");
+  assert.match(label("close-tab"), /^Return to the bot or close the side panel/);
   for (const id of ["next-chat", "previous-chat", "chat-number", "close-tab"]) assert.doesNotMatch(label(id), /\btab\b/, id);
   assert.equal(allowedWhileDictating("close-tab"), false, "leaving a place would end the dictation");
 });
@@ -372,9 +372,9 @@ test("a docs file is a topic: its title line, its ## headings, local links as te
   // Prose wrapped at about 80 columns reads as one paragraph; columns, list
   // items and code keep their lines (the commands topic's help text).
   const long = "Restore idle history without running saved operations. --here explicitly";
-  assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New chat that is long enough to count",
+  assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New bot that is long enough to count",
     "Ctrl+B             Show or hide", `${long}`, "- a list item", "```", `${long}`, "next code line", "```"]),
-  [`${long} accepts a different workspace.`, "", "Ctrl+N             New chat that is long enough to count", "Ctrl+B             Show or hide",
+  [`${long} accepts a different workspace.`, "", "Ctrl+N             New bot that is long enough to count", "Ctrl+B             Show or hide",
     long, "- a list item", "```", long, "next code line", "```"]);
 });
 
@@ -427,7 +427,7 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
   const notebook = helpTopics("notebook");
   assert(notebook.length < real.length && notebook.some((topic) => topic.id === "bots-and-schedules"));
-  assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New chat \|/, "the manual lists the desktop shortcuts");
+  assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New bot \|/, "the manual lists the desktop shortcuts");
   assert.equal(findTopic("keyboard")?.id, "desktop");
   assert.equal(findTopic("configuration")?.id, "configuration");
 });

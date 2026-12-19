@@ -16,7 +16,7 @@ const warningList = value => (Array.isArray(value) ? value.filter(item => typeof
 export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
   const [settings, setSettings] = useState(null);
   const [settingsError, setSettingsError] = useState('');
-  const [savingSettings, setSavingSettings] = useState(false);
+  const [pendingSettings, setPendingSettings] = useState([]);
   const [settingsTab, setSettingsTab] = useState('general');
   // Problems in the settings file (#756): from the settings Wingman read
   // last, or from a chat's request that found them. The sidebar marks Settings.
@@ -40,7 +40,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   // Bots page's Upcoming view.
   const navigate = useCallback(async (requested, requestedTab) => {
     if (requested === SCHEDULE_PLACE) { showBots(null, 'upcoming'); return; }
-    if (requested === 'bots') setBotsView('all');
+    if (requested === 'bots') { showBots(null); return; }
     const [target, tab] = requested === 'usage' ? ['settings', USAGE_SETTINGS_TAB] : [requested, requestedTab];
     openPage(target);
     closeSidebarIfNarrow();
@@ -50,12 +50,17 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     try { receiveSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
   }, []);
   const saveSettings = useStableCallback(async values => {
-    setSavingSettings(true); setSettingsError('');
+    // Each response is a snapshot. Overlay the remaining edits until their
+    // own responses arrive, without keeping the search key in React state.
+    const preview = { ...values };
+    delete preview.searchKey;
+    setPendingSettings(pending => [...pending, preview]);
+    setSettingsError('');
     try {
       receiveSettings(await api.saveSettings(values));
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
-    finally { setSavingSettings(false); }
+    finally { setPendingSettings(pending => pending.filter(edit => edit !== preview)); }
   });
 
   // A message drafted into the shown chat's message box.
@@ -68,11 +73,13 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
 
   // The Bots page, on one bot or task (or the new-bot form), or on a view
   // of it ('upcoming').
-  const showBots = useCallback((target, view = 'all') => {
-    setBotFocus({ target, nonce: Date.now() });
-    navigate('bots');
+  const showBots = useStableCallback((target, view = 'all', section) => {
+    const fromList = page === 'bots' && (!botFocus?.section && botFocus?.target !== 'new' || botFocus?.fromList);
+    setBotFocus({ target, section, fromList, nonce: Date.now() });
+    openPage('bots');
+    closeSidebarIfNarrow();
     setBotsView(view === 'upcoming' ? 'upcoming' : 'all');
-  }, []);
+  });
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
   // The Help page, on a topic (an id from its list) or searching for words.
   const showHelp = useCallback((topic = null, query = '') => { setHelpRequest({ topic, query, nonce: Date.now() }); navigate('help'); }, []);
@@ -94,7 +101,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   }), []);
 
   return {
-    navigate, settings, settingsError, configWarnings, savingSettings, settingsTab, setSettingsTab, saveSettings,
+    navigate, settings, settingsError, configWarnings, pendingSettings, settingsTab, setSettingsTab, saveSettings,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, botsView, setBotsView, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };

@@ -103,14 +103,14 @@ export const NO_KEY_REQUEST = [
 ].join('\n');
 
 // How much Wingman asks, chosen on the third screen: the same two choices as
-// Settings' "New chats start in". Asks first is chosen for you (#751).
+// The default approval mode in Settings. Asks first is chosen for you (#751).
 // Plans first is a chat's mode, chosen in each chat's message box, not a
 // default (PLANS_FIRST_NOTE says so on the screen).
 export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto'].map(id => Object.freeze({
   id, label: MODE_NAMES[id].label, description: id === 'ask' ? `${MODE_NAMES[id].description} Recommended.` : MODE_NAMES[id].description,
 })));
 export const DEFAULT_FIRST_RUN_MODE = 'ask';
-export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Wingman looks around and shows a plan before it changes anything, is in each chat's message box.`;
+export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Wingman looks around and shows a plan before it changes anything, is available below the message box.`;
 
 // What the third screen saves: new chats start in Asks first unless
 // Works on its own was chosen (CONFIRM_TOOLS, as Settings, Asking and

@@ -36,7 +36,7 @@ export function withShortcutsTopic(topics, query = '', options) {
 export const HELP_CARDS = Object.freeze([
   { id: 'research', icon: 'search', title: 'Ask for research', text: 'Have Wingman read several sources and compare them.' },
   { id: 'use-a-website', icon: 'globe', title: 'Have Wingman use a website', text: 'Watch it work in its browser; take over to sign in.' },
-  { id: 'inbox-every-morning', icon: 'bell', title: 'Check my inbox every morning', text: 'Make a bot that reports in its own chat.' },
+  { id: 'inbox-every-morning', icon: 'bell', title: 'Check my inbox every morning', text: 'Create a bot that sends you a morning report.' },
   { id: 'teach-a-procedure', icon: 'layers', title: 'Teach it a procedure', text: 'Point it at your SOPs with /learn.' },
   { id: 'undo-something', icon: 'undo', title: 'Undo something', text: 'What can be undone, and where to look.' },
   { id: 'what-it-can-see', icon: 'shield', title: 'What it can and cannot see', text: 'Files, the browser, your screen, and what never leaves this computer.' },

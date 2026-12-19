@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { latestOnly } from './latest-only.js';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
@@ -58,8 +59,39 @@ function EnvisionModels({ preset, values, provider, checking, onChange, onCheck 
       {added.map(model => <span key={model} className="tag">{model}
         <button type="button" className="text-button small-button" aria-label={`Remove ${model}`} onClick={() => remove(model)}>Remove</button></span>)}
     </div>}
-    <small>Text only. Replies arrive all at once. Tools use the text bridge. Up to 256 KiB of conversation per request: Wingman shortens longer chats to fit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
+    <small>Text only. Replies arrive all at once. Tools use the text bridge. Wingman shortens messages to fit the 256 KiB request limit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
   </>;
+}
+
+// Setup and Settings check different fields. Both discard replies as soon as
+// the connection changes, even if no replacement check has started yet.
+// Typing a model filters the current list, so only that edit keeps it.
+export function useProviderCheck() {
+  const [requests] = useState(latestOnly);
+  const [check, setCheck] = useState(null);
+  const [models, setModels] = useState(null);
+  const resetCheck = field => {
+    requests.start();
+    setCheck(null);
+    if (field !== 'model') setModels(null);
+  };
+  const testConnection = async (fields, running, missing) => {
+    const newest = requests.start();
+    if (missing) { setCheck({ error: missing }); return null; }
+    setCheck({ running });
+    try {
+      const result = await api.checkProvider(fields);
+      if (!newest()) return null;
+      const checked = { ...result, model: fields.model };
+      setCheck(checked);
+      if (result.models?.length) setModels(result.models);
+      return checked;
+    } catch (problem) {
+      if (newest()) setCheck({ error: problem.message });
+      return null;
+    }
+  };
+  return { check, checking: Boolean(check?.running), models, setModels, resetCheck, testConnection };
 }
 
 // What the connection check found, in one line.
@@ -94,13 +126,11 @@ export function ClaudeCodeNote({ status }) {
 
 function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode }) {
   const [values, setValues] = useState(() => initialValues(provider));
-  const [models, setModels] = useState(null);
-  const [check, setCheck] = useState(null);
+  const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   // The person chose the tool mode: saving keeps it, with no check first.
   const [modeChosen, setModeChosen] = useState(false);
-  const checks = useRef(0);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const envision = preset?.dialect === 'envision';
   const palantir = preset?.id === 'palantir';
@@ -111,29 +141,29 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => {
-    checks.current++; change(key, value); setCheck(null);
-    if (key !== 'model') setModels(null);
+    resetCheck(key);
+    change(key, value);
     if (foundry && !modeChosen) change('toolMode', preset.toolMode);
   };
   // An Azure resource's name is part of its address.
   const changeResource = resource => {
     setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
-    setCheck(null); setModels(null);
+    resetCheck();
   };
   const chooseService = service => {
-    checks.current++;
+    resetCheck();
     const next = findPreset(service);
     // A typed address stays while the choice is still one for a typed address.
     const typed = id => !findPreset(id) || findPreset(id).customAddress;
     setValues(previous => ({ ...previous, service, apiUrl: !typed(service) ? presetAddress(next, previous.resource) : typed(previous.service) ? previous.apiUrl : '',
       toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: presetModel(next), apiKey: '', profile: '', contextTokens: '',
       envisionModels: provider?.addedModels ?? [] }));
-    setCheck(null); setModels(null); setModeChosen(false);
+    setModeChosen(false);
   };
   const chooseKind = kind => {
-    checks.current++;
+    resetCheck();
     setValues(previous => ({ ...previous, kind, model: kind === 'api' ? presetModel(findPreset(previous.service)) : '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
-    setCheck(null); setModels(null); setModeChosen(false);
+    setModeChosen(false);
   };
   // A keyless local server is sent a placeholder; a saved key is kept by
   // leaving it blank, while the address is still the one it was saved for.
@@ -145,25 +175,14 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     if (provider) fields.id = provider.id;
     return fields;
   };
-  // Checks the address, model and native tool calls. The
-  // newest check wins; an older one's answer is dropped. Returns the result,
-  // or null when it failed or a newer check replaced it.
   const runCheck = async (model = values.model.trim(), capabilities = false) => {
-    const number = ++checks.current;
-    setCheck({ running: capabilities ? 'Testing system instructions and a simulated tool exchange…' : !envision && model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
-    try {
-      const fields = connectionFields(model);
-      if (capabilities) fields.probe = 'capabilities';
-      const result = await api.checkProvider(fields);
-      if (number !== checks.current) return null;
-      setCheck({ ...result, model });
-      if (result.models.length) setModels(result.models);
-      if (result.toolMode) { change('toolMode', result.toolMode); setModeChosen(false); }
-      return result;
-    } catch (problem) {
-      if (number === checks.current) setCheck({ error: problem.message });
-      return null;
-    }
+    const fields = connectionFields(model);
+    if (capabilities) fields.probe = 'capabilities';
+    const running = capabilities ? 'Testing system instructions and a simulated tool exchange…'
+      : !envision && model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…';
+    const result = await testConnection(fields, running);
+    if (result?.toolMode) { change('toolMode', result.toolMode); setModeChosen(false); }
+    return result;
   };
   const pickModel = model => {
     setValues(previous => ({ ...previous, model, contextTokens: windowOf(provider, model) }));
@@ -196,7 +215,6 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     } catch (problem) { setError(problem.message); }
     finally { setSaving(false); }
   };
-  const checking = Boolean(check?.running);
   // The model profile (src/model-profiles.js): detected from the address
   // as typed, unless one is chosen.
   const profiles = profileView({ kind: values.kind, dialect: preset?.dialect, apiUrl: values.apiUrl, profile: values.profile || null });
@@ -251,7 +269,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
           onCheck={model => runCheck(model)}
           onChange={(changes, checked = false) => {
             // A newly chosen model voids the last check, except the one that just added it.
-            if (changes.model !== undefined && !checked) { checks.current++; setCheck(null); }
+            if (changes.model !== undefined && !checked) resetCheck('model');
             setValues(previous => ({ ...previous, ...changes }));
           }} />
         : <>
@@ -341,7 +359,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
   const addButton = editing !== 'new' && <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>;
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
-    description="The services Wingman can send your messages to. Switch between them from the model picker in the chat.">
+    description="The services Wingman can send your messages to. Switch providers below the message box.">
       {view.providers.map(provider => editing === provider.id
         ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} claudeCode={view.claudeCode} />
         : <div key={provider.id} className="provider-row">
@@ -403,7 +421,7 @@ export function ContextWindowSettings({ unknown = [], view, onChanged, onError }
   const open = unknown.filter(item => !savedWindow(view, item));
   if (!open.length) return null;
   return <SettingsGroup id="settings-context-window" title="Context window"
-    description="How many tokens a model takes. A larger window lets Wingman keep more of a long conversation before it shortens it.">
+    description="How many tokens a model takes. A larger window lets Wingman keep more of your message history before it needs to shorten it.">
     {open.map(item => <WindowRow key={`${item.providerId}\n${item.model}`} item={item} onChanged={onChanged} onError={onError} />)}
   </SettingsGroup>;
 }

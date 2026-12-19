@@ -163,7 +163,7 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
   const [tag, setTag] = useOfferedFilter(tags);
   const shown = filterScripts(scripts, query, tag);
   return <main className="page" aria-label="Scripts">
-    <PageHeader title="Scripts" description="PowerShell scripts that worked, saved as reusable, versioned tools. Wingman runs them with checked parameters after you approve.">
+    <PageHeader description="Reuse saved PowerShell scripts. Wingman checks parameters and asks before running them.">
       <button className="outline-button" onClick={chooseImport}><Icon name="plus" size={15} /> Import…</button>
       <button className="outline-button" onClick={() => api.openFolder('scripts').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
     </PageHeader>

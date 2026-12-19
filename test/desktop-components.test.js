@@ -13,12 +13,34 @@ const { PromptCard } = await import("../src/desktop/renderer/ApprovalCard.jsx");
 const { Composer, MODES } = await import("../src/desktop/renderer/Composer.jsx");
 const { MODE_NAMES, ANSWER_PLACEHOLDER } = await import("../src/approval-wording.js");
 const { Sidebar } = await import("../src/desktop/renderer/Sidebar.jsx");
+const { RunControls, ScheduleFooter } = await import("../src/desktop/renderer/ScheduleParts.jsx");
 
 const NOOP = () => {};
 const cleanup = SCENARIOS.find((item) => item.id === "cleanup").request;
 // The recorded run that stops at a risky command, played up to its approval.
 const waiting = await play(cleanup);
 const prompt = waiting.store.chats[waiting.chatId].prompt;
+
+test("the shared schedule controls keep chat actions, run reports and administrator limits distinct", () => {
+  const bot = { id: "bot", enabled: true, schedule: "every 10m", lastStatus: "running", workspace: "team", recentRuns: [] };
+  const job = { id: "task", enabled: false, runs: 2, lastSession: "previous", lastReport: "Some **results**" };
+  const controls = props => markup(RunControls, { item: props.bot ?? props.job, onEdit: NOOP }) + markup(ScheduleFooter, props);
+  const running = controls({ bot });
+  assert.match(running, /No runs yet/);
+  assert.match(running, / Message<\/button>[^]* Teach bot<\/button>/);
+  assert.match(running, /<button [^>]*disabled=""[^>]*><svg[^]*? Run now<\/button>/);
+  assert.match(running, / Pause<\/button>[^]*>Delete<\/button>/);
+  const task = controls({ job });
+  assert.match(task, /<div class="report"><div class="message-content /, "a task with no run list still offers its saved report");
+  assert.match(task, / Resume<\/button>[^]*>Open last run<\/button>/);
+  assert.doesNotMatch(task, /Teach bot| Message<\/button>/);
+  for (const type of ["bot", "job"]) {
+    const limited = controls({ [type]: { ...job, runsDisabled: true, recentRuns: [{ outcome: "Finished" }] } });
+    assert.match(limited, /Recent runs[^]*>Finished</);
+    assert.doesNotMatch(limited, /Run now|class="report"/);
+    assert.match(limited, /<button [^>]*disabled=""[^>]*><svg[^]*? Resume<\/button>/);
+  }
+});
 
 test("a required approval shows sharing recipients without expanding Details and defaults to Deny", () => {
   const html = markup(PromptCard, { prompt: { id: 4, kind: "confirm", tool: "graph_request", reviewRequired: true,
@@ -79,12 +101,12 @@ test("a described approval leads with What, Where, Undo and Why, and keeps the e
   assert.doesNotMatch(tricked, /<img/);
 });
 
-test("a plan approval says it switches this chat only", () => {
+test("a plan approval explicitly limits the change to this session", () => {
   const html = markup(PromptCard, { prompt: { id: 98, kind: "confirm", plan: true, planText: "1. Read the invoices\n2. Rename them" }, onAnswer: NOOP });
   assert.match(html, /<h2 id="prompt-title">Wingman&#x27;s plan<\/h2>/);
-  assert.match(html, /Approving switches <strong>this chat only<\/strong> to Works on its own, and Wingman carries the plan out now\.\s+Other chats are not affected\./);
+  assert.match(html, /Approval switches <strong>only this session<\/strong> to Works on its own\. Wingman will carry out the plan now\./);
   assert.match(html, /<button id="cancel" type="button" class="outline-button">Change the plan<\/button>/);
-  assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this chat<\/button>/);
+  assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this session<\/button>/);
 });
 
 test("an approval, a question and a credential request show the model's words as text, never as markup", () => {
@@ -120,16 +142,16 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   // menu, and the model picker; each has a name that does not rely on title.
   assert.match(idle, /<div class="composer-tools">/);
   assert.match(idle, /<button id="attach" type="button" class="icon-button" aria-haspopup="menu" aria-expanded="false" aria-label="Attach files or work in a folder"/);
-  assert.match(idle, /<button id="mode-chip" type="button" class="mode-chip mode-ask" aria-haspopup="menu" aria-expanded="false" aria-label="How much Wingman asks: Asks first">Asks first<svg/);
+  assert.match(idle, /<button id="mode-chip" type="button" class="mode-chip mode-ask" aria-haspopup="menu" aria-expanded="false" aria-label="How much Wingman asks: Asks first"><svg[^]*?<\/svg>Asks first<svg/);
   assert.doesNotMatch(idle, /folder-chip/, "no folder chip until a folder is chosen");
   const inFolder = markup(Composer, { ...base, busy: false, waiting: false, folder: { ready: true, onPick: NOOP, onClear: NOOP, directory: "C:\\Users\\Ana\\Reports" } });
   assert.match(inFolder, /<span class="folder-chip"[^>]*>[^]*?<span class="folder-name">Reports<\/span><button id="folder-clear"[^>]* aria-label="Stop working in C:\\Users\\Ana\\Reports"/);
   const model = React.createElement("span", { id: "model-stand-in" });
-  assert.match(markup(Composer, { ...base, busy: false, waiting: false, model }), /<span class="composer-tools-spacer"><\/span><span id="model-stand-in"><\/span><\/div>/, "the model picker sits last, beside Send");
+  assert.match(markup(Composer, { ...base, busy: false, waiting: false, model }), /<span class="composer-tools-spacer"><\/span><span id="model-stand-in"><\/span><button id="send"/, "the model picker sits beside Send without dictation");
   assert.deepEqual(MODES.map((mode) => `${mode.id}:${mode.label}:${mode.description}`),
     Object.entries(MODE_NAMES).map(([id, { label, description }]) => `${id}:${label}:${description}`), "the chip uses the names Settings and /mode use");
   const done = markup(Composer, { ...base, busy: false, waiting: false, done: true });
-  assert.match(done, /placeholder="Message Wingman to continue this chat…"/);
+  assert.match(done, /placeholder="Message Wingman to continue…"/);
 
   const busy = markup(Composer, { ...base, busy: true, waiting: false, mode: "auto" });
   assert.match(busy, /aria-label="Follow up on the running task"/);
@@ -139,8 +161,8 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   // folder cannot change while a task runs.
   assert.doesNotMatch(busy, /<button id="attach"[^>]* disabled=""/);
   const composerSource = readFileSync(new URL("../src/desktop/renderer/Composer.jsx", import.meta.url), "utf8");
-  assert.match(composerSource, /<button id="attach-files"[^>]* disabled={locked}/, "files cannot join a running task");
-  assert.match(composerSource, /<button id="folder-pick"[^>]* disabled={locked}/);
+  assert.match(composerSource, /<MenuItem id="attach-files"[^>]* disabled={locked}/, "files cannot join a running task");
+  assert.match(composerSource, /<MenuItem id="folder-pick"[^>]* disabled={locked}/);
   assert.ok(composerSource.includes("<AttachMenu folder={folder} locked={waiting || busy}"));
 
   // A card waits (#742, board M3): no Send and no Follow up, and the box says where to answer.
@@ -158,64 +180,52 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.doesNotMatch(bot, /mode-chip/);
 });
 
-test("the sidebar has Needs you, Chats and Bots, then labelled places, and a chat's title is text (#748)", () => {
+const { HistoryPage } = await import("../src/desktop/renderer/HistoryPage.jsx");
+const { ScheduleRow } = await import("../src/desktop/renderer/ScheduleRow.jsx");
+
+test("the sidebar offers only bots, with live status, task results and access to earlier requests", () => {
   const props = { selectedChatId: waiting.chatId, page: "chat", bots: [], featurePacks: { windowsAdmin: false }, collapsed: false,
-    onToggle: NOOP, onSearch: NOOP, onNewChat: NOOP, onSelect: NOOP, onRename: NOOP, onSettle: NOOP, onPin: NOOP, onNavigate: NOOP,
-    onOpenBot: NOOP, onRunBot: NOOP, onManageBot: NOOP, onNewBot: NOOP };
-  // The recorded chat waiting at its approval is under Needs you.
+    onToggle: NOOP, onSearch: NOOP, onNavigate: NOOP, onOpenBot: NOOP, onRunBot: NOOP, onManageBot: NOOP, onNewBot: NOOP };
   const list = waiting.store.list;
-  assert.equal(list.find((item) => item.id === waiting.chatId).status, "awaiting_approval");
+  const pending = list.find(item => item.id === waiting.chatId);
+  assert.equal(pending.status, "awaiting_approval");
   const html = markup(Sidebar, { ...props, list });
-  assert.match(html, /<aside id="sidebar" class="sidebar" aria-label="Chats and places">/);
-  assert.match(html, /<button type="button" id="sidebar-search" class="sidebar-search"[^>]*><svg[^]*?<span class="sidebar-search-label">Search chats<\/span><kbd aria-hidden="true">Ctrl K<\/kbd><\/button>/);
-  assert.match(html, /<button id="new-chat" type="button" class="new-chat"/);
-  const attention = html.slice(html.indexOf('<ul id="attention-list"'), html.indexOf("</ul>", html.indexOf('<ul id="attention-list"')));
-  assert.match(attention, new RegExp(`<li class="chat-item status-awaiting_approval selected" data-chat-id="${waiting.chatId}">`), "the waiting chat is under Needs you");
-  assert.match(attention, /<span class="chat-title">Clear out last year&#x27;s build folders under builds\.<\/span> <span class="chat-sub">Needs approval/);
-  // The row's name says its status (#759); the badge's count is said in words.
-  assert.match(attention, /aria-label="Clear out last year&#x27;s build folders under builds\., needs approval(, [^"]+)?"/);
-  assert.match(html, /<span class="chat-badge" title="Chats waiting on you" aria-hidden="true">1<\/span><span class="sr-only">, 1 waiting on you<\/span>/);
-  assert.match(html, /<span>Needs you<\/span><span class="chat-badge"/);
-  // One Chats band: working, unread and idle chats together, pinned first, then newest. A Done chat is in History, not here.
-  const chat = (id, over) => ({ id, title: `Chat ${id.slice(-1)}`, status: "idle", createdAt: 1, lastActivity: 1, ready: true, ...over });
-  const grouped = markup(Sidebar, { ...props, selectedChatId: null, list: [
-    chat("chat-00000000000a", { status: "working", createdAt: 2 }), chat("chat-00000000000b", { createdAt: 3 }),
-    chat("chat-00000000000c", { settled: true, settledAt: new Date(0).toISOString() }),
-    chat("chat-00000000000d", { title: '<img src=x onerror="alert(1)">' }), chat("chat-00000000000e", { status: "done", createdAt: 4 }),
-    chat("chat-00000000000f", { kept: true, createdAt: 0 }),
-  ] });
-  const groups = [...grouped.matchAll(/<section class="side-group (\w+)-group" role="group" aria-label="([^"]+)">/g)].map((match) => match[2]);
-  assert.deepEqual(groups, ["Chats", "Bots"], "no Needs you while nothing waits, and no Settled group");
-  const chatsBand = grouped.slice(grouped.indexOf('<ul id="chats-list"'), grouped.indexOf("</ul>", grouped.indexOf('<ul id="chats-list"')));
-  assert.deepEqual([...chatsBand.matchAll(/data-chat-id="chat-00000000000(\w)"/g)].map((match) => match[1]), ["f", "e", "b", "a", "d"]);
-  assert.match(grouped, /data-chat-id="chat-00000000000a"><button type="button" class="chat-open" aria-label="Chat a, working(, [^"]+)?" title="Chat a — Working"><span class="chat-icon chat-icon-working" aria-hidden="true"><span class="spinner"><\/span><\/span>/);
-  assert.match(grouped, /data-chat-id="chat-00000000000e"><button type="button" class="chat-open" aria-label="Chat e, finished(, [^"]+)?" title="Chat e — Finished"><span class="chat-icon chat-icon-done" aria-hidden="true">✓<\/span>/, "a result not read yet has its check");
-  assert.doesNotMatch(grouped, /chat-00000000000c|settled-list|>Clear</, "the Done chat is not listed, and nothing clears");
-  assert.match(grouped, /data-chat-id="chat-00000000000f"><button type="button" class="chat-open" aria-label="Chat f, pinned(, [^"]+)?" title="Chat f">[^]*?<span class="chat-pin" aria-hidden="true">/, "a pinned chat shows its pin");
-  assert.doesNotMatch(grouped, /class="chat-close"|class="chat-settle"/, "Done and Delete are in the chat, not on its row");
-  assert.doesNotMatch(grouped, /<img/);
-  assert.match(grouped, /<span class="chat-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
-  // Bots link to all bots and to their Upcoming view (once the Schedule page) by name.
-  assert.match(grouped, /<button type="button" id="nav-bots" class="side-link">All bots<\/button><button type="button" id="nav-upcoming" class="side-link">Upcoming<\/button>/);
-  // Scheduled tasks are listed with the bots (#757), after them, with a clock: a row shows the task on the Bots page.
-  const tasks = [{ id: "t1", name: "Clean <b>Downloads</b>", enabled: true, nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), schedule: "0 8 * * *", lastStatus: null, newResults: 0 },
-    { id: "t2", name: "Timesheet reminder", enabled: false, schedule: "0 15 * * 5", lastStatus: "ok", newResults: 2 }];
-  const withTasks = markup(Sidebar, { ...props, list: [], bots: [{ id: "b1", name: "Inbox bot", enabled: true, schedule: null, runs: 0, recentRuns: [] }], tasks, onRunTask: NOOP });
-  const botsBand = withTasks.slice(withTasks.indexOf('<ul id="bots-list"'), withTasks.indexOf("</ul>", withTasks.indexOf('<ul id="bots-list"')));
-  assert.deepEqual([...botsBand.matchAll(/data-(bot|task)-id="(\w+)"/g)].map((match) => `${match[1]}:${match[2]}`), ["bot:b1", "task:t1", "task:t2"]);
-  assert.match(withTasks, /<span>Bots<\/span><span class="group-count">3<\/span>/);
-  assert.match(botsBand, /<li class="bot-item task-item bot-idle" data-task-id="t1">/);
-  assert.match(botsBand, /<span class="chat-title">Clean &lt;b&gt;Downloads&lt;\/b&gt;<\/span> <span class="chat-sub">Next in 1 hour<\/span>/);
-  assert.match(botsBand, /aria-label="Clean &lt;b&gt;Downloads&lt;\/b&gt;, Next in 1 hour"/);
-  assert.match(botsBand, /data-task-id="t2">[^]*?<span class="chat-sub">2 new results<\/span>/, "a paused task's new results show");
-  assert.match(botsBand, /aria-label="Run Timesheet reminder now"/);
-  // Places are labelled rows; Help and Settings at the foot; no More menu and no icon row.
-  const rows = (navHtml) => [...navHtml.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)].map((match) => `${match[1]}:${match[2]}`);
-  const places = (featurePacks) => { const out = markup(Sidebar, { ...props, list: [], featurePacks }); return out.slice(out.indexOf('<nav id="places"')); };
-  assert.deepEqual(rows(places({ windowsAdmin: false })), ["nav-skills:Skills", "nav-memory:Memory", "nav-history:History", "nav-help:Help", "settings:Settings"]);
-  assert.deepEqual(rows(places({ windowsAdmin: true })), ["nav-skills:Skills", "nav-memory:Memory", "nav-history:History", "nav-scripts:Scripts", "nav-changes:Changes",
-    "nav-help:Help", "settings:Settings"]);
-  assert.deepEqual(rows(places(undefined)).length, 5, "the admin places wait for the overview");
+  assert.match(html, /<aside id="sidebar" class="sidebar" aria-label="Bots and places">/);
+  assert.match(html, /<input id="sidebar-search"[^>]+type="search"[^>]+aria-label="Find a bot"/);
+  assert.match(html, /<button id="new-bot"[^>]*aria-label="New bot"/);
+  assert.doesNotMatch(html, /new-chat|chats-list|Other conversations|New conversation/);
+  assert.match(html, /<li class="bot-item bot-attention selected" data-bot-id="main"/);
+  assert.match(html, /title="Wingman, Main bot, Needs approval[^"]*"><svg class="bot-avatar face-waiting"/);
+  assert.equal(html.split('data-chat-id="' + waiting.chatId + '"').length, 2, "one entry point per bot");
+  const main = { id: "active", title: "A different request", status: "idle" };
+  const other = markup(Sidebar, { ...props, list: [main, ...list], selectedChatId: main.id });
+  assert.match(other, /id="nav-history" class="place-row has-dot" aria-label="History \(Needs you\)"/);
+  assert.equal(other.match(/data-bot-id=/g).length, 1);
+  assert.ok(!other.includes(waiting.chatId), "a second request adds no bot");
+  const history = markup(HistoryPage, { sessions: [{ id: "old", kept: true, title: '<img src=x onerror="alert(1)">' }],
+    list: [{ ...pending, sessionId: "reply", title: "Clear out last year's build folders under builds." }, main], bots: [] });
+  assert.match(history, /aria-label="Needs you"[^]*?data-work-id="[^"]+"[^]*?Clear out last year&#x27;s build folders under builds\.[^]*?Needs approval/);
+  assert.match(history, /aria-label="Pinned"[^]*?data-session-id="old"[^]*?aria-label="Unpin/);
+  assert.doesNotMatch(history, /<img/);
+  assert.match(history, /<span class="session-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
+  assert.match(html, /title="Tools" aria-label="Tools" aria-haspopup="menu" aria-expanded="false"/);
+
+  const task = { id: "t1", name: "Clean <b>Downloads</b>", enabled: false, schedule: "0 15 * * 5", lastStatus: "ok", newResults: 2 };
+  const bot = { id: "b1", name: "Inbox bot", enabled: true, schedule: null, runs: 0, recentRuns: [] };
+  const roster = markup(Sidebar, { ...props, list: [{ id: "reply", botId: "b1", status: "working", phase: "Reading messages" }],
+    bots: [bot], tasks: [task] });
+  assert.deepEqual([...roster.matchAll(/data-(bot|task)-id="(\w+)"/g)].map(match => match[2]), ["main", "b1"]);
+  assert.match(roster, /<nav class="bots-group" aria-label="Bots">/);
+  assert.match(roster, /data-bot-id="b1"[^]*?face-working[^]*?Reading messages/);
+  assert.match(roster, /aria-label="Inbox bot, Reading messages, Working"/);
+  assert.match(roster, /aria-label="Manage bots \(New task results\)"/);
+  const row = markup(ScheduleRow, { entry: { type: "task", item: task }, onAction: NOOP, onEdit: NOOP });
+  assert.match(row, /data-task-id="t1"/);
+  assert.match(row, /Clean &lt;b&gt;Downloads&lt;\/b&gt;[^]*?Paused[^]*?2 new results/);
+  assert.match(row, /Run now/);
+  // Frequent destinations stay visible. The Tools menu is checked open in the desktop smoke test.
+  const places = [...html.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)];
+  assert.deepEqual(places.map(([, id, label]) => [id, label]), [["nav-bots", "Manage bots"], ["nav-history", "History"], ["nav-help", "Help"], ["settings", "Settings"]]);
   assert.doesNotMatch(html, /nav-more|nav-menu|role="menu"|nav-icon|nav-browser/);
   // The place shown is marked; a chat row is not then.
   const onHistory = markup(Sidebar, { ...props, list, page: "history" });

@@ -1,10 +1,13 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon } from './Icons.jsx';
+import { Icon, IconButton } from './Icons.jsx';
+import { BotAvatar, SpeakingBot } from './BotAvatar.jsx';
+import { botPresence, botScheduleText, wingman } from './bots-view.js';
+import { describeSchedule } from './schedule-view.js';
 import { SidebarOpener } from './Sidebar.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
-import { Welcome } from './Welcome.jsx';
-import { BotBar, BotWelcome } from './BotChat.jsx';
+import { Greeting, Welcome } from './Welcome.jsx';
+import { BotBar } from './BotChat.jsx';
 import { Message } from './Message.jsx';
 import { Turn, Spinner } from './Turn.jsx';
 import { Markdown } from './Markdown.jsx';
@@ -16,7 +19,7 @@ import { mayTakeFocus } from './focus-policy.js';
 import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
-import { useCopied, useDismiss, usePreferences, RenameField, onMenuKeys } from './ui.jsx';
+import { useChange, useCopied, useMenu, usePreferences, RenameField, onMenuKeys, MenuItem } from './ui.jsx';
 import { DeleteChatPrompt } from './Dialogs.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { showsModelPicker } from './model-picker-view.js';
@@ -89,7 +92,7 @@ function earlierPart(group, turn) {
 
 // onRetry: Try again on the last message, when it is a failed request and
 // the chat is idle (null otherwise). onHelp: opens a Help topic.
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, needsUser, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -103,9 +106,9 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
-        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} />;
+        needsUser={active && needsUser} phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} />;
     })}
-    {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
+    {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} needsUser={needsUser} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
   </div>;
 });
 
@@ -135,18 +138,6 @@ function ContinuingChip({ continuation, onNewTask }) {
     <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
     <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
   </div>;
-}
-
-// Runs `effect` when `value` changes after mount (not for the value the view
-// mounted with: those hints were for an earlier showing of the chat, except
-// a message-box refill nobody was shown, which the view takes as it mounts).
-function useChange(value, effect) {
-  const first = useRef(value);
-  useEffect(() => {
-    if (value === first.current) return;
-    first.current = value;
-    effect(value);
-  }, [value]);
 }
 
 // A chat opened from History's search scrolls to the message with the most
@@ -205,49 +196,44 @@ function ComposerModel({ summary, providers, busy, unknownWindow, onUse, onManag
     onUse={(providerId, model) => onUse(providerId, model, summary?.id)} onError={onError} onManage={onManage} onSetWindow={onSetWindow} />;
 }
 
-// One menu that closes on Escape or a press outside it, giving focus back
-// to the button that opened it. Returns { open, setOpen, root, trigger }.
-function useMenu() {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  useDismiss(open, root, () => setOpen(false), { escape: true, returnTo: trigger });
-  return { open, setOpen, root, trigger };
-}
-
 // The header's "⋯" menu (board M4): Copy conversation, Pin, Rename,
 // Activity and diagnostics, Usage and Delete. A bot's chat has no Pin,
 // Rename or Delete: it stays with the bot.
 function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversation, onKeep, onRename, onToggleActivity, onOpenUsage, onDelete, onError }) {
-  const { open, setOpen, root, trigger } = useMenu();
+  const { open, setOpen, root, trigger, act, close } = useMenu();
   const [copied, setCopied] = useCopied();
+  const actions = useChatActions();
   const kept = summary?.kept === true;
-  const close = action => () => { setOpen(false); action(); };
   const copy = () => {
     const value = conversation();
-    if (!value) { setOpen(false); onError(new Error('There is nothing in this conversation to copy yet.')); return; }
+    if (!value) { close(); onError(new Error('There are no messages to copy yet.')); return; }
     copyText(value).then(() => setCopied('Copied'), onError);
   };
   return <div className="chat-menu-root" ref={root}>
-    <button ref={trigger} id="chat-menu-toggle" type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open}
-      aria-label="More for this chat" title="Copy, pin, rename, activity, usage and delete" onClick={() => setOpen(value => !value)}><Icon name="more" size={18} /></button>
-    {open && <div className="header-menu" role="menu" aria-label="This chat" onKeyDown={onMenuKeys}>
-      <button id="copy-conversation" type="button" role="menuitem" className="header-menu-item" onClick={copy}>
-        <Icon name={copied ? 'check' : 'copy'} size={16} /><span>{copied ? 'Copied' : 'Copy conversation'}</span></button>
-      {!bot && <button id="keep-conversation" type="button" role="menuitemcheckbox" aria-checked={kept} className="header-menu-item"
-        disabled={busy || !summary?.sessionId} onClick={close(() => onKeep(!kept))}>
-        <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Keeps it at the top of Chats and in History for good</small></span></button>}
-      {!bot && <button id="rename-chat" type="button" role="menuitem" className="header-menu-item" onClick={close(onRename)}>
-        <Icon name="pencil" size={16} /><span>Rename</span></button>}
+    <IconButton ref={trigger} id="chat-menu-toggle" icon="more" size={18} label="More bot actions" title="More actions"
+      aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} />
+    {open && <div className="header-menu" role="menu" aria-label="Bot actions" onKeyDown={onMenuKeys}>
+      <MenuItem id="copy-conversation" autoFocus onClick={copy}>
+        <Icon name={copied ? 'check' : 'copy'} size={16} /><span>{copied ? 'Copied' : 'Copy messages'}</span></MenuItem>
+      <MenuItem onClick={act(actions.newBot)}><Icon name="bot" size={16} />New bot</MenuItem>
+      {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'notebook'))}><Icon name="library" size={16} />Notebook</MenuItem>}
+      {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>}
+      {!bot && <MenuItem id="keep-conversation" role="menuitemcheckbox" aria-checked={kept}
+        disabled={busy || !summary?.sessionId} onClick={act(() => onKeep(!kept))}>
+        <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Keeps this work at the top of History</small></span></MenuItem>}
+      {!bot && <MenuItem id="rename-chat" onClick={act(onRename)}>
+        <Icon name="pencil" size={16} /><span>Rename in History</span></MenuItem>}
       <span className="header-menu-sep" role="separator" />
-      <button id="activity-toggle" type="button" role="menuitem" className="header-menu-item" aria-controls="activity" aria-expanded={activityOpen}
-        onClick={close(onToggleActivity)}><Icon name="pulse" size={16} /><span>Activity and diagnostics</span></button>
-      <button id="usage-item" type="button" role="menuitem" className="header-menu-item" onClick={close(onOpenUsage)}>
-        <Icon name="chart" size={16} /><span>Usage{showUsage && usage && <small>{usage} in this chat</small>}</span></button>
+      <MenuItem id="activity-toggle" aria-controls="activity" aria-expanded={activityOpen}
+        onClick={act(onToggleActivity)}><Icon name="pulse" size={16} /><span>Activity and diagnostics</span></MenuItem>
+      <MenuItem id="usage-item" onClick={act(onOpenUsage)}>
+        <Icon name="chart" size={16} /><span>Usage{showUsage && usage && <small>{usage} in this session</small>}</span></MenuItem>
+      {bot && <MenuItem className="header-menu-item bot-bar-close" disabled={busy} onClick={act(() => actions.closeChat(summary.id))}>
+        <Icon name="chat" size={16} /><span>End session<small>The bot keeps your messages and reports.</small></span></MenuItem>}
       {!bot && <>
         <span className="header-menu-sep" role="separator" />
-        <button id="delete-chat" type="button" role="menuitem" className="header-menu-item danger" disabled={busy} onClick={close(onDelete)}>
-          <Icon name="trash" size={16} /><span>Delete…</span></button>
+        <MenuItem id="delete-chat" className="header-menu-item danger" disabled={busy} onClick={act(onDelete)}>
+          <Icon name="trash" size={16} /><span>Delete…</span></MenuItem>
       </>}
     </div>}
   </div>;
@@ -263,37 +249,46 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
 function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
   onKeep, onSettle, onRename, onDelete, onToggleActivity, onToggleBrowser, onToggleArtifacts, onOpenUsage, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
+  const actions = useChatActions();
+  const profile = bot ?? wingman;
+  const presence = botPresence(profile, summary);
+  const subtitle = bot ? (presence.tone === 'idle' ? botScheduleText(bot, describeSchedule) : presence.sub) : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
   return <header className="chat-header">
     <SidebarOpener />
     <div className="chat-heading">
-      {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /><span className="sr-only">Bot: </span></span>}
+      <button type="button" className="bot-identity" onClick={() => actions.manageBot(profile.id, 'appearance')}
+        title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
-        ? <RenameField className="chat-rename header-rename" label="Chat name" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
-        : <h1 id="chat-title">{title}</h1>}
+        ? <RenameField className="chat-rename header-rename" label="History title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
+        : <div className="bot-title"><h1 id="chat-title">{profile.name}</h1>
+          {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
-      {settled && <span className="status-pill tone-settled" title="This chat is Done and in History. Sending a message brings it back to Chats.">Done</span>}
-      {summary?.admin === true && <span id="admin-session" className="admin-pill" title="This chat has an elevated PowerShell session. Commands still ask before they run.">
+      {settled && <span className="status-pill tone-settled" title="Saved in History. Send a message to continue.">Done</span>}
+      {summary?.admin === true && <span id="admin-session" className="admin-pill" title="PowerShell is running as administrator. Commands still ask before they run.">
         Admin session
         <button type="button" className="admin-close" onClick={onCloseAdmin} aria-label="Close admin session" title="Close admin session">×</button>
       </span>}
     </div>
     <div className="chat-tools">
       {!bot && !settled && canSettle(summary) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
-        onClick={() => onSettle(true)} title="Mark the work complete: the chat moves to History and a new chat opens">
+        onClick={() => onSettle(true)} title="Finish this task and save it in History">
         <Icon name="check" size={14} /> Done
       </button>}
+      <button type="button" className="header-button header-new-bot" aria-label="New bot" title="New bot" onClick={actions.newBot}>
+        <Icon name="plus" size={16} /><span>New bot</span></button>
       <button id="browser-toggle" type="button" className="header-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
-        aria-label="Browser" title={withShortcut("This chat's browser: watch Wingman work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
-        <Icon name="globe" size={16} /><span className="header-label" aria-hidden="true">Browser</span></button>
+        aria-label="Browser" title={withShortcut("Watch the bot work on a site or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
+        <Icon name="globe" size={19} /></button>
       {onToggleRdp && <button id="rdp-toggle" type="button" className="header-button" onClick={onToggleRdp} aria-pressed={rdpOpen}
         aria-label={rdpActive ? 'RDP · Remote Desktop session active' : 'RDP · Remote Desktop'} title="Remote Desktop (RDP) with CAC sign-in">
-        <Icon name="monitor" size={16} /><span className="header-label" aria-hidden="true">RDP</span>{rdpActive && <span className="rdp-dot" />}</button>}
-      {artifacts > 0 && <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
-        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat, beside it">
-        <Icon name="doc" size={16} /><span className="header-label" aria-hidden="true">Files</span><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
+        <Icon name="monitor" size={19} />{rdpActive && <span className="rdp-dot" />}</button>}
+      <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
+        aria-label={artifacts ? `Files (${artifacts})` : 'Files'} title="Files from this bot">
+        <Icon name="folder" size={19} />{artifacts > 0 && <span className="artifact-count" aria-hidden="true">{artifacts}</span>}</button>
+      <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={section => actions.manageBot(profile.id, section)} />
       <ChatMenu bot={bot} summary={summary} busy={busy} usage={usage} showUsage={showUsage} activityOpen={activityOpen} conversation={conversation}
         onKeep={onKeep} onRename={() => setRenaming(true)} onToggleActivity={onToggleActivity} onOpenUsage={onOpenUsage} onDelete={onDelete} onError={onError} />
       <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
@@ -408,7 +403,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   };
   const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (text, attachmentIds) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, text, attachmentIds); };
-  const empty = chat.entries.length === 0;
+  const empty = !chat.entries.length && !busy && !waiting;
+  const start = text => setDraft({ text, nonce: Date.now() });
   // Up-arrow recall reads the sent messages when it is used (lazily, like
   // conversationText), not on every streamed frame.
   const entries = useRef(chat.entries);
@@ -434,15 +430,15 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />
     </ErrorBoundary>
     {deleting && <DeleteChatPrompt title={title} onCancel={() => setDeleting(false)} onDelete={() => { setDeleting(false); actions.deleteChat(chat.id); }} />}
-    {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
-    <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
+    <div className={empty ? 'chat-body landing' : 'chat-body'}>
+    <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Messages">
       <div className="conversation-inner">
         {summary?.background && <div className="background-banner" role="status">
           <span className="spinner" aria-hidden="true" />
-          <span>This chat is finishing its task in the background, from before Wingman restarted or its window closed. It opens here when the task ends; Stop ends it now.</span>
+          <span>The bot is finishing work started before this window opened. The result will appear here. Select Stop to cancel.</span>
         </div>}
         {settled && !busy && <div className="done-banner" role="status">
-          <span>This chat is Done and in History. Send a message to bring it back to Chats.</span>
+          <span>This work is in History. Send a message to continue.</span>
         </div>}
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
@@ -451,21 +447,21 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
             <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
           </span>
         </div>}
-        {empty && !busy && !waiting && (bot
-          ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
-          : <Welcome overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={text => setDraft({ text, nonce: Date.now() })}
-            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
+        {empty && <Greeting bot={bot} />}
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
+        <SpeakingBot.Provider value={bot?.id}>
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
+          needsUser={Boolean(chat.prompt || summary?.browserWait || summary?.browserPaused)} onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
           onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
+        </SpeakingBot.Provider>
         </ErrorBoundary>
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <ErrorBoundary area="prompt"><PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} /></ErrorBoundary>}
       </div>
     </div>
+    <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
     <footer className="chat-footer">
       {!atBottom && <button type="button" className="jump-latest" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
       <PlanPanel plan={chat.plan} busy={busy} />
@@ -474,7 +470,6 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
       <div id="status" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'} aria-hidden={activeTurn ? 'true' : undefined}>{phaseText}</div>
       {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
       <div className="composer-dock">
-        <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
         <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} answering={Boolean(chat.prompt)} commands={chat.commands} sentHistory={sentHistory} saved={savedDraft}
           onUnsent={(text, attached) => actions.restoreUnsent(chat.id, text, attached)}
           onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
@@ -488,5 +483,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
             onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />
       </div>
     </footer>
+    {empty && <Welcome bot={bot} overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={start}
+      onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />}
+    </div>
   </main>;
 });

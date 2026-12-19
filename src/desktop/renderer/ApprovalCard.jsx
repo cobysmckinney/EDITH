@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CloseButton } from './Icons.jsx';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
 import { SettingsLink } from './ui.jsx';
@@ -179,7 +180,7 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
       <div><h2 id="prompt-title">Always allow this?</h2>
         <p>{view.effect ? view.effect.what : view.description || view.tool}</p></div>
     </header>
-    <p id="always-scope" className="always-scope">Wingman will stop asking from now on, in every chat, for {view.alwaysScope || 'this'}.
+    <p id="always-scope" className="always-scope">All bots will stop asking for {view.alwaysScope || 'this'}.
       Anything else still asks. You can remove the rule any time in <SettingsLink tab="permissions" />.</p>
     <div className="prompt-actions">
       <button id="always-back" ref={backRef} type="button" className="outline-button" onClick={onBack}>Back</button>
@@ -207,7 +208,7 @@ function AskCard({ prompt, onAnswer }) {
         <span className="prompt-icon" aria-hidden="true">?</span>
         <div><h2 id="prompt-title">{prompt.title || 'Wingman asks'}</h2>
           <p id="prompt-label" className="ask-question">{typeof prompt.label === 'string' ? prompt.label : ''}</p></div>
-        <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
+        <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
       </header>
       {items.length > 0 && <div className="choices" role="group" aria-label="Choices">
         {items.map(item => <button type="button" className="choice" key={item.key} aria-disabled={!armed}
@@ -237,7 +238,7 @@ function QuestionCard({ prompt, onAnswer }) {
       <header className="prompt-head">
         <div><h2 id="prompt-title">{prompt.title || 'Wingman needs an answer'}</h2>
           {prompt.label && <p id="prompt-label">{prompt.label}</p>}</div>
-        <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
+        <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
       </header>
       {prompt.kind === 'choice' && <div className="choices" role="group" aria-label={prompt.title || 'Choices'}>
         {(Array.isArray(prompt.items) ? prompt.items : []).map((item, index) => <button ref={index === 0 ? first : null} type="button" className="choice"
@@ -268,12 +269,11 @@ function PlanCard({ prompt, onAnswer }) {
         <p>Read-only so far. Nothing has changed.</p></div>
     </header>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
-    <p id="prompt-description" className="always-scope">Approving switches <strong>this chat only</strong> to {MODE_NAMES.auto.label}, and Wingman carries the plan out now.
-      Other chats are not affected.</p>
+    <p id="prompt-description" className="always-scope">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Wingman will carry out the plan now.</p>
     <div className="prompt-actions">
       <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Change the plan</button>
       <button id="confirm" ref={approveRef} type="button" className="primary-button" aria-disabled={!armed} aria-describedby="prompt-description"
-        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this chat</button>
+        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this session</button>
     </div>
   </section>;
 }

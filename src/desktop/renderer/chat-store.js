@@ -55,6 +55,7 @@ export function createStore() {
   return {
     chats: {},            // chatId -> chat state
     list: [],             // ChatSummary[] from chats:status, in order
+    draftRevision: 0,     // unsent input can arrive after switching bots
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
@@ -385,7 +386,7 @@ export function hydrateChat(chat, snapshot, now = Date.now()) {
   let next = { ...createChat(chat.id), reasoning: chat.reasoning, conversation: chat.conversation };
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
-    next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+    next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages are hidden.', at: now }]);
     // What is left of that run is still one turn: its steps belong to it
     // and its end settles them.
     if (beginsInsideRun(events)) next = startTurn(next, { seq: 'trimmed' }, now, true);
@@ -431,7 +432,9 @@ function addGlobalActivity(store, event, now) {
 function updateChat(store, chatId, update) {
   const chat = store.chats[chatId] ?? createChat(chatId);
   const next = update(chat);
-  return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
+  if (next === chat) return store;
+  const draftRevision = store.draftRevision + Number(chat.restoreInput !== next.restoreInput);
+  return { ...store, draftRevision, chats: { ...store.chats, [chatId]: next } };
 }
 
 // Routes one event from window.wingman.chats.onEvent.
@@ -589,26 +592,6 @@ export function chatStatusView(summary) {
   return view;
 }
 
-// A sidebar row's second line: what it is doing (or Pinned), then its age;
-// 'Idle' when it has neither. view: chatStatusView.
-export function chatRowLine(summary, view, time = '') {
-  const doing = view.detail || view.label || (summary?.kept === true ? 'Pinned' : '');
-  return doing || time ? { doing, time } : { doing: 'Idle', time: '' };
-}
-
-// A sidebar row's accessible name (#759): its title and line in the order
-// they show ("Inbox digest, needs your answer, 5m"), then what only its icon
-// says (its status beside a step it is on, or that it is pinned), so the
-// status is not only a mark that a screen reader skips.
-export function chatRowName(summary, view, time = '') {
-  const lower = text => (text ? text.charAt(0).toLowerCase() + text.slice(1) : '');
-  const line = chatRowLine(summary, view, time);
-  const parts = [chatTitle(summary), view.detail ? line.doing : lower(line.doing), line.time];
-  if (view.detail) parts.push(lower(view.label));
-  if (summary?.kept === true && line.doing !== 'Pinned') parts.push('pinned');
-  return parts.filter(Boolean).join(', ');
-}
-
 // What a working chat says while the user has one of its browser tabs
 // (Take over, #848), in its status line and its sidebar row; the Browser
 // panel says the same in its own words under the page.
@@ -627,7 +610,7 @@ export const undoShowsChat = notice => !notice?.byWingman;
 
 export function chatTitle(summary) {
   const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
-  return (title || 'New chat').slice(0, MAX_TITLE);
+  return (title || 'Wingman').slice(0, MAX_TITLE);
 }
 
 // "now", "5m", "3h", "Yesterday", or a short date.
@@ -785,18 +768,7 @@ export function approvalView(prompt) {
   };
 }
 
-// Chats that wait on the user, most urgent first: an approval or question,
-// then a problem, then a finished result not looked at yet.
-// What waits on the user: an approval or answer, then a problem. A result
-// not yet read (done) is not waiting: it shows its check in Chats.
-// A chat whose browser waits on the user (a hand-off, a page's dialog, a
-// certificate to choose: withBrowserWaits) waits like an approval.
-const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
-const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status) || Boolean(summary.browserWait);
-const urgency = (summary) => (summary.browserWait ? 0 : ATTENTION_ORDER[summary.status]);
-// Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
 
 // The chats' summaries with what each one's browser waits on the user for
 // (browserWait), from the browser's state (browser-panel-view.js:
@@ -813,21 +785,10 @@ export function withBrowserWaits(list, waiting, paused = []) {
   });
 }
 
-// How many open chats wait on the user (the sidebar's Needs you, and bots'
-// chats that wait), for the "Show sidebar" buttons.
-export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
-
-// The sidebar's chat bands (boards M1, M2): Needs you (waiting on the user,
-// most urgent first) and Chats (every other chat, pinned first, then newest;
-// a working chat shows its spinner and an unread result its check there).
-// A Done chat is in neither: it is in History (#748).
-const byPinnedThenNewest = (a, b) => (Number(b.kept === true) - Number(a.kept === true)) || byNewest(a, b);
-export function sidebarSections(list) {
-  const inChats = list.filter(summary => !summary.settled);
-  const attention = inChats.filter(needsAttention).sort(byUrgency);
-  const chats = inChats.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
-  return { attention, chats };
-}
+// All requests for the sidebar opener, including browser handoffs.
+// Unread results have their own indicator.
+export const waitingOnUser = list => list.filter(item => !item.settled &&
+  (item.status === 'awaiting_approval' || item.status === 'error' || item.browserWait)).length;
 
 // A chat that waits for the user's approval or answer, said in one line for
 // a place where the chats are out of sight (the browser has the whole pane):
@@ -838,9 +799,9 @@ export function awaitingUserNotice(list, selectedChatId, bots = null) {
   const summary = waiting.find(item => item.id === selectedChatId) ?? waiting[0];
   if (!summary) return null;
   const wants = summary.promptKind && summary.promptKind !== 'confirm' ? 'your answer' : 'your approval';
-  if (summary.id === selectedChatId) return { chatId: summary.id, text: `This chat is waiting for ${wants}.` };
+  if (summary.id === selectedChatId) return { chatId: summary.id, text: `Waiting for ${wants}.` };
   const bot = summary.botId && Array.isArray(bots) ? bots.find(item => item.id === summary.botId) : null;
-  return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
+  return { chatId: summary.id, text: `${bot?.name || chatTitle(summary)} needs ${wants}.` };
 }
 
 // A chat can be marked Done once it has a conversation and is not working

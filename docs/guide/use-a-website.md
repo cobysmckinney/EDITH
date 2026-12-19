@@ -10,7 +10,7 @@ Name the site and the task:
 On the supplier portal, download last month's invoices and list their totals.
 ```
 
-Wingman opens the page in the chat's browser. **Browser** in the chat's header shows it in the panel beside the chat, where you can watch it click and type.
+Wingman opens the page in the bot's browser. **Browser** in the bot's header shows it in the panel beside the messages, where you can watch it click and type.
 
 ## Take over
 
@@ -24,7 +24,7 @@ Sign in to a site in Wingman's browser once and Wingman can work there next time
 
 ## Good to know
 
-- Each chat has its own tabs. A chat never sees another chat's tabs.
+- Each session has separate tabs. Signing in to a site applies to all bots.
 - Bots and scheduled tasks that the open desktop app runs use the browser too, in tabs of their own that close when the run ends.
 - The browser exists only in the desktop app, not in the terminal.
 

@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { CloseButton, IconButton } from './Icons.jsx';
+import { useMinute } from './ui.jsx';
 import { readSnooze, snoozeFor, updateLine } from './updates-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
 const api = window.wingman;
 
 export const UPDATE_SNOOZE_KEY = 'wingman.updateSnooze';
-// How often the line looks at the clock again: it grows more insistent by the day.
-const CLOCK_MS = 60 * 60 * 1000;
 
 // One update line at the foot of the sidebar (#736, board M7), in place of
 // the bar above the conversation: a release ready to start (Restart), one
@@ -19,18 +19,16 @@ const CLOCK_MS = 60 * 60 * 1000;
 // onBeforeRestart() saves what the next window brings back and returns it
 // for Restart to hand to main (restart-restore.js).
 // now and snooze: for tests; otherwise the clock and the stored snooze.
-export function UpdateLine({ view, onStatus, onError, onBeforeRestart, now: fixedNow, snooze: fixedSnooze }) {
-  const [clock, setClock] = useState(() => Date.now());
+export function UpdateLine({ view, onExpand, onStatus, onError, onBeforeRestart, now: fixedNow, snooze: fixedSnooze }) {
+  const clock = useMinute();
   const [snooze, setSnooze] = useState(() => fixedSnooze ?? readSnooze(readStoredText(UPDATE_SNOOZE_KEY)));
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (fixedNow !== undefined) return undefined;
-    const timer = setInterval(() => setClock(Date.now()), CLOCK_MS);
-    return () => clearInterval(timer);
-  }, []);
   const now = fixedNow ?? clock;
   const line = updateLine(view, { now, snooze });
   if (!line) return null;
+  if (onExpand) return <div className="update-compact" role="status">
+    <IconButton icon="download" label={`${line.title}. ${line.detail}. Show update`} onClick={onExpand} />
+  </div>;
   const dismiss = () => {
     const next = snoozeFor(line, Date.now());
     writeStoredText(UPDATE_SNOOZE_KEY, JSON.stringify(next));
@@ -51,6 +49,6 @@ export function UpdateLine({ view, onStatus, onError, onBeforeRestart, now: fixe
     </span>
     {line.state === 'ready' && <button type="button" className="primary-button small-button" onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart'}</button>}
     {line.state === 'needs-admin' && <button type="button" className="outline-button small-button" onClick={install} disabled={busy}>Install…</button>}
-    {line.dismissible && <button type="button" className="icon-button update-line-dismiss" onClick={dismiss} aria-label="Remind me in 3 days" title="Remind me in 3 days">×</button>}
+    {line.dismissible && <CloseButton className="update-line-dismiss" label="Remind me in 3 days" onClick={dismiss} />}
   </div>;
 }

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanelHead } from './PanelHead.jsx';
-import { ToastBar, WaitingBar } from './BrowserPanel.jsx';
 import { Icon } from './Icons.jsx';
 import { disconnectNotice, matchingHosts } from './remote-desktop-view.js';
 import { useStage } from './use-stage.js';
@@ -51,7 +50,7 @@ function Display({ chatId, view }) {
       </div>
     </div>
     <p className="rdp-foot">{small && !covered ? 'Enlarge the window or expand the panel to show the desktop.' :
-      'You control this desktop. Hiding it keeps the connection open. Switching chats disconnects it.'}</p>
+      'You control this desktop. Hiding it keeps the connection open. Switching bots or opening other work disconnects it.'}</p>
   </>;
 }
 
@@ -120,7 +119,7 @@ function Connect({ chatId, hosts, view }) {
 
 function RemoteTask({ hosts, address, onAsk }) {
   const matches = matchingHosts(hosts, address);
-  if (matches.length > 1) return <div className="rdp-work"><span>Several hosts use this address. Name the inventory host in chat to request a task.</span></div>;
+  if (matches.length > 1) return <div className="rdp-work"><span>Several hosts use this address. Include the inventory host name in your request.</span></div>;
   const [host] = matches;
   if (!host) return <div className="rdp-work">
     <span>To run commands separately, set up this computer in Wingman’s inventory.</span>
@@ -132,7 +131,7 @@ function RemoteTask({ hosts, address, onAsk }) {
   </div>;
 }
 
-export function RemoteDesktopPanel({ head, chatId, view, onAsk, waiting, onShowChat, toast, onDismissToast, onError, refresh }) {
+export function RemoteDesktopPanel({ head, chatId, view, onAsk, onError, refresh }) {
   const [hosts, setHosts] = useState(null);
   useEffect(() => {
     if (!chatId) return undefined;
@@ -142,9 +141,7 @@ export function RemoteDesktopPanel({ head, chatId, view, onAsk, waiting, onShowC
   }, [chatId, refresh]);
   const open = isSessionOpen(view);
   return <section id="rdp-panel" className="browser-panel rdp-panel" aria-label="Remote Desktop">
-    <PanelHead head={head} scope={open ? view.address : 'This chat’s remote desktop'} />
-    <ToastBar text={toast} onDismiss={onDismissToast} />
-    <WaitingBar waiting={waiting} onShowChat={onShowChat} />
+    <PanelHead head={head} scope={open ? view.address : 'Remote Desktop'} />
     {open ? <Desktop key={view.id} chatId={chatId} view={view} onError={onError} /> : <Connect chatId={chatId} hosts={hosts ?? []} view={view} />}
     {view?.phase === 'signed-in' && hosts && <RemoteTask hosts={hosts} address={view.address} onAsk={onAsk} />}
   </section>;

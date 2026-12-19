@@ -12,7 +12,7 @@ Type `/learn` and say what to learn from:
 /learn how I just filed that expense report
 ```
 
-The source can be a folder of documents, one document (text, PDF, Word, Excel, PowerPoint), a web page, a procedure you describe in the chat, or what you just did together. On the Skills page, **Learn from documents** starts the same command.
+The source can be a folder of documents, one document (text, PDF, Word, Excel, PowerPoint), a web page, a procedure you describe in a message, or what you just did together. On the Skills page, **Learn from documents** starts the same command.
 
 Wingman reads the source one document at a time and saves one skill per procedure. Each skill keeps the source's order, roles, thresholds and approvals, and where the source says someone must approve, the skill stops and asks. Nothing the source does not say is added.
 

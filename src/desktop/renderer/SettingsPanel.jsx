@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow } from './ui.jsx';
+import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import { useBotProfiles } from './BotAvatar.jsx';
+import { Icon, IconButton } from './Icons.jsx';
+import { Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect } from './ui.jsx';
 import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
@@ -14,6 +15,7 @@ import { SETTINGS_TABS, settingsTab, tabAfterKey } from './settings-tabs.js';
 import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
 import { MODE_NAMES } from '../../approval-wording.js';
+import { FIRST_RUN_MODES, modeSettings } from './first-run-view.js';
 
 const api = window.wingman;
 
@@ -24,6 +26,19 @@ const api = window.wingman;
 // The rail: two tab lists, the plain one and Advanced under a divider. The
 // arrow keys, Home and End move along both as one (tabAfterKey).
 function SettingsTabs({ tab, onTab }) {
+  const rail = useRef(null);
+  const [orientation, setOrientation] = useState('vertical');
+  // The rail becomes a horizontal strip in a narrow pane. Keep the current
+  // section in sight after a resize without scrolling the settings form.
+  useLayoutEffect(() => {
+    const nav = rail.current;
+    const observer = new ResizeObserver(() => {
+      setOrientation(getComputedStyle(nav.firstElementChild).flexDirection === 'row' ? 'horizontal' : 'vertical');
+      nav.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [tab]);
   const select = id => () => onTab(id);
   const move = event => {
     const next = tabAfterKey(tab, event.key);
@@ -37,10 +52,10 @@ function SettingsTabs({ tab, onTab }) {
       aria-selected={tab === id} aria-controls={`settings-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={select(id)}>
       <Icon name={icon} size={15} /> {label}
     </button>);
-  return <nav className="settings-tabs" aria-label="Settings sections" onKeyDown={move}>
-    <div role="tablist" aria-orientation="vertical" aria-label="Settings">{tabs('plain')}</div>
+  return <nav ref={rail} className="settings-tabs" aria-label="Settings sections" onKeyDown={move}>
+    <div role="tablist" aria-orientation={orientation} aria-label="Settings">{tabs('plain')}</div>
     <div className="settings-rail-sep" aria-hidden="true">Advanced</div>
-    <div role="tablist" aria-orientation="vertical" aria-label="Advanced settings">{tabs('advanced')}</div>
+    <div role="tablist" aria-orientation={orientation} aria-label="Advanced settings">{tabs('advanced')}</div>
   </nav>;
 }
 
@@ -92,11 +107,9 @@ function BackgroundToggle() {
 // Asks first). Plans first is chosen per chat, in its message box.
 function NewChatMode({ confirmTools, commit }) {
   const mode = confirmTools ? 'ask' : 'auto';
-  return <SettingRow setting="CONFIRM_TOOLS" label="New chats start in" description={`${MODE_NAMES[mode].description} Each chat can change it from the message box, where Plans first is too.`}>
-    <select id="new-chat-mode" value={mode} onChange={event => commit({ confirmTools: event.target.value === 'ask' })} aria-label="New chats start in">
-      {['ask', 'auto'].map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
-    </select>
-  </SettingRow>;
+  return <SettingSelect id="new-chat-mode" setting="CONFIRM_TOOLS" label="Default approval mode"
+    description={`${MODE_NAMES[mode].description} You can switch modes, including Plans first, below the message box.`}
+    value={mode} onChange={id => commit(modeSettings(id))} choices={FIRST_RUN_MODES.map(({ id, label }) => [id, label])} />;
 }
 
 // Asking and safety (board M6): how much a new chat asks, and the rules
@@ -116,54 +129,45 @@ function SafetySettings({ values, commit, onTab }) {
   </>;
 }
 
-// General's Chats group: the window's own preferences (boards M2, M4),
-// saved apart from the config (idle chats becoming Done, usage figures),
-// then the chats' settings in the config.
-function ChatsSettings({ values, commit, preferences, onPreferences, onError, onEditGuidance }) {
+// Window preferences and settings for working with a bot.
+function WorkSettings({ values, commit, preferences, onPreferences, onError, onEditGuidance }) {
   const save = changes => { onPreferences(changes).catch(onError); };
   const windowPreferences = Boolean(preferences && onPreferences);
-  return <SettingsGroup title="Chats">
+  return <SettingsGroup title="Messages and History">
     {windowPreferences && <>
-      <SettingRow label="Mark idle chats Done" description="After this many days without a message the chat moves to History. Never while a chat is working, waiting for you, or pinned.">
-        <select id="auto-done-days" value={preferences.autoDoneDays} onChange={event => save({ autoDoneDays: Number(event.target.value) })} aria-label="Mark idle chats Done">
-          {AUTO_DONE_LABELS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}
-        </select>
-      </SettingRow>
-      <Toggle id="model-done" label="Wingman may mark finished chats Done" description="When Wingman finishes what you asked, the chat moves to History after you have read the reply and left the chat. Never a pinned chat, or one working or waiting for you."
+      <SettingSelect id="auto-done-days" label="Mark idle work Done" description="Move idle work to History. Pinned work, running tasks and requests waiting for you stay open."
+        value={preferences.autoDoneDays} onChange={days => save({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
+      <Toggle id="model-done" label="Let Wingman mark finished work Done" description="After you read the reply and leave, Wingman can move completed work to History. Pinned work stays open."
         checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
-      <Toggle label="Show usage and cost" description="Tokens and cost under each reply and in the chat's menu. Settings, Usage always has the full report."
+      <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu. The full report stays in Usage."
         checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
     </>}
-    <Toggle setting="AGENTS_ENABLED" label="Follow this folder's instruction file" description="When a chat works in a folder with an AGENTS.md file, Wingman follows the instructions in it."
+    <Toggle setting="AGENTS_ENABLED" label="Follow this folder's instruction file" description="Read the folder’s AGENTS.md for instructions when present."
       checked={values.agentsEnabled} onChange={value => commit({ agentsEnabled: value })} />
-    <SettingRow label="Instruction file" description="Opens this folder's AGENTS.md in the current chat.">
+    <SettingRow label="Instruction file" description="Edit this folder’s AGENTS.md with the selected bot.">
       <button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit</button>
     </SettingRow>
-    <Toggle setting="RECOVERY_ENABLED" label="Save progress so interrupted work can continue" description="Wingman saves checkpoints while it works, so a task cut off by a crash or a restart can be resumed."
+    <Toggle setting="RECOVERY_ENABLED" label="Save progress so interrupted work can continue" description="Resume from a checkpoint after a crash or restart."
       checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
-    {values.maxWorkingChats !== undefined && <SettingRow setting="MAX_WORKING_CHATS" label="Chats working at once" description="How many chats may run a task at the same time. Each one uses the model and may use the computer.">
-      <select value={values.maxWorkingChats} onChange={event => commit({ maxWorkingChats: Number(event.target.value) })} aria-label="Chats working at once">
-        {MAX_WORKING_CHOICES.map(count => <option key={count} value={count}>{count}</option>)}
-      </select>
-    </SettingRow>}
+    {values.maxWorkingChats !== undefined && <SettingSelect setting="MAX_WORKING_CHATS" label="Concurrent tasks"
+      description="Limit how many requests your bots can work on at once. Each uses the model and may use the computer."
+      value={values.maxWorkingChats} onChange={count => commit({ maxWorkingChats: Number(count) })} choices={MAX_WORKING_CHOICES} />}
   </SettingsGroup>;
 }
 
-const ON_CLOSE_LABELS = { ask: 'Ask each time', background: 'Keep them working in the background', stop: 'Stop them and quit' };
+const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep them working in the background'], ['stop', 'Stop them and quit']];
 
 // The window: what closing it does, notifications, sleep and sign-in.
 // These also change while chats are working.
 function WindowSettings({ values, commit }) {
   return <SettingsGroup title="Window">
-    <SettingRow setting="ON_CLOSE" label="When you close the window while chats work" description="In the background they finish without a window, and Wingman closes when the last one ends.">
-      <select value={values.onClose} onChange={event => commit({ onClose: event.target.value })} aria-label="When you close the window while chats work">
-        {Object.entries(ON_CLOSE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-    </SettingRow>
-    <Toggle setting="NOTIFY_CHATS" label="Tell me when a chat finishes or needs me" description="While Wingman is not in front: flashes the taskbar and shows a notification with the chat's name."
+    <SettingSelect setting="ON_CLOSE" label="When you close the window during a task"
+      description="In the background they finish without a window, and Wingman closes when the last one ends."
+      value={values.onClose} onChange={onClose => commit({ onClose })} choices={ON_CLOSE_LABELS} />
+    <Toggle setting="NOTIFY_CHATS" label="Tell me when a bot finishes or needs me" description="When Wingman is in the background, flash the taskbar and show a notification."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
-    <Toggle setting="KEEP_AWAKE" label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'WINGMAN_KEEP_AWAKE'} in the environment Wingman was started with.` : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+    <Toggle setting="KEEP_AWAKE" label="Keep the PC awake during tasks" disabled={values.keepAwakeFromEnvironment}
+      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'WINGMAN_KEEP_AWAKE'} in the environment Wingman was started with.` : 'Prevents sleep during active and scheduled tasks. The screen may still turn off and lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
     <BackgroundToggle />
   </SettingsGroup>;
@@ -172,7 +176,7 @@ function WindowSettings({ values, commit }) {
 // General (board M6): appearance, chats, the window, bots and dictation.
 function GeneralSettings({ values, commit, onEditGuidance, preferences, onPreferences, onError }) {
   return <>
-    <ChatsSettings values={values} commit={commit} preferences={preferences} onPreferences={onPreferences} onError={onError} onEditGuidance={onEditGuidance} />
+    <WorkSettings values={values} commit={commit} preferences={preferences} onPreferences={onPreferences} onError={onError} onEditGuidance={onEditGuidance} />
     {values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Bots and scheduled tasks">
       <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks and bots" disabled={values.runsDisabled}
@@ -185,15 +189,13 @@ function GeneralSettings({ values, commit, onEditGuidance, preferences, onPrefer
 // Advanced, Learning details: whether Wingman learns from finished work.
 function LearningSettings({ values, commit }) {
   return <SettingsGroup title="Learning" description="What Wingman learned is on the Skills, Memory and Bots pages, where you can review or undo it.">
-    {values.learningMode && <SettingRow setting="LEARNING" label="Learn from my work" description="After multi-step tasks Wingman saves reusable skills and lasting facts as memories, and a bot updates its notebook from your chats with it.">
-      <select value={values.learningMode} onChange={event => commit({ learningMode: event.target.value })} aria-label="Learn from my work">
-        {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-    </SettingRow>}
+    {values.learningMode && <SettingSelect setting="LEARNING" label="Learn from my work"
+      description="After multi-step tasks Wingman saves reusable skills and lasting facts as memories, and specialists update their notebooks from your messages."
+      value={values.learningMode} onChange={learningMode => commit({ learningMode })} choices={Object.entries(LEARNING_MODE_LABELS)} />}
   </SettingsGroup>;
 }
 
-const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => [index + 1, index + 1]);
 const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
 const TEXT_SIZES = [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['larger', 'Larger']];
 
@@ -207,12 +209,15 @@ function Steps({ label, choices, value, onChoose }) {
 // Appearance (#747, board M6): the theme, saved with the window's
 // preferences, and the text size, which is the window's zoom level.
 export function Appearance({ preferences, onPreferences, textSize, onTextSize, onError }) {
+  const { animate, setAnimate } = useBotProfiles();
   if (!preferences || !onPreferences) return null;
   const between = textSize && !textSize.size ? ` Now ${textSize.percent}%.` : '';
   return <SettingsGroup title="Appearance">
     <SettingRow label="Theme" description={preferences.theme === 'system' ? 'Follows your computer’s light or dark setting.' : ''}>
       <Steps label="Theme" choices={THEMES} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme }).catch(onError)} />
     </SettingRow>
+    <Toggle id="animate-bots" label="Animate bot avatars" description="Eyes move while bots work. Reduced motion on your computer keeps them still."
+      checked={animate} onChange={setAnimate} />
     {onTextSize && <SettingRow label="Text size" description={`Also Ctrl+= and Ctrl+-.${between}`}>
       <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={size => onTextSize(size).catch(onError)} />
     </SettingRow>}
@@ -224,13 +229,12 @@ const AUTO_DONE_LABELS = [[0, 'Never'], [1, 'After 1 day'], [3, 'After 3 days'],
 
 function ContextSettings({ values, saved, commit }) {
   return <>
-    <SettingsGroup title="Long conversations">
-      <SettingRow setting="COMPACTION" label="When a conversation gets long" description="How older messages are kept within the model's limit.">
-        <select value={values.compaction} onChange={event => commit({ compaction: event.target.value })} aria-label="When a conversation gets long">
-          <option value="model">Summarize with the model</option>
-          <option value="deterministic">Keep a plain record</option>
-        </select>
-      </SettingRow>
+    <SettingsGroup title="Message history">
+      <SettingSelect setting="COMPACTION" label="When messages fill the context window" description="How older messages are kept within the model's limit."
+        value={values.compaction} onChange={compaction => commit({ compaction })}>
+        <option value="model">Summarize with the model</option>
+        <option value="deterministic">Keep a plain record</option>
+      </SettingSelect>
       <SettingRow setting="CONTEXT_TOKENS" label="Context window" description="In tokens, if you know your model's limit. Empty uses a character budget.">
         <TextSetting inputMode="numeric" className="short-input" value={values.contextTokens} saved={saved.contextTokens}
           onCommit={value => commit({ contextTokens: value })} placeholder="200000" aria-label="Context window" />
@@ -253,14 +257,12 @@ function ContextSettings({ values, saved, commit }) {
 function WebSettings({ values, saved, commit }) {
   const needsKey = ['brave', 'tavily'].includes(values.searchProvider);
   return <SettingsGroup title="Web search" description="Where web_search looks things up. Pages are read directly either way.">
-    <SettingRow setting="SEARCH_PROVIDER" label="Search provider">
-      <select value={values.searchProvider} onChange={event => commit({ searchProvider: event.target.value })} aria-label="Search provider">
-        <option value="duckduckgo">DuckDuckGo (no key needed)</option>
-        <option value="brave">Brave Search API</option>
-        <option value="tavily">Tavily</option>
-        <option value="searxng">SearXNG (your instance)</option>
-      </select>
-    </SettingRow>
+    <SettingSelect setting="SEARCH_PROVIDER" label="Search provider" value={values.searchProvider} onChange={searchProvider => commit({ searchProvider })}>
+      <option value="duckduckgo">DuckDuckGo (no key needed)</option>
+      <option value="brave">Brave Search API</option>
+      <option value="tavily">Tavily</option>
+      <option value="searxng">SearXNG (your instance)</option>
+    </SettingSelect>
     {needsKey && <SettingRow setting="SEARCH_API_KEY" label="API key" description={values.searchKeyConfigured ? 'A key is saved. Enter a new one to replace it.' : 'Saved when you leave the field.'}>
       <TextSetting secret value="" saved="" onCommit={value => commit({ searchKey: value, searchProvider: values.searchProvider })}
         placeholder={values.searchKeyConfigured ? 'Saved' : 'Provider key'} aria-label="Search API key" />
@@ -329,8 +331,8 @@ function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
       {typeof item?.note === 'string' && item.note && <span className="rule-note">{item.note}</span>}
     </div>
     {onMove && detail?.id && <div className="rule-order">
-      <button type="button" className="icon-button" disabled={first} onClick={() => onMove(index, 'up', detail.id)} aria-label="Move up" title="Move up">↑</button>
-      <button type="button" className="icon-button" disabled={last} onClick={() => onMove(index, 'down', detail.id)} aria-label="Move down" title="Move down">↓</button>
+      <IconButton label="Move up" disabled={first} onClick={() => onMove(index, 'up', detail.id)}>↑</IconButton>
+      <IconButton label="Move down" disabled={last} onClick={() => onMove(index, 'down', detail.id)}>↓</IconButton>
     </div>}
     <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => onRemove(index, detail?.id)}>Remove</ConfirmButton>
   </div>;
@@ -360,7 +362,7 @@ function Permissions({ onError }) {
     {ordered.length > 0 && <p className="rule-section-head">Allow and ask: checked from the top, the first match decides</p>}
     {ordered.map((entry, position) => row(entry, position, ordered))}
     {others.map((entry, position) => row(entry, position, others))}
-    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, each chat's mode decides: Asks first, Works on its own or Plans first.</p>}
+    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. The approval mode you choose below the message box applies until you add a rule.</p>}
     {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
   </SettingsGroup>;
 }
@@ -400,38 +402,36 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, onBeforeRestart, updateStatus, onUpdateStatus, saving, error, onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, onBeforeRestart, updateStatus, onUpdateStatus, pending = [], error, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
-  // From the first render when the settings are already loaded.
-  const [values, setValues] = useState(() => (initial ? { ...initial } : null));
+  // Removing a rejected edit reveals the last saved value for that field.
+  const saving = pending.length > 0;
+  const values = initial && saving ? Object.assign({}, initial, ...pending) : initial;
   const [saved, setSaved] = useState(false);
-  const initialRef = useRef(initial);
-  initialRef.current = initial;
-  useEffect(() => { if (initial) setValues({ ...initial }); }, [initial]);
   useEffect(() => {
-    if (!saved) return undefined;
+    if (saving || !saved) return undefined;
     const timer = setTimeout(() => setSaved(false), 2500);
     return () => clearTimeout(timer);
-  }, [saved]);
-  // Shows the change at once; puts the saved value back if it is refused.
+  }, [saving, saved]);
   const commit = async changes => {
     setSaved(false);
-    setValues(previous => ({ ...previous, ...changes }));
-    const ok = await onSave(changes);
-    if (ok === false) setValues(previous => ({ ...previous, ...Object.fromEntries(Object.keys(changes).map(key => [key, initialRef.current?.[key] ?? previous[key]])) }));
-    else setSaved(true);
+    setSaved(await onSave(changes) !== false);
   };
   const [id, label] = settingsTab(tab) ?? SETTINGS_TABS[0];
+  const page = useRef(null);
+  useLayoutEffect(() => { page.current.scrollTop = 0; }, [id]);
   const settingsReady = Boolean(values);
   // The tabs whose settings come from the config (getSettings).
   const needsValues = ['general', 'safety', 'model-details', 'web', 'learning'].includes(id);
 
-  return <main className="page settings-page" aria-label="Settings">
-    <PageHeader title="Settings"><SaveStatus saving={saving} error={error} saved={saved} /></PageHeader>
+  return <main ref={page} className="page settings-page" aria-label="Settings">
     <div className="settings-layout">
       <SettingsTabs tab={id} onTab={onTab} />
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
-        <h2 className="settings-panel-title">{label}</h2>
+        <div className="settings-heading">
+          <h2 className="settings-panel-title">{label}</h2>
+          <SaveStatus saving={saving} error={error} saved={saved} />
+        </div>
         <ConfigWarnings warnings={configWarnings} />
         {id === 'general' && <Appearance preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}

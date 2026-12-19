@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { markup } from "./fixtures/renderer-components.js";
 import { SETTINGS } from "../src/settings-registry.js";
+import { FIRST_RUN_MODES, modeSettings } from "../src/desktop/renderer/first-run-view.js";
 import { SETTINGS_TABS, settingsTab, settingsPointer, tabAfterKey } from "../src/desktop/renderer/settings-tabs.js";
 
 const { SettingsPanel } = await import("../src/desktop/renderer/SettingsPanel.jsx");
@@ -14,7 +15,7 @@ const settings = await window.wingman.getSettings();
 const noop = () => {};
 
 const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, tab, onTab: noop, onSave: noop,
-  onError: noop, saving: false, error: "", providers: null, updateStatus: null, preferences: {}, onPreferences: noop, ...props });
+  onError: noop, error: "", providers: null, updateStatus: null, preferences: {}, onPreferences: noop, ...props });
 const shown = (html) => new Set([...html.matchAll(/data-setting="([^"]+)"/g)].flatMap((match) => match[1].split(" ")));
 
 // The tab a changedIn names: "Settings, Model details" (and anything after a
@@ -65,6 +66,16 @@ test("the provider and account settings are in the forms their tabs show", () =>
     else if (tab === "connections") assert.match(accounts, new RegExp(`setting="${setting.key}"`), setting.key);
     else if (tab === "web") assert.equal(setting.key, "SEARCH_KEY_PROVIDER", "saved with the search key");
     else assert.fail(`${setting.key}: no check for ${tab}`);
+  }
+});
+
+test("Default approval mode offers the setup modes and selects the saved choice", () => {
+  for (const { id } of FIRST_RUN_MODES) {
+    const html = render("safety", { ...settings, ...modeSettings(id) });
+    const choices = /<select id="new-chat-mode" aria-label="Default approval mode">(.*?)<\/select>/.exec(html)?.[1] ?? "";
+    const options = [...choices.matchAll(/<option value="(\w+)"( selected="")?>([^<]+)<\/option>/g)];
+    assert.deepEqual(options.map(([, key, selected, label]) => [key, label, Boolean(selected)]),
+      FIRST_RUN_MODES.map(mode => [mode.id, mode.label, mode.id === id]));
   }
 });
 

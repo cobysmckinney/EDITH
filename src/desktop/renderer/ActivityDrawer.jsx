@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { trappedTabTarget } from './focus-policy.js';
+import { trapTab } from './focus-policy.js';
 import { escapeClosesDrawer } from './place-keys.js';
-import { Icon } from './Icons.jsx';
+import { Icon, CloseButton } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
@@ -50,7 +50,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
   return <section className="drawer-section" aria-label="Usage">
     <h3>Usage<button type="button" className="drawer-link" onClick={onOpenUsage}>Full report <Icon name="arrow" size={12} /></button></h3>
     <div className="stat-tiles">
-      <StatTile value={formatTokens(session.input + session.output)} label="chat tokens" />
+      <StatTile value={formatTokens(session.input + session.output)} label="session tokens" />
       <StatTile value={cached === null ? '–' : `${cached}%`} label="cached" />
       {data.priced ? <StatTile value={formatCost(session.cost)} label="estimated" />
         : <StatTile value={session.requests ?? 0} label={session.requests === 1 ? 'request' : 'requests'} />}
@@ -153,17 +153,11 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
 
 // The widths at which style.css lays the drawer over the window.
 const OVERLAY_QUERY = '(max-width: 1100px)';
-const TABBABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex]:not([tabindex="-1"])';
 
 // Tab goes round the drawer while it covers the window.
 function trapOverlayTab(event, drawer) {
   if (event.key !== 'Tab' || !window.matchMedia(OVERLAY_QUERY).matches) return;
-  const focusable = [...drawer.querySelectorAll(TABBABLE)];
-  const active = document.activeElement;
-  // Something else that takes Tab (a scrolling box) goes on as it would.
-  if (active !== drawer && !focusable.includes(active)) return;
-  const target = trappedTabTarget(focusable, active, event.shiftKey);
-  if (target) { event.preventDefault(); target.focus(); }
+  trapTab(event, drawer);
 }
 
 // Opening the drawer moves the keyboard into it (the menu item that opened it
@@ -191,7 +185,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClo
   return <aside ref={drawer} id="activity" className="drawer" hidden={!open} tabIndex={-1} aria-label="Activity" onKeyDown={event => trapOverlayTab(event, drawer.current)}>
     <div className="drawer-head">
       <h2>Activity</h2>
-      <button ref={closeButton} className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
+      <CloseButton ref={closeButton} label="Close activity" onClick={onClose} />
     </div>
     {open && <>
       <div className="drawer-body">

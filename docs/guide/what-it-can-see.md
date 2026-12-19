@@ -1,10 +1,10 @@
 # What Wingman can and cannot see
 
-Wingman works on this computer with your account. It sees what a task needs, when the task needs it, and every step shows in the chat.
+Wingman works on this computer with your account. It sees what a task needs, when the task needs it, and every step appears in the bot's reply.
 
 ## What it can see
 
-- **Files**: what you attach to a chat, the folder you choose for it, and other files a task reads with your account's permissions. In **Asks first**, every change to a file asks first.
+- **Files**: what you send to a bot, the folder you choose for it, and other files a task reads with your account's permissions. In **Asks first**, every change to a file asks first.
 - **Its own browser**: the pages it opens in the Browser panel. It does not see your other browsers, their tabs or their sign-ins.
 - **The clipboard**: in the desktop app, when a task reads or writes it.
 - **Microsoft 365**: your mail, calendar, contacts, To Do and OneDrive, only after you sign in.
@@ -15,7 +15,7 @@ Wingman works on this computer with your account. It sees what a task needs, whe
 - **Your screen and other apps.** Wingman does not take screenshots of your screen, and does not click or type in other programs.
 - **Your remote desktop and CAC PIN.** On Windows, you control the RDP panel and enter your PIN in Windows Security. Wingman can learn that you signed in. It receives the results of any separate remote commands it runs.
 - **Passwords and stored sign-ins.** It never reads its browser's cookies or stored site data, or what is typed in a password field. Microsoft 365 sign-ins and saved keys never reach the model or the window.
-- **Another chat's browser tabs.** Each chat has its own.
+- **Another session's browser tabs.** Tabs belong to individual sessions. Site sign-ins are shared.
 
 ## What leaves this computer
 

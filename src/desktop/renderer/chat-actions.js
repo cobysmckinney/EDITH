@@ -4,6 +4,8 @@
 // reads the per-chat actions from ChatActionsContext (useChatActions); the
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { MAIN_BOT } from './bot-appearance.js';
+import { useStableCallback } from './ui.jsx';
 import { idleChatId, reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
@@ -13,32 +15,32 @@ export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).
 export const useChatActions = () => useContext(ChatActionsContext);
 
-const focusMessageBox = () => requestAnimationFrame(() => document.getElementById('input')?.focus());
 // How long "… is Done and in History" offers Undo.
 const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
-export function useChatHandlers({ storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
+export function useChatHandlers({ store, storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
   const { showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
+  const savedDraft = useCallback(chatId => {
+    const draft = drafts.current.get(chatId);
+    return draft?.text || draft?.attachments?.length ? draft : storeRef.current.chats[chatId]?.restoreInput ?? draft;
+  }, [store.draftRevision]);
   const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId, query }: resuming it asks first
-  const forget = chatId => { drafts.current.delete(chatId); scrolls.current.delete(chatId); };
+  // Discard only after a confirmed close, including a removed specialist.
+  useEffect(() => {
+    for (const map of [drafts.current, scrolls.current]) {
+      for (const id of map.keys()) if (!store.chats[id]) map.delete(id);
+    }
+  }, [store.list]);
 
   // The composer went away before a send failed or files finished staging.
   // Deliver them to the right chat, including one already shown again.
   const restoreUnsent = useCallback((chatId, text, attachments = []) => {
     dispatch({ type: 'restore-unsent', chatId, text, attachments, nonce: Date.now() });
-  }, []);
-  const newChat = useCallback(async () => {
-    const current = reusableChat(storeRef.current);
-    closeSidebarIfNarrow();
-    // The shown chat is still empty: use it rather than open another.
-    if (current) { showChat(current.id, false); focusMessageBox(); return; }
-    try { const created = await api.chats.create(); showChat(created.id, false); }
-    catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
   // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
@@ -73,23 +75,19 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const dismissDone = useCallback(() => setDoneNotice(null), []);
   // Wingman marked a chat Done after the user had seen it and left it.
   const showDoneByWingman = useCallback(({ chatId, title }) => setDoneNotice({ chatId, title, byWingman: true }), []);
-  // Pin from the sidebar's menu: first in Chats and never removed from History.
-  const pin = useCallback((chatId, kept) => { api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)); }, []);
   // Delete in the chat's menu, once its dialog has been confirmed.
   const deleteChat = useCallback(chatId => {
-    forget(chatId);
     return api.chats.delete(chatId).then(refreshSessions).catch(error => report(error, chatId));
   }, []);
   // From the sidebar and from a bot's chat.
   const closeChat = useCallback(chatId => {
-    forget(chatId);
-    api.chats.close(chatId).catch(report);
+    api.chats.close(chatId).catch(error => report(error, chatId));
   }, []);
 
   const refreshSessions = () => api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() }));
   // query: the words a History search found it by; the chat opens at them.
   const resume = useCallback(async (sessionId, here = false, query = '') => {
-    const current = reusableChat(storeRef.current);
+    const current = reusableChat(storeRef.current, savedDraft(storeRef.current.selectedChatId));
     try {
       const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
       setWorkspacePrompt(null);
@@ -103,11 +101,16 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     }
   }, []);
   const openSession = useCallback(id => resume(id), []);
-  const resumeFromHistory = useCallback((id, query) => resume(id, false, query), []);
+  const resumeFromHistory = useCallback((id, query, active) => {
+    if (!active) return resume(id, false, query);
+    pages.revealIn(active, query);
+    showChat(active);
+    closeSidebarIfNarrow();
+  }, []);
   // Deleting runs as a command in an idle chat: the shown one if it is idle.
   const deleteSession = useCallback(async sessionId => {
     const chatId = idleChatId(storeRef.current);
-    if (!chatId) { report(new Error('Finish or stop the running tasks first, then delete the conversation.')); return; }
+    if (!chatId) { report(new Error('Finish or stop the running tasks before removing this item from History.')); return; }
     try { await api.chats.deleteSession(chatId, sessionId); await refreshSessions(); } catch (error) { report(error); }
   }, []);
   // History rows: a name, Keep, and words inside conversations.
@@ -139,23 +142,25 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
   }, []);
 
-  // Shows the chat with a bot (its last conversation, or a new one).
-  // Resolves the chat's id, or null when it could not be opened.
-  const openBot = useCallback(async botId => {
+  // Wingman reuses its current work. Only a specialist has a job id to
+  // send to the bot service. Selecting it also delivers any new reports.
+  const openBot = useStableCallback(async botId => {
+    closeSidebarIfNarrow();
+    if (botId === MAIN_BOT && layout.main) {
+      layout.select(layout.main.id);
+      return layout.main.id;
+    }
     try {
-      const opened = await api.bots.chat(botId);
+      const opened = botId === MAIN_BOT ? await api.chats.create() : await api.bots.chat(botId);
       showChat(opened.id, false);
-      closeSidebarIfNarrow();
       return opened.id;
     } catch (error) { report(error); return null; }
-  }, []);
+  });
   // Teaching happens in the bot's own chat: open it with the request drafted.
   const teachBot = useCallback(async bot => { if (await openBot(bot.id)) compose(bot.teachPrompt); }, []);
-  const manageBot = useCallback(botId => showBots(botId), []);
+  const manageBot = useCallback((botId, section) => showBots(botId, 'all', section), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
-  // A scheduled task's Run now, from its row in the sidebar.
-  const runTask = useCallback(jobId => { api.scheduleAction(jobId, 'run').then(reloadBots, report); }, []);
   // A run on the welcome brief or a clicked notification: the bot's chat, or
   // the task's run, or else the task on the Bots page.
   const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : run.jobId ? showBots(run.jobId) : navigate('schedule')), []);
@@ -208,7 +213,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     attach: pages.requestAttach,
     navigate, report, restoreUnsent, useModel: switchModel, openRun,
     // The chat with a bot: run the bot unattended, open its page, close the chat.
-    runBot, manageBot, closeChat,
+    runBot, manageBot, closeChat, newBot,
     toggleActivity: () => dispatch({ type: 'drawer' }),
     toggleRdp: layout.toggleRdp,
     toggleBrowser: layout.toggleBrowser,
@@ -241,10 +246,10 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }), []);
 
   return {
-    chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByWingman,
-    savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
+    chatActions, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByWingman,
+    savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
-    openBot, teachBot, manageBot, newBot, runBot, runTask, editGuidance,
+    openBot, teachBot, manageBot, newBot, runBot, editGuidance,
   };
 }

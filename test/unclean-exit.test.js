@@ -149,7 +149,7 @@ test("the desktop reports an unclean end once, with names and times only, and wo
   assert.doesNotMatch(uncleanExitHeadline({ at: at.toISOString() }, today), / on /);
   assert.match(uncleanExitHeadline({ at: at.toISOString() }, new Date(2026, 11, 13)), /^Wingman closed unexpectedly on .+ at .+\.$/);
   assert.equal(uncleanExitHeadline({ at: "never" }), "Wingman closed unexpectedly.");
-  assert.equal(uncleanExitDetail({ restored: true }), "Your chats were restored.");
+  assert.equal(uncleanExitDetail({ restored: true }), "Your work was restored.");
   assert.equal(uncleanExitDetail({ restored: false }), "");
 });
 

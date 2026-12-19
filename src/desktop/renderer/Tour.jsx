@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { placeCard, visibleRect } from './tour-layout.js';
-import { trappedTabTarget } from './focus-policy.js';
+import { trapTab } from './focus-policy.js';
 
 const SPOTLIGHT_PADDING = 6;
 
@@ -36,13 +36,6 @@ function useTargetBox(selector) {
     return () => cancelAnimationFrame(frame);
   }, [selector]);
   return box;
-}
-
-// Keeps Tab inside the card while the tour is open (the rule the dialogs use).
-function trapTab(event, container) {
-  const focusable = [...container.querySelectorAll('button:not(:disabled)')];
-  const target = trappedTabTarget(focusable, document.activeElement, event.shiftKey);
-  if (target) { event.preventDefault(); target.focus(); }
 }
 
 // A spotlight tour over the live interface: each step dims the window,

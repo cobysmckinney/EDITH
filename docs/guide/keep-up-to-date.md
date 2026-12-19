@@ -4,7 +4,7 @@ Wingman updates itself. It checks for a new release soon after it starts and eve
 
 ## Restart to update
 
-When a release is ready, Wingman says so and waits for you: it never restarts while its window is open. **Restart to update** opens the new release. Chats still working when you restart finish first, in the release they started in.
+When a release is ready, Wingman says so and waits for you: it never restarts while its window is open. **Restart to update** opens the new release. Running tasks finish in the release they started in.
 
 Settings, Updates shows the version you run, **Check now**, and what changed. When Wingman is installed for every user of the computer, an update may need an administrator; Wingman says so, and **Install update** asks for one.
 

@@ -5,7 +5,7 @@ Most problems are a task that went the wrong way, a model service that does not 
 ## A task goes the wrong way
 
 - Tell Wingman while it works: a message sent during a task is a correction it applies before its next step.
-- **Stop** in the chat's header ends the task. Stopping does not undo a step that already ran; ask Wingman to check what it did, or see [Undo something](undo-something.md).
+- **Stop** in the bot's header ends the task. Stopping does not undo a step that already ran; ask Wingman to check what it did, or see [Undo something](undo-something.md).
 
 ## A request failed
 
@@ -24,6 +24,6 @@ Wingman starts again where it was, and says so once. A part of the window that h
 
 ## Debug packs
 
-When something fails, Wingman saves a debug pack on this computer: what was running, the error and recent events. It leaves out your conversations, page content, keys, passwords and what tools were asked to do. Find the packs under **Activity and diagnostics** in the chat's ⋯ menu, where each can be copied or opened. Nothing is sent anywhere: a pack is there for you, or for someone you choose to give it to.
+When something fails, Wingman saves a debug pack on this computer: what was running, the error and recent events. It leaves out your conversations, page content, keys, passwords and what tools were asked to do. Find the packs under **Activity and diagnostics** in the bot's ⋯ menu, where each can be copied or opened. Nothing is sent anywhere: a pack is there for you, or for someone you choose to give it to.
 
 The reference is in [Troubleshooting](../troubleshooting.md).

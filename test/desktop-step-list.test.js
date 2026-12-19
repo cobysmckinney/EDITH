@@ -39,6 +39,18 @@ test("reasoning gets no rows without Show reasoning: the live status line is the
   assert.doesNotMatch(onlyThought, /aria-expanded/);
 });
 
+test("a matching live phase shares the running step and timer, while a hand-off stays visible", () => {
+  const entry = step(1_000, { status: "running" });
+  const render = (phase, entries = [entry]) => markup(Turn, { entries, turn: running, phase, phaseSince: Date.now() - 2_000 });
+  const merged = render(entry.label);
+  assert.equal(merged.match(/notes\.md/g)?.length, 1);
+  assert.equal(merged.match(/class="spinner"/g)?.length, 1);
+  assert.match(merged, /class="step-duration live-time">\d+s/);
+  assert.match(merged, /class="step-head" aria-expanded="false"/, "output can still be opened");
+  assert.match(render("Paused: you have the browser"), /class="live-status".*Paused: you have the browser/);
+  assert.match(render(entry.label, [entry, step(2_000, { status: "running" })]), /Running 2 steps/);
+});
+
 test("a step under a second shows no time; from a second it does", () => {
   assert.equal(formatStepDuration(0), "");
   assert.equal(formatStepDuration(12.4), "");

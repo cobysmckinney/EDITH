@@ -2,13 +2,13 @@
 
 ## Approval modes
 
-Each chat has an approval mode, switched with `/mode` or the buttons under the desktop composer (also while a task runs). Settings, General, "New chats start in" sets the mode of chats that have not chosen one:
+Use `/mode` or the button below the message box to choose how much the bot asks before acting. You can change this while a task runs. In Settings, Asking and safety, **Default approval mode** applies to sessions without a choice of their own.
 
 - **Asks first** (`ask`): every call that can change something waits for your approval.
 - **Works on its own** (`auto`): changes run without asking.
-- **Plans first** (`plan`): read-only. The host refuses anything that would change state (including subagents that can make changes) before anyone is asked. Wingman investigates, then presents a plan with `propose_plan`. "Approve for this chat" switches this chat only to Works on its own and Wingman carries the plan out in the same turn; other chats are not affected. "Change the plan" leaves it in Plans first for your feedback.
+- **Plans first** (`plan`): read-only. The host refuses anything that would change state (including subagents that can make changes) before anyone is asked. Wingman investigates, then presents a plan with `propose_plan`. **Approve for this session** switches the current session to Works on its own and Wingman carries the plan out in the same turn. Other sessions keep their own mode. "Change the plan" leaves it in Plans first for your feedback.
 
-In every mode, commands Wingman flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A chat without a chosen mode follows `CONFIRM_TOOLS` (Asks first when it is 1, else Works on its own). A new install starts in Asks first: the configuration Wingman creates has `CONFIRM_TOOLS=1`. An existing configuration keeps its mode; one without the key stays in Works on its own, as before. The mode is saved with the conversation and restored by `/resume`; `/new` keeps the chat's mode. The commands keep their words: `/mode ask`, `/mode auto` and `/mode plan`.
+In every mode, commands Wingman flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A session without a chosen mode follows `CONFIRM_TOOLS` (Asks first when it is 1, else Works on its own). A new install starts in Asks first: the configuration Wingman creates has `CONFIRM_TOOLS=1`. An existing configuration keeps its mode; one without the key stays in Works on its own, as before. The mode is saved with the conversation and restored by `/resume`; `/new` keeps the current mode. The commands keep their words: `/mode ask`, `/mode auto` and `/mode plan`.
 
 ## What an approval says
 

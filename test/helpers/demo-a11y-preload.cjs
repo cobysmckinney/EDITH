@@ -43,6 +43,26 @@ Object.defineProperty(window, 'wingman', {
 
 window.a11yDemo = {
   deliver: (event) => { for (const listener of [...listeners]) listener(event); },
+  holdProviderCheck() {
+    const { checkProvider } = api;
+    api.checkProvider = () => {
+      api.checkProvider = checkProvider;
+      window.a11yDemo.connection = Promise.withResolvers();
+      return window.a11yDemo.connection.promise;
+    };
+  },
+  // Resolve one edit at a time without writing a settings file.
+  async holdSettings() {
+    const { saveSettings } = api;
+    const values = { ...await api.getSettings() };
+    const edits = window.a11yDemo.edits = [];
+    api.saveSettings = changes => {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      edits.push({ changes, save: () => { Object.assign(values, changes); resolve({ ...values }); }, reject });
+      return promise;
+    };
+    edits.restore = () => { api.saveSettings = saveSettings; };
+  },
   // The picker can finish after another chat is on screen. No real dialog,
   // file or message is used.
   enableAttachments() {
@@ -57,16 +77,17 @@ window.a11yDemo = {
   enableDictation() {
     const mic = window.a11yDemo.mic = { devices: Promise.withResolvers(), words: Promise.withResolvers(), opens: 0, stops: 0 };
     const original = { ...api.dictation };
-    api.dictation.status = async () => ({ supported: true, installed: true, phase: 'idle', maxSeconds: 300 });
+    const model = { name: 'Test speech model', license: 'Test license', size: 1024 };
+    api.dictation.status = async () => ({ supported: true, installed: true, phase: 'idle', maxSeconds: 300, model });
     api.dictation.prepare = async () => true;
     api.dictation.transcribe = async (_samples, { draft }) => draft ? 'preview' : mic.words.promise;
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: Object.assign(new EventTarget(), {
       enumerateDevices: () => mic.devices.promise,
       getUserMedia: async () => {
         mic.opens++;
         return { getTracks: () => [{ stop() { mic.stops++; } }] };
       },
-    } });
+    }) });
     const { AudioContext, AudioWorkletNode } = window;
     window.AudioContext = class {
       audioWorklet = { addModule: async () => {} };

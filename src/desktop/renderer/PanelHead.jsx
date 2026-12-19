@@ -1,5 +1,5 @@
 import React from 'react';
-import { Icon } from './Icons.jsx';
+import { Icon, IconButton, CloseButton } from './Icons.jsx';
 import { SidebarOpener } from './Sidebar.jsx';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -16,7 +16,7 @@ export function PanelHead({ head, scope }) {
   const { kind, files, solo, canSplit, wide, onKind, onWide, onClose, onChat } = head;
   return <div className="panel-head">
     {solo && <><SidebarOpener />
-      <button type="button" id="panel-chat" className="text-button panel-chat" onClick={() => onChat(null)} title="Back to the chat"><Icon name="back" size={15} />Chat</button></>}
+      <button type="button" id="panel-chat" className="text-button panel-chat" onClick={() => onChat(null)} title="Back to bot"><Icon name="back" size={15} />Bot</button></>}
     <div id="panel-switch" className="panel-switch" role="group" aria-label="Show in the panel">
       <button type="button" id="panel-browser" aria-pressed={kind === 'browser'} onClick={() => onKind('browser')}><Icon name="globe" size={15} />Browser</button>
       <button type="button" id="panel-files" aria-pressed={kind === 'files'} onClick={() => onKind('files')}
@@ -26,9 +26,8 @@ export function PanelHead({ head, scope }) {
     </div>
     <span className="panel-scope">{scope}</span>
     {!solo && <span className="panel-head-actions">
-      {canSplit && <button type="button" id="panel-wide" className="icon-button" onClick={onWide} aria-pressed={wide}
-        aria-label="Use the whole window" title="Use the whole window"><Icon name="expand" size={16} /></button>}
-      <button type="button" id="panel-close" className="icon-button" onClick={onClose} aria-label="Close the panel" title={withShortcut('Close the panel', 'close-tab', { mac: IS_MAC })}>×</button>
+      {canSplit && <IconButton id="panel-wide" icon="expand" label="Use the whole window" onClick={onWide} aria-pressed={wide} />}
+      <CloseButton id="panel-close" label="Close the panel" title={withShortcut('Close the panel', 'close-tab', { mac: IS_MAC })} onClick={onClose} />
     </span>}
   </div>;
 }

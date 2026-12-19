@@ -4,7 +4,7 @@
 //   { source: 'edith-site', type: 'run', scenario: '<id>' }
 //   { source: 'edith-site', type: 'visible' }   (autoplays the first time)
 // and the demo reports { source: 'edith-demo', type: 'busy', busy } back while
-// it types (chats run side by side, so a new task can start while others work).
+// it types. A previous example can keep running or wait for an answer.
 import { SCENARIOS } from './scenarios.js';
 
 const TYPE_MS = 16;
@@ -36,17 +36,25 @@ export function startDriver() {
     if (!scenario || running) return;
     running = true; report();
     try {
-      if (!await until(composerReady)) return;
-      // A fresh chat for each scenario; the app reuses the shown one when it is empty.
-      document.getElementById('new-chat')?.click();
-      if (!await until(() => composerReady() && !document.querySelector('#messages .turn'))) return;
+      if (!await until(() => document.querySelector('.app-shell') && !document.querySelector('.splash, dialog[open]'))) return;
+      // Keep earlier examples and drafts available in History. The sample
+      // request belongs to Wingman even when a visitor has opened a bot.
+      const current = document.getElementById('input');
+      if (!current || current.disabled || current.value || document.querySelector('#messages .turn') ||
+          !document.querySelector('[data-bot-id=main].selected')) {
+        const { id } = await window.wingman.chats.create();
+        if (!await until(() => composerReady() && document.querySelector(`[data-chat-id="${id}"].selected`))) return;
+      }
       const input = document.getElementById('input');
-      for (let length = 1; length <= scenario.request.length; length += 2) {
-        setValue(input, scenario.request.slice(0, length));
+      let typed = '';
+      while (typed !== scenario.request) {
+        if (!input.isConnected || input.disabled || input.value !== typed) return;
+        typed = scenario.request.slice(0, typed.length + 2);
+        setValue(input, typed);
         await pause(TYPE_MS);
       }
-      setValue(input, scenario.request);
       await pause(250);
+      if (!input.isConnected || input.disabled || input.value !== typed) return;
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     } finally {
       running = false;

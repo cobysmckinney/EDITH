@@ -68,7 +68,7 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       <strong>What's new in Wingman {notes.version}</strong>
       <p className="update-notes">{notes.text}</p>
     </div>}
-    {status.state === 'ready' && <small className="update-hero-foot">Chats that are working keep going and open in the new window when they finish.</small>}
+    {status.state === 'ready' && <small className="update-hero-foot">Running tasks continue. Their results appear in the new window.</small>}
   </section>;
 }
 

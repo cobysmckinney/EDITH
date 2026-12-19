@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Icon } from './Icons.jsx';
-import { PageHeader, SearchField } from './ui.jsx';
+import { SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic, helpHome, topicGroups } from './help-view.js';
 
@@ -118,7 +118,6 @@ export const HelpPage = memo(function HelpPage({ request, onError }) {
   const searching = Boolean(query.trim());
   const showHome = !selected && !searching;
   return <main className="page help-page" aria-label="Help">
-    <PageHeader title="Help" description="How to get things done with Wingman, and the manual. Type to find a topic." />
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} maxLength={100} placeholder="Search Help (for example: schedule)" label="Search Help" />
     </div>

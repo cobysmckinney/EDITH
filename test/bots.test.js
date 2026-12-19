@@ -516,7 +516,7 @@ test("a bot's row says when a report waits for its chat", () => {
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "running" }, when), { tone: "working", sub: "Running" });
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "Failed" }, when), { tone: "error", sub: "Failed" });
   // What the open chat needs comes first.
-  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working in chat" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working" });
   assert.equal(waitingReportsText({ unreadReports: 0 }), "");
   assert.equal(waitingReportsText({}), "");
   assert.equal(waitingReportsText({ unreadReports: 2 }), "2 new reports");
@@ -840,8 +840,8 @@ test("a bot's chat stays out of the chat sections and shows on the bot's row", (
   assert.deepEqual(botSidebarView(bot, when, { status: "idle" }), { tone: "idle", sub: "Next at 9" });
   assert.deepEqual(botSidebarView(bot, when, { status: "awaiting_approval", promptKind: "confirm" }), { tone: "attention", sub: "Needs approval" });
   assert.deepEqual(botSidebarView(bot, when, { status: "awaiting_approval", promptKind: "input" }), { tone: "attention", sub: "Needs your answer" });
-  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working in chat" });
-  assert.deepEqual(botSidebarView(bot, when, { status: "done" }), { tone: "unread", sub: "New in chat" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "done" }), { tone: "unread", sub: "New reply" });
   assert.deepEqual(botSidebarView(bot, when, { status: "error" }), { tone: "error", sub: "Needs attention" });
   // An unattended run in progress shows before something unread in the chat.
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "running" }, when, { status: "done" }), { tone: "working", sub: "Running" });
@@ -849,10 +849,10 @@ test("a bot's chat stays out of the chat sections and shows on the bot's row", (
 
 test("an empty chat with a bot offers ways in that fit the bot", () => {
   const fresh = botChatStarters({ runs: 0, notebook: "", teachPrompt: "Carry out your mission now with me watching." });
-  assert.deepEqual(fresh.map((item) => item.label), ["Do your task now", "Change how you work"]);
+  assert.deepEqual(fresh.map((item) => item.label), ["Do your task now", "Change instructions"]);
   assert.equal(fresh[0].text, "Carry out your mission now with me watching.");
   const seasoned = botChatStarters({ runs: 3, notebook: "- a lesson" });
-  assert.deepEqual(seasoned.map((item) => item.label), ["What did you find last run?", "Do your task now", "Change how you work", "What have you learned?"]);
+  assert.deepEqual(seasoned.map((item) => item.label), ["Last report", "Do your task now", "Change instructions", "What you learned"]);
   assert.equal(latestReport({ recentRuns: [{ outcome: "Crashed", report: "" }, { outcome: "Finished", report: "Found two." }] }).report, "Found two.");
   assert.equal(latestReport({ recentRuns: [] }), null);
   assert.equal(latestReport(null), null);

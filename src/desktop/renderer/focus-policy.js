@@ -35,11 +35,11 @@ export function isTextEntry(element) {
 }
 
 // Whether a hint to focus the message box may be followed: not while the
-// user is in another field, or in a dialog such as the tour.
+// user is in another field, a menu or a dialog such as the tour.
 export function mayTakeFocus(active, { ownField = null } = {}) {
   if (!active || active === ownField) return true;
   if (isTextEntry(active)) return false;
-  return !active.closest?.('[role="dialog"], [role="alertdialog"]');
+  return !active.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]');
 }
 
 // Where Tab goes while a dialog keeps the keyboard: round its own controls,
@@ -53,6 +53,18 @@ export function trappedTabTarget(focusable, active, backwards = false) {
   if (index === -1) return backwards ? last : first;
   if (backwards) return index === 0 ? last : null;
   return index === focusable.length - 1 ? first : null;
+}
+
+// Keep Tab in a visible overlay, including when a backdrop click put focus
+// on the document. Leave an inner menu or a scrolling box its own Tab.
+export function trapTab(event, container) {
+  if (event.key !== "Tab" || !container) return;
+  const controls = [...container.querySelectorAll("button, input, select, textarea, summary, a[href], [tabindex]")]
+    .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
+  const active = document.activeElement;
+  if (active !== container && container.contains(active) && !controls.includes(active)) return;
+  const target = trappedTabTarget(controls, active, event.shiftKey);
+  if (target) { event.preventDefault(); target.focus(); }
 }
 
 // Where focus goes when a prompt appears:

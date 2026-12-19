@@ -87,7 +87,7 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
   const [status, setStatus] = useOfferedFilter(['attention', ...statuses]);
   const shown = filterChanges(changes, { host, status, query });
   return <main className="page" aria-label="Changes">
-    <PageHeader title="Changes" description="What Wingman changed on this computer and your hosts, with the before → after diff. Rolling back is a request to Wingman, which asks you first.">
+    <PageHeader description="Compare changes on this computer and your hosts. Wingman asks before rolling back a change.">
       <button className="outline-button" onClick={() => api.openFolder('changes').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}

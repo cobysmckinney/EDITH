@@ -18,7 +18,7 @@ export function DataTransferSettings({ onError }) {
   const runExport = () => api.dataExport(withKeys).then(result => { if (result) { setExported(result); setPreview(null); } }, onError);
   const runPreview = () => api.dataImportPreview().then(result => { if (result) { setPreview(result); setExported(null); setPreviews(count => count + 1); } }, onError);
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
-    description="Export copies your memories, skills, custom tools, subagents, scripts, conversations, schedule, bots, permission rules, usage totals, browser bookmarks and history, and settings into a folder. Import it with Wingman on the other computer."
+    description="Export copies your memories, skills, custom tools, subagents, scripts, messages, schedule, bots, permission rules, usage totals, browser bookmarks and history, and settings into a folder. Import it with Wingman on the other computer."
     action={<span className="folder-list">
       <button type="button" className="outline-button small-button" onClick={runExport}><Icon name="folder" size={14} /> Export…</button>
       <button type="button" className="outline-button small-button" onClick={runPreview}>Import…</button>
@@ -35,7 +35,7 @@ export function DataTransferSettings({ onError }) {
     {preview && <div className="transfer-result">
       <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${displayVersion(preview.edith)}`}</p>
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
-      <p className="settings-empty">Close Wingman (and let chats finishing in the background end), then run this in {preview.terminal ?? 'a terminal'}:</p>
+      <p className="settings-empty">Close Wingman and let background tasks finish. Then run this in {preview.terminal ?? 'a terminal'}:</p>
       <div className="transfer-command"><code>{preview.command}</code>
         <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
       {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to {preview.dataFolder ?? 'your Wingman data folder'}/import-backup-…, not deleted.</p>}

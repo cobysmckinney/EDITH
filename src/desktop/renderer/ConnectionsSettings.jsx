@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
+import { SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
 const api = window.wingman;
@@ -20,11 +20,8 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
   const change = (key, value) => onOptions(previous => ({ ...previous, [key]: value }));
   const start = method => onSignIn(signInRequest(cloud, method, options));
   return <>
-    <SettingRow label="Cloud" setting="GRAPH_CLOUD" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud.">
-      <select value={cloud} onChange={event => setCloud(event.target.value)} aria-label="Cloud">
-        {view.clouds.map(name => <option key={name} value={name}>{CLOUD_LABELS[name] ?? name}</option>)}
-      </select>
-    </SettingRow>
+    <SettingSelect label="Cloud" setting="GRAPH_CLOUD" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud."
+      value={cloud} onChange={setCloud} choices={view.clouds.map(name => [name, CLOUD_LABELS[name] ?? name])} />
     <details className="connection-options" open={optionsOpen}>
       <summary>More options</summary>
       <SettingRow label="Organization (tenant)" setting="GRAPH_TENANT" description="Only for a guest account in another organization: its tenant ID or domain.">

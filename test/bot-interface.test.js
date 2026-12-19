@@ -1,0 +1,132 @@
+// What the bot roster and editor derive from existing jobs and open chats.
+// The desktop smoke test exercises real saves through the sandboxed window.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { botLook, COLORS, SHAPES, MAIN_BOT } from "../src/desktop/renderer/bot-appearance.js";
+import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
+import { botForShortcut, botPresence, mainConversation, wingman } from "../src/desktop/renderer/bots-view.js";
+import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
+import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
+import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
+
+const scout = { id: "d4350aee", name: "Scout", enabled: true, mission: "Compare quotes" };
+const bots = [scout, { ...scout, id: "d4350aef", name: "Ledger" }];
+const regular = { id: "chat-a", lastActivity: 100, status: "idle", createdAt: 1 };
+const newer = { ...regular, id: "chat-b", lastActivity: 110, createdAt: 2 };
+const specialist = { ...regular, id: "chat-c", botId: scout.id, lastActivity: 200 };
+
+test("Wingman keeps the last general conversation while a specialist is selected", () => {
+  const list = [newer, regular, specialist];
+  assert.equal(mainConversation(list, bots, regular.id), regular);
+  assert.equal(mainConversation(list, bots, specialist.id, regular), regular);
+  assert.equal(mainConversation(list, bots, specialist.id, { id: "chat-gone" }), newer);
+  const finished = { ...regular, settled: true };
+  assert.equal(mainConversation([finished, newer], bots, null, regular), newer, "finished automatically while away");
+  assert.equal(mainConversation([finished, newer], bots, specialist.id, finished), finished, "explicitly opened in History");
+  assert.equal(mainConversation([specialist], null, specialist.id), null, "waits for the bot directory");
+  assert.equal(mainConversation([specialist], [], specialist.id), specialist, "a deleted bot leaves a usable conversation");
+  assert.equal(wingman.id, MAIN_BOT);
+  assert.equal(wingman.schedule, undefined);
+});
+
+test("number keys and cycling visit the same bots in roster order without stopping on older work", () => {
+  const next = id => botForShortcut(bots, id, "next-chat");
+  const previous = id => botForShortcut(bots, id, "previous-chat");
+  assert.deepEqual([0, 1, 2, 3, 8].map(index => botForShortcut(bots, scout.id, "chat-number", index)),
+    [MAIN_BOT, scout.id, bots[1].id, null, null]);
+  assert.equal(next(MAIN_BOT), scout.id);
+  assert.equal(next(scout.id), bots[1].id);
+  assert.equal(previous(scout.id), MAIN_BOT);
+  assert.equal(next(bots[1].id), MAIN_BOT);
+  assert.equal(previous(MAIN_BOT), bots[1].id);
+  assert.equal(next("missing"), scout.id);
+  assert.equal(botForShortcut(null, null, "next-chat"), MAIN_BOT);
+  assert.equal(botForShortcut([], MAIN_BOT, "previous-chat"), MAIN_BOT);
+});
+
+test("a compact roster gives up only its own width for Browser, Remote Desktop or Files", () => {
+  const room = SIDE_BY_SIDE_MIN_WIDTH + COMPACT_SIDEBAR_WIDTH;
+  for (const kind of ["browser", "rdp", "files"]) {
+    const panel = { kind, open: true, wide: false };
+    assert.equal(panelLayout(panel, { windowWidth: room, compact: true }).beside, true);
+    assert.equal(panelLayout(panel, { windowWidth: room, compact: false }).solo, true);
+    assert.equal(panelLayout(panel, { windowWidth: room - 1, compact: true }).solo, true);
+  }
+  const beside = { wantsBeside: true, compact: true, windowWidth: room };
+  assert.equal(sidebarForPanel(beside), null);
+  assert.equal(sidebarForPanel({ ...beside, windowWidth: room - 1 }), "hide");
+  assert.equal(sidebarForPanel({ ...beside, collapsed: true, hiddenForPanel: true }), "show");
+  assert.equal(sidebarForPanel({ ...beside, collapsed: true, hiddenForPanel: false }), null);
+});
+
+test("live prompts, browser handoffs and unattended reports take priority over drafts", () => {
+  const draft = { text: "  Check the quote  " };
+  const presence = (over, bot = scout) => botPresence(bot, { ...specialist, ...over }, undefined, draft);
+  for (const profile of [wingman, scout]) {
+    for (const [state, detail] of [
+      [{ status: "awaiting_approval" }, "Needs approval"],
+      [{ status: "awaiting_approval", promptKind: "question" }, "Needs your answer"],
+      [{ status: "working", browserWait: "certificate" }, "Choose a certificate in its browser"],
+      [{ status: "working", browserPaused: true }, "Paused: you have the browser"],
+    ]) {
+      const current = presence(state, profile);
+      assert.equal(current.state, "waiting");
+      assert.equal(current.sub, detail);
+      assert.equal(current.draft, undefined);
+    }
+    assert.equal(presence({ status: "working", phase: "Thinking" }, profile).state, "thinking");
+    assert.equal(presence({ status: "working", phase: "Writing" }, profile).state, "working");
+    assert.equal(presence({ status: "done" }, profile).state, "done");
+    assert.equal(presence({ status: "error" }, profile).state, "waiting");
+    assert.deepEqual(presence({}, profile), { state: "idle", tone: "idle", sub: "Check the quote", draft: true });
+  }
+  assert.equal(botPresence(scout, null).sub, scout.mission);
+  assert.equal(presence({}, { ...scout, lastStatus: "running" }).state, "working");
+  assert.equal(presence({}, { ...scout, unreadReports: 2 }).sub, "2 new reports");
+  assert.equal(botPresence(scout, null, undefined, { attachments: [{}] }).sub, "Attachment");
+});
+
+test("only valid palette indices can override the default face", () => {
+  const plain = botLook(scout.id);
+  for (const invalid of [null, [], { shape: -1, color: 1 }, { shape: "1", color: 4 },
+    { shape: 0, color: 1.5 }, { shape: SHAPES.length, color: 0 }, { shape: 1, color: COLORS.length }]) {
+    assert.deepEqual(botLook(scout.id, invalid), plain);
+  }
+  assert.deepEqual(botLook(MAIN_BOT), { shape: 0, color: 0 });
+  assert.deepEqual(botLook(scout.id, { shape: 4, color: 1, svg: "<script>" }), { shape: 4, color: 1 });
+  for (let shape = 0; shape < SHAPES.length; shape++) {
+    for (let color = 0; color < COLORS.length; color++) {
+      const next = randomLook({ shape, color });
+      assert.notEqual(next.shape, shape);
+      assert.notEqual(next.color, color);
+      assert.deepEqual(botLook(MAIN_BOT, next), next);
+    }
+  }
+});
+
+test("starter profiles are on demand and a duplicate copies only its source's profile", () => {
+  const fresh = editorForm(null, botLook);
+  assert.equal(scheduleFrom(fresh), null);
+  assert.equal(fresh.learns, true);
+  assert.equal(fresh.approvalMode, "auto");
+  assert.equal(BOT_STARTERS.at(-1).name, "");
+  for (const { look } of BOT_STARTERS) assert.deepEqual(botLook(scout.id, look), look);
+  const item = { ...scout, name: "A".repeat(80), schedule: "10 9 * * 1-5", approvalMode: "auto", notebook: "private", runs: 8 };
+  const entry = { type: "bot", item, id: item.id };
+  const edit = editorForm(entry, botLook);
+  assert.equal(scheduleFrom(edit), item.schedule);
+  assert.equal(edit.approvalMode, "auto");
+  const copy = editorForm(entry, botLook, true);
+  assert.equal(copy.name.length, 80);
+  assert.match(copy.name, / copy$/);
+  assert.equal(copy.instructions, scout.mission);
+  assert.deepEqual(copy.look, botLook(scout.id));
+  assert.equal(scheduleFrom(copy), null);
+  assert.equal(copy.approvalMode, "ask");
+  for (const key of ["id", "notebook", "runs", "session", "workspace"]) assert.ok(!(key in copy));
+  const task = editorForm({ type: "task", item: { ...item, prompt: "Repeat", approvalMode: "ask" } }, botLook);
+  assert.equal(task.learns, false);
+  assert.equal(task.instructions, "Repeat");
+  assert.equal(task.approvalMode, "ask");
+  assert.equal(scheduleFrom(task), item.schedule);
+});

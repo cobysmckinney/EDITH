@@ -67,7 +67,7 @@ function maxId(events) {
 
 // "Compare the three CRM vendors on our shortlist: price per..." like the app.
 export function titleFor(text) {
-  const line = String(text).split('\n').find(part => part.trim())?.trim().replace(/\s+/g, ' ') ?? 'New chat';
+  const line = String(text).split('\n').find(part => part.trim())?.trim().replace(/\s+/g, ' ') ?? 'Wingman';
   return line.length > 60 ? `${line.slice(0, 57).trimEnd()}...` : line;
 }
 
@@ -126,7 +126,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   };
   const find = chatId => {
     const chat = chats.get(chatId);
-    if (!chat) throw new Error('That chat is closed.');
+    if (!chat) throw new Error('This session has ended.');
     return chat;
   };
   const guarded = work => (...args) => { try { return Promise.resolve(work(...args)); } catch (error) { return Promise.reject(error); } };
@@ -221,7 +221,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
   function submit(chatId, text) {
     const chat = find(chatId);
-    if (chat.play) throw new Error('This chat is working. Wait for it to finish or stop it first.');
+    if (chat.play) throw new Error('This bot is working. Wait for it to finish or stop it first.');
     if (typeof text !== 'string' || !text.trim()) throw new Error('Type a request first.');
     if (text.trim().startsWith('/')) throw new Error('Commands are not part of the demo. Type a request instead.');
     startRun(chat, text.trim(), recordingFor(text));
@@ -302,7 +302,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   function useModel(providerId, chosen, chatId) {
     if (chatId) {
       const chat = find(chatId);
-      if (chat.play) throw new Error('Finish or stop the current task in this chat first.');
+      if (chat.play) throw new Error('Finish or stop the current task first.');
       chat.selection = { providerId, model: chosen };
       emit(chat, { type: 'meta', meta: { ...chat.events.findLast(event => event.type === 'meta')?.meta, model: chosen }, model: chosen });
       emitStatus();
@@ -330,12 +330,16 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     ready: guarded(() => { if (!activeChatId) createChat(); return { activeChatId }; }),
     chats: {
       list: value(view),
-      create: guarded((options = {}) => summary(createChat(options))),
+      create: guarded((options = {}) => {
+        const chat = createChat(options);
+        if (chat.id === activeChatId) deliver({ type: 'show-chat', id: chat.id });
+        return summary(chat);
+      }),
       close: guarded(close),
       rename: guarded((chatId, title) => { const chat = find(chatId); chat.customTitle = String(title).slice(0, 80); chat.title = chat.customTitle; emitStatus(); return summary(chat); }),
       // Whether the chat view is showing (Done by Wingman): nothing to do here.
       inView: guarded(() => true),
-      // Done: the chat leaves Chats and a new chat is shown, as in the app.
+      // Done leaves Wingman ready for another request.
       settle: guarded((chatId, settled = true) => {
         const chat = find(chatId);
         if (chat.play) throw new Error('Wait for the task to finish first.');

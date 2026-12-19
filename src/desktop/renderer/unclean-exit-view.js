@@ -16,5 +16,5 @@ export function uncleanExitHeadline(notice, now = new Date()) {
 
 // What follows the headline: only what is true of this launch.
 export function uncleanExitDetail(notice) {
-  return notice?.restored ? 'Your chats were restored.' : '';
+  return notice?.restored ? 'Your work was restored.' : '';
 }

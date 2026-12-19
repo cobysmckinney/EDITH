@@ -9,9 +9,10 @@ const { SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/r
 const { reusableChat, idleChatId, placeToShow } = await import("../src/desktop/renderer/workspace-view.js");
 const panels = await import("../src/desktop/renderer/panel-view.js");
 const { CLOSED_PANEL, readPanel, storedPanel, samePanel, togglePanel, showPanel, closePanel, toggleWide, backToChat, panelLayout, sidebarForPanel,
-  closeFrontAction, sidebarChatOrder, chatForShortcut, filesArtifact, pickedKey } = panels;
+  closeFrontAction, filesArtifact, pickedKey } = panels;
 const { escapeGoesBack } = await import("../src/desktop/renderer/place-keys.js");
-const { withBrowserWaits, chatStatusView, sidebarSections, waitingOnUser } = await import("../src/desktop/renderer/chat-store.js");
+const { withBrowserWaits, chatStatusView, waitingOnUser } = await import("../src/desktop/renderer/chat-store.js");
+const { historyRows, groupHistory } = await import("../src/desktop/renderer/history-view.js");
 const { browserViewOf } = await import("../src/desktop/renderer/browser-panel-view.js");
 
 const A = "chat-00000000000a", B = "chat-00000000000b", C = "chat-00000000000c", D = "chat-00000000000d";
@@ -75,6 +76,13 @@ test("the sidebar gives way to a panel beside only when that makes it fit, and c
   const after = { wantsBeside: false, collapsed: true, windowWidth: SNUG };
   assert.equal(sidebarForPanel({ ...after, hiddenForPanel: true }), "show");
   assert.equal(sidebarForPanel({ ...after, hiddenForPanel: false }), null, "the user hid it: it stays hidden");
+  const split = { wantsBeside: true, collapsed: true, hiddenForPanel: true };
+  assert.equal(sidebarForPanel({ ...split, windowWidth: SIDE_BY_SIDE_MIN_WIDTH }), null);
+  assert.equal(sidebarForPanel({ ...split, windowWidth: SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH - 1 }), null);
+  for (const windowWidth of [SIDE_BY_SIDE_MIN_WIDTH - 1, SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH]) {
+    assert.equal(sidebarForPanel({ ...split, windowWidth }), "show", "resizing frees the borrowed space");
+    assert.equal(sidebarForPanel({ ...split, windowWidth, hiddenForPanel: false }), null, "the user's preference survives resizing");
+  }
 });
 
 test("Ctrl+W goes back from a place, otherwise closes the panel, otherwise does nothing", () => {
@@ -83,26 +91,44 @@ test("Ctrl+W goes back from a place, otherwise closes the panel, otherwise does 
   assert.equal(closeFrontAction({ place: null, panelShown: false }), null, "Done stays a deliberate click");
 });
 
-test("Ctrl+Tab and Ctrl+1..9 walk the sidebar's chats in its order and wrap around", () => {
+test("History joins live work to saved aliases and keeps unsaved drafts and requests reachable", () => {
+  const saved = [{ id: "manual", ids: ["manual", "auto"], title: "First task", kept: true },
+    { id: "second", title: "Earlier task" }, { id: "archive", title: "Finished work" }];
   const list = [
-    { id: A, status: "idle", createdAt: 1 },
-    { id: B, status: "awaiting_approval", createdAt: 2 },
-    { id: C, status: "idle", createdAt: 3, pinned: true },
-    { id: D, status: "idle", createdAt: 4, settled: true },
-    { id: "chat-00000000000e", status: "idle", createdAt: 5, botId: "inbox" },
+    { id: A, status: "idle", sessionId: "auto" },
+    { id: B, status: "awaiting_approval", sessionId: "second" },
+    { id: C, status: "idle" },
+    { id: D, status: "idle", sessionId: "archive", settled: true, settledAuto: true },
+    { id: "bot", status: "awaiting_approval", botId: "inbox" },
+    { id: "pending", status: "working", phase: "Reading a document" },
+    { id: "unsaved", status: "idle" },
+    { id: "blank", status: "idle" },
   ];
-  const order = sidebarChatOrder(list, [{ id: "inbox" }]);
-  assert.deepEqual(order, [B, C, A], "Needs you, then Chats pinned first; settled and bots' chats left out");
-  assert.deepEqual(sidebarChatOrder([{ id: A, status: "idle", createdAt: 1 }, { id: B, status: "idle", createdAt: 2, browserWait: "handoff" }], null), [B, A],
-    "a chat whose browser waits on the user is in Needs you");
-  assert.equal(chatForShortcut(order, B, { step: 1 }), C);
-  assert.equal(chatForShortcut(order, A, { step: 1 }), B, "wraps around");
-  assert.equal(chatForShortcut(order, B, { step: -1 }), A);
-  assert.equal(chatForShortcut(order, D, { step: 1 }), B, "from a chat not in the order: the first");
-  assert.equal(chatForShortcut(order, D, { step: -1 }), A, "or the last");
-  assert.equal(chatForShortcut(order, B, { index: 2 }), A);
-  assert.equal(chatForShortcut(order, B, { index: 5 }), null);
-  assert.equal(chatForShortcut([], null, { step: 1 }), null);
+  const drafts = { [C]: { attachments: [{ id: "image-1" }] }, unsaved: { text: "A fresh draft" } };
+  const rows = historyRows(saved, list, [{ id: "inbox" }], id => drafts[id]);
+  const groups = groupHistory(rows);
+  assert.deepEqual(groups.map(group => group.name), ["Needs you", "In progress", "Drafts", "Pinned", "Earlier"]);
+  assert.deepEqual(groups[0].items.map(item => item.workId), [B], "the specialist already has its own row");
+  assert.equal(groups[0].items[0].label, "Needs approval");
+  assert.equal(groups[1].items[0].label, "Reading a document");
+  assert.deepEqual(groups[2].items.map(item => item.title), ["Unsent attachment", "A fresh draft"]);
+  assert.ok(groups[2].items.every(item => item.temporary && item.workId));
+  assert.equal(groups[3].items[0].workId, A);
+  assert.equal(rows.filter(item => item.workId === A).length, 1, "a manual save and recovery copy share one entry");
+  assert.equal(groups[4].items[0].workId, null, "reopen a finished session through the normal resume path");
+  assert.equal(groups[4].items[0].place, "Done automatically after idle days");
+  assert.equal(rows.length, 6, "an untouched blank Wingman session adds no row");
+  const unsent = historyRows(saved, list, [{ id: "inbox" }], id => id === D && { text: "Append to finished work" });
+  assert.equal(unsent.find(row => row.workId === D).group, "Drafts", "a draft after Done stays reachable");
+});
+
+test("History matches a manual save even when recovery is off and its record id differs", () => {
+  const live = { id: A, sessionId: "unwritten", conversationId: "work1", customTitle: true, title: "A label" };
+  const saved = [{ id: "manual", ids: ["manual"], conversationId: "work1" }];
+  const rows = historyRows(saved, [live], []);
+  assert.deepEqual(rows.map(({ id, workId, title }) => [id, workId, title]), [["manual", A, "A label"]]);
+  assert.equal(historyRows([], [{ ...live, active: true }], []).length, 0, "removing a save leaves the current messages on Wingman");
+  assert.equal(historyRows([], [live], [])[0].title, live.title, "unsaved work is reachable once it leaves the foreground");
 });
 
 test("the Files panel shows the document last picked in this conversation of the chat, else the newest", () => {
@@ -125,7 +151,9 @@ test("a chat whose browser waits on the user is marked Needs you, saying for wha
   const list = [{ id: A, status: "idle", createdAt: 1 }, { id: B, status: "working", createdAt: 2 }, { id: C, status: "awaiting_approval", createdAt: 3 }];
   assert.equal(withBrowserWaits(list, []), list, "the same list when nothing waits");
   const marked = withBrowserWaits(list, view.waiting);
-  assert.deepEqual(sidebarSections(marked).attention.map((item) => item.id), [C, B]);
+  const requests = groupHistory(historyRows([], marked, []));
+  assert.equal(requests[0].name, "Needs you");
+  assert.deepEqual(requests[0].items.map(item => item.workId).sort(), [B, C]);
   assert.equal(waitingOnUser(marked), 2);
   assert.deepEqual(chatStatusView(marked[1]), { status: "awaiting_approval", tone: "attention", label: "Needs you in its browser" });
   assert.equal(chatStatusView({ ...marked[0], browserWait: "certificate" }).label, "Choose a certificate in its browser");
@@ -150,6 +178,10 @@ test("a new or resumed conversation takes over the shown chat only when it is em
   const chat = (over = {}) => ({ id: A, entries: [], busy: false, prompt: null, ...over });
   const store = (shown, listed = {}) => ({ chats: { [A]: shown }, list: [{ id: A, ...listed }], selectedChatId: A });
   assert.equal(reusableChat(store(chat())).id, A);
+  assert.equal(reusableChat(store(chat()), { text: "Draft" }), null);
+  assert.equal(reusableChat(store(chat()), { attachments: [{ id: "img-1" }] }), null);
+  assert.equal(reusableChat(store(chat({ restoreInput: { text: "Unsent" } }))), null);
+  assert.equal(reusableChat(store(chat(), { customTitle: "My title" })), null);
   assert.equal(reusableChat(store(chat({ entries: [{ id: 1 }] }))), null);
   assert.equal(reusableChat(store(chat({ busy: true }))), null);
   assert.equal(reusableChat(store(chat({ prompt: { id: "p" } }))), null);

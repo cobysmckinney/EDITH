@@ -3,9 +3,9 @@
 // schedule.json with its own view and actions.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, taskSidebarView, botsPageNotice, botChatAfterSave }
+import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, botStatus, botsPageNotice, botChatAfterSave }
   from "../src/desktop/renderer/bots-view.js";
-import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL } from "../src/desktop/renderer/schedule-view.js";
+import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL, newResultsText } from "../src/desktop/renderer/schedule-view.js";
 
 const bot = (id, over = {}) => ({ id, name: `Bot ${id}`, mission: "Do it", schedule: null, enabled: true, nextRunAt: null, runs: 0, recentRuns: [], ...over });
 const task = (id, over = {}) => ({ id, name: `Task ${id}`, prompt: "Do it", schedule: "0 8 * * *", enabled: true, nextRunAt: null, runs: 0, newResults: 0, ...over });
@@ -57,20 +57,24 @@ test("Upcoming lists what is on and has a next run, soonest first, by day", () =
   assert.equal(first.name, "Task t1");
   assert.equal(first.at, at(12, 15));
   assert.equal(first.time, new Date(2026, 11, 12, 15, 0).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+  const [morning] = upcomingDays(entries, new Date(2026, 11, 13, 0, 1).getTime());
+  assert.equal(morning.date, days[1].date, "the group keeps its identity across midnight");
+  assert.equal(morning.day, "Today");
+  assert.deepEqual(morning.entries.map(entry => entry.id), ["t1", "t2", "b1"], "overdue work joins today's group");
   assert.deepEqual(upcomingDays([], now), []);
 });
 
-test("a task's sidebar row is toned like a bot's, with its new results", () => {
-  const when = iso => `at ${iso}`;
-  assert.deepEqual(taskSidebarView(task("t", { nextRunAt: "N" }), when), { tone: "idle", sub: "Next at N" });
-  assert.deepEqual(taskSidebarView(task("t", { lastStatus: "running" }), when), { tone: "working", sub: "Running" });
-  assert.deepEqual(taskSidebarView(task("t", { enabled: false }), when), { tone: "paused", sub: "Paused" });
-  assert.deepEqual(taskSidebarView(task("t", { enabled: false, newResults: 1 }), when), { tone: "unread", sub: "New result" });
-  assert.deepEqual(taskSidebarView(task("t", { newResults: 3, nextRunAt: "N" }), when), { tone: "unread", sub: "3 new results" });
-  assert.equal(taskSidebarView(task("t", { waitingForNetwork: true }), when).sub, NETWORK_WAIT_LABEL);
-  assert.equal(taskSidebarView(task("t", { lastStatus: "failed", lastError: "boom" }), when).tone, "error");
-  assert.deepEqual(taskSidebarView(task("t", { lastRunAt: "L" }), when), { tone: "idle", sub: "Last ran at L" });
-  assert.deepEqual(taskSidebarView(task("t"), when), { tone: "idle", sub: "Not run yet" });
+test("Manage bots shows task status and results independently, including paused and failed runs", () => {
+  const status = data => botStatus(task("t", data));
+  assert.equal(status({ nextRunAt: "N" }), null);
+  assert.equal(status({ lastStatus: "running" }).label, "Running");
+  assert.equal(status({ enabled: false }).label, "Paused");
+  assert.equal(status({ waitingForNetwork: true }).label, NETWORK_WAIT_LABEL);
+  assert.equal(status({ lastStatus: "failed", lastError: "boom" }).error, "boom");
+  assert.equal(status({ lastRunAt: "L" }), null);
+  assert.equal(newResultsText(task("t", { enabled: false, newResults: 1 })), "New result");
+  assert.equal(newResultsText(task("t", { newResults: 3, nextRunAt: "N" })), "3 new results");
+  assert.equal(newResultsText(task("t")), "");
 });
 
 test("the Bots page's one footnote names bots and scheduled tasks, and keeps the Settings group's name", () => {

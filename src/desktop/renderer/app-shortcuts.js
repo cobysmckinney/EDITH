@@ -12,7 +12,7 @@ const REPEATS = new Set(['zoom-in', 'zoom-out']);
 // The message box is read-only only while the user dictates into it.
 const dictating = () => document.getElementById('input')?.readOnly === true;
 
-// run(id, index): called with the shortcut's id (and a chat position for
+// run(id, index): called with the shortcut's id (and a bot position for
 // Ctrl+1..9). It always sees the latest `run`.
 export function useAppShortcuts(run) {
   const latest = useRef(run);
@@ -20,6 +20,7 @@ export function useAppShortcuts(run) {
   useEffect(() => {
     const perform = (id, index) => {
       if (!KNOWN.has(id) || (dictating() && !allowedWhileDictating(id))) return false;
+      if (document.querySelector('dialog[open], [aria-modal=true]') && !id.startsWith('zoom-')) return false;
       latest.current(id, index);
       return true;
     };

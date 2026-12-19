@@ -71,7 +71,7 @@ test("every step has text, and every release step names a valid version", () => 
   }
 });
 
-test("the sidebar lists Skills, Memory and History as rows, Help and Settings at its foot, and no More menu", () => {
+test("the sidebar offers History, tools, Help and Settings on each supported platform", () => {
   const everywhere = navLayout({});
   assert.deepEqual(everywhere.places.map(page => page.id), ["skills", "memory", "history"]);
   assert.deepEqual(everywhere.foot.map(page => page.id), ["help", "settings"]);
@@ -86,7 +86,7 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
   // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
   // but the request its link (and older callers) make.
   assert.equal(isPlace(SCHEDULE_PLACE), false);
-  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "All bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
+  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "Manage bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
   assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
   assert.equal(USAGE_SETTINGS_TAB, "usage");
   assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
@@ -95,10 +95,10 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
 });
 
 test("every tour step in the sidebar points at a row people can see, never into a menu", () => {
-  // Settings keeps its id, #settings; the other places are #nav-<id>.
-  const ids = new Set([...PLACE_IDS.filter(id => id !== "settings").map(id => `#nav-${id}`), ...BOT_LINKS.map(link => `#nav-${link.id}`), "#settings", "#places", "#new-chat", "#sidebar", ".bots-group", ".sidebar-top .brand"]);
+  const ids = new Set(["#nav-help", "#nav-bots", "#nav-history", "#settings", "#places", "#new-bot", "#sidebar", ".bots-group", ".sidebar-top", ".sidebar-tools"]);
   for (const step of TOUR_STEPS) {
     assert.equal(step.reveal, undefined, step.id);
+    assert.doesNotMatch(`${step.title} ${step.body}`, /\bchats?\b/i, step.id);
     if (step.area === "sidebar") assert.ok(ids.has(step.target), `${step.id}: ${step.target}`);
     assert.doesNotMatch(step.body, /\bunder More\b|in the More menu/, step.id);
   }

@@ -128,9 +128,9 @@ A saved key is only sent to the address it was saved for: change API_URL and Win
 
 ### MODEL
 
-The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here.
+The default model for new sessions, the terminal and scheduled runs. Choosing a model below the message box sets this default.
 
-*Default: none · Values: a model ID without spaces, or an Envision model name · Overridden by the environment variable MODEL · Changed in: the chat's model picker*
+*Default: none · Values: a model ID without spaces, or an Envision model name · Overridden by the environment variable MODEL · Changed in: the model picker below the message box*
 
 ### TOOL_MODE
 
@@ -178,9 +178,9 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ### CONFIRM_TOOLS
 
-The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
+When you haven’t chosen a mode, 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
 
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (New chats start in)*
+*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (Default approval mode)*
 
 ### CONFIRM_TOOLS_SKIP
 
@@ -190,7 +190,7 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 
 ### AGENTS_ENABLED
 
-1 sends the AGENTS.md guidance of the chat's folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
+1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
 
 *Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, General; /agents on|off*
 
@@ -202,7 +202,7 @@ Windows: minutes the Administrator PowerShell session of run_shell_elevated may 
 
 ### SHELL_IDLE_MINUTES
 
-Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone.
+On Windows, how many minutes a persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory. 0 keeps it until the bot's session ends. The next command starts a new session and its result says the earlier state is gone.
 
 *Default: 20 · Values: a whole number of at least 0 (above 1440 counts as 1440)*
 
@@ -276,25 +276,25 @@ Retries of a model call after a transient failure. The SDK's own retries are off
 
 ### MAX_WORKING_CHATS
 
-How many desktop chats may run a task at once. A change applies to the next message, also while chats work.
+How many requests your bots can work on at once in the desktop app. Changes apply to the next message.
 
 *Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, General*
 
 ### KEEP_AWAKE
 
-1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it.
+1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it.
 
 *Default: 1 · Values: 1 or 0 · Overridden by the environment variable WINGMAN_KEEP_AWAKE · Changed in: Settings, General*
 
 ### NOTIFY_CHATS
 
-1: while Wingman is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat.
+1 flashes the taskbar and shows a notification when a bot finishes or needs your approval or answer while Wingman is in the background. The notification includes a title and status. It omits message text. Select it to return to the request.
 
 *Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
 
 ### ON_CLOSE
 
-What closing the window does while chats have tasks running: ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working.
+What closing the window does while tasks are running. Choose ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working.
 
 *Default: ask · Values: one of ask, background, stop · Changed in: Settings, General*
 
@@ -310,7 +310,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 ### LEARNING
 
-How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
+How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
 
 *Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
 

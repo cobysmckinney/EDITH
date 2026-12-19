@@ -16,10 +16,10 @@ export const STYLE_PATH = fileURLToPath(new URL("../src/desktop/style.css", impo
 // Text tokens and the backgrounds each is set on. Grey text sits on every
 // surface; the meaning colours on the page, cards and their own tints; the
 // filled badges and buttons carry their own text colour.
-const SURFACES = ["ground", "panel", "raised", "hover", "well"];
+const SURFACES = ["ground", "rail", "panel", "raised", "selected", "hover", "well"];
 export const PAIRS = Object.freeze([
   ...["ink", "muted", "faint"].flatMap((text) => SURFACES.map((back) => [text, back])),
-  ...["success", "attention", "danger"].flatMap((text) => ["ground", "panel", "raised", `${text}-tint`].map((back) => [text, back])),
+  ...["success", "attention", "danger"].flatMap((text) => [...SURFACES, `${text}-tint`].map((back) => [text, back])),
   ["on-primary", "primary"], ["on-primary", "primary-hover"],
   ["on-primary", "attention"], ["on-primary", "danger"], ["ground", "ink"],
 ]);

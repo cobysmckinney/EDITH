@@ -43,7 +43,7 @@ async function drive() {
     throw new Error(`Timed out: ${check}`);
   };
   const packs = () => { try { return readdirSync(join(dataDir, 'debug')).filter(name => name.endsWith('incident-previous_run_unclean.txt')); } catch { return []; } };
-  await until("!!document.getElementById('input') && !!document.querySelector('.chat-item')");
+  await until("!!document.getElementById('input') && !!document.querySelector('#bots-list [data-bot-id=main].selected')");
 
   if (phase === 'work') {
     await js(`(() => {
@@ -63,10 +63,10 @@ async function drive() {
   if (phase === 'check') {
     await until("!!document.getElementById('unclean-exit')");
     const text = await js("document.getElementById('unclean-exit').textContent");
-    assert.match(text, /^Wingman closed unexpectedly at [^.]+\. Your chats were restored\.Details×$/);
+    assert.match(text, /^Wingman closed unexpectedly at [^.]+\. Your work was restored\.Details×$/);
     assert.equal(await js("document.querySelectorAll('#unclean-exit').length"), 1);
     assert.equal(packs().length, 1, 'one previous_run_unclean pack');
-    // The chat reopens, and the command running at the kill is shown with
+    // Wingman reopens, and the command running at the kill is shown with
     // its outcome unknown, never as not run.
     await until("(document.getElementById('messages')?.textContent ?? '').includes('Run the long task')");
     await until("(document.getElementById('messages')?.textContent ?? '').includes('Outcome unknown: run_shell was still running when Wingman closed.')");

@@ -7,8 +7,6 @@
 //
 // The panel: { open, kind: 'browser' | 'files' | 'rdp', wide }.
 import { fitsBesideChat } from './browser-panel-view.js';
-import { sidebarSections } from './chat-store.js';
-import { chatsWithoutBots } from './bots-view.js';
 
 export const PANEL_KINDS = Object.freeze(['browser', 'files', 'rdp']);
 export const CLOSED_PANEL = Object.freeze({ open: false, kind: 'browser', wide: false });
@@ -69,19 +67,20 @@ export function backToChat(panel, fits) {
 // window too narrow for two panes); beside: it sits beside the chat or the
 // place. A place covers a panel that has the whole place, until the user
 // goes back. wantsBeside: the panel would sit beside if there were room.
-export function panelLayout(panel, { windowWidth, collapsed, place = null }) {
+export function panelLayout(panel, { windowWidth, collapsed, compact, place = null }) {
   const wantsBeside = panel.open && !panel.wide;
-  const solo = panel.open && (panel.wide || !fitsBesideChat(windowWidth, collapsed));
+  const solo = panel.open && (panel.wide || !fitsBesideChat(windowWidth, collapsed, compact));
   const shown = panel.open && !(place && solo);
   return { shown, solo: shown && solo, beside: shown && !solo, wantsBeside, inFront: shown && panel.wide };
 }
 
 // The sidebar gives way when the panel wants to sit beside and only fits
-// without it ('hide'), and comes back once the panel is closed or has the
-// whole place, if it was hidden for that ('show'). null: it stays as it is.
-export function sidebarForPanel({ wantsBeside, collapsed, hiddenForPanel, windowWidth }) {
-  if (wantsBeside && !collapsed && !fitsBesideChat(windowWidth, false) && fitsBesideChat(windowWidth, true)) return 'hide';
-  if (!wantsBeside && hiddenForPanel) return 'show';
+// without it ('hide'). If it gave way, restore it when the panel no longer
+// needs that space ('show'). A user-hidden sidebar stays hidden.
+export function sidebarForPanel({ wantsBeside, collapsed, compact, hiddenForPanel, windowWidth }) {
+  const needsRoom = wantsBeside && !fitsBesideChat(windowWidth, false, compact) && fitsBesideChat(windowWidth, true);
+  if (needsRoom && !collapsed) return 'hide';
+  if (!needsRoom && hiddenForPanel) return 'show';
   return null;
 }
 
@@ -92,23 +91,6 @@ export function closeFrontAction({ place, panelShown }) {
   if (place) return 'back';
   if (panelShown) return 'close-panel';
   return null;
-}
-
-// The chats in the sidebar's order, for Ctrl+Tab and Ctrl+1..9: Needs you,
-// then Chats (sidebarSections). Settled chats and bots' chats are left out.
-export function sidebarChatOrder(list, bots) {
-  const { attention, chats } = sidebarSections(chatsWithoutBots(list, bots));
-  return [...attention, ...chats].map(summary => summary.id);
-}
-
-// The chat Ctrl+Tab (step 1), Ctrl+Shift+Tab (step -1) or Ctrl+1..9 (index)
-// goes to, in the sidebar's order, wrapping around; null when there is none.
-export function chatForShortcut(order, selectedId, { step = 0, index = null } = {}) {
-  if (!order.length) return null;
-  if (index !== null) return order[index] ?? null;
-  const at = order.indexOf(selectedId);
-  if (at < 0) return order[step < 0 ? order.length - 1 : 0];
-  return order[(at + step + order.length) % order.length];
 }
 
 // The document the Files panel shows for a chat: the one last shown in this

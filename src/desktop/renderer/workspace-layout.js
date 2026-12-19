@@ -4,13 +4,14 @@
 // sidebar, which gives way to the panel when the window is narrow. There is
 // no tab strip (#754): the sidebar is the only list of chats. The rules are
 // plain functions in panel-view.js and workspace-view.js.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { fitsBesideChat } from './browser-panel-view.js';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fitsBesideChat, NARROW_WIDTH } from './browser-panel-view.js';
 import { artifactToOpen } from './artifact-view.js';
-import { backToChat, chatForShortcut, closeFrontAction, closePanel, filesArtifact, panelLayout, pickedKey, readPanel, samePanel, showPanel,
-  sidebarChatOrder, sidebarForPanel, storedPanel, toggleWide as widened } from './panel-view.js';
+import { backToChat, closeFrontAction, closePanel, filesArtifact, panelLayout, pickedKey, readPanel, samePanel, showPanel,
+  sidebarForPanel, storedPanel, toggleWide as widened } from './panel-view.js';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
-import { useStableCallback } from './ui.jsx';
+import { useLatest, useStableCallback, useStoredFlag } from './ui.jsx';
+import { mainConversation } from './bots-view.js';
 import { placeToShow } from './workspace-view.js';
 import { placeOffered } from './nav-view.js';
 
@@ -20,7 +21,6 @@ const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
 // user: kept across launches, so closing the panel after a relaunch brings
 // the sidebar back (#962).
 const SIDEBAR_FOR_PANEL_KEY = 'wingman.sidebarHiddenForPanel';
-const NARROW = '(max-width: 760px)';
 // Browser, Files or Remote Desktop, beside the chat or in the whole window.
 const PANEL_KEY = 'wingman.panel';
 // The tabs releases before 27.1 kept as edith.tabs (never written now; read
@@ -30,8 +30,14 @@ const LEGACY_TABS_KEY = 'wingman.tabs';
 // '0' once the user closes the browser: Wingman opening a page then no longer opens it.
 const BROWSER_FOLLOW_KEY = 'wingman.browserFollow';
 
-function readCollapsed() {
-  return readFlag(SIDEBAR_KEY, null) ?? window.matchMedia?.(NARROW).matches ?? false;
+// When a panel or a page gives way, a waiting question has priority over
+// the composer. Focus its card, never an answer, and respect any newer focus.
+function focusChatAfterRender() {
+  const from = document.activeElement;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== from && document.activeElement !== document.body) return;
+    (document.getElementById('prompt') ?? document.getElementById('input'))?.focus();
+  });
 }
 
 // The right panel, remembered across launches. update() applies a change
@@ -58,17 +64,22 @@ function usePanel() {
 // of chats. shownRef: set to { page, solo } on each render (useProblems).
 export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth, featurePacks, list, bots, shownRef }) {
   const { panel, panelRef, updatePanel } = usePanel();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
-  const collapsedRef = useRef(collapsed);
-  collapsedRef.current = collapsed;
+  // Resizing or zooming into a narrow chat must not put the sidebar over
+  // it. Opening that overlay never changes the saved wide-window choice.
+  const narrow = windowWidth <= NARROW_WIDTH;
+  const [desktopCollapsed, setDesktopCollapsed] = useStoredFlag(SIDEBAR_KEY, false);
+  const [overlayClosed, setOverlayClosed] = useState(true);
+  const collapsed = narrow ? overlayClosed : desktopCollapsed;
+  const [compact, setCompact] = useStoredFlag('wingman.compactBots', false);
+  const sidebar = useLatest({ collapsed, compact });
+  useEffect(() => { if (!narrow) setOverlayClosed(true); }, [narrow]);
   // The place open over the chat (a page id: 'settings', 'history'...), or null.
   const [place, setPlace] = useState(null);
-  const placeRef = useRef(place);
-  placeRef.current = place;
-  const featurePacksRef = useRef(featurePacks);
-  featurePacksRef.current = featurePacks;
-  const sidebarRef = useRef({ list, bots });
-  sidebarRef.current = { list, bots };
+  const placeRef = useLatest(place);
+  const featurePacksRef = useLatest(featurePacks);
+  const lastMain = useRef(null);
+  const main = mainConversation(list, bots, store.selectedChatId, lastMain.current);
+  useLayoutEffect(() => { lastMain.current = main; }, [main]);
   // What the main area shows: a place, or the chat in view.
   const page = place ?? 'chat';
   // The document the Files panel shows, per chat and conversation (pickedKey).
@@ -91,36 +102,35 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     const next = placeToShow(target, featurePacksRef.current);
     if (next) setPlace(next);
   }, []);
-  // "Back to chat", Escape or Ctrl+W on a place: the chat in view comes back.
   const back = useCallback(() => {
     openPage('chat');
-    requestAnimationFrame(() => document.getElementById('input')?.focus());
+    focusChatAfterRender();
   }, []);
 
   // The sidebar hidden to make room for the panel (sidebarForPanel); the
   // user showing or hiding it themselves ends that.
-  const sidebarHiddenForPanel = useRef(null);
-  if (sidebarHiddenForPanel.current === null) sidebarHiddenForPanel.current = readFlag(SIDEBAR_FOR_PANEL_KEY, false);
-  const hiddenForPanel = value => {
-    if (sidebarHiddenForPanel.current === value) return;
-    sidebarHiddenForPanel.current = value;
-    writeFlag(SIDEBAR_FOR_PANEL_KEY, value);
-  };
-  const toggleSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(value => !value); }, []);
-  const showSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(false); }, []);
-  const hideSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(true); }, []);
-  const closeSidebarIfNarrow = useCallback(() => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); }, []);
+  const [hiddenForPanel, setHiddenForPanel] = useStoredFlag(SIDEBAR_FOR_PANEL_KEY, false);
+  const setSidebar = useCallback(value => {
+    // A click can follow a resize before the window's resize event fires.
+    if (window.innerWidth <= NARROW_WIDTH) return setOverlayClosed(value);
+    setHiddenForPanel(false);
+    setDesktopCollapsed(value);
+  }, []);
+  const toggleSidebar = useCallback(() => setSidebar(value => !value), []);
+  const showSidebar = useCallback(() => setSidebar(false), []);
+  const hideSidebar = useCallback(() => setSidebar(true), []);
+  const closeSidebarIfNarrow = useCallback(() => setOverlayClosed(true), []);
   // A chat picked in the sidebar or a list.
   const select = useCallback(chatId => {
     showChat(chatId);
     closeSidebarIfNarrow();
   }, []);
 
-  const layout = panelLayout(panel, { windowWidth, collapsed, place });
+  const layout = panelLayout(panel, { windowWidth, collapsed, compact, place });
   const { solo } = layout;
   shownRef.current = { page, solo };
   // Whether the panel is on screen now (handlers run between renders).
-  const layoutNow = (place = placeRef.current) => panelLayout(panelRef.current, { windowWidth: window.innerWidth, collapsed: collapsedRef.current, place });
+  const layoutNow = (place = placeRef.current) => panelLayout(panelRef.current, { windowWidth: window.innerWidth, ...sidebar.current, place });
   const shownNow = () => layoutNow().shown;
 
   // Opens the panel on a kind. A panel opened while a place covers it
@@ -171,11 +181,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // The header's Files button.
   const toggleArtifacts = useCallback(() => choosePanel('files', { toggle: true }), []);
 
-  // The chat Ctrl+Tab, Ctrl+Shift+Tab or Ctrl+1..9 goes to, in the sidebar's order, or null.
-  const chatForKeys = useCallback(move => {
-    const { list: listed, bots: shownBots } = sidebarRef.current;
-    return chatForShortcut(sidebarChatOrder(listed, shownBots), storeRef.current.selectedChatId, move);
-  }, []);
   // Ctrl+W: on a place, back to the chat; otherwise the panel closes if it is on screen.
   const closeFront = useCallback(() => {
     const action = closeFrontAction({ place: placeRef.current, panelShown: shownNow() });
@@ -183,14 +188,18 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     else if (action === 'close-panel') closeShownPanel();
   }, []);
 
-  // The sidebar makes room for the panel beside the chat, and comes back
-  // when the panel is closed or has the whole place, also after a relaunch.
+  // Recheck at each width threshold, not on every pixel: if the user
+  // opens the sidebar again, it stays until they ask for the chat.
   const { wantsBeside } = layout;
-  useEffect(() => {
-    const change = sidebarForPanel({ wantsBeside, collapsed, hiddenForPanel: sidebarHiddenForPanel.current, windowWidth: window.innerWidth });
-    if (change === 'hide') { hiddenForPanel(true); setCollapsed(true); }
-    else if (change === 'show') { hiddenForPanel(false); setCollapsed(false); }
-  }, [wantsBeside]);
+  const canSplit = fitsBesideChat(windowWidth, true);
+  const fitsWithSidebar = fitsBesideChat(windowWidth, false, compact);
+  const fitSidebar = useStableCallback(() => {
+    const change = sidebarForPanel({ wantsBeside, collapsed, compact, hiddenForPanel, windowWidth: window.innerWidth });
+    if (!change) return;
+    setHiddenForPanel(change === 'hide');
+    setDesktopCollapsed(change === 'hide');
+  });
+  useLayoutEffect(fitSidebar, [fitSidebar, wantsBeside, canSplit, fitsWithSidebar]);
 
   const selectedId = store.selectedChatId;
   const chat = selectedId ? store.chats[selectedId] : null;
@@ -206,7 +215,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     artifactSeen.current = last;
     if (id) showArtifact(chat.id, id);
   }, [page === 'chat' ? chat?.id : null, artifactRequest?.nonce]);
-  useEffect(() => { writeFlag(SIDEBAR_KEY, collapsed); }, [collapsed]);
 
   // What the panel shows: the chat in view's browser, or its files (the
   // document last picked in this conversation, else the newest; none: the
@@ -215,8 +223,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const browserShown = panelShown && panel.kind === 'browser';
   const filesShown = panelShown && panel.kind === 'files';
   const artifact = filesShown ? filesArtifact(chat, picked.get(pickedKey(chat)) ?? null) : null;
-  // The expand button shows when the window has room for two panes.
-  const canSplit = fitsBesideChat(windowWidth, true);
 
   // The panels are memoized: these keep one identity.
   // Another of the chat's documents, in the place of the one shown.
@@ -229,14 +235,17 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // waits, and "Ask Wingman": the chat comes back into view.
   const showChatInView = useStableCallback(chatId => {
     if (chatId) showChat(chatId);
-    if (layout.solo) updatePanel(state => backToChat(state, fitsBesideChat(window.innerWidth, true)));
+    if (!layout.solo) return;
+    updatePanel(state => backToChat(state, fitsBesideChat(window.innerWidth, true)));
+    if (wantsBeside) fitSidebar();
+    focusChatAfterRender();
   });
   // A link a document asked to open goes to Wingman's browser.
   const openLink = useStableCallback(url => { api.browser.open(url).then(showBrowser, report); });
 
   return {
-    page, place, collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
-    showChat, select, openPage, back, chatForKeys, closeFront,
+    page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
+    showChat, select, openPage, back, closeFront, main,
     followBrowser, toggleRdp, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };

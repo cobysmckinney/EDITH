@@ -5,8 +5,45 @@
 
 import { formatDate } from './date-format.js';
 
-// Pinned is "kept" in code and stored data.
-const KEPT_GROUP = 'Pinned';
+import { chatsWithoutBots } from './bots-view.js';
+import { chatStatusView } from './chat-store.js';
+
+// Group live Wingman work with its existing History entry. A running
+// request or unsent draft may have no saved session yet. Such entries
+// only open their live work, never a file action on a made-up session id.
+export function historyRows(sessions, list, bots, savedDraft) {
+  const work = chatsWithoutBots(list, bots);
+  const bySession = new Map(work.filter(item => item.sessionId).map(item => [item.sessionId, item]));
+  // A manual save can share no record id with the live recovery slot.
+  const byConversation = new Map(work.filter(item => item.conversationId).map(item => [item.conversationId, item]));
+  const seen = new Set();
+  const decorate = (item, chat) => {
+    if (!chat) return item;
+    seen.add(chat.id);
+    const draft = savedDraft?.(chat.id);
+    const preview = draft?.text?.trim() || (draft?.attachments?.length ? 'Unsent attachment' : '');
+    const live = !chat.settled || Boolean(preview);
+    const status = chatStatusView(chat);
+    const label = live ? status.detail || status.label || (preview && 'Draft') : '';
+    const group = !live ? '' : status.tone === 'attention' || status.tone === 'error' ? 'Needs you'
+      : status.tone === 'working' ? 'In progress' : status.tone === 'done' ? 'New results' : preview ? 'Drafts' : '';
+    // Unsaved idle messages in the foreground are already reachable on Wingman.
+    if (!item && !group && !(live && !chat.active && (chat.sessionId || chat.customTitle))) return null;
+    return { ...item, id: item?.id ?? chat.id, temporary: !item, workId: live ? chat.id : null, group, label,
+      problem: status.tone === 'error',
+      title: item?.title || ((chat.customTitle || chat.sessionId) && chat.title) || preview.slice(0, 90) || 'Wingman',
+      savedAt: item?.savedAt ?? chat.lastActivity, kept: item?.kept ?? chat.kept,
+      place: rowPlace({ done: !live, auto: chat.settledAuto, byWingman: chat.settledByModel }) };
+  };
+  const rows = sessions.map(item => decorate(item, byConversation.get(item.conversationId || item.id) ??
+    bySession.get(item.ids?.find(id => bySession.has(id)) ?? item.id)));
+  for (const chat of work) {
+    if (seen.has(chat.id)) continue;
+    const extra = decorate(null, chat);
+    if (extra) rows.push(extra);
+  }
+  return rows;
+}
 
 const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 // Weeks start on Monday.
@@ -25,15 +62,17 @@ function periodOf(savedAt, now = new Date()) {
   return formatDate(value, { month: 'long', year: 'numeric' });
 }
 
-// [{ name, items }]: pinned conversations first, then each period in the
-// order the (newest-first) items reach it. Empty groups are left out.
+// Requests that need attention come first, then pinned and dated work.
 export function groupHistory(items, now = new Date()) {
-  const groups = new Map();
-  const add = (name, item) => { if (!groups.has(name)) groups.set(name, []); groups.get(name).push(item); };
-  const kept = items.filter(item => item.kept);
-  if (kept.length) groups.set(KEPT_GROUP, kept);
-  for (const item of items) if (!item.kept) add(periodOf(item.savedAt, now), item);
-  return [...groups].map(([name, entries]) => ({ name, items: entries }));
+  const groups = new Map(['Needs you', 'In progress', 'New results', 'Drafts', 'Pinned'].map(name => [name, []]));
+  for (const item of items) {
+    const name = item.group || (item.kept ? 'Pinned' : periodOf(item.savedAt, now));
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  // Keep approvals and browser requests ahead of failures in the same group.
+  groups.get('Needs you').sort((a, b) => Number(a.problem) - Number(b.problem));
+  return [...groups].filter(([, rows]) => rows.length).map(([name, items]) => ({ name, items }));
 }
 
 // Month and day; the year too when it is not this year's.
@@ -56,13 +95,10 @@ export function rowDetails(item) {
   return details;
 }
 
-// Where a conversation is, beside its row: 'In Chats' while a chat in the
-// sidebar has it, 'Done automatically after idle days' when it went to
-// History by itself, 'Done by Wingman' when Wingman marked it Done (#748),
-// '' otherwise. chat: { done, auto, byWingman } or undefined.
+// Completed work keeps its reason. An unfinished item can be resumed.
 export function rowPlace(chat) {
   if (!chat) return '';
-  if (!chat.done) return 'In Chats';
+  if (!chat.done) return 'Open';
   if (chat.auto) return 'Done automatically after idle days';
   return chat.byWingman ? 'Done by Wingman' : '';
 }

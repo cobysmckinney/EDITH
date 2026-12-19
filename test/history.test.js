@@ -175,7 +175,7 @@ test("History groups pinned conversations first, then by period (#748)", () => {
   assert.match(view.rowDate(at(2025, 9, 20, 9), now), /2025/);
   assert.doesNotMatch(view.rowDate(at(2026, 9, 20, 9), now), /2026/);
   // A row still in Chats says so; one Done by itself after idle days says that.
-  assert.equal(view.rowPlace({ done: false }), "In Chats");
+  assert.equal(view.rowPlace({ done: false }), "Open");
   assert.equal(view.rowPlace({ done: true, auto: true }), "Done automatically after idle days");
   assert.equal(view.rowPlace({ done: true }), "");
   assert.equal(view.rowPlace(undefined), "", "a conversation in no open chat");

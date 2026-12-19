@@ -116,7 +116,7 @@ export function automaticUpdates(view) {
 }
 
 const NEEDS_ADMIN_DETAIL = 'An administrator needs to install it.';
-const KEEP_GOING = 'Working chats keep going.';
+const KEEP_GOING = 'Running tasks continue.';
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The update line (#736, board M7): × hides it for SNOOZE_MS; a release
 // ready for INSIST_AFTER_MS turns amber, and after FIRM_AFTER_MS it has no ×.

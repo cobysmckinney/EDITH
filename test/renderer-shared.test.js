@@ -189,23 +189,26 @@ test("every page tags an outcome from one map", () => {
   }
 });
 
-test("list rows, search boxes and delete confirmations each have one implementation", () => {
+test("list rows, search boxes, icon buttons and delete confirmations share their implementations", () => {
   const folder = join(root, "src/desktop/renderer");
   const pages = readdirSync(folder).filter((name) => name.endsWith(".jsx") && name !== "ui.jsx");
-  const uses = { ExpandableRow: 0, SearchField: 0 };
+  const sources = new Map();
   for (const file of pages) {
     const text = readFileSync(join(folder, file), "utf8");
     assert.doesNotMatch(text, /className="row-head"|className="row-body"/, `${file}: a list row is an ExpandableRow`);
     assert.doesNotMatch(text, /type="search"/, `${file}: a search box is a SearchField`);
     assert.doesNotMatch(text, /delete-confirm/, `${file}: a delete asks through ConfirmButton`);
-    for (const name of Object.keys(uses)) uses[name] += (text.match(new RegExp(`<${name}\\b`, "g")) ?? []).length;
+    if (file !== "Icons.jsx") assert.doesNotMatch(text, /<button\b[^>]*className="icon-button\b/, file);
+    sources.set(file, text);
   }
-  assert.ok(uses.ExpandableRow >= 8, `ExpandableRow: ${uses.ExpandableRow}`);
-  assert.ok(uses.SearchField >= 9, `SearchField: ${uses.SearchField}`);
-  assert.match(readFileSync(join(folder, "HistoryPage.jsx"), "utf8"), /<ConfirmButton className="session-delete/);
-  for (const page of ["SkillsPage.jsx", "BotsPage.jsx"]) {
-    assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
+  for (const page of ["ChangesPage", "MemoryPage", "ScheduleRow", "ScriptsPage", "SkillsPage"]) {
+    assert.match(sources.get(`${page}.jsx`), /<ExpandableRow\b/, page);
   }
+  for (const page of ["BotsPage", "BrowserPanel", "ChangesPage", "HelpPage", "HistoryPage", "MemoryPage", "ModelPicker", "ScriptsPage", "SkillsPage"]) {
+    assert.match(sources.get(`${page}.jsx`), /<SearchField\b/, page);
+  }
+  assert.match(sources.get("BotsPage.jsx"), /<ScheduleRow\b/);
+  assert.match(sources.get("HistoryPage.jsx"), /<ConfirmButton className="session-delete/);
 });
 
 // Lists the sandboxed preload and the renderer pages keep as their own copies

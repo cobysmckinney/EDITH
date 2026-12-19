@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
+import { Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
 const api = window.wingman;
@@ -10,7 +10,7 @@ function money(total) {
   return formatCost(total.cost);
 }
 
-// Bucket starts are UTC; labels are shown in local time.
+// Hours use local time. Daily totals cover a UTC calendar day.
 function bucketLabel(start, unit, long = false) {
   const date = new Date(start);
   if (unit === 'hour') {
@@ -46,23 +46,26 @@ function cacheShareText(bucket, prefix = '') {
 // with its breakdown; the axis shows the period's peak and a few dates.
 function UsageChart({ report }) {
   const [hover, setHover] = useState(null);
+  const [focused, setFocused] = useState(null);
   const values = report.series.map(bucket => bucket.input + bucket.output);
   const peak = Math.max(...values, 0);
-  const labelEvery = Math.ceil(report.series.length / 6);
-  const shown = hover === null ? null : report.series[hover];
+  const active = hover ?? focused;
+  const shown = report.series[active];
+  const last = values.length - 1;
   return <figure className="usage-chart" aria-label={`Tokens per ${report.unit}, ${report.label.toLowerCase()}`}>
     <figcaption>Tokens per {report.unit} <span>peak {formatTokens(peak)}</span></figcaption>
-    <div className="usage-plot" onMouseLeave={() => setHover(null)}>
+    <div className="usage-plot" role="toolbar" aria-label={`Explore by ${report.unit}`} onMouseLeave={() => setHover(null)}
+      onKeyDown={event => onMenuKeys(event, { selector: '.usage-bar', horizontal: true })}>
       {report.series.map((bucket, index) => {
         const total = values[index];
-        return <button key={bucket.start} type="button" className={`usage-bar${hover === index ? ' active' : ''}`}
+        return <button key={bucket.start} type="button" className={`usage-bar${active === index ? ' active' : ''}`}
+          tabIndex={index === (focused ?? 0) ? 0 : -1}
           aria-label={`${bucketLabel(bucket.start, report.unit, true)}: ${formatTokens(total)} tokens${cacheShareText(bucket, ', ')}`}
-          onMouseEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}>
+          onMouseEnter={() => setHover(index)} onFocus={() => { setHover(null); setFocused(index); }} onBlur={() => setFocused(null)}>
           <span style={{ height: peak ? `${Math.max(total ? 2 : 0, (total / peak) * 100)}%` : 0 }} />
         </button>;
       })}
-      {shown && <div className="usage-tooltip" role="status"
-        style={{ left: `${Math.min(88, Math.max(12, ((hover + 0.5) / report.series.length) * 100))}%` }}>
+      {shown && <div className="usage-tooltip" role="status">
         <strong>{bucketLabel(shown.start, report.unit, true)}</strong>
         <span>{formatTokens(shown.input + shown.output)} tokens</span>
         <span>{formatTokens(shown.input)} in · {formatTokens(shown.output)} out</span>
@@ -71,8 +74,8 @@ function UsageChart({ report }) {
       </div>}
     </div>
     <div className="usage-axis" aria-hidden="true">
-      {report.series.map((bucket, index) => <span key={bucket.start}>
-        {index % labelEvery === 0 ? bucketLabel(bucket.start, report.unit) : ''}
+      {[0, Math.round(last / 3), Math.round(2 * last / 3), last].map(index => <span key={index} style={{ gridColumn: index + 1 }}>
+        {bucketLabel(report.series[index].start, report.unit)}
       </span>)}
     </div>
   </figure>;
@@ -101,7 +104,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
   const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
   return <div id="settings-usage">
-    <p className="settings-intro">Tokens used by every chat, helper and scheduled run, as reported by your providers, or estimated where a provider reports none.</p>
+    <p className="settings-intro">Includes messages, helpers and scheduled runs. Wingman estimates tokens when a provider omits them.</p>
     <div className="page-toolbar">
       <div className="segmented" role="group" aria-label="Period">
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}

@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND } from './brand.js';
 import { isReplyRole } from '../../ui-roles.js';
-import { LogoMark } from './Logo.jsx';
+import { BotAvatar } from './BotAvatar.jsx';
 import { CopyButton } from './ui.jsx';
 
 // A message's own actions (Copy), shown when it is hovered or focused.
@@ -11,9 +11,9 @@ export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown
   return <div className="message-actions"><CopyButton text={text} label={label} title={title} /></div>;
 }
 
-export function Author({ label, error = false, children }) {
+export function Author({ label, error = false, state, children }) {
   return <div className="message-author">
-    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <LogoMark size={24} />}</span>
+    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <BotAvatar size={30} state={state} />}</span>
     <span className="author-name">{label}</span>
     {children}
   </div>;
@@ -22,7 +22,7 @@ export function Author({ label, error = false, children }) {
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
 // BTW: a side question that could not be shown in the side panel.
 const ROLE_LABELS = { EDITH: BRAND, WINGMAN: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
-  TASK: 'Task', SESSIONS: 'Saved conversations', BTW: 'Side question' };
+  TASK: 'Task', SESSIONS: 'History', BTW: 'Side question' };
 
 // Where a resumed conversation picks up: a quiet line across the column,
 // with anything the user should know about the resume under it.

@@ -2,7 +2,8 @@
 // schedule controls, the scheduler line and a run in a run list.
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { Field, whenLabel, LineDiff } from './ui.jsx';
+import { ConfirmButton, Field, useMinute, whenLabel, LineDiff } from './ui.jsx';
+import { Icon } from './Icons.jsx';
 import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
@@ -13,9 +14,9 @@ const api = window.wingman;
 // The schedule controls of the Bots page's editor, for bots and tasks alike.
 export function WhenFields({ form, change, allowManual = false }) {
   return <>
-    <Field label="When">
+    <Field label="When to run">
       <select value={form.kind} onChange={event => change('kind', event.target.value)}>
-        {allowManual && <option value="manual">Only when I run it</option>}
+        {allowManual && <option value="manual">On demand</option>}
         <option value="weekdays">Weekday mornings</option>
         <option value="daily">Every day</option>
         <option value="weekly">Once a week</option>
@@ -32,8 +33,8 @@ export function WhenFields({ form, change, allowManual = false }) {
     </Field>}
     {form.kind === 'interval' && <Field label="Every">
       <div className="model-row">
-        <input type="number" min="1" max="999" value={form.every} onChange={event => change('every', event.target.value)} />
-        <select value={form.unit} onChange={event => change('unit', event.target.value)}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
+        <input type="number" min="1" max="999" required value={form.every} onChange={event => change('every', event.target.value)} />
+        <select aria-label="Interval unit" value={form.unit} onChange={event => change('unit', event.target.value)}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
       </div>
     </Field>}
     {form.kind === 'once' && <Field label="Date and time">
@@ -97,9 +98,71 @@ function RunNotebookChange({ bot, version }) {
   return <NotebookDiff diff={entry.diff} label={`What this run changed in the notebook (version ${version})`} />;
 }
 
+export function useRunTime(item, empty = '') {
+  const now = useMinute();
+  if (item.enabled && item.nextRunAt) return `Next ${whenLabel(item.nextRunAt, now)}`;
+  return item.lastRunAt ? `Last ${whenLabel(item.lastRunAt, now)}` : empty;
+}
+
+// The directory and editor offer the same actions, subject to the same
+// machine policy. A paused item can still run once without being resumed.
+export function RunControls({ item, onAction, onEdit }) {
+  const { id, enabled, runsDisabled } = item;
+  return <>
+    {(item.schedule || !enabled) && <button type="button" className="text-button" disabled={runsDisabled && !enabled}
+      onClick={() => onAction(id, enabled ? 'pause' : 'resume')} title={enabled ? 'Pause schedule' : 'Resume schedule'}>
+      <Icon name={enabled ? 'pause' : 'play'} size={14} /> {enabled ? 'Pause' : 'Resume'}
+    </button>}
+    {!runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(id, 'run')}
+      disabled={item.lastStatus === 'running'} title="Run once in the background">
+      <Icon name="play" size={14} /> Run now</button>}
+    {onEdit && <button type="button" className="outline-button small-button" onClick={onEdit}><Icon name="pencil" size={14} /> Edit</button>}
+  </>;
+}
+
+export function ScheduleReports({ bot, job, onOpenSession }) {
+  const item = bot ?? job;
+  const { recentRuns } = item;
+  const hasRuns = Array.isArray(recentRuns) && recentRuns.length > 0;
+  return <>
+    <dl className="row-facts">
+      {job && <>
+        <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
+        <dt>Runs</dt><dd>{job.runs}</dd>
+      </>}
+      <dt>Workspace</dt><dd>{item.workspace}</dd>
+    </dl>
+    {bot || hasRuns ? <section className="bot-section">
+      <h3>Recent runs</h3>
+      {hasRuns
+        ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
+        : <p className="row-text">No runs yet.</p>}
+    </section> : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
+  </>;
+}
+
+export function ScheduleFooter({ bot, job, onAction, onOpenSession, onChat, onTeach, onDuplicate }) {
+  const { id } = bot ?? job;
+  return <>
+    <ScheduleReports bot={bot} job={job} onOpenSession={onOpenSession} />
+    <div className="row-actions">
+      {bot && <>
+        <button type="button" className="primary-button small-button" onClick={() => onChat(id)}
+          title="Ask this bot about a report or give it a task"><Icon name="chat" size={14} /> Message</button>
+        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
+          title="Guide this bot through its task"><Icon name="bot" size={14} /> Teach bot</button>
+        <button type="button" className="outline-button small-button" onClick={onDuplicate}><Icon name="copy" size={14} /> Duplicate</button>
+        {!bot.schedule && bot.enabled && <button type="button" className="text-button" onClick={() => onAction(id, 'pause')}>Pause</button>}
+      </>}
+      {job?.lastSession && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(job.lastSession)}>Open last run</button>}
+      <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(id, 'remove')}>Delete</ConfirmButton>
+    </div>
+  </>;
+}
+
 // bot: the bot whose run this is, for the notebook change it made (a
 // scheduled task's runs have none).
-export function RunItem({ run, bot = null, onOpenSession }) {
+export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
   const [open, setOpen] = useState(false);
   const [changes, setChanges] = useState(false);
   const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
@@ -109,7 +172,7 @@ export function RunItem({ run, bot = null, onOpenSession }) {
   return <li className="bot-run">
     <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
       <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
-      <span>{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
+      <span>{latest && 'Last report · '}{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
@@ -120,7 +183,7 @@ export function RunItem({ run, bot = null, onOpenSession }) {
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
         : <button type="button" className="outline-button small-button" onClick={() => setChanges(true)}>View notebook changes</button>)}
       {run.session && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(run.session)}
-        title="Opens everything this run did, step by step, as a chat of its own">Open the run's conversation</button>}
+        title="Review each step and its result">Open run details</button>}
     </div>}
   </li>;
 }

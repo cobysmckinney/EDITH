@@ -2818,7 +2818,7 @@ test("Connections page wording follows the connection's state", () => {
   assert.match(waitingText({ phase: "signing-in", method: "browser" }), /Finish signing in in your browser/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
-  assert.match(waitingText({ phase: "signing-in-chat" }), /started in a chat/);
+  assert.match(waitingText({ phase: "signing-in-chat" }), /A bot started a sign-in.*stop the bot’s task/);
   assert.match(storageNote({ saved: true }), /stays after a restart/);
   assert.match(storageNote({ saved: false }), /only until Wingman closes/);
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.

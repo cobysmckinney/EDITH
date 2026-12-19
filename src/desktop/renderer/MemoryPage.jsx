@@ -410,7 +410,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     onConfirm={confirmInferred} onDelete={remove} onOpenSession={onOpenSession} onJump={jumpToMemory} />;
 
   return <main className="page" aria-label="Memory">
-    <PageHeader title="Memory" description="Review what Wingman remembers across conversations. Scoped memories apply only to their project or app.">
+    <PageHeader description="Review what Wingman remembers. Project and app memories apply only in that context.">
       <button type="button" className="primary-button" disabled={Boolean(editing && !editing.name)} onClick={() => edit({})}><Icon name="plus" size={16} /> Add memory</button>
     </PageHeader>
     {editing && !editing.name && <MemoryEditor key="new" memory={null} memories={data ?? []} onSave={save} onCancel={() => setEditing(null)} onDraft={rememberDraft}
@@ -457,7 +457,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
               <span>Try another search, kind or filter.</span>
               {hasFilters && <div className="memory-empty-action"><button type="button" className="outline-button small-button" onClick={clearFilters}>Clear filters</button></div>}
             </>
-            : 'Say "remember that…" in a conversation, or add a memory here. Wingman also saves lasting preferences it learns along the way.'}
+            : 'Ask your bot to remember something, or add a memory here. Wingman also saves lasting preferences it learns along the way.'}
         </Empty>)}
     {replaced.length > 0 && <details className="archived-skills" open={replacedOpen} onToggle={event => setReplacedOpen(event.currentTarget.open)}>
       <summary>Replaced by a newer memory ({replaced.length})</summary>

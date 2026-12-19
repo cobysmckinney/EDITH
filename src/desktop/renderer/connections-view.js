@@ -70,7 +70,7 @@ export function refreshNote(view) {
 
 // What to tell the user while a sign-in waits.
 export function waitingText(view) {
-  if (view?.phase === 'signing-in-chat') return 'A sign-in started in a chat is waiting in your browser. Finish it there, or stop that chat.';
+  if (view?.phase === 'signing-in-chat') return 'A bot started a sign-in. Finish it in your browser or stop the bot’s task.';
   if (view?.method === 'device_code') return view.code?.userCode ? 'Enter this code on the Microsoft sign-in page, on any device:' : 'Getting a code from Microsoft…';
   return 'Finish signing in in your browser. Wingman is waiting.';
 }

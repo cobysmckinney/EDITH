@@ -6,7 +6,8 @@ export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, d
 // document) opens in front instead of beside the chat.
 export const SIDE_BY_SIDE_MIN_WIDTH = 900;
 export const SIDEBAR_WIDTH = 280;
-const NARROW_WIDTH = 760;
+export const COMPACT_SIDEBAR_WIDTH = 73;
+export const NARROW_WIDTH = 760; // Matches the sidebar media query in style.css.
 const MIN_STAGE = 50;
 const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
 // From this many bookmarks on, the list has a field to narrow it.
@@ -456,8 +457,8 @@ export function probePoints(bounds) {
 }
 
 // Whether chat and browser fit side by side in a window this wide.
-export function fitsBesideChat(windowWidth, sidebarCollapsed) {
-  const sidebar = sidebarCollapsed || windowWidth <= NARROW_WIDTH ? 0 : SIDEBAR_WIDTH;
+export function fitsBesideChat(windowWidth, sidebarCollapsed, compact = false) {
+  const sidebar = sidebarCollapsed || windowWidth <= NARROW_WIDTH ? 0 : compact ? COMPACT_SIDEBAR_WIDTH : SIDEBAR_WIDTH;
   return windowWidth - sidebar >= SIDE_BY_SIDE_MIN_WIDTH;
 }
 
@@ -498,7 +499,7 @@ export function downloadPercent(download) {
 
 // The Library's sections, in their order: this chat's tabs and timeline, the
 // bookmarks, Wingman's list of visited pages, this chat's downloads.
-export const LIBRARY_SECTIONS = Object.freeze([['chat', 'This chat'], ['bookmarks', 'Bookmarks'], ['history', 'History'], ['downloads', 'Downloads']]);
+export const LIBRARY_SECTIONS = Object.freeze([['chat', 'Open tabs'], ['bookmarks', 'Bookmarks'], ['history', 'History'], ['downloads', 'Downloads']]);
 const isoTime = value => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null);
 const webAddress = value => (typeof value === 'string' && /^https?:\/\//.test(value) && hostOf(value) ? value.slice(0, 4096) : '');
 
@@ -571,7 +572,7 @@ export function suggestionRows(typed, { tabs = [], bookmarks = [], visits = [] }
 }
 
 // The suggestion groups' headings, by row kind.
-export const SUGGESTION_GROUPS = Object.freeze({ tab: "This chat's tabs", bookmark: 'Bookmarks', visited: 'Visited', search: 'More', ask: 'More' });
+export const SUGGESTION_GROUPS = Object.freeze({ tab: 'Open tabs', bookmark: 'Bookmarks', visited: 'Visited', search: 'More', ask: 'More' });
 
 // An address at rest in the bar: the host, shown plainly, and the rest.
 export function addressAtRest(url) {

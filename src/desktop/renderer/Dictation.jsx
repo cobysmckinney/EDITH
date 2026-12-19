@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from './Icons.jsx';
-import { ConfirmButton, SettingRow, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
+import { Icon, IconButton } from './Icons.jsx';
+import { ConfirmButton, SettingSelect, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
 import { levelHeight, startRecording } from './dictation-recorder.js';
 import { createDictationStream } from './dictation-stream.js';
 import { cleanDictation } from './dictation-text.js';
@@ -87,20 +87,15 @@ function DictationOptions() {
     change({ microphone: device ? { id: device.id, label: device.named ? device.label : '' } : null });
   };
   return <>
-    <SettingRow label="Microphone" description="Which microphone dictation listens to.">
-      <select value={selected} onChange={event => pick(event.target.value)} aria-label="Microphone">
-        <option value="">System default{defaultLabel ? ` (${defaultLabel})` : ''}</option>
-        {selected === 'missing' && <option value="missing" disabled>{prefs.microphone.label || 'The chosen microphone'} (not connected)</option>}
-        {microphones.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
-      </select>
-    </SettingRow>
+    <SettingSelect label="Microphone" description="Which microphone dictation listens to." value={selected} onChange={pick}>
+      <option value="">System default{defaultLabel ? ` (${defaultLabel})` : ''}</option>
+      {selected === 'missing' && <option value="missing" disabled>{prefs.microphone.label || 'The chosen microphone'} (not connected)</option>}
+      {microphones.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
+    </SettingSelect>
     <Toggle label="Remove filler words" description="Leave out um, uh, er and hmm. Words such as like or so are kept."
       checked={prefs.removeFillers} onChange={value => change({ removeFillers: value })} />
-    <SettingRow label="Stop when I pause" description="Dictation ends by itself after this much silence.">
-      <select value={prefs.autoStopSeconds} onChange={event => change({ autoStopSeconds: Number(event.target.value) })} aria-label="Stop when I pause">
-        {PAUSE_CHOICES.map(seconds => <option key={seconds} value={seconds}>{pauseLabel(seconds)}</option>)}
-      </select>
-    </SettingRow>
+    <SettingSelect label="Stop when I pause" description="Dictation ends by itself after this much silence."
+      value={prefs.autoStopSeconds} onChange={seconds => change({ autoStopSeconds: Number(seconds) })} choices={PAUSE_CHOICES.map(seconds => [seconds, pauseLabel(seconds)])} />
   </>;
 }
 
@@ -272,10 +267,10 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     </div>}
     {recording && <DictationWave levels={levels} />}
     {recording && <span className="dictation-time" aria-live="off">{clock(seconds)}</span>}
-    <button ref={button} id="dictate" type="button" className={`icon-button dictate-button${recording ? ' recording' : ''}`}
-      onClick={click} aria-label={label} aria-pressed={recording} aria-expanded={view.installed ? undefined : offer}
+    <IconButton ref={button} id="dictate" className={`dictate-button${recording ? ' recording' : ''}`}
+      onClick={click} label={label} aria-pressed={recording} aria-expanded={view.installed ? undefined : offer}
       title={title} disabled={disabled && phase === 'idle'}>
       {pending ? <span className="spinner" /> : <Icon name={recording ? 'stop' : 'mic'} />}
-    </button>
+    </IconButton>
   </div>;
 }
