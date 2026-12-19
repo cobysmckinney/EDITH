@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { useLatest } from './ui.jsx';
 import { placeTitle } from './nav-view.js';
 import { IconButton } from './Icons.jsx';
-import { SettingsPanel } from './SettingsPanel.jsx';
+import { SettingsPanel, SettingsStatus } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
@@ -34,7 +34,7 @@ function placeContent({ page, bot, refresh, featurePacks, sessions, requests, ha
     case 'settings': return <SettingsPanel initial={requests.settings} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
       bot={bot} onManageBot={handlers.manageBot} onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
-      update={update} pending={requests.pendingSettings} error={requests.settingsError}
+      update={update} pending={requests.pendingSettings}
       preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
     default: return null;
   }
@@ -81,6 +81,8 @@ export function SectionPage(props) {
       <SidebarOpener />
       <IconButton id="place-back" icon="back" size={18} label={returnToList ? 'Back to bots' : returnToSettings ? 'Back to Settings' : 'Back to bot'} onClick={onBack} title="Back (Esc)" />
       <h1>{title}</h1>
+      {props.page === 'settings' && <SettingsStatus saving={props.requests.pendingSettings.length > 0}
+        error={props.requests.settingsError} saved={props.requests.settingsSaved} />}
     </header>
     {content}
   </div>;

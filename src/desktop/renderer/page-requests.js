@@ -20,6 +20,12 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [settingsReads] = useState(latestOnly);
   const [settingsError, setSettingsError] = useState('');
   const [pendingSettings, setPendingSettings] = useState([]);
+  const [settingsSaved, setSettingsSaved] = useState(false);
+  useEffect(() => {
+    if (!settingsSaved || pendingSettings.length) return;
+    const timer = setTimeout(() => setSettingsSaved(false), 2500);
+    return () => clearTimeout(timer);
+  }, [settingsSaved, pendingSettings]);
   const [settingsTarget, setSettingsTarget] = useState({ tab: 'general' });
   const setSettingsTab = useCallback((tab, anchor) => setSettingsTarget(previous => ({ tab: tab ?? previous.tab, anchor })), []);
   // Problems in the settings file (#756): from the settings Orion read
@@ -48,6 +54,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     if (target !== 'settings') return;
     setSettingsTab(tab ?? (storeRef.current.setupRequired ? 'models' : undefined), anchor);
     setSettingsError('');
+    setSettingsSaved(false);
     const current = settingsReads.start();
     try {
       const view = await api.getSettings();
@@ -65,6 +72,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
       const view = await api.saveSettings(values);
       settingsReads.start(); // A read from reopening Settings may still be on its way.
       receiveSettings(view);
+      setSettingsSaved(true);
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
     finally { setPendingSettings(pending => pending.filter(edit => edit !== preview)); }
@@ -120,7 +128,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   }), []);
 
   return {
-    navigate, settings, settingsError, configWarnings, pendingSettings, settingsTarget, setSettingsTab, saveSettings,
+    navigate, settings, settingsError, settingsSaved, configWarnings, pendingSettings, settingsTarget, setSettingsTab, saveSettings,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };

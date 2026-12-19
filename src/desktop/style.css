@@ -1165,9 +1165,13 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 
 /* Settings shares the page layout, with room for a column of tabs. */
 .settings-page { padding-inline: max(28px, (100% - 980px) / 2); }
-.settings-heading { gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
-.settings-status { gap: 6px; min-height: 20px; margin: 0; color: var(--success); font-size: var(--t-ui); }
-.settings-status.form-error { color: var(--danger); max-width: 28em; }
+.settings-status { gap: 6px; min-width: 0; margin: 0 0 0 auto; color: var(--success); font-size: var(--t-ui); }
+.settings-status.form-error { color: var(--danger); max-width: 42em; max-height: 21dvh; overflow: auto; overflow-wrap: anywhere; padding-block: 4px; }
+@media (max-width: 270px) {
+  .place-nav:has(.settings-status) { flex-wrap: wrap; row-gap: 0; }
+  .settings-status { min-width: min-content; }
+  .settings-status.form-error { flex-basis: 100%; min-width: 0; }
+}
 .settings-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: clamp(26px, 4cqi, 48px); align-items: start; }
 .settings-tabs { position: sticky; top: 0; max-height: calc(100dvh - 110px); overflow: auto; padding: 4px; margin-block: -4px; scrollbar-width: thin; }
 .settings-tabs .search-field { min-width: 0; height: 36px; }
@@ -1191,7 +1195,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .settings-panel .settings-card > :is(.setting-toggle, .setting-row) { padding-block: 13px; }
 .settings-bot { display: flex; align-items: center; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; gap: 12px; margin-bottom: 26px; }
 .settings-bot > div:first-of-type { flex: 1 1 124px; min-width: 0; }
-.settings-bot h3 { font: 600 var(--t-title)/1.3 var(--sans); }
+.settings-bot .caption { margin-bottom: 4px; }
+.settings-panel .settings-bot h3 { font: 600 var(--t-title)/1.3 var(--sans); scroll-margin-block: 52px; }
 .settings-bot .wrap-row { gap: 6px; }
 .motion-label { gap: 8px; }
 /* Problems in the settings file (#756): above every tab until fixed. */
@@ -1199,7 +1204,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .settings-warning h3 { display: flex; align-items: center; gap: 7px; color: var(--attention); font-size: var(--t-ui); font-weight: 600; }
 .settings-warning ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .settings-warning p { margin-top: 8px; color: var(--muted); }
-.settings-panel-title { font: 600 var(--t-page)/1.3 var(--display); letter-spacing: -.025em; }
+.settings-panel-title { margin-bottom: 20px; font: 600 var(--t-page)/1.3 var(--display); letter-spacing: -.025em; }
 .settings-group { margin-bottom: 28px; }
 .settings-group-head { flex-wrap: wrap; gap: 10px; }
 .settings-group-head h3 { font-size: var(--t-body); font-weight: 600; color: var(--ink); }
@@ -1428,7 +1433,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 
 @container (max-width: 700px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .settings-tabs { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; max-height: none; }
+  .settings-tabs { position: static; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; max-height: none; }
+  .settings-tabs:has(.settings-results) .search-field { grid-column: 1 / -1; }
   .settings-tabs .settings-compact { display: block; min-width: 0; min-height: 36px; height: 36px; padding-block: 0; font-size: var(--t-ui); }
   .settings-choices { display: none; }
   .settings-results { grid-column: 1 / -1; max-height: 44dvh; overflow-y: auto; padding: 4px; }
@@ -1439,6 +1445,25 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .settings-bot .wrap-row button { flex: 1; }
   .editor-grid, .rule-form { grid-template-columns: 1fr; }
 }
+/* Keep the section and search at hand while the settings scroll. Very
+   short windows use the whole page so the keyboard can reach any row. */
+@media (min-height: 410px) {
+  .page.settings-page { padding-bottom: 0; }
+  .settings-panel { padding-bottom: 40px; }
+  @container (max-width: 700px) {
+    .settings-layout { height: 100%; grid-template-rows: auto minmax(0, 1fr); align-items: stretch; gap: 8px; }
+    .settings-tabs { border-bottom: 1px solid var(--line); padding-bottom: 13px; }
+    .settings-panel { overflow: auto; padding: 10px 14px 40px; margin-inline: -14px; }
+    .settings-panel-title:not(:focus) { height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+@container (max-width: 330px) {
+  .settings-tabs .search-field { padding-inline: 6px; gap: 4px; }
+  .settings-tabs .settings-compact { padding-inline: 6px; }
+}
+@container (max-width: 270px) {
+  .settings-tabs { grid-template-columns: minmax(0, 1fr); }
+}
 @container (max-width: 506px) {
   .setting-control { flex-basis: 100%; justify-content: flex-start; }
 }
@@ -1446,7 +1471,6 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .settings-panel :is(.outline-button, .primary-button, .danger-button) { min-height: 32px; height: auto; max-width: 100%; padding: 6px 8px; white-space: normal; }
   .usage-models :is(th, td) { padding-inline: 2px; }
   .usage-share { display: block; width: 100%; margin: 0 0 4px; }
-  .settings-tabs .search-field { padding-inline: 5px; gap: 4px; }
 }
 @media (max-width: 1100px) {
   .drawer { position: fixed; right: 0; top: 0; bottom: 0; z-index: 9; box-shadow: -20px 0 50px var(--shadow); }

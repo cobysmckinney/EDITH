@@ -413,31 +413,22 @@ function HistoryBudget() {
   </p>;
 }
 
-function SaveStatus({ saving, error, saved }) {
-  if (error) return <p className="form-error settings-status inline-row" role="alert">{error}</p>;
+export function SettingsStatus({ saving, error, saved }) {
+  if (error) return <p className="form-error settings-status" role="alert">{error}</p>;
   return <p className="settings-status inline-row" role="status" aria-live="polite">
     {saving ? 'Saving…' : saved ? <><Icon name="check" size={14} /> Saved</> : ''}
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, pending = [], error, onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, pending = [], onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
   // Removing a rejected edit reveals the last saved value for that field.
-  const saving = pending.length > 0;
-  const values = initial && saving ? Object.assign({}, initial, ...pending) : initial;
-  const [saved, setSaved] = useState(null);
-  useEffect(() => {
-    if (saving || !saved) return undefined;
-    const timer = setTimeout(() => setSaved(null), 2500);
-    return () => clearTimeout(timer);
-  }, [saving, saved]);
-  const commit = async changes => {
-    setSaved(null);
-    if (await onSave(changes) !== false) setSaved({ tab: id });
-  };
+  const values = initial && pending.length ? Object.assign({}, initial, ...pending) : initial;
   const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
   const page = useRef(null);
-  useLayoutEffect(() => { page.current.scrollTop = 0; }, [id]);
+  useLayoutEffect(() => {
+    page.current.scrollTop = page.current.querySelector('.settings-panel').scrollTop = 0;
+  }, [id]);
   useLayoutEffect(() => {
     if (target.anchor === undefined) return;
     if (target.anchor === 'search') {
@@ -480,10 +471,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
     <div className="settings-layout">
       <SettingsTabs tab={id} onTab={onTab} />
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
-        <div className="settings-heading spread">
-          <h2 className="settings-panel-title">{label}</h2>
-          <SaveStatus saving={saving} error={error} saved={saved?.tab === id} />
-        </div>
+        <h2 className="settings-panel-title">{label}</h2>
         <ConfigWarnings warnings={configWarnings} />
         {id === 'general' && <Appearance bot={bot} preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}

@@ -505,6 +505,10 @@ async function checkSettingsSearch() {
     await check('settings search', { keys: false });
     await press('Enter', 13);
     await until("document.activeElement.id === 'settings-window-title'", 'jump to startup');
+    await js("document.querySelector('.settings-panel').scrollTop = 10000");
+    await until(`document.querySelector('.settings-panel').scrollTop > 0
+      && document.querySelector('.settings-compact').getBoundingClientRect().top >= document.querySelector('.place-nav').getBoundingClientRect().bottom`,
+      'compact navigation stays visible at the bottom');
     await focus();
     await window.webContents.insertText('dark mode');
     await until("document.querySelector('.settings-results button')?.textContent.includes('Appearance')", 'search again');
@@ -718,8 +722,16 @@ async function checkSaving() {
     await js(`${edits}[0].save()`);
     await settle();
     if (!await js(`${status}.textContent.includes('Saving') && ${recovery}.checked === ${!prior}`)) failures.push('the first save lost the pending change');
-    await js(`${edits}[1].reject(new Error('Sample refusal'))`);
+    await js(`document.querySelector('.settings-page').scrollTop = 10000;
+      ${edits}[1].reject(new Error('Sample refusal. ' + 'Long message '.repeat(120)))`);
     await until(`${status}.role === 'alert' && ${recovery}.checked === ${prior} && Number(${limit}.value) === ${next}`, 'the refused change alone reverts');
+    if (!await js(`(() => {
+      const note = ${status}, line = document.createRange();
+      line.setStart(note.firstChild, 0);
+      line.setEnd(note.firstChild, 1);
+      const text = line.getBoundingClientRect(), box = note.getBoundingClientRect();
+      return text.top >= Math.max(0, box.top) && text.bottom <= Math.min(innerHeight, box.bottom);
+    })()`)) failures.push('the start of a Settings error is out of view');
     await js(`${edits}.holdRead(); document.getElementById('nav-help').click()`);
     await until("!document.querySelector('.settings-panel')", 'leaving Settings');
     await js("document.getElementById('settings').click()");
