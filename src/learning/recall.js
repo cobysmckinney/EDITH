@@ -11,6 +11,7 @@ export function recallFilter() {
   return session => {
     if (session.botChat) return session.botChat === id;
     if (!session.scheduled) return id === null;
+    if (session.scheduledBot !== undefined) return session.scheduledBot === id;
     owners ??= new Map((intactJobs() ?? []).map(job => [job.id, ownerOf(job)]));
     return owners.get(session.scheduled) === id;
   };

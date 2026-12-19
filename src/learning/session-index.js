@@ -8,6 +8,7 @@ import { SESSION_DIR } from "../constants.js";
 import { loadSession } from "../sessions.js";
 import { HOST_RESULT_PREFIX, isInternalUserMessage, startsWithMarker } from "../context.js";
 import { readIndex, writeIndex } from "./session-index-store.js";
+import { recallFilter } from "./recall.js";
 import { redactText } from "./redact.js";
 import { tokenize, termMatches } from "../search-terms.js";
 
@@ -70,8 +71,9 @@ function indexDocument(id, stats) {
   }
   for (const term of tokenize(session.title)) { counts.set(term, (counts.get(term) ?? 0) + 2); length += 2; }
   const tf = Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, MAX_TERMS_PER_DOC));
-  return { mtimeMs: stats.mtimeMs, size: stats.size, title: session.title, savedAt: session.savedAt,
-    conversationId: session.conversationId || id, scheduled: Boolean(session.scheduled), recovery: session.recovery === true,
+  return { mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, size: stats.size, title: session.title, savedAt: session.savedAt,
+    conversationId: session.conversationId || id, botChat: session.botChat, scheduled: session.scheduled,
+    scheduledBot: session.scheduledBot, recovery: session.recovery === true,
     unresolved: unresolvedActions(session.taskEvidence), length, tf };
 }
 
@@ -93,11 +95,16 @@ export function refreshSessionIndex({ maxReindex = MAX_REINDEX_PER_REFRESH } = {
     let stats;
     try { stats = statSync(join(SESSION_DIR, name)); } catch { continue; }
     const doc = index.docs[id];
-    if (doc && doc.mtimeMs === stats.mtimeMs && doc.size === stats.size) continue;
-    if (reindexed >= maxReindex) { pending++; continue; }
+    if (doc && doc.mtimeMs === stats.mtimeMs && doc.ctimeMs === stats.ctimeMs && doc.size === stats.size) continue;
+    if (reindexed >= maxReindex) {
+      // Do not rank a pending entry under its old title or bot.
+      if (doc) { delete index.docs[id]; changed++; }
+      pending++;
+      continue;
+    }
     reindexed++;
     try { index.docs[id] = indexDocument(id, stats); }
-    catch { index.docs[id] = { mtimeMs: stats.mtimeMs, size: stats.size, invalid: true, length: 0, tf: {} }; }
+    catch { index.docs[id] = { mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, size: stats.size, invalid: true, length: 0, tf: {} }; }
     changed++;
   }
   for (const id of Object.keys(index.docs)) if (!present.has(id)) { delete index.docs[id]; changed++; }
@@ -132,10 +139,14 @@ export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
 
 // Only a message that holds a term is redacted, and its snippet is cut from
 // the redacted text (#526): a long session is not redacted whole for one line.
-function snippets(id, query, limit = 3) {
+function snippets(id, query, limit = 3, allowed = null) {
   const terms = tokenize(query);
   let texts;
-  try { texts = rawMessageTexts(loadSession(id).messages); } catch { return []; }
+  try {
+    const session = loadSession(id);
+    if (allowed && !allowed(session)) return null;
+    texts = rawMessageTexts(session.messages);
+  } catch { return allowed ? null : []; }
   const found = [];
   const mentions = (text) => { const lower = text.toLowerCase(); return terms.some((term) => lower.includes(term)); };
   // What the user and Orion said first; tool output only if nothing else matches.
@@ -160,16 +171,22 @@ export function searchSessions(query, limit = 5) {
   if (typeof query !== "string" || !query.trim() || query.length > 500) throw new Error("query must be 1-500 characters.");
   const count = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 10) : 5;
   const { index, pending } = refreshSessionIndex();
+  const allowed = recallFilter();
+  // Filter before scoring, deduplication and limits, so other bots' matches
+  // cannot affect this bot's rankings or crowd its results out.
+  const docs = Object.fromEntries(Object.entries(index.docs).filter(([, doc]) => !doc.invalid && allowed(doc)));
   const seen = new Set();
   const results = [];
-  for (const { id, doc, score } of rankSessions(index, query)) {
+  for (const { id, doc, score } of rankSessions({ docs }, query)) {
     if (seen.has(doc.conversationId)) continue;
+    const excerpts = snippets(id, query, 3, allowed);
+    if (!excerpts) continue;
     seen.add(doc.conversationId);
     results.push({ session_id: id, title: doc.title, date: doc.savedAt, score: Number(score.toFixed(3)),
-      ...(doc.scheduled ? { scheduled: true } : {}), ...(doc.unresolved ? { unresolved: doc.unresolved } : {}), snippets: snippets(id, query) });
+      ...(doc.scheduled ? { scheduled: true } : {}), ...(doc.unresolved ? { unresolved: doc.unresolved } : {}), snippets: excerpts });
     if (results.length >= count) break;
   }
-  return { query, results, indexed: Object.keys(index.docs).length,
+  return { query, results, indexed: Object.keys(docs).length,
     ...(results.some((result) => result.unresolved) ? { note: "unresolved: task actions in that session never verified; the task may be unfinished (session_read to check)." } : {}),
     ...(pending ? { pending, pending_note: `${pending} older sessions are not indexed yet; search again to include them.` } : {}) };
 }
@@ -232,7 +249,10 @@ export function readSessionExcerpt(sessionId, { query, offset } = {}) {
   if (query !== undefined && (typeof query !== "string" || query.length > 500)) throw new Error("query must be at most 500 characters.");
   if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) throw new Error("offset must be a message index (0 or more).");
   let session;
-  try { session = loadSession(sessionId); } catch { throw new Error(`No readable saved session ${JSON.stringify(sessionId.slice(0, 160))}.`); }
+  try {
+    session = loadSession(sessionId);
+    if (!recallFilter()(session)) throw new Error("Unavailable session.");
+  } catch { throw new Error(`No readable saved session ${JSON.stringify(sessionId.slice(0, 160))}.`); }
   const texts = messageTexts(session.messages);
   let start = offset ?? 0;
   let note;

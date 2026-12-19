@@ -29,6 +29,7 @@ import { readStoredListing, writeStoredListing } from './session-listing-store.j
 import { isRecord as record } from './is-record.js';
 import { removeConversationResults, sweepToolResults } from './result-store.js';
 import { jobIdsForPruning } from './schedule.js';
+import { isBotId } from "./bot-tasks.js";
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
 export { SESSION_ID_PATTERN };
@@ -283,6 +284,7 @@ const LISTED_FIELDS = ["title", "customTitle", "savedAt", "model", "workspace", 
 function listedMetadata(id, session, messageCount) {
   const listed = {};
   for (const field of [...LISTED_FIELDS, ...featureSessionKeepFields()]) if (session[field] != null) listed[field] = session[field];
+  if (session.scheduled && session.scheduledBot !== undefined) listed.scheduledBot = session.scheduledBot;
   // Through JSON, like the file: a copy that holds exactly what was written.
   return { ...JSON.parse(JSON.stringify(listed)), recovery: session.recovery, owner: structuredClone(session.owner), kept: session.kept,
     id, file: sessionPath(id), messageCount };
@@ -435,6 +437,16 @@ function sessionFileNames() {
   catch (err) { if (err.code === "ENOENT") return []; throw err; }
 }
 
+// New runs name the bot as well as the job, so cancelling the job cannot
+// reassign its conversation. Explicit null belongs to the main Orion bot.
+// Older records only have the job and need a schedule lookup for recall.
+function scheduledFields(scheduled, scheduledBot) {
+  if (typeof scheduled !== "string" || !JOB_ID_PATTERN.test(scheduled)) throw new Error("Invalid scheduled job id.");
+  if (scheduledBot === undefined) return { scheduled };
+  if (scheduledBot !== null && !isBotId(scheduledBot)) throw new Error("Invalid scheduled bot id.");
+  return { scheduled, scheduledBot };
+}
+
 // Saves the conversation as a new session. A save never fails because of a
 // count: History's budget (pruneToBudget) removes the oldest conversations
 // that are not kept, and never one the user kept.
@@ -541,7 +553,8 @@ function readStoredSession(id) {
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
   const session = { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
     recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
-    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}),
+    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled)
+      ? scheduledFields(payload.scheduled, payload.scheduledBot) : {}),
     ...(payload.automatic === true && payload.recovery !== true ? { automatic: true } : {}), kept: keptOf(payload) };
   return { raw: payload, session };
 }

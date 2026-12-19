@@ -9,8 +9,9 @@ import { atomicWrite } from "./skill-store.js";
 
 export const INDEX_DIR = join(CONFIG_DIR, "index");
 export const INDEX_PATH = join(INDEX_DIR, "sessions.json");
-// 2: documents record unresolved task actions.
-export const INDEX_VERSION = 2;
+// 3: documents record the chat owner and scheduled job. Rebuild older
+// indexes, which cannot distinguish Orion's conversations from other bots'.
+export const INDEX_VERSION = 3;
 
 // The parsed index, kept while the file's identity, size and modification
 // time are unchanged: it can hold tens of megabytes, and every search and

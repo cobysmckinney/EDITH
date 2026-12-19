@@ -75,7 +75,7 @@ function turnNotes(state, turn = {}) {
 }
 
 const definitions = [toolDefinition("session_search",
-  "Search the user's saved and recovered Orion conversations by keywords, to recall how something was done before, " +
+  "Search this bot's saved conversations and scheduled work by keywords to recall how something was done before, " +
     "what was decided, or earlier results. Returns matching sessions (id, title, date) with short snippets. Read-only.",
   {
     query: param.string("Keywords, e.g. 'exchange mailbox permissions' or 'printer spooler fix'."),
