@@ -162,12 +162,28 @@ export function createDesktopUI(send, onClose = () => {}) {
     appendBuffer.set(id, (appendBuffer.get(id) ?? '') + text);
     appendTimer ??= setTimeout(flushAppends, APPEND_FLUSH_MS);
   };
-  const request = (kind, fields) => {
-    if (closed) return Promise.resolve(null);
-    ui.cancelModal();
+  // Detach the listener before notifying the window. A settled task can
+  // still abort in the same turn in which another prompt takes its place.
+  const settle = answer => {
+    if (!pending) return false;
+    const current = pending;
+    pending = null;
+    current.signal?.removeEventListener('abort', current.cancel);
+    current.resolve(answer);
+    emit('dismiss-prompt', { id: current.id });
+    return true;
+  };
+  const request = (kind, fields, signal) => {
+    if (closed || signal?.aborted) return Promise.resolve(null);
+    if (pending) {
+      settle(null);
+      if (pending || closed || signal?.aborted) return Promise.resolve(null);
+    }
     return new Promise(resolve => {
       const id = ++serial;
-      pending = { id, resolve, event: { id, kind, ...fields } };
+      const cancel = () => { if (pending?.id === id) settle(null); };
+      pending = { id, resolve, signal, cancel, event: { id, kind, ...fields } };
+      signal?.addEventListener('abort', cancel, { once: true });
       emit('prompt', pending.event);
     });
   };
@@ -269,41 +285,25 @@ export function createDesktopUI(send, onClose = () => {}) {
       emit('open-schedule', {});
       return Promise.resolve(false);
     },
-    cancelModal() {
-      if (!pending) return;
-      const current = pending; pending = null;
-      emit('dismiss-prompt', { id: current.id });
-      current.resolve(null);
-    },
+    cancelModal() { settle(null); },
     answer(id, value) {
       if (!pending || pending.id !== id || pending.event.kind === 'credential' || !(value === null || typeof value === 'string')) return false;
-      const current = pending; pending = null;
-      emit('dismiss-prompt', { id });
-      current.resolve(value);
-      return true;
+      return settle(value);
     },
     // Answers a 'credential' prompt only: { username, password } or null.
     answerCredential(id, value) {
       const answer = credentialAnswer(value);
       if (!pending || pending.id !== id || pending.event.kind !== 'credential' || answer === undefined) return false;
-      const current = pending; pending = null;
-      emit('dismiss-prompt', { id });
-      current.resolve(answer);
-      return true;
+      return settle(answer);
     },
     // A secure credential prompt for a remote host. The event carries only
     // the host and a title; the answer goes to the main process and is
     // never sent back to the renderer or the model. Resolves
     // { username, password } or null.
     async requestCredential({ host, address, signal } = {}) {
-      if (signal?.aborted) return null;
-      const cancel = () => ui.cancelModal();
-      signal?.addEventListener('abort', cancel, { once: true });
-      try {
-        return await request('credential', { title: 'Credential for remote host', host: String(host ?? '').slice(0, 80),
-          address: String(address ?? '').slice(0, 253),
-          label: 'Orion stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
-      } finally { signal?.removeEventListener('abort', cancel); }
+      return request('credential', { title: 'Credential for remote host', host: String(host ?? '').slice(0, 80),
+        address: String(address ?? '').slice(0, 253),
+        label: 'Orion stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' }, signal);
     },
     async ask(label, secret = false, options = {}) {
       const answer = await request('input', { label, secret, title: options.title || 'Settings', initial: secret ? '' : options.initial || '' });
@@ -314,13 +314,8 @@ export function createDesktopUI(send, onClose = () => {}) {
     // a line for a typed answer. Resolves the answer text, or null when the
     // card was dismissed (or the task stopped).
     async askUser({ question, options = [], signal } = {}) {
-      if (signal?.aborted) return null;
-      const cancel = () => ui.cancelModal();
-      signal?.addEventListener('abort', cancel, { once: true });
-      try {
-        const items = (Array.isArray(options) ? options : []).slice(0, MAX_ASK_OPTIONS).map(label => ({ key: String(label).slice(0, 200), label: String(label).slice(0, 200) }));
-        return await request('question', { title: 'Orion asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
-      } finally { signal?.removeEventListener('abort', cancel); }
+      const items = (Array.isArray(options) ? options : []).slice(0, MAX_ASK_OPTIONS).map(label => ({ key: String(label).slice(0, 200), label: String(label).slice(0, 200) }));
+      return request('question', { title: 'Orion asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items }, signal);
     },
     // The unfinished task the next plain message continues ({ objective,
     // outcome }), or null: the chip over the message box.
@@ -348,28 +343,24 @@ export function createDesktopUI(send, onClose = () => {}) {
     // why it is not offered for this call.
     async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent, plan = false } = {}) {
       if (signal?.aborted) return false;
-      const cancel = () => ui.cancelModal();
-      signal?.addEventListener('abort', cancel, { once: true });
-      try {
-        const findings = riskFindings(risk ?? tool?.risk);
-        const admin = elevated === true || tool?.elevated === true;
-        if (admin) allowAlways = false;
-        const hosts = approvalTargets(targets ?? tool?.targets);
-        // What the call will do (built by Orion's code) and the model's
-        // reason, each as bounded plain data (src/approval-wording.js).
-        const effect = effectView(tool?.effect);
-        const reason = effect ? reasonView(tool?.reason) : '';
-        const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
-          tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
-          ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
-          ...(tool?.reviewRequired === true ? { reviewRequired: true } : {}),
-          ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
-          ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
-          ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
-          ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
-          ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) });
-        return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
-      } finally { signal?.removeEventListener('abort', cancel); }
+      const findings = riskFindings(risk ?? tool?.risk);
+      const admin = elevated === true || tool?.elevated === true;
+      if (admin) allowAlways = false;
+      const hosts = approvalTargets(targets ?? tool?.targets);
+      // What the call will do (built by Orion's code) and the model's
+      // reason, each as bounded plain data (src/approval-wording.js).
+      const effect = effectView(tool?.effect);
+      const reason = effect ? reasonView(tool?.reason) : '';
+      const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
+        tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
+        ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
+        ...(tool?.reviewRequired === true ? { reviewRequired: true } : {}),
+        ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
+        ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
+        ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
+        ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
+        ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) }, signal);
+      return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
     },
     // This chat's elevated (Administrator) session started or ended.
     adminSession({ active } = {}) { emit('admin-session', { active: active === true }); },

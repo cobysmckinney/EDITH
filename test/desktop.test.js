@@ -354,6 +354,20 @@ test('setup masks previous secrets and rejects stale modal answers', async () =>
   assert.equal(ui.answer(prompt.id, 'replay'), false);
 });
 
+test('stopping a previous task in the same tick cannot dismiss a new prompt', async () => {
+  const { ui, events } = harness();
+  const first = new AbortController(), second = new AbortController();
+  const question = ui.askUser({ question: 'First?', signal: first.signal });
+  const approval = ui.confirmTool({ name: 'read_file' }, { signal: second.signal });
+  first.abort();
+  assert.equal(ui.answer(events.at(-1).id, 'approve'), true);
+  const next = ui.requestCredential({ host: 'test' });
+  second.abort();
+  assert.equal(ui.prompting, true);
+  assert.equal(ui.answerCredential(events.at(-1).id, null), true);
+  assert.deepEqual(await Promise.all([question, approval, next]), [null, true, null]);
+});
+
 test('cancel and window close deny pending approvals', async () => {
   const { ui, events } = harness();
   const controller = new AbortController();
