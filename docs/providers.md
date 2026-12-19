@@ -1,31 +1,26 @@
 # Providers and models
 
-Orion uses the official `openai` JavaScript SDK for OpenAI and OpenAI-compatible endpoints (OpenRouter, Open WebUI, vLLM, a gateway at work), and for Google's Gemini API and servers compatible with it. It also supports the Envision Foundry query and local Codex or Claude Code sign-ins. Credentials stay in Orion's main process, outside the desktop window. The SDK handles HTTP and streaming; Orion checks each reply and its tool calls before running anything.
+Orion uses the official `openai` JavaScript SDK for OpenAI and compatible endpoints, Google Gemini and compatible servers. You can also use an existing Codex or Claude Code sign-in on this computer. Orion keeps credentials in the main process and checks replies and tool calls before running anything.
 
 ## Adding a provider
 
-Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, AI model, Add a provider. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.orion/config`) appear as one provider until another is added.
+Open **Settings → AI model → Add a provider**. Each provider has its own name, credentials, tool mode and recent models. An existing connection in `~/.orion/config` appears as one provider until you add another.
 
-The service menu offers OpenAI, OpenRouter, Anthropic, Google Gemini, Palantir LLM Proxy, Ollama, LM Studio and **Other (OpenAI- or Google-compatible)**, which asks for the server's API format. Azure OpenAI and Envision are no longer offered for a new provider; a provider saved with one keeps it and can still be edited. Once the address and key are in, Orion lists the service's models on its own and offers them in a dropdown; **Enter a model ID** takes one the list leaves out, and a service that lists none (Palantir LLM Proxy, or a server without a model list) takes a typed ID. Choosing a model checks its tool calls.
+Enter the address and key when required. Orion asks the service for available models and shows them in a dropdown. Choose **Enter a model ID…** to use an unlisted model. If the service has no model list, type the ID directly. Orion checks whether the selected model supports tool calls.
 
-Choose a service to fill in its address; first-run setup in the terminal takes the same names in place of a base URL:
+Choose one of the following services. **Other** lets you choose the API format used by your server.
 
 | Service | Address | Key |
 | --- | --- | --- |
 | OpenAI (`openai`) | `https://api.openai.com/v1` | From platform.openai.com, API keys. |
 | OpenRouter (`openrouter`) | `https://openrouter.ai/api/v1` | From openrouter.ai, Keys. |
-| Azure OpenAI (`azure`) | `https://<resource>.openai.azure.com/openai/v1` | The resource's Keys and Endpoint page in the Azure portal. |
-| Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
 | Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
 | Google Gemini (`google`) | `https://generativelanguage.googleapis.com/v1beta` | From Google AI Studio (aistudio.google.com), Get API key. |
 | Palantir LLM Proxy (`palantir`) | Foundry HTTPS origin or full proxy base | Foundry token without the `Bearer` prefix. |
-| Envision (Google) (`envision-google`) | `https://envision.af.mil/api/v2/llm/proxy/google/v1` | Foundry token without the `Bearer` prefix. |
-| Envision (`envision`) | Approved Foundry query URL, supplied locally | Envision bearer token, without the `Bearer` prefix. |
 | Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
 | LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
-| Other, Google-compatible format (`google-other`) | The server's Gemini API base address, without `/models` | The server's key. |
+| Other (OpenAI- or Google-compatible) | The server’s base address, without `/chat/completions` for OpenAI or `/models` for Google | The server’s key. |
 
-- **Azure OpenAI** asks for the resource's name and builds the address of its v1 API from it. The model ID is the name of a deployment in that resource, not the model's own name. Choose the Government service for a resource in Azure Government (`openai.azure.us`).
 - **Anthropic** is reached through its OpenAI-compatible endpoint, which takes native tool calls.
 - **Ollama and LM Studio** run on this computer and need no key: leave it blank and Orion sends a placeholder. They start in the text bridge; when one is added with a model, Orion first checks whether native tool calls get through and uses native mode if they do (unless you chose a tool mode yourself).
 - **Other**, OpenAI-compatible format, takes any address and key. For a server there that needs no key, enter any placeholder.
@@ -41,19 +36,19 @@ Native tool calls are on by default: Orion sends each tool's JSON Schema as `par
 
 In Settings → AI model, choose **Palantir LLM Proxy**. Enter your Foundry URL (for example, `https://foundry.example.com`), a Foundry token, and the full model RID. Orion appends `/api/v2/llm/proxy/google/v1` to an origin. You can also paste the complete base URL ending in `/api/v2/llm/proxy/google/v1`, `/api/v2/llm/proxy/openai/v1` or `/api/v2/llm/proxy/xai/v1`. Orion saves the Google protocol for the first route and Chat Completions for the other two. The model name never selects the protocol. See [Palantir's supported endpoints and usage requirements](https://www.palantir.com/docs/foundry/aip/llm-provider-compatible-apis).
 
-**Envision (Google)** fills in the Google proxy and `ri.language-model-service..language-model.gemini-4-neon`. You can change the RID. Orion sends the token as a Bearer credential to the configured base and refuses redirects.
+Enter your token without the `Bearer` prefix. Orion sends it as a Bearer credential to the configured base and refuses redirects.
 
 **Check connection** sends “Reply with OK.” directly to the RID. It then tests native tools with a simulated file listing. A successful text stream and a working tool exchange are reported separately. The preset starts in text bridge mode and the check selects native mode if the exchange succeeds. No model list is required.
 
 ### Release verification
 
-Before claiming live support, install the signed release candidate on an authorized network. Add or reopen **Envision (Google)**, save it and restart Orion. Confirm the saved service and RID. Disable balancing, ensure the provider is enabled, select Neon and run **Check connection**. In a new chat send `Reply with OK.` and confirm a streamed answer from that provider with no fallback. In native mode, ask Orion to list an empty test folder containing one uniquely named fixture file and report its name. Verify the tool ran and the answer used the actual result. Record only the build and verdicts. Never capture the token or conversation in a report.
+For a live check on an authorized network, open a saved Palantir LLM Proxy connection. Verify the address and model RID after restarting Orion. With load balancing off, select the model and use **Check connection**. Start a new chat and send `Reply with OK.` Confirm the answer comes from that provider. In native mode, ask Orion to list a new test folder with one uniquely named file and verify the result. Record only the build and verdicts. Leave tokens and conversation text out of the report.
 
-## Envision
+## Previously saved services
 
-Choose **Envision** under Service. Paste the complete HTTPS query URL including its version. Orion verifies its SHA-256 fingerprint before sending the token. Paste the token, select **GPT-5.6 Sol** or **Gemini 4 Argon**, then use **Check connection**. The check sends “Reply with OK” once and validates the response.
+Existing Azure OpenAI and Envision connections stay editable. They no longer appear when adding a service. An Azure model ID identifies the deployment within the resource. For an existing Envision query, keep the full HTTPS query URL including its version. Orion checks the saved query address against its approved fingerprint before sending the token. **Check connection** sends “Reply with OK” once and validates the response.
 
-### Models
+### Envision models
 
 The query has no model listing, and the token is never sent anywhere but the verified query address, so Orion does not ask Foundry which models exist. Every Envision provider offers the two built-in models. To use another model the query serves, type its exact name under **Model** in the provider editor and choose **Add model**: Orion sends “Reply with OK” with that name and adds it only if the query answers. Saving checks again any added name that was not checked in the last 15 minutes. A name is up to 64 letters and digits, with single spaces, periods, hyphens, underscores or parentheses between them; up to 16 can be added per provider. **Remove** takes an added name out of the provider and the model picker. The picker and `/models` list a provider's built-in and added models, and the picker shows each Envision provider's limits.
 
@@ -69,7 +64,7 @@ So that long chats keep working, an Envision chat's request budget is 196,608 ch
 
 ### Usage
 
-Envision reports no token counts, so Orion estimates them at about four characters a token, from the text it sent and the reply. Estimates appear with a `~` beside a reply and are counted in Settings, Usage, which says how many requests in the period were estimated. They count toward the PRICE_* cost estimates, but never calibrate the request budget.
+Envision omits token counts, so Orion estimates them from the request and reply at about four characters per token. A `~` marks estimates beside replies. **Usage** in the sidebar shows how many requests used estimates. They contribute to cost estimates but never calibrate the request budget.
 
 A 401 means the token was rejected. For a 403, check access to the query. A 404 can mean the ontology, query or pinned version is unavailable. A 400 means Foundry rejected the request parameters. Orion discards error bodies and never follows redirects. Only transient network failures, 429 and 5xx responses can trigger a retry.
 

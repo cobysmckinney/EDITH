@@ -1,6 +1,6 @@
 # Tools
 
-Orion runs its tools on your computer with your own privileges. Commands are not sandboxed, and the path protections below are guards, not a sandbox: treat the shell and custom tools as code running as you. Whether a tool asks first is set by the chat's [approval mode](approvals.md).
+Orion runs tools on this computer with your account’s privileges. The shell and custom tools can access files and programs available to your account. Review custom code before installing it. See [Approvals](approvals.md) for when Orion asks before acting.
 
 Some tool groups load only when a task needs them: "browser", "bots", "graph" and the Windows admin groups.
 
@@ -66,7 +66,7 @@ An action returns once the page has stopped changing: no change to its elements 
 
 An option is matched by its text, then ignoring case, then as the only one that starts with what was given; a pick that matches nothing closes the list again and says which options there are. `read` returns the page text in pages; `screenshot` sends the page as an image for one model request, and `click` by `x`, `y` takes a point from it. `hover` moves the pointer onto a ref or a point without pressing anything, for menus and tips that open on hover. `wait_for` waits for text, for text to go (`text_gone`, such as "Loading"), part of the address, or the page to settle (at most 15 s; a timeout means "not seen", not absent). `navigate`, `back`, `forward`, `reload`, `close_tab`, `tabs` and `downloads` manage the tabs; `dialog` answers a page's alert, confirm or prompt.
 
-`bookmark` saves a page for later: the page of a `tab`, or a `url`, with an optional `title` (default: the page's title) and a one-line `note` on why it was saved. `bookmarks` lists the saved pages (id, title, address, note, who saved it), newest first, optionally only those with the words of `query`; `remove_bookmark` removes one by its `bookmark_id`. It is the same list the star and Bookmarks in the Browser panel show, at most 500 pages, and it holds addresses without any user name or password. Saving a bookmark never asks, like saving a memory; removing one follows the approval mode. To open a saved page Orion uses `open` or `navigate` with its address.
+`bookmark` saves a page for later: the page of a `tab`, or a `url`, with an optional `title` (default: the page's title) and a one-line `note` on why it was saved. `bookmarks` lists the saved pages (id, title, address, note, who saved it), newest first, optionally only those with the words of `query`; `remove_bookmark` removes one by its `bookmark_id`. It is the same list the star and Bookmarks in the Browser panel show, at most 500 pages, and it holds addresses without any user name or password. Saving a bookmark never asks, like saving a memory; removing one follows your approval rules. To open a saved page Orion uses `open` or `navigate` with its address.
 
 `show` brings a tab to your Browser panel, which Orion uses to hand you a sign-in, a CAPTCHA or a verification code: `reason` (at most 200 characters) is shown in a banner over the tab, and `wait: true` holds the call until you press "Done, continue" or "I can't do this" (`handed_back` true or false, with where the page is now and `navigated`), or for 10 minutes (`timed_out`). Meanwhile Orion does nothing in that tab. An unattended run cannot hand a tab to anyone: `show` is refused there with `not_executed`, and the run reports which site needs you instead.
 
@@ -121,7 +121,7 @@ Shows a desktop notification: a Windows toast, notify-send on Linux, or osascrip
 - `web_search`, `web_fetch`, `memory_save`, `memory_search`, `memory_delete`, `update_plan`, `task_notes`, `use_skill`, `view_image`: see [Web, memory and plans](web-and-memory.md).
 - `delegate_task`, `save_skill`, `session_search`: see [Skills and subagents](skills-and-subagents.md).
 - `ask_user` asks you one question within the task; see [Desktop app](desktop.md#while-orion-works).
-- `bot_create`, `bot_list`, `bot_get`, `bot_update`, `bot_run`, `bot_notebook`, `bot_delete`, `schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `cancel_scheduled_task` (tool group "bots"; unattended runs cannot change schedules): see [Bots and scheduled tasks](bots-and-schedules.md). A bot's own run saves its notebook (`bot_notebook`) without asking; from a chat, a notebook write follows the chat's approval mode.
+- `bot_create`, `bot_list`, `bot_get`, `bot_update`, `bot_run`, `bot_notebook`, `bot_delete`, `schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `cancel_scheduled_task` belong to the bots tool group. Unattended tasks cannot change schedules. A specialist running its own instructions can update its notebook. The usual approval rules apply to edits in chat. See [Bots and scheduled tasks](bots-and-schedules.md).
 - `graph_status`, `graph_sign_in`, `graph_sign_out`, `graph_request` (tool group "graph"): see [Microsoft 365](microsoft-365.md).
 
 ## Windows admin pack
@@ -163,4 +163,4 @@ Custom tools are `.js` or `.mjs` modules in `~/.orion/tools`, loaded at startup.
 - Names must be valid and unique, and not built-in or reserved names. A description and an `execute` function are required.
 - `parameters` use a bounded JSON Schema subset: explicit single types, properties, required, boolean additionalProperties, array items, enum, numeric bounds, string and item length bounds, and annotations. References, unions, compositions and unsupported keywords are rejected.
 
-A module that fails to load is left out of the model's tools and reported once as an Activity warning naming the file and the error; `/tools status` and Settings, Tools and folders, Custom tools list every file with its status. `/tools new <name>` writes a commented template (`<name>.mjs`) that loads as it is; it never overwrites a file. No package or dependency is needed to register a tool.
+Orion excludes a module that fails to load and shows an Activity warning with the file and error. `/tools status` and **Settings → Advanced → Extensions → Custom tools** list each file and its status. `/tools new <name>` writes a working template called `<name>.mjs` and leaves existing files untouched. You can register a tool without adding a package.
