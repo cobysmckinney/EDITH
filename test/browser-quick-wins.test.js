@@ -239,6 +239,13 @@ test("an error page suggests a site one or two letters off, from this chat's tab
   assert.equal(didYouMean("https://contoso.example/x", known), "", "not the same site");
   assert.equal(didYouMean("https://northwind.example/", known), "", "nothing close");
   assert.equal(didYouMean("", known), "");
+  const prefix = "a".repeat(2000);
+  const failed = `https://${prefix}.orion.example`;
+  const second = `https://${prefix}.orino.examlpe`;
+  const first = `https://${prefix}.orino.example`;
+  assert.equal(didYouMean(failed, [second]), second, "two pairs of swapped letters");
+  assert.equal(didYouMean(failed, [second, first]), first, "choose the closest host");
+  assert.equal(didYouMean(failed, [first, first.replace("orino", "oion")]), first, "keep the first match on a tie");
   assert.deepEqual(["ERR_NAME_NOT_RESOLVED", "ERR_INTERNET_DISCONNECTED", "ERR_CERT_DATE_INVALID", "ERR_BLOCKED_BY_CLIENT", "ERR_FAILED"].map((error) => failureKind({ error })),
     ["not-found", "offline", "insecure", "blocked", "other"]);
 });

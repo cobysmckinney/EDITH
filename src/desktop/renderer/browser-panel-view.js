@@ -1,5 +1,6 @@
 // What the Browser panel shows, apart from React: labels, the page area's
-// bounds, and whether the panel fits beside the chat.
+// bounds, and whether the panel fits beside the bot.
+import { editDistance } from '../../core/edit-distance.js';
 
 export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
 // Below this much room for chat and browser together, the browser (or a
@@ -284,7 +285,7 @@ export const TAB_STRIP_BUTTONS_WIDTH = 76;
 export const TAB_GROUP_LABELS_WIDTH = Object.freeze({ orion: 48, yours: 56 });
 
 // For a site that could not be found: an address the user probably meant,
-// from this chat's tabs and the bookmarks (a host one or two letters off),
+// from this bot's tabs and the bookmarks (a host one or two letters off),
 // or ''. candidates: addresses.
 export function didYouMean(failedUrl, candidates) {
   const failed = hostOf(failedUrl).replace(/^www\./, '');
@@ -292,26 +293,12 @@ export function didYouMean(failedUrl, candidates) {
   let best = '', bestDistance = 3;
   for (const url of candidates) {
     const host = hostOf(url).replace(/^www\./, '');
-    if (!host || host === failed || Math.abs(host.length - failed.length) > 2) continue;
-    const distance = editDistance(host, failed);
+    if (!host || host === failed) continue;
+    const distance = editDistance(host, failed, bestDistance - 1, { swaps: true });
+    if (distance === 1) return new URL(url).origin;
     if (distance < bestDistance) { best = new URL(url).origin; bestDistance = distance; }
   }
   return best;
-}
-
-// Letters to change, add, remove or swap to turn one word into the other
-// (Damerau-Levenshtein, the restricted form).
-function editDistance(a, b) {
-  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) rows[0][j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
-    }
-  }
-  return rows[a.length][b.length];
 }
 
 // The kind of a load failure, for its icon and whether "Did you mean" helps:

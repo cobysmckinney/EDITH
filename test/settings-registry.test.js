@@ -85,6 +85,8 @@ test("a misspelt key gets one warning naming the likely intended key; an unrelat
     "KEEPAWAKE in ~/.edith/config is not an Orion setting; did you mean KEEP_AWAKE? It is ignored.",
     "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not an Orion setting; it is ignored.",
   ]);
+  assert.equal(registry.nearestSettingKey("model"), "MODEL");
+  assert.equal(registry.nearestSettingKey("X".repeat(20_000)), null);
   // The old name of AGENTS_ENABLED is still a known key.
   assert.deepEqual(readTunables({ NOTES_ENABLED: "0" }).warnings, []);
   assert.equal(guidanceSharingEnabled({ NOTES_ENABLED: "0" }), false);

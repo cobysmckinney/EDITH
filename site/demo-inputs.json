@@ -17,6 +17,7 @@
     "src/approval-wording.js": "7e589f0986a666fdb8e3fa0e3815db40a17bd8b750567f0f0246a7f02b7254bf",
     "src/bot-mentions.js": "67eef85a4249d9f236c8d744c03175e30e113fba0b556c4d1a4f6dc48a3cf170",
     "src/bot-tasks.js": "04786f8aed07c35c6c159d3fe588624d813be1c4f4789da171d73b00e1812fb2",
+    "src/core/edit-distance.js": "39197486708c17e8c5d0a617e277b2703b3760a752f45b662d22d737c05d7b3f",
     "src/desktop/activity-event.js": "4e586d48cb98d3a5dc4feba55a32aac32d45ee9b2024ef8dd1f166c7f2d1062d",
     "src/desktop/icons/orion-mark.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
     "src/desktop/markdown.js": "9beedd7c73d410ca4cd29f0a339e096dadf0c8bca8039ef8e19ffd5b98f8b6a9",
@@ -80,7 +81,7 @@
     "src/desktop/renderer/bot-shape.js": "9063cea4c8d0799eaf46d1e30e348ae3c0e98e0846c78c614890524606822c1b",
     "src/desktop/renderer/bots-view.js": "74281477386a21dcf0a64df416d713f336b3b1f86fc4091185baa5b284498965",
     "src/desktop/renderer/brand.js": "195281e25033ddc638876934873d9c71cfa26589e4df9d55eb7337580968f614",
-    "src/desktop/renderer/browser-panel-view.js": "56ed29357df716ea55b3d957187196d86b4fe8c43187077a1718f6de5231e825",
+    "src/desktop/renderer/browser-panel-view.js": "52fbd582ce03c2f71ed159114ac2f7d2dc55ef54c00d72f175569757b35afd09",
     "src/desktop/renderer/changes-view.js": "fb2880d4a9d7fc7082a516205c8e95772a1ff12724cc8a25fdffae260d18e4d8",
     "src/desktop/renderer/chat-actions.js": "46cf68509c2219f2acc2b46890f26bded9b03fbc5e6263449443f32b98ede09e",
     "src/desktop/renderer/chat-store.js": "2ba16df8ce45c04c95a4c80435a6d7db71133589a990a1e62471b39cc908903d",
@@ -152,9 +153,9 @@
     "vite": "8.4.0"
   },
   "outputs": {
+    "assets/index-CHhjinJz.js": "4c791d0502e32a8d167b614c8c805aa2f174681e96e4be3229e8f5c7c25fe5a8",
     "assets/index-CgUb8QhQ.css": "ca840f1c720f2b5761864a3d491c55a1110ee238359d71140cb1dc7ccf6d9a07",
-    "assets/index-Cl1Bbbxy.js": "0caecfedb3f9c495091ae154a4844efd2d91356919529a7cb5a0951b827b03a2",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "583b4800fbac688ee153ff72be1dd1d15ae458d99da068a387e5725a452b09c4"
+    "index.html": "66043d3de3a616ea12ab9f1aeae543cde49fd673ec772f72f56d4812e8270fb1"
   }
 }

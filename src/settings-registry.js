@@ -54,6 +54,7 @@ import { RUNTIME_KINDS } from "./model-runtimes/common.js";
 import { API_DIALECTS } from "./provider-presets.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { envNames } from "./env-names.js";
+import { editDistance } from "./core/edit-distance.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -427,25 +428,13 @@ export function readSetting(key, config = {}, { env = process.env, warnings = []
 export function nearestSettingKey(key) {
   const wanted = String(key).toUpperCase();
   let best = null;
-  let bestDistance = Infinity;
+  let bestDistance = Math.max(2, Math.floor(wanted.length / 4)) + 1;
   for (const name of BY_KEY.keys()) {
-    const distance = editDistance(wanted, name);
+    const distance = editDistance(wanted, name, bestDistance - 1);
     if (distance < bestDistance) { best = name; bestDistance = distance; }
+    if (!distance) break;
   }
-  const limit = Math.max(2, Math.floor(wanted.length / 4));
-  return bestDistance <= limit ? settingDefinition(best).key : null;
-}
-
-function editDistance(a, b) {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    previous = current;
-  }
-  return previous[b.length];
+  return best ? settingDefinition(best).key : null;
 }
 
 // Keys in a config that are no Orion setting: [{ key, suggestion }].
