@@ -1,7 +1,7 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { agentFixture, baseConfig, removeTree, spyOnFs } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
@@ -300,4 +300,39 @@ test("hard-linked skills or backups cannot supply a different bot's text", () =>
   assert.throws(() => forBot(skill)(a.id, "Bad backup"), /regular library file/);
   bots.deleteBot(a.id);
   assert.equal(forBot(readMemory)(b.id, "digest").content, "Writing");
+});
+
+test("moving to another computer carries the same bot ids, workflows, memories and custom avatars", async () => {
+  const { dataDir } = await import("../src/data-dir.js");
+  const { exportData, importData } = await import("../src/data-transfer.js");
+  const { createPreferences, PREFERENCES_PATH } = await import("../src/desktop/preferences.js");
+  const { shapeSettings } = await import("../src/desktop/renderer/bot-shape.js");
+  const profile = bot("Research");
+  const chosen = { main: { shape: 4, color: 2 }, [profile.id]: { shape: { ...shapeSettings(1), width: 115 }, color: "#47bd57" } };
+  const prefs = createPreferences();
+  await prefs.ensure();
+  await prefs.set({ botLooks: chosen, animateBots: false });
+  saveMemory(memory("Original"));
+  withBotKnowledge(profile.id, () => {
+    saveMemory(memory("Research"));
+    skill("Initial instructions.");
+    skill("Updated instructions.", "update");
+    queueSuggestion({ kind: "memory", memory: memory("Pending") });
+  });
+  const transfer = join(fixture.root, "portable");
+  const home = join(fixture.root, "second-machine");
+  exportData(transfer, { home: fixture.home });
+  importData(transfer, { home });
+  const target = dataDir({ home });
+  const library = join(target, "bots", profile.id);
+  const read = (...parts) => readFileSync(join(...parts), "utf8");
+  assert.equal(JSON.parse(read(target, "schedule.json")).jobs[0].id, profile.id);
+  assert.match(read(target, "memory", "digest.md"), /Original/);
+  assert.match(read(library, "memory", "digest.md"), /Research/);
+  assert.match(read(library, "skills", "daily-digest.md"), /Updated instructions/);
+  assert.match(read(library, "skills", ".history", "daily-digest", "1.md"), /Initial instructions/);
+  assert.match(read(library, "learning", "suggestions.json"), /Pending/);
+  const restored = createPreferences({ path: join(target, basename(PREFERENCES_PATH)) }).read();
+  assert.deepEqual(restored.botLooks, chosen);
+  assert.equal(restored.animateBots, false);
 });
