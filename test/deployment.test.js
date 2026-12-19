@@ -134,7 +134,8 @@ test("Set-DetectionVersion is the same text in install.ps1 and in the elevated u
 });
 
 test("install-orion.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
-  assert.match(setupPs1, /return \[bool\]\(\(whoami \/groups\) -match 'S-1-16-\(12288\|16384\)'\)/);
+  assert.ok(setupPs1.includes("Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'"));
+  assert.ok(setupPs1.includes("return [bool]((& $whoami /groups) -match 'S-1-16-(12288|16384)')"));
   assert.match(setupPs1, /\[switch\]\$AllUsers/);
   assert.ok(installPs1.includes("if ($administrator -and -not $perUser -and $setupText -match '\\[switch\\]\\$AllUsers') { $setupArguments += '-AllUsers' }"));
   // A setup whose runtime would not start fails a run from a file (exit 1).
@@ -222,7 +223,53 @@ test("install.ps1 looks for a copy for every user before installing one for this
   assert.match(installPs1, /if \(\$machineCopy\) \{\r?\n\s+Write-Host '    For every user: Orion is installed under Program Files, so Windows asks for an administrator to update it\.'/);
 });
 
+test("a one-prompt machine setup uses the release in Program Files and avoids duplicate personal shortcuts", () => {
+  const install = psFunctionBody("Invoke-InstallerElevated");
+  assert.ok(install.includes("$machineApp = Join-Path $orionFolder ''app''"));
+  assert.ok(install.includes("Join-Path (Get-ActiveCopy $machineApp) ''scripts\\install-orion.ps1''"));
+  assert.ok(install.indexOf("$process.ExitCode -eq 0") < install.indexOf("& `$sharedSetup -AllUsers -SharedLaunchersOnly"));
+  assert.ok(installPs1.indexOf("function Get-ActiveCopy {") < installPs1.indexOf("function Invoke-InstallerElevated("));
+  assert.ok(installPs1.includes("$script:sharedLaunchers -and $setupText -match"));
+  assert.match(setupPs1, /if \(\$SharedLaunchersOnly\) \{\s+Install-SharedLaunchers \$root \$repo \$Runtime\s+return/);
+  assert.doesNotMatch(setupPs1, /\$env:PUBLIC|\(whoami /i);
+});
+
 for (const host of everyPowerShell()) {
+test(`shared launcher setup checks the runtime and registers only the installed copy (${host.image})`, windowsOnly, () => {
+  const setup = setupPs1.match(/^function Set-OrionSignIn \{[\s\S]*?^function Install-SharedLaunchers \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(setup);
+  // The actual setup functions, with no filesystem or registry writes.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    setup,
+    "$ProgramFilesFolder = 'C:\\Program Files'; $AllUsers = $true; $installed = $true",
+    "$machine = Join-Path $ProgramFilesFolder 'Wingman\\app'; $personal = 'C:\\Users\\A\\Programs\\Orion'",
+    "$runtimeDir = 'C:\\Program Files\\Wingman\\electron\\pinned'; $exe = Join-Path $runtimeDir 'electron.exe'",
+    "function Get-RuntimeFolder { $runtimeDir }",
+    "function Read-RuntimeManifest { 'pinned' }",
+    "function Assert-AdminOnlyFolders { if ($args[0].Count -ne 2) { throw 'unchecked' } }",
+    "function Get-ShortcutFolders { if (-not $args[0]) { throw 'personal folder' }; 'desktop','programs' }",
+    "function New-OrionShortcut { Write-Host ('shortcut ' + $args[0]) }",
+    "function Test-InstalledCopy { $installed }",
+    "function Test-Path { $true }",
+    "function New-Item { throw 'no writes' }",
+    "function New-ItemProperty { param($LiteralPath, $Name, $Value) Write-Host ($LiteralPath + '|' + $Name + '|' + $Value) }",
+    "try { Install-SharedLaunchers $machine $machine 'C:\\Users\\A\\electron.exe'; exit 8 } catch { Write-Host 'refused wrong runtime' }",
+    "try { Install-SharedLaunchers $personal $machine $exe; exit 9 } catch { Write-Host 'refused wrong root' }",
+    "Install-SharedLaunchers $machine $machine $exe",
+    "Set-OrionSignIn $machine $exe $machine $false",
+    "Set-OrionSignIn $personal $exe $personal $false",
+    "$installed = $false; Set-OrionSignIn $machine $exe $machine $true",
+  ].join("\r\n");
+  const result = runText(host, script);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+    'refused wrong runtime', 'refused wrong root', 'shortcut desktop', 'shortcut programs',
+    'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|Orion scheduler|"C:\\Program Files\\Wingman\\electron\\pinned\\electron.exe" "C:\\Program Files\\Wingman\\app\\src\\main.js" desktop --hidden',
+    'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|Orion scheduler|"C:\\Program Files\\Wingman\\electron\\pinned\\electron.exe" C:\\Users\\A\\Programs\\Orion\\src\\main.js desktop --hidden',
+  ]);
+});
+
 // Select-InstallMode's text, run in this PowerShell with each account.
 test(`install.ps1 picks for every user when the account can be an administrator, else for this user (${host.image})`, windowsOnly, () => {
   const body = psFunctionBody("Select-InstallMode");

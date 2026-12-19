@@ -83,6 +83,8 @@ Folders for the shortcuts, separated by ";" (default: Desktop and Start Menu).
 param(
   [switch]$PerUser,
   [switch]$AllUsers,
+  [switch]$SharedLaunchersOnly,
+  [switch]$SkipShortcuts,
   [switch]$Remove,
   [switch]$Data,
   [switch]$NoDeps,
@@ -336,7 +338,8 @@ function Get-InstallRoot([string]$Repo) {
 # High Mandatory Level an elevated (administrator) process runs at, and
 # S-1-16-16384 the System level SYSTEM runs at (a deployment tool, #737).
 function Test-Elevated {
-  return [bool]((whoami /groups) -match 'S-1-16-(12288|16384)')
+  $whoami = Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'
+  return [bool]((& $whoami /groups) -match 'S-1-16-(12288|16384)')
 }
 
 # For every user: each user's shortcut runs the desktop runtime and this folder's
@@ -373,7 +376,8 @@ $ProgramDataFolder = Get-MachineFolder 'CommonApplicationData'
 if (-not $ProgramFilesFolder -or -not $ProgramDataFolder) { Stop-Setup 'Windows did not say where Program Files and ProgramData are.' }
 
 function Get-CurrentUserSid {
-  $line = "$(whoami /user /fo csv /nh)"
+  $whoami = Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'
+  $line = "$(& $whoami /user /fo csv /nh)"
   if ($line -match '(S-1-[0-9-]+)') { return $Matches[1] }
   return $null
 }
@@ -430,7 +434,10 @@ function Get-ShortcutFolders([bool]$Everyone = $ForAllUsers) {
     if ($Everyone) { return @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms')) }
     return @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
   } catch {
-    if ($Everyone) { return @("$env:PUBLIC\Desktop", (Join-Path $ProgramDataFolder 'Microsoft\Windows\Start Menu\Programs')) }
+    if ($Everyone) {
+      $common = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders'
+      return @($common.'Common Desktop', $common.'Common Programs')
+    }
     return @("$env:USERPROFILE\Desktop", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
   }
 }
@@ -792,6 +799,50 @@ function Test-InstalledCopy([string]$Repo) {
   return (Test-Path -LiteralPath (Join-Path $Repo 'release.json')) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))
 }
 
+# Register installed copies only. A source checkout, a custom machine
+# launcher or setup with test folders never becomes a machine-wide startup.
+function Set-OrionSignIn {
+  param([string]$Root, [string]$Executable, [string]$Repo, [bool]$Everyone)
+  if ($ShortcutDirectories -or -not (Test-InstalledCopy $Root)) { return }
+  $main = Join-Path $Root 'src\main.js'
+  if ($Everyone) {
+    $expected = Join-Path (Get-RuntimeFolder $MachineRuntimeDirectory (Read-RuntimeManifest $Repo)) 'electron.exe'
+    if ($Root -ine (Join-Path $ProgramFilesFolder 'Wingman\app')) { return }
+    if ($Executable -ine $expected) {
+      throw 'Only the installed application and its approved runtime can start for every user.'
+    }
+    $key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+  } else {
+    if ($Root -ieq (Join-Path $ProgramFilesFolder 'Wingman\app')) { return }
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  }
+  $name = 'Orion scheduler'
+  $line = (@($Executable, $main) | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+  $line += ' desktop --hidden'
+  if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }
+  $null = New-ItemProperty -LiteralPath $key -Name $name -Value $line -PropertyType String -Force
+}
+
+# Just the shared launchers, from the signed release installed by the website.
+# Do not test-start the runtime, download files or write a terminal command
+# as the administrator approving a one-time elevation.
+function Install-SharedLaunchers {
+  param([string]$Root, [string]$Repo, [string]$Executable)
+  if (-not $AllUsers -or $PerUser -or $ShortcutDirectories -or $SkipShortcuts -or $Remove -or
+      $Root -ine (Join-Path $ProgramFilesFolder 'Wingman\app') -or -not (Test-InstalledCopy $Root)) {
+    throw 'Shared setup needs the installed copy in Program Files.'
+  }
+  $expected = Join-Path (Get-RuntimeFolder $MachineRuntimeDirectory (Read-RuntimeManifest $Repo)) 'electron.exe'
+  if ($Executable -ine $expected -or -not (Test-Path -LiteralPath $expected -PathType Leaf)) {
+    throw 'The installed release needs its approved desktop runtime.'
+  }
+  Assert-AdminOnlyFolders @($Root, (Split-Path -Parent $expected))
+  foreach ($folder in Get-ShortcutFolders $true) {
+    $null = New-OrionShortcut $folder $expected (Join-Path $Root 'src\main.js') (Join-Path $Root 'src\desktop\icons\orion.ico')
+  }
+  Set-OrionSignIn $Root $expected $Repo $true
+}
+
 # src\main.js uninstall, run by the desktop runtime as Node in this console
 # so it can ask. It runs from the home folder: Windows cannot delete a folder
 # a console is still in.
@@ -812,6 +863,10 @@ function Invoke-Uninstall([string]$Repo, [string]$Root) {
 $Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
 $root = Get-InstallRoot $repo
+if ($SharedLaunchersOnly) {
+  Install-SharedLaunchers $root $repo $Runtime
+  return
+}
 if ($Remove) {
   if ((Test-InstalledCopy $root) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo $root }
   Remove-OrionShortcuts $root; exit 0
@@ -843,7 +898,10 @@ if ($ForAllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.
 
 $mainJs = Join-Path $root 'src\main.js'
 $iconPath = Join-Path $root 'src\desktop\icons\orion.ico'
-foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-OrionShortcut $folder $launcher $mainJs $iconPath) }
+if (-not $SkipShortcuts) {
+  foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-OrionShortcut $folder $launcher $mainJs $iconPath) }
+  Set-OrionSignIn $root $launcher $repo $ForAllUsers
+}
 $commands = @{}
 if (-not $ShortcutDirectories -or (Get-OrionSetting 'BIN_DIR')) {
   foreach ($name in $TerminalCommandNames) {

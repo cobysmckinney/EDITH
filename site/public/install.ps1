@@ -36,8 +36,8 @@
 # So all of Orion is in Program Files\Wingman and no program is kept in
 # your user folder. Windows asks for an administrator once, and only steps 1
 # and 2 run as one. They also record the installed version for deployment
-# tools in HKLM\SOFTWARE\Wingman (value Version). Run as an administrator
-# (or SYSTEM), the shortcuts are every user's.
+# tools in HKLM\SOFTWARE\Wingman (value Version) and set up shortcuts and
+# sign-in for every account on a shared installation.
 # Run again where Orion is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Orion does.
@@ -754,6 +754,7 @@ function Install-Orion {
   $installNeedsAdmin = -not (Test-CanChange $directory)
   $pending = @{ Archive = $null; Download = $null }
   $script:detected = $null
+  $script:sharedLaunchers = $false
   $runtime = Get-DesktopRuntime
   if (-not $pending.Archive) { Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail }
 
@@ -814,6 +815,22 @@ function Install-Orion {
     Stop-Install "Could not download $Url" ($failures + "This network may be filtering the web: ask IT to allow $(([uri]$Url).Host), or try another network.")
   }
 
+  # The release that now runs: versions\<commit> as versions\active.json
+  # names it (src\update\versions.js), else the folder's own copy.
+  function Get-ActiveCopy {
+    param([string]$Root)
+    $commit = $null
+    try {
+      $active = Get-Content -LiteralPath (Join-Path $Root 'versions\active.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+      $commit = if ("$($active.channel)" -eq 'beta' -and $active.beta) { $active.beta } else { $active.stable }
+    } catch { }
+    if ("$commit" -match '^[0-9a-f]{7,40}$') {
+      $release = Join-Path $Root "versions\$commit"
+      if ((Test-Path -LiteralPath (Join-Path $release '.complete')) -and (Test-Path -LiteralPath (Join-Path $release 'src\main.js'))) { return $release }
+    }
+    return $Root
+  }
+
   # install.mjs (and the desktop runtime, when it waits in $pending) as an
   # administrator, through Invoke-Elevated. install.mjs is in the temporary
   # folder too, so it is copied into Program Files\Wingman and run only with the
@@ -836,7 +853,7 @@ function Install-Orion {
     try {
       $output = New-ElevatedOutput
       $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt'); Task = (Join-Path $output.Path 'task.txt')
-        Detection = (Join-Path $output.Path 'detection.txt') }
+        Detection = (Join-Path $output.Path 'detection.txt'); Launchers = (Join-Path $output.Path 'launchers.txt') }
       $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
       # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
       $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
@@ -854,6 +871,7 @@ function Install-Orion {
         "function Remove-TreeNoFollow {${function:Remove-TreeNoFollow}}",
         "function Lock-RunningFolder {${function:Lock-RunningFolder}}",
         "function Set-DetectionVersion {${function:Set-DetectionVersion}}",
+        "function Get-ActiveCopy {${function:Get-ActiveCopy}}",
         'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
         '$reason = $null')
       if ($pending.Archive) {
@@ -892,6 +910,16 @@ function Install-Orion {
         "        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'task.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'task-errors.txt')",
         '        $null = $task.Handle',
         '        $task.WaitForExit()',
+        # Only after a verified install in the fixed machine directory.
+        # Older releases keep their original per-user setup below.
+        '        $machineApp = Join-Path $orionFolder ''app''',
+        '        $sharedSetup = Join-Path (Get-ActiveCopy $machineApp) ''scripts\install-orion.ps1''',
+        '        if ((Test-Path -LiteralPath $sharedSetup -PathType Leaf) -and ((Get-Content -LiteralPath $sharedSetup -Raw) -match ''\[switch\]\$SharedLaunchersOnly'')) {',
+        '          try {',
+        "            & `$sharedSetup -AllUsers -SharedLaunchersOnly -Runtime $(ConvertTo-Literal $runtime.Path)",
+        '            Set-Content -LiteralPath (Join-Path $elevatedOutput ''launchers.txt'') -Encoding ASCII -Value ''shared''',
+        '          } catch { Set-Content -LiteralPath (Join-Path $elevatedOutput ''launchers.txt'') -Encoding ASCII -Value ''failed'' }',
+        '        }',
         '      }',
         '      if ($lockRunning) { try { Lock-RunningFolder $running } catch { } }',
         '    }',
@@ -914,6 +942,10 @@ function Install-Orion {
       }
       $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
       if ($code -eq '0' -or $code -eq '3') {
+        $launchers = "$(Get-Content -LiteralPath $files.Launchers -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+        $script:sharedLaunchers = $launchers -eq 'shared'
+        if ($script:sharedLaunchers) { Write-StepLine $marks.Ok 'Green' 'Every user' 'Desktop, Start Menu and start at sign-in' }
+        if ($launchers -eq 'failed') { Write-Host '    Shared shortcuts or sign-in could not be set up. Run setup from an administrator PowerShell to repair them.' -ForegroundColor Yellow }
         $taskSaid = "$(Get-Content -LiteralPath $files.Task -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim()
         if ($taskSaid.StartsWith('Automatic updates are on')) { Write-StepLine $marks.Ok 'Green' 'Automatic updates' 'Windows installs new releases with the scheduled update task' }
         else { Write-Host '    Automatic updates are not on: turn them on in Settings, Updates.' -ForegroundColor DarkGray }
@@ -972,21 +1004,6 @@ function Install-Orion {
   }
   $outcome = if ($existing -and $code -eq 0) { 'Orion is updated' } else { 'Orion is installed' }
 
-  # The release that now runs: versions\<commit> as versions\active.json
-  # names it (src\update\versions.js), else the folder's own copy.
-  function Get-ActiveCopy([string]$Root) {
-    $commit = $null
-    try {
-      $active = Get-Content -LiteralPath (Join-Path $Root 'versions\active.json') -Raw -ErrorAction Stop | ConvertFrom-Json
-      $commit = if ("$($active.channel)" -eq 'beta' -and $active.beta) { $active.beta } else { $active.stable }
-    } catch { }
-    if ("$commit" -match '^[0-9a-f]{7,40}$') {
-      $release = Join-Path $Root "versions\$commit"
-      if ((Test-Path -LiteralPath (Join-Path $release '.complete')) -and (Test-Path -LiteralPath (Join-Path $release 'src\main.js'))) { return $release }
-    }
-    return $Root
-  }
-
   # Node.js 22.13+, only for the setup of a release from before #565, which
   # still runs Node.js. Never installed for you.
   function Find-Node {
@@ -1019,6 +1036,7 @@ function Install-Orion {
     # Run as an administrator (an elevated window, or SYSTEM from a
     # deployment tool), a copy for every user gets every user's shortcuts.
     if ($administrator -and -not $perUser -and $setupText -match '\[switch\]\$AllUsers') { $setupArguments += '-AllUsers' }
+    if ($script:sharedLaunchers -and $setupText -match '\[switch\]\$SkipShortcuts') { $setupArguments += '-SkipShortcuts' }
     if ($setupText -notmatch '\[string\]\$Runtime') {
       $node = Find-Node
       $setupArguments = if ($node) { @('-Node', $node) } else { $null }
