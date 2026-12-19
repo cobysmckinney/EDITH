@@ -2334,7 +2334,7 @@ try {
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
   const statusOf = id => js(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
-  assert.match(await js("window.wingman.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /every chat/);
+  assert.match(await js("window.wingman.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /all active tasks/);
   // Each chat has its own model: the second chat switches while the first is
   // still working, and the first keeps its own.
   const selectionOf = id => js(`window.wingman.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
@@ -2349,7 +2349,7 @@ try {
   await shot('model-picker');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
-  assert.match(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
+  assert.match(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task first/);
   await shot('per-chat-model');
   assert.equal(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 

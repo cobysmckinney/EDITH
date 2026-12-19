@@ -237,7 +237,7 @@ function providerFixture({ working = false, configured = true, inUse = { ids: []
   const settingsChat = { id: "chat-aaaaaaaaaaaa", agent: { useProvider: (provider) => used.push(provider) } };
   const chats = {
     configured,
-    assertNoneWorking: () => { if (working) throw new Error("Finish or stop the tasks in every chat first."); },
+    assertNoneWorking: () => { if (working) throw new Error("Finish or stop all active tasks first."); },
     providersInUse: ({ except = null } = {}) => ({ ids: new Set(inUse.ids), usesDefault: inUse.usesDefault && except !== inUse.defaultChat }),
     settingsChat: () => settingsChat,
     setModel: (chatId, selection) => calls.push(["setModel", chatId, selection]),
@@ -265,10 +265,10 @@ test("provider rules: validation, idle checks and keys", async () => {
   assert.deepEqual(calls, [["enable", "local"], ["after"]]);
   // The provider in use changes only while no chat works; another one any time.
   const busy = providerFixture({ working: true });
-  await assert.rejects(() => busy.controller.save({ id: "local", apiUrl: "http://127.0.0.1:3/v1" }), /Finish or stop the tasks in every chat first\./);
+  await assert.rejects(() => busy.controller.save({ id: "local", apiUrl: "http://127.0.0.1:3/v1" }), /Finish or stop all active tasks first\./);
   await busy.controller.save({ id: "keyless", apiKey: "new" });
   assert.deepEqual(busy.calls, [["save", "keyless"], ["after"]]);
-  await assert.rejects(() => busy.controller.useModel("local", "m2"), /Finish or stop the tasks/, "the default changes only while idle");
+  await assert.rejects(() => busy.controller.useModel("local", "m2"), /Finish or stop all active tasks/, "the default changes only while idle");
 });
 
 test("saving the provider in use applies it at once", async () => {
@@ -295,8 +295,8 @@ test("use-model: a chat's model saves the default too; without a chat the defaul
 
 test("a provider a working chat chose is neither edited nor deleted until that chat is idle (#901)", async () => {
   const busy = providerFixture({ inUse: { ids: ["keyless"], usesDefault: false } });
-  await assert.rejects(busy.controller.remove("keyless"), /A chat is working with Keyless. Finish or stop its task/);
-  await assert.rejects(busy.controller.save({ id: "keyless", apiUrl: "http://127.0.0.1:7/v1" }), /A chat is working with Keyless/);
+  await assert.rejects(busy.controller.remove("keyless"), /A bot is using Keyless. Finish or stop its task/);
+  await assert.rejects(busy.controller.save({ id: "keyless", apiUrl: "http://127.0.0.1:7/v1" }), /A bot is using Keyless/);
   assert.deepEqual(busy.calls, [], "nothing was saved or deleted");
   // Another provider, and a new one, are still saved while that chat works.
   await busy.controller.save({ name: "New", apiUrl: "http://127.0.0.1:8/v1" });

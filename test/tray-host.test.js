@@ -38,7 +38,7 @@ test("closing the window: the tray while there is work, otherwise as before (D4)
   assert.equal(outcome({ scheduledWork: true }), "tray");
   assert.equal(outcome({ tasksRunning: true }), "tray");
   assert.equal(outcome({}), "quit", "no task, bot or working chat: quits");
-  assert.equal(outcome({ choice: "stop", tasksRunning: true, scheduledWork: true }), "quit", "Stop them and quit");
+  assert.equal(outcome({ choice: "stop", tasksRunning: true, scheduledWork: true }), "quit", "Stop work and quit");
   // Restart to update: the new window takes over; chats finish in the background.
   assert.equal(outcome({ relaunching: true, tasksRunning: true, scheduledWork: true }), "background");
   assert.equal(outcome({ relaunching: true, scheduledWork: true }), "quit");
@@ -139,20 +139,20 @@ test("the tray menu is Open, Pause scheduling and Quit; Quit asks only about wor
   assert.deepEqual(clicked, ["open", "pause", "quit"]);
   assert.equal(tray.trayMenuTemplate({ open() {}, togglePause() {}, quit() {} })[1].checked, false);
   const asked = tray.quitPromptOptions(2);
-  assert.equal(asked.message, "2 chats are still working.");
-  assert.match(asked.detail, /stops them/);
+  assert.equal(asked.message, "2 tasks are still in progress.");
+  assert.match(asked.detail, /stops all work in progress, including scheduled tasks/);
   assert.deepEqual([asked.buttons[asked.cancelId], asked.defaultId], ["Cancel", 1]);
-  assert.equal(tray.quitPromptOptions(1).message, "A chat is still working.");
+  assert.equal(tray.quitPromptOptions(1).message, "One task is still in progress.");
 });
 
 test("the close question says where Wingman waits where it has a tray, and that a waiting chat waits", () => {
   const tasks = [{ title: "Report", waiting: false }, { title: "Inbox", waiting: true }];
   const withTray = closePromptOptions(tasks, { trayPlace: "the notification area" }).detail;
-  assert.match(withTray, /keep working while Wingman waits in the notification area/);
-  assert.match(withTray, /it waits until you open Wingman:\n  • Inbox/);
+  assert.match(withTray, /keeps working in the notification area/);
+  assert.match(withTray, /Reopen Wingman to answer pending requests\.\n  • Inbox/);
   const without = closePromptOptions(tasks).detail;
-  assert.match(without, /Wingman closes when the last one ends/);
-  assert.match(without, /so it stops instead of continuing/);
+  assert.match(without, /finishes running tasks in the background, then closes/);
+  assert.match(without, /stops work that needs your approval or answer/);
 });
 
 test("the first close to the tray is explained once, and the record is a file of its own", () => {

@@ -76,10 +76,10 @@ test("the next process takes the restore once, and not when it is stale or damag
 
 test("Restart waits for working chats and scheduled runs, including bots", () => {
   assert.equal(restartWaitsMessage(0, false), null);
-  assert.match(restartWaitsMessage(0, true), /scheduled task or bot/);
-  assert.match(restartWaitsMessage(1, true), /scheduled run/);
-  assert.equal(restartWaitsMessage(1), "A chat is still working. Restart once it finishes, or stop it first.");
-  assert.equal(restartWaitsMessage(3), "3 chats are still working. Restart once they finish, or stop them first.");
+  assert.match(restartWaitsMessage(0, true), /scheduled task is running/);
+  assert.match(restartWaitsMessage(1, true), /scheduled task and other work/);
+  assert.equal(restartWaitsMessage(1), "One task is still in progress. Finish or stop all work before restarting.");
+  assert.equal(restartWaitsMessage(3), "3 tasks are still in progress. Finish or stop all work before restarting.");
 });
 
 test("the window hands main the restore, and the next window prefers main's and clears its own", () => {

@@ -155,13 +155,13 @@ test("the renderer counts chats that wait on the user and follows a clicked noti
 
 test("closing with working chats asks three ways and names the chats that wait on the user", () => {
   const options = closePromptOptions([{ id: "a", title: "Research vendors", waiting: false }, { id: "b", title: "Send the report", waiting: true }]);
-  assert.equal(options.message, "2 chats are still working.");
-  assert.deepEqual(options.buttons, ["Keep them working in the background", "Stop them and quit", "Cancel"]);
+  assert.equal(options.message, "2 tasks are still in progress.");
+  assert.deepEqual(options.buttons, ["Keep working in the background", "Stop work and quit", "Cancel"]);
   assert.equal(options.cancelId, 2);
   assert.match(options.checkboxLabel, /Don't ask again/);
-  assert.match(options.detail, /waiting for your approval or answer, so it stops instead of continuing:\n {2}• Send the report/);
+  assert.match(options.detail, /stops work that needs your approval or answer\.\n {2}• Send the report/);
   assert.doesNotMatch(options.detail, /Research vendors/);
-  assert.equal(closePromptOptions([{ title: "x", waiting: false }]).message, "A chat is still working.");
+  assert.equal(closePromptOptions([{ title: "x", waiting: false }]).message, "One task is still in progress.");
   const many = closePromptOptions(Array.from({ length: 7 }, (_, index) => ({ title: `c${index}`, waiting: true }))).detail;
   assert.match(many, /and 2 more/);
 });

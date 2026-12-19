@@ -13,7 +13,9 @@ export function onCloseSetting(saved = {}) {
   return readSetting("ON_CLOSE", saved);
 }
 
-const BUTTONS = ["Keep them working in the background", "Stop them and quit", "Cancel"];
+export const workInProgress = count => count === 1 ? "One task is still in progress." : `${count} tasks are still in progress.`;
+
+const BUTTONS = ["Keep working in the background", "Stop work and quit", "Cancel"];
 const RESPONSES = ["background", "stop", null];
 const MAX_NAMED = 5;
 
@@ -31,18 +33,19 @@ export function closePromptOptions(tasks, { trayPlace = null } = {}) {
   const count = tasks.length;
   const waiting = tasks.filter((task) => task.waiting);
   const detail = [trayPlace
-    ? `In the background they keep working while Wingman waits in ${trayPlace}. Opening Wingman again shows them.`
-    : "In the background they finish without a window, and Wingman closes when the last one ends. Opening Wingman again shows them.",
+    ? `Wingman keeps working in ${trayPlace}. Reopen Wingman to check progress.`
+    : "Wingman finishes running tasks in the background, then closes.",
   ];
   if (waiting.length) {
-    const one = waiting.length === 1;
-    // In the tray the window is only hidden: the question waits for the user.
-    const outcome = trayPlace ? `${one ? "it waits" : "they wait"} until you open Wingman` : `so ${one ? "it stops" : "they stop"} instead of continuing`;
-    detail.push(`${one ? "This chat is" : "These chats are"} waiting for your approval or answer, ${outcome}:\n${named(waiting)}`);
+    // A hidden window can keep a question waiting. A closed window cannot.
+    const outcome = trayPlace
+      ? "Reopen Wingman to answer pending requests."
+      : "Closing the window stops work that needs your approval or answer.";
+    detail.push(`${outcome}\n${named(waiting)}`);
   }
   return {
     type: "question", title: "Wingman",
-    message: count === 1 ? "A chat is still working." : `${count} chats are still working.`,
+    message: workInProgress(count),
     detail: detail.join("\n\n"),
     buttons: BUTTONS, defaultId: 0, cancelId: 2, noLink: true,
     checkboxLabel: "Don't ask again (Settings, General can change this)", checkboxChecked: false,

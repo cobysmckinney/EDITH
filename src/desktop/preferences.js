@@ -77,7 +77,7 @@ export function checkPreferenceChanges(changes) {
   const checked = {};
   for (const [key, value] of Object.entries(changes)) {
     if (key === "autoDoneDays") {
-      if (!Number.isInteger(value) || !AUTO_DONE_CHOICES.includes(value)) throw new Error("Choose when idle chats become Done.");
+      if (!Number.isInteger(value) || !AUTO_DONE_CHOICES.includes(value)) throw new Error("Choose when inactive work moves to Done.");
       checked.autoDoneDays = value;
     } else if (key === "showUsage") {
       if (typeof value !== "boolean") throw new Error("Invalid usage setting.");

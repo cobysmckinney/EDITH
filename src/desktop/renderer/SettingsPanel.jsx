@@ -156,14 +156,14 @@ function WorkSettings({ values, commit, preferences, onPreferences, onError, onE
   </SettingsGroup>;
 }
 
-const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep them working in the background'], ['stop', 'Stop them and quit']];
+const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep working in the background'], ['stop', 'Stop work and quit']];
 
 // The window: what closing it does, notifications, sleep and sign-in.
 // These also change while chats are working.
 function WindowSettings({ values, commit }) {
   return <SettingsGroup title="Window">
     <SettingSelect setting="ON_CLOSE" label="When you close the window during a task"
-      description="In the background they finish without a window, and Wingman closes when the last one ends."
+      description="Choose whether bots keep working in the background when you close Wingman."
       value={values.onClose} onChange={onClose => commit({ onClose })} choices={ON_CLOSE_LABELS} />
     <Toggle setting="NOTIFY_CHATS" label="Tell me when a bot finishes or needs me" description="When Wingman is in the background, flash the taskbar and show a notification."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />

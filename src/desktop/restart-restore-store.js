@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { defineStore } from "../core/store.js";
 import { CHAT_ID_PATTERN } from "./ids.js";
+import { workInProgress } from "./close-prompt.js";
 import { MAX_RESTORE_TEXT } from "./ipc/contract.js";
 
 export const RESTART_RESTORE_PATH = join(CONFIG_DIR, "desktop-restart.json");
@@ -61,9 +62,7 @@ export function takeRestartRestore({ path = RESTART_RESTORE_PATH, now = Date.now
 // not open the window's storage or the browser's sign-ins they hold (#998).
 export function restartWaitsMessage(count, scheduled = false) {
   if (scheduled) return count
-    ? "Chats and a scheduled run are still working. Restart once they finish."
-    : "A scheduled task or bot is still working. Restart once it finishes.";
-  if (!count) return null;
-  const chats = count === 1 ? "A chat is" : `${count} chats are`;
-  return `${chats} still working. Restart once ${count === 1 ? "it finishes" : "they finish"}, or stop ${count === 1 ? "it" : "them"} first.`;
+    ? "A scheduled task and other work are still in progress. Restart when they finish."
+    : "A scheduled task is running. Restart when it finishes.";
+  return count ? `${workInProgress(count)} Finish or stop all work before restarting.` : null;
 }

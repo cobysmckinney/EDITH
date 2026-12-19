@@ -49,7 +49,7 @@ function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
 }
 
 function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, onDelete }) {
-  const model = profile.model || profile.defaultModel || 'Chat’s model';
+  const model = profile.model || profile.defaultModel || 'Bot’s model';
   return <div className={`subagent-row${profile.enabled ? '' : ' is-off'}`}>
     <div className="subagent-head hstack">
       <div className="row-main">

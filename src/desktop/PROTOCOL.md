@@ -731,7 +731,7 @@ Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,
 awaiting an answer; when they succeed they apply to every chat (each chat's
 tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
 `/models`, `/tools <mode>` and `/settings` edits in one chat are refused with
-`Another chat is working...` while another chat works. Memory, schedule, skills
+`Another task is running...` while another chat works. Memory, schedule, skills
 and permissions can change at any time.
 
 The window's own settings save at any time, also while chats work:
@@ -924,8 +924,8 @@ A window opened while another process is finishing chats restores them with
 - `status` is `'working'` and `phase` is `'Finishing in the background'`.
   There is no live transcript: this window has no agent for the chat yet.
 - `submit`, `command`, `sideQuestion`, `setModel`, `setDirectory`, `settle`
-  and `close` reject with "This chat is finishing its task in the
-  background. It opens here when the task ends; Stop ends it now."
+  and `close` reject with "The bot is finishing its task in the
+  background. Wait for it to finish or choose Stop."
 - `cancel` (Stop) asks the other process to end the task and resolves
   `true`; the chat stays `background` until that process reports it.
 - When the task ends, `background` becomes `false`, the conversation is

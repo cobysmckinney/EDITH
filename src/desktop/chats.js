@@ -18,16 +18,17 @@ import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
 import { discardStagedAttachments, MAX_ATTACHMENTS, stageAttachmentsFromPaths } from "../attachments.js";
-import { acceptsAttachments, MAX_TASK_TEXT_CHARS } from "../message-input.js";
+import { acceptsAttachments, MAX_TASK_TEXT_CHARS, TASK_BUSY } from "../message-input.js";
 import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, createReplayBuffer, createChatListStore, validSelection };
-const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
-const BOT_CHAT_DELETE = "A bot's chat stays with its bot. Delete the bot to delete its conversation.";
+const BOT_CHAT_SETTLE = "This conversation stays with its bot. Switch bots to return to it later.";
+const BOT_CHAT_DELETE = "This conversation stays with its bot. If you remove the bot, you can delete the saved conversation in History.";
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const BACKGROUND_PHASE = "Finishing in the background";
-const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
+const STARTING = "This bot is still starting.";
+const BACKGROUND_BUSY = "The bot is finishing its task in the background. Wait for it to finish or choose Stop.";
 // The most hand-back notes an idle chat keeps for the user's next message,
 // and the longest one (MAX_HAND_BACK_NOTE_CHARS of src/desktop/browser-view.js,
 // which this module does not import: it stays independent of Electron).
@@ -45,9 +46,9 @@ function newChatId() {
 }
 
 function cleanTitle(value) {
-  if (typeof value !== "string") throw new Error("Enter a chat name.");
+  if (typeof value !== "string") throw new Error("Enter a title.");
   const title = value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!title || title.length > MAX_TITLE_CHARS) throw new Error(`Enter a chat name of 1 to ${MAX_TITLE_CHARS} characters.`);
+  if (!title || title.length > MAX_TITLE_CHARS) throw new Error(`Enter a title of 1 to ${MAX_TITLE_CHARS} characters.`);
   return title;
 }
 
@@ -139,7 +140,7 @@ export function createChatManager(options) {
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
     const chat = chats.get(chatId);
-    if (!chat || chat.closing) throw new Error("That chat is closed.");
+    if (!chat || chat.closing) throw new Error("That conversation is closed.");
     return chat;
   }
 
@@ -444,7 +445,7 @@ export function createChatManager(options) {
     for (const selection of [saved, defaultSelection()]) {
       if (!selection) continue;
       try { chat.agent.useChatModel?.(selection); return; }
-      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`, "warning"); }
+      catch (error) { if (selection === saved) chat.ui.activity(`The saved model is unavailable (${error.message}). Using the default.`, "warning"); }
     }
   }
 
@@ -455,7 +456,7 @@ export function createChatManager(options) {
     const valid = validSelection(selection);
     if (!valid) throw new Error("Choose a provider and model.");
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    if (isWorking(chat) || chat.ui.prompting) throw new Error(TASK_BUSY);
     if (!chat.agent.ready) { chat.pendingSelection = valid; persistList(); emitStatus(true); return summary(chat); }
     chat.agent.useChatModel(valid);
     persistList();
@@ -584,7 +585,7 @@ export function createChatManager(options) {
     const chat = get(chatId);
     if (typeof kept !== "boolean") throw new Error("Invalid keep request.");
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (!chat.agent.ready || !chat.agent.conversation.length) throw new Error("This chat has no conversation to keep yet.");
+    if (!chat.agent.ready || !chat.agent.conversation.length) throw new Error("There’s no conversation to keep yet.");
     chat.agent.updateConversation({ kept });
     persistList();
     emitStatus(true);
@@ -594,16 +595,16 @@ export function createChatManager(options) {
 
   function assertCanSubmit(chat) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (!configured || !chat.agent.ready) throw new Error(chat.startError && configured ? `This chat could not start: ${chat.startError}` : "Finish setup before sending a message.");
-    if (chat.starting) throw new Error("This chat is still opening its conversation.");
+    if (!configured || !chat.agent.ready) throw new Error(chat.startError && configured ? `The bot could not start. ${chat.startError}` : "Finish setup before sending a message.");
+    if (chat.starting) throw new Error("The bot is still opening this conversation.");
     if (chat.botId && bots?.defaultFolder && bots.defaultFolder(chat.botId) !== (chat.botFolder ?? null)) {
       throw new Error("This bot’s computer changed. Restart Wingman before sending a message.");
     }
-    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    if (isWorking(chat) || chat.ui.prompting) throw new Error(TASK_BUSY);
     const limit = readMaxWorking();
     if (workingCount() >= limit) {
       recordChat("limit_reached");
-      throw new Error(`${limit} chats are already working, the most allowed at once. Wait for one to finish or stop one, then send again. Settings, General changes the limit.`);
+      throw new Error(`${limit === 1 ? "One task is" : `${limit} tasks are`} already running. Finish or stop a task, or change Concurrent tasks in Settings, General.`);
     }
   }
 
@@ -765,10 +766,10 @@ export function createChatManager(options) {
     if (settled) {
       if (chat.botId) throw new Error(BOT_CHAT_SETTLE);
       if (chat.background) throw new Error(BACKGROUND_BUSY);
-      if (isWorking(chat) || chat.ui.prompting || chat.starting) throw new Error("Finish or stop this chat's task before marking it Done.");
+      if (isWorking(chat) || chat.ui.prompting || chat.starting) throw new Error("Finish or stop the task before marking it Done.");
       // A chat not opened since launch has its conversation saved already.
       const unopened = !chat.agent.ready && Boolean(chat.restoreSessionId);
-      if (!chat.agent?.conversation.length && !unopened) throw new Error("This chat has no conversation to mark Done yet.");
+      if (!chat.agent?.conversation.length && !unopened) throw new Error("There’s no conversation to mark Done yet.");
       try { chat.agent.persistConversation?.(); } catch { /* History is a convenience; settling still applies. */ }
     }
     chat.settled = settled;
@@ -905,7 +906,7 @@ export function createChatManager(options) {
     const chat = get(chatId);
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (!configured || !chat.agent.ready) throw new Error("Finish setup first.");
-    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    if (isWorking(chat) || chat.ui.prompting) throw new Error(TASK_BUSY);
     return run(chat, () => chat.agent.submit(text, housekeeping ? { housekeeping: true } : {}));
   }
 
@@ -924,7 +925,7 @@ export function createChatManager(options) {
   function sideQuestion(chatId, question) {
     const chat = get(chatId);
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (!configured || !chat.agent.ready || chat.starting) throw new Error("This chat is still starting.");
+    if (!configured || !chat.agent.ready || chat.starting) throw new Error(STARTING);
     chat.agent.submit(`/btw ${question}`).catch((error) => chat.ui.message("ERROR", error.message));
     return true;
   }
@@ -940,7 +941,7 @@ export function createChatManager(options) {
     const chat = get(chatId);
     if (chat.background) {
       background.requestStop(chat.background.pid, chat.id);
-      chat.ui.activity("Asked the background task to stop; this chat opens once it has.");
+      chat.ui.activity("Asked the background task to stop. The conversation will open when it stops.");
       return true;
     }
     chat.ui.cancelModal();
@@ -965,8 +966,8 @@ export function createChatManager(options) {
     const chat = get(chatId);
     if (directory !== null && typeof directory !== "string") throw new Error("Invalid folder.");
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (!configured || !chat.agent.ready || chat.starting) throw new Error("This chat is still starting.");
-    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    if (!configured || !chat.agent.ready || chat.starting) throw new Error(STARTING);
+    if (isWorking(chat) || chat.ui.prompting) throw new Error(TASK_BUSY);
     const applied = chat.agent.setDirectory(directory ?? chat.botFolder ?? null);
     chat.savedDirectory = undefined;
     recordChat(applied ? "set_directory" : "clear_directory");
@@ -1020,7 +1021,7 @@ export function createChatManager(options) {
       await null;
       if (isWorking(chat) || chat.ui.prompting) {
         chat.ui.cancelModal();
-        chat.agent.cancel(false, "Chat closed");
+        chat.agent.cancel(false, "Conversation closed");
         await waitUntil(() => !chat.agent.busy, timeoutMs);
       }
       // A chat not started since launch holds its conversation in the
@@ -1186,7 +1187,7 @@ export function createChatManager(options) {
     const chat = get(chatId);
     if (chat.botId) throw new Error(BOT_CHAT_DELETE);
     if (chat.background) throw new Error(BACKGROUND_BUSY);
-    if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.opening) throw new Error("Finish or stop this chat's task before deleting it.");
+    if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.opening) throw new Error("Finish or stop the task before deleting this conversation.");
     const sessionId = reopenSessionOf(chat);
     if (activeChatId === chat.id) showNewChat(chat);
     const listed = sessionId ? historyEntryOf(sessionId, chat.agent?.conversation.length ? chat.agent.conversationId : null) : null;
@@ -1199,7 +1200,7 @@ export function createChatManager(options) {
     }
     recordChat("delete");
     onSessionsChanged();
-    if (failed.length) throw new Error("The chat was closed, but its conversation could not be deleted. Delete it in History.");
+    if (failed.length) throw new Error("The conversation closed but could not be deleted. Try deleting it in History.");
     return { deleted: true, activeChatId: closed.activeChatId };
   }
 
@@ -1309,7 +1310,7 @@ export function createChatManager(options) {
   // Global settings (model, provider, endpoint, tool mode) change only while
   // no chat is working; they then apply to every chat.
   function assertNoneWorking() {
-    if (anyWorking()) throw new Error("Finish or stop the tasks in every chat first.");
+    if (anyWorking()) throw new Error("Finish or stop all active tasks first.");
   }
 
   // The providers that working chats' requests use: the ones they chose

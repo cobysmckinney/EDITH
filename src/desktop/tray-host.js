@@ -22,6 +22,7 @@
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { defineStore } from "../core/store.js";
+import { workInProgress } from "./close-prompt.js";
 
 const TRAY_PLATFORMS = new Set(["win32", "darwin"]);
 export const hasTray = (platform = process.platform) => TRAY_PLATFORMS.has(platform);
@@ -146,8 +147,8 @@ export function trayMenuTemplate({ paused = false, runsDisabled = false, open, t
 export function quitPromptOptions(count) {
   return {
     type: "question", title: "Wingman",
-    message: count === 1 ? "A chat is still working." : `${count} chats are still working.`,
-    detail: "Quitting stops them, and any scheduled task or bot that is running.",
+    message: workInProgress(count),
+    detail: "Quitting stops all work in progress, including scheduled tasks.",
     buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
   };
 }
@@ -156,7 +157,7 @@ export function quitPromptOptions(count) {
 export function trayExplanation(platform = process.platform) {
   return {
     title: "Wingman is still running",
-    content: `Wingman keeps running in ${trayPlace(platform)} while a chat works or a task or bot is scheduled. Open it from its icon there; Quit in its menu stops it.`,
+    content: `Wingman stays in ${trayPlace(platform)} while a bot works or has a scheduled task. Select the icon to reopen Wingman, or choose Quit from its menu.`,
   };
 }
 

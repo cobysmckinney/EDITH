@@ -1,6 +1,7 @@
 // Shared by the agent and the desktop composer. Keep the message limit in
 // step with the objective a saved task can hold.
 export const MAX_TASK_TEXT_CHARS = 50_000;
+export const TASK_BUSY = "Finish or stop the current task first.";
 
 // Splits "/name rest" into a lower-cased command word and its argument.
 export function parseInput(input) {

@@ -192,15 +192,15 @@ test("the working-chat limit is enforced and global settings wait for every chat
   const third = await newChat(manager);
   const runs = [manager.submit(first, "hold one").done, manager.submit(second, "hold two").done];
   await until(() => manager.list().working === 2, "two working");
-  assert.throws(() => manager.submit(third, "one more"), /2 chats are already working.*Settings, General changes the limit/);
+  assert.throws(() => manager.submit(third, "one more"), /2 tasks are already running.*Concurrent tasks in Settings, General/);
   // The question asked on close names the chats with a task, by title only.
   assert.deepEqual(manager.runningTasks().map(({ id, waiting }) => [id, waiting]), [[first, false], [second, false]]);
-  assert.throws(() => manager.submit(first, "again"), /Finish or stop the current task in this chat/);
-  assert.throws(() => manager.assertNoneWorking(), /every chat/);
+  assert.throws(() => manager.submit(first, "again"), /Finish or stop the current task first/);
+  assert.throws(() => manager.assertNoneWorking(), /all active tasks/);
   // A model change typed in an idle chat is refused while others work.
   await manager.command(third, "/model other-model");
   assert.equal(process.env.MODEL, "fixture");
-  assert.ok(manager.snapshot(third).events.some((event) => event.type === "message" && /Another chat is working/.test(event.entry.text)));
+  assert.ok(manager.snapshot(third).events.some((event) => event.type === "message" && /Another task is running/.test(event.entry.text)));
   gate.resolve();
   await Promise.all(runs);
   manager.assertNoneWorking();
@@ -266,8 +266,8 @@ test("chat input is validated and the replay buffer is ordered and bounded", asy
   const { manager, first } = await managerWith(async () => final("hello"));
   assert.throws(() => manager.get("../etc"), /Invalid chat/);
   assert.throws(() => manager.get("chat-000000000000"), /closed/);
-  assert.throws(() => manager.rename(first, ""), /chat name/);
-  assert.throws(() => manager.rename(first, "x".repeat(200)), /chat name/);
+  assert.throws(() => manager.rename(first, ""), /a title/);
+  assert.throws(() => manager.rename(first, "x".repeat(200)), /a title/);
   assert.equal(manager.answer(first, "1", "approve"), false);
   assert.equal(manager.answer(first, 1, 42), false);
   await manager.submit(first, "say hello").done;
@@ -423,6 +423,7 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await manager.submit(opened.id, "what did you find?").done;
   assert.match(requests.at(-1), /BOT CHAT\\nThis conversation is the user's chat with their bot \\"Inbox triage\\"/);
   assert.throws(() => manager.settle(opened.id), /stays with its bot/);
+  await assert.rejects(manager.deleteChat(opened.id), /delete the saved conversation in History/);
   assert.equal(saved.chats.find((chat) => chat.id === opened.id).botId, bot.id, "the open-chat list remembers the bot");
 
   // An unattended run reports into the bot's chat, which then shows as unread.

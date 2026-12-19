@@ -812,7 +812,7 @@ const remoteDesktop = createRemoteDesktop({
     const result = await dialog.showMessageBox(window, {
       signal, type: 'question', buttons: ['Cancel', 'Connect'], defaultId: 0, cancelId: 0,
       message: `Connect to ${address} on port ${port}?`,
-      detail: 'This computer can use your redirected smart card while connected. Only connect to a computer you trust. Choose your CAC in Windows Security. Switching chats disconnects the session.',
+      detail: 'This computer can use your redirected smart card while connected. Only connect to a computer you trust. Choose your CAC in Windows Security. Switching bots or opening other work disconnects this session.',
     });
     return result.response === 1;
   },
@@ -824,7 +824,7 @@ function installRemoteDesktopHandlers() {
   const active = chatId => {
     if (machinePolicy().disableRemoteDesktop) throw new Error('Remote Desktop is disabled by your administrator.');
     if (!windowsAdminAvailable() || closing || !window.isVisible() || chats.activeChatId !== chatId) {
-      throw new Error('Remote Desktop needs the active Windows chat.');
+      throw new Error('Open the bot on this Windows computer before starting Remote Desktop.');
     }
     return chats.get(chatId);
   };

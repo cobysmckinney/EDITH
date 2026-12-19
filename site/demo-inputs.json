@@ -55,12 +55,12 @@
     "src/desktop/renderer/ScheduleRow.jsx": "a7f014656ecedb0c018b7e8565234f398dd889702614daeb18357f4aa6398154",
     "src/desktop/renderer/ScriptsPage.jsx": "a1f660f866ec0f2070469a26b1bafd5bfbf1a0264c55feb6f5cae0eec27e8dbc",
     "src/desktop/renderer/SectionPage.jsx": "74f844cccd08b48cb4dfadae5cb0f610b8f307d0984876248b69bb12d4baf92f",
-    "src/desktop/renderer/SettingsPanel.jsx": "790165d2e99c3d299d946c7eb1c07efc2b32ea83c7ee0a3f6e416ee0048dca9c",
+    "src/desktop/renderer/SettingsPanel.jsx": "18697b0d706cc17befb8ce77749098b5afd0393fc1ece56bceb427aabb2341bb",
     "src/desktop/renderer/SidePanel.jsx": "67346620f3e6326d3bb30a24ee9d372afa8a2c683da3750251d09b89fe34fd6c",
     "src/desktop/renderer/Sidebar.jsx": "1273730d5a530964d196797065b85fa08e50410c1a3f6a7cfd27531bc7dbd3cb",
     "src/desktop/renderer/SkillsPage.jsx": "7195bb2dff23912844f5a5e6629b1ddc4696a553b5202fc69fb429e66ca93ce4",
     "src/desktop/renderer/Splash.jsx": "c937000511cfa65d6a15760209cc6fc42d825342318bbc5e49a5392230b0a442",
-    "src/desktop/renderer/SubagentsSettings.jsx": "fffaba9cbf40d062282896ac1366e53455a7feefbcf1c7c406d91ec61764a59d",
+    "src/desktop/renderer/SubagentsSettings.jsx": "52b954fa3b07e6103acbfa2ac4c5a590a84ea547077052397cef2798c7eb8a89",
     "src/desktop/renderer/Tour.jsx": "6bbbd241328ebef43a81c63ce9010bc5dd9a1923cb498420f4444ee1ac4bc5c9",
     "src/desktop/renderer/Turn.jsx": "e4f8ee78f0a98dc51253c147de4606905afdb5a208d038ce72c2c8458c53bea2",
     "src/desktop/renderer/UpdateBars.jsx": "7c68724259d5d8e3cd80336d83ae58b48de290672303acd896609cf563d46506",
@@ -129,7 +129,7 @@
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "b8b2a7684b0e2171c39960acdd2a004a7d5c795c337ead789ee4bab8ede2aff8",
     "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
-    "src/message-input.js": "03fede8bf7431c7199a899d1a8085b16e233fa6d7929d0b59bf9c13dc67914b0",
+    "src/message-input.js": "4d3af0c8399b38e8b76a524ecdf16552da7ff88d63ce92f0e92a307457a571f0",
     "src/model-profiles.js": "f4fe5bed6cdfb1e68b1094043e9a8a234c5a8eb2421e2adf5e087bc4f47d777d",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "b4ec3c68c2aa3b588134f65b53b30b40682ec9c0fb2d74bc4b6ac841ca1d4b4a",
@@ -146,8 +146,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-BlMVamGA.js": "add1720e2925dde00daace67b7841a0f70a1748b0f02c72815330075b2a4f4c6",
+    "assets/index-DVjp_htD.js": "5705f1b5726683f9e3f0993f85c86aa299d9c45e9d7bd50799a65a022a86b301",
     "assets/index-b0zslGmj.css": "afffaedf5619546e764624ec26d03c43a2d4811370cb2989defecdfa29be70b8",
-    "index.html": "cc420e7df2369504233cf7807fc04aab776e7168c176d2904281eeb75d0c995e"
+    "index.html": "99eb37db9df45641b41d82344d5fc8fe5172abb473676372a8fcaaf6ca24c26e"
   }
 }

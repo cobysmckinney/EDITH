@@ -3,6 +3,7 @@
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
 import { CONFIG_PATH } from "../constants.js";
+import { TASK_BUSY } from "../message-input.js";
 import { machinePolicy, toolDisabled } from "../machine-policy.js";
 import { parseSetting } from "../settings-registry.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
@@ -22,7 +23,7 @@ import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
 import { MARK_DONE_NAME, markDoneOffered } from "./mark-done.js";
 
-export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
+export const OTHER_WORK_ACTIVE_MESSAGE = "Another task is running. Finish or stop it before changing the model, provider or tool mode.";
 
 export function installSettings(ctx) {
   const { ui, dependencies, agentToolHandlers, checkCurrent } = ctx;
@@ -163,7 +164,7 @@ export function installSettings(ctx) {
   // within: the request making the change itself (/models picks a model
   // inside its own request), which must not count as the chat being busy.
   function useChatModel({ providerId, model }, { within = null } = {}) {
-    if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
+    if (ctx.operation && ctx.operation !== within) throw new Error(TASK_BUSY);
     const provider = findProvider(providerId);
     if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, AI model.`);
     const chosen = normalizeModelId(String(model ?? "").trim(), provider.dialect);
