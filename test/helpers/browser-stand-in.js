@@ -1,4 +1,4 @@
-// A stand-in for Electron, just enough for Wingman's browser manager
+// A stand-in for Electron, just enough for Orion's browser manager
 // (src/desktop/browser-view.js) to have tabs, windows, menus and downloads in
 // a plain Node test, as test/browser-quick-wins.test.js does. Pages
 // themselves are exercised in the real app by test/desktop-smoke.js.
@@ -87,7 +87,7 @@ export async function standInBrowser() {
   const menus = [];
   const Menu = { buildFromTemplate: (template) => ({ popup: () => { menus.push(template); } }) };
   const app = Object.assign(new EventEmitter(), { getPath: () => process.env.HOME });
-  globalThis.__wingmanBrowserStandIn = {
+  globalThis.__orionBrowserStandIn = {
     app, BrowserWindow: StandInWindow, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }, shell: {}, Menu, clipboard: {},
     WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
     session: {
@@ -97,11 +97,11 @@ export async function standInBrowser() {
   };
   const canStandIn = typeof module.registerHooks === "function";
   if (canStandIn) {
-    const ELECTRON_URL = "wingman-test:electron-browser-stand-in";
+    const ELECTRON_URL = "orion-test:electron-browser-stand-in";
     module.registerHooks({
       resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
       load: (url, context, next) => (url === ELECTRON_URL
-        ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanBrowserStandIn;" }
+        ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__orionBrowserStandIn;" }
         : next(url, context)),
     });
   }

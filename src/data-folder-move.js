@@ -23,7 +23,7 @@
 // again.
 //
 // Liveness ("nothing else may be using the folder") is judged
-// conservatively, from every record a Orion process leaves: the running
+// conservatively, from every record an Orion process leaves: the running
 // records of this install (versions/running, or the shared folder its
 // running pointer names), the launch record (run/<role>.json), the
 // processes record of this module (run/processes/<pid>.json), background

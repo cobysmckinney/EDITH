@@ -1,8 +1,8 @@
-// Reading Wingman's JSON in PowerShell (src/powershell-json.js
+// Reading Orion's JSON in PowerShell (src/powershell-json.js
 // ConvertFrom-EdithJson): text that looks like a date stays text on every
 // edition. PowerShell 7's ConvertFrom-Json turns "2024-05-01T10:00:00Z" into
 // a [datetime]; Windows PowerShell 5.1 keeps it. The text checks run
-// everywhere; the behaviour checks run where the PowerShell Wingman starts is
+// everywhere; the behaviour checks run where the PowerShell Orion starts is
 // PowerShell 7 (powerShellHost, by its full path).
 import test from "node:test";
 import assert from "node:assert/strict";

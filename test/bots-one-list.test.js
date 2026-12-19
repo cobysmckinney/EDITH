@@ -80,12 +80,12 @@ test("Manage bots shows task status and results independently, including paused 
 test("the Bots page's one footnote names bots and scheduled tasks, and keeps the Settings group's name", () => {
   const tray = { supported: true, enabled: false, tray: "the notification area" };
   const running = botsPageNotice(schedulerNotice({ enabled: true, running: true, here: true }, tray).text);
-  assert.match(running, /^This window runs bots and scheduled tasks while it is open\. Closing the window keeps Wingman running in the notification area while one is scheduled\./);
+  assert.match(running, /^This window runs bots and scheduled tasks while it is open\. Closing the window keeps Orion running in the notification area while one is scheduled\./);
   assert.equal(botsPageNotice(schedulerNotice({ enabled: false }).text), "Bots and scheduled tasks are turned off (Settings, General, Scheduled tasks).");
   assert.match(botsPageNotice(schedulerNotice({ blocked: true, reason: "locked" }).text), /^Bots and scheduled tasks can't run right now: locked$/);
-  assert.match(botsPageNotice(schedulerNotice({ enabled: true, running: false }, tray).text), /^Bots and scheduled tasks run while Wingman is open\./);
-  assert.match(botsPageNotice(backgroundOfferText({})), /^Run bots and scheduled tasks when Wingman is closed\?/);
-  assert.equal(botsPageNotice("Run scheduled tasks and bots when Wingman is closed"), "Run scheduled tasks and bots when Wingman is closed");
+  assert.match(botsPageNotice(schedulerNotice({ enabled: true, running: false }, tray).text), /^Bots and scheduled tasks run while Orion is open\./);
+  assert.match(botsPageNotice(backgroundOfferText({})), /^Run bots and scheduled tasks when Orion is closed\?/);
+  assert.equal(botsPageNotice("Run scheduled tasks and bots when Orion is closed"), "Run scheduled tasks and bots when Orion is closed");
 });
 
 test("Create bot and Save as a bot open the new bot's chat; every other save stays on the Bots page", () => {

@@ -3,7 +3,7 @@
 // Chromium's PDF viewer, and a presentation or workbook as a preview page
 // built here from the file (src/artifacts/). All of it runs in the offline
 // artifact session (artifact-session.js): the page has no preload, no bridge
-// to Wingman and no network, and it cannot navigate away or open a window.
+// to Orion and no network, and it cannot navigate away or open a window.
 //
 // The renderer names an artifact by chat and id; the file's path never
 // comes from it.
@@ -119,14 +119,14 @@ export function createArtifactManager({ send = () => {}, lookup }) {
   }
 
   async function load(chatId, id) {
-    if (disposed) throw new Error("Wingman is closing.");
+    if (disposed) throw new Error("Orion is closing.");
     if (typeof id !== "string" || !ARTIFACT_ID.test(id)) throw new Error("Invalid artifact.");
     const record = lookup(chatId, id);
     if (!record) throw new Error("That artifact is no longer listed in this chat.");
     const request = ++loadId;
     await artifacts.ready;
     // The panel may already be closed or showing a different chat.
-    if (disposed) throw new Error("Wingman is closing.");
+    if (disposed) throw new Error("Orion is closing.");
     if (request !== loadId) return viewState();
     const document = artifactDocument(record);
     const next = artifacts.publish(document, basename(record.path));

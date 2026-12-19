@@ -1,9 +1,9 @@
 // Which model an eval run talks to, and the environment that tells the run's
 // process. A real run uses one of the user's saved providers, read where
-// Wingman keeps them (providers.json and the config file in the data
+// Orion keeps them (providers.json and the config file in the data
 // folder); nothing is copied to disk. Its key reaches the run's process only
-// in that process's environment, as Wingman itself keeps it (src/config.js),
-// and Wingman removes it from every shell it starts
+// in that process's environment, as Orion itself keeps it (src/config.js),
+// and Orion removes it from every shell it starts
 // (src/shell-environment.js). Claude Code and Codex keep their own sign-in:
 // the run's process is pointed at their folders in the real home.
 //
@@ -17,7 +17,7 @@ import { envNames } from "../../src/env-names.js";
 // was started in: they would choose another provider, key or data folder.
 // The settings registry names the rest (src/settings-registry.js `env`).
 const ALWAYS_CLEARED = /^(?:EDITH_|WINGMAN_|ORION_)/i;
-// Where Claude Code is (WINGMAN_CLAUDE_PATH or EDITH_CLAUDE_PATH, src/env-names.js).
+// Where Claude Code is (ORION_CLAUDE_PATH or EDITH_CLAUDE_PATH, src/env-names.js).
 const KEPT = new Set(envNames("CLAUDE_PATH"));
 // Set for the run itself; NODE_TEST_CONTEXT (a test runner's) would turn
 // the run's event log off.
@@ -79,10 +79,10 @@ export function runEnvironment(fixture, provider, { base = process.env, settingN
     ...env,
     HOME: fixture.home,
     USERPROFILE: fixture.home,
-    WINGMAN_HOME: fixture.dataDir,
-    WINGMAN_EVAL_ROOT: fixture.root,
+    ORION_HOME: fixture.dataDir,
+    ORION_EVAL_ROOT: fixture.root,
     // The run's counts are read from its own event log, in the fixture.
-    WINGMAN_LOG: "1",
+    ORION_LOG: "1",
     ...provider.env,
   };
 }

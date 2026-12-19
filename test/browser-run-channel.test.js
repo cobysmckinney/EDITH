@@ -1,4 +1,4 @@
-// Wingman's browser for scheduled and bot runs (src/browser/run-channel.js):
+// Orion's browser for scheduled and bot runs (src/browser/run-channel.js):
 // the run's side (a browser host that asks over the run's IPC channel), the
 // desktop's side (it serves only the run it started, checks every call again
 // and owns the run's tabs), and a real job process asking a stand-in browser.

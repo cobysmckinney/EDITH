@@ -44,7 +44,7 @@ export function togglePanel(panel, kind) {
   return showPanel(panel, kind);
 }
 
-// The panel open on a kind (the switch, Wingman opening a page or a document).
+// The panel open on a kind (the switch, Orion opening a page or a document).
 export const showPanel = (panel, kind) => ({ ...panel, open: true, kind: PANEL_KINDS.includes(kind) ? kind : panel.kind });
 
 // Closing forgets the whole window: it opens beside the chat next time.

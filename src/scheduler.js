@@ -43,7 +43,7 @@ const RESULT_ROOM_MS = 2 * 60 * 1000;
 const MIN_JOB_TIMEOUT_MS = 35 * 60 * 1000;
 // How long the owner gives the run (ms), told to the run's process, which
 // stops its own work RESULT_MARGIN_MS before that (runJobCli).
-export const JOB_TIMEOUT_ENV = "WINGMAN_JOB_TIMEOUT_MS";
+export const JOB_TIMEOUT_ENV = "ORION_JOB_TIMEOUT_MS";
 // How long a timed-out run's process may take to close after it was stopped
 // before the scheduler stops waiting for it.
 const KILL_GRACE_MS = 30 * 1000;
@@ -64,7 +64,7 @@ const INTERRUPTED_STATUS = "Interrupted";
 // A run whose job was removed while it ran. It is not a status a job can
 // have: the job is gone.
 const REMOVED_OUTCOME = "Removed";
-const INTERRUPTED_NOTE = "Wingman's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
+const INTERRUPTED_NOTE = "Orion's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 // How long a due run that needs the model waits for the network (#777),
 // checked on every tick, before it starts anyway and reports what failed.
 const NETWORK_WAIT_MS = 15 * 60 * 1000;
@@ -297,8 +297,8 @@ function blockedReason(lock) {
   let orphan = null;
   try { orphan = liveOrphanChild(runningJobs()); }
   catch { return `The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ${DATA_DIR_LABEL}/schedule.json.`; }
-  if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; Wingman then clears the lock automatically.`;
-  return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. Wingman reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
+  if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; Orion then clears the lock automatically.`;
+  return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. Orion reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
 }
 
 // { running, blocked, reason? , pid?, self?, since?, role? } where role is
@@ -309,7 +309,7 @@ export function schedulerStatus(path = LOCK_PATH) {
   try { lock = readLock(path); }
   catch (error) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
-    return { running: false, blocked: true, reason: `The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ${DATA_DIR_LABEL}/scheduler.lock.` };
+    return { running: false, blocked: true, reason: `The scheduler lock file is unreadable. Check that no Orion scheduler is running, then delete ${DATA_DIR_LABEL}/scheduler.lock.` };
   }
   if (lockOwnerAlive(lock, path)) {
     return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
@@ -517,7 +517,7 @@ function markStarted(job, now) {
     // this once and stays paused. The slot's Run now and network-wait marks
     // end with it.
     const { last_error: _earlierError, pause_after_run: pauseAfterRun, run_now_at: _runNow, waiting_for_network: _waited, ...rest } = entry;
-    // Next run counts from now, so a job missed while Wingman was closed runs
+    // Next run counts from now, so a job missed while Orion was closed runs
     // once on catch-up rather than once per missed slot.
     let next;
     try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry, now) : null; }
@@ -577,7 +577,7 @@ async function keptFields(job, result) {
 // Used when the scheduler itself failed around a job it had claimed.
 function markFailed(job) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
-    ? { ...withoutChild(entry), last_status: "Failed", last_error: "Wingman's scheduler hit an internal error while running this task." } : entry));
+    ? { ...withoutChild(entry), last_status: "Failed", last_error: "Orion's scheduler hit an internal error while running this task." } : entry));
 }
 
 function dueJobs(now = Date.now()) {
@@ -601,7 +601,7 @@ const ownRunRecord = (job, started) => runRecordSince(job.id, started);
 function silentRunNote(outcome, error, timeoutMs = scheduledRunTimeoutMs()) {
   const check = "Check what it changed before running it again.";
   if (outcome === "Timed out") {
-    return `Wingman stopped this run after ${Math.round(timeoutMs / 60_000)} minutes, the limit for an unattended run, before it reported. ${check}`;
+    return `Orion stopped this run after ${Math.round(timeoutMs / 60_000)} minutes, the limit for an unattended run, before it reported. ${check}`;
   }
   if (outcome === "Crashed") return `The run's process ended unexpectedly before it reported. ${check}`;
   if (outcome === "Failed to start") return `The run could not be started${error ? `: ${error}` : "."}`;
@@ -628,14 +628,14 @@ async function reportSilentRun(job, run, notify) {
   return path;
 }
 
-// What a run's notification says. A notification is seen outside Wingman (on
+// What a run's notification says. A notification is seen outside Orion (on
 // the lock screen, in the notification centre), so it carries the outcome
 // and only the opening of the report: its first sentences, at most
 // NOTICE_REPORT_CHARS, without Markdown. The report asks runs to lead with
 // what needs the user's attention, so that is what a failure shows. Subagent
 // coverage, when a run used helpers, follows it.
 const NOTICE_REPORT_CHARS = 200;
-const noticeTitle = (job) => `Wingman · ${job.name}`.slice(0, 200);
+const noticeTitle = (job) => `Orion · ${job.name}`.slice(0, 200);
 const noticeJob = (job) => ({ id: job.id, name: job.name, kind: job.kind ?? null,
   ...(job.ownerBotId ? { ownerBotId: job.ownerBotId } : {}) });
 
@@ -662,7 +662,7 @@ export function runNoticeMessage(outcome, reply, coverage = null) {
 // desktop app, so a click opens the run): the run then returns its
 // notification in its result instead of showing it. Set as
 // EDITH_OWNER_NOTIFIES too, for a run of another release (src/env-names.js).
-export const OWNER_NOTIFIES_ENV = "WINGMAN_OWNER_NOTIFIES";
+export const OWNER_NOTIFIES_ENV = "ORION_OWNER_NOTIFIES";
 
 // The desktop notification of a run, for startScheduler's `notify`.
 export async function sendRunNotification(args) {
@@ -904,12 +904,12 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 // ---------------------------------------------------------------------------
 
 // A task or bot saved by 6.4 or earlier may have been allowed to control
-// desktop apps (allow_computer). Wingman no longer can; its run is told so,
+// desktop apps (allow_computer). Orion no longer can; its run is told so,
 // so that a step needing a desktop app is reported plainly, not worked around.
 function desktopControlNote(job) {
   return job.allow_computer === true
-    ? "Note: this task was set up when Wingman could control desktop apps. It no longer can (websites still work in its browser). " +
-      "If a step needs a desktop app, do not try another way: say plainly in your report that Wingman no longer controls desktop apps, and which steps that leaves undone.\n\n"
+    ? "Note: this task was set up when Orion could control desktop apps. It no longer can (websites still work in its browser). " +
+      "If a step needs a desktop app, do not try another way: say plainly in your report that Orion no longer controls desktop apps, and which steps that leaves undone.\n\n"
     : "";
 }
 
@@ -919,7 +919,7 @@ function runPrompt(job, bots) {
     if (!bot) throw new Error("The bot for this task no longer exists.");
     return bots.botRunPrompt(bot, new Date(), job);
   }
-  return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by Wingman's scheduler at ${new Date().toLocaleString()}.\n` +
+  return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by Orion's scheduler at ${new Date().toLocaleString()}.\n` +
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied. " +
     "Do the task, then finish with a short report of what you found or did, leading with anything that needs the user's attention.\n\n" +
     job.prompt;
@@ -1084,7 +1084,7 @@ const stoppedAtLimitNote = (limitMs) => `The run reached its time limit (about $
   "and was stopped. What it did so far is saved; check it before running the task again.";
 
 // limitMs: how long this run has before its owner stops it, counted from
-// now (runJobCli: from the owner's WINGMAN_JOB_TIMEOUT_MS); the run stops its
+// now (runJobCli: from the owner's ORION_JOB_TIMEOUT_MS); the run stops its
 // own work RESULT_MARGIN_MS before that. stopWaitMs: how long a stopped run
 // may take to wind down, and to quit.
 export async function runJobHere(jobId, { createAgent, notify, limitMs = scheduledRunTimeoutMs(), stopWaitMs = STOP_WAIT_MS, policy = machinePolicy() } = {}) {

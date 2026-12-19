@@ -8,7 +8,7 @@ const ZIP_OPTIONS = Object.freeze({ type: "nodebuffer", compression: "DEFLATE", 
 const STORED = /\.(?:png|jpe?g|gif)$/i;
 
 // A ZIP package of the given [name, content] parts, without folder entries
-// (Office writes none, and Wingman's own reader refuses them).
+// (Office writes none, and Orion's own reader refuses them).
 async function packParts(JSZip, parts) {
   const zip = new JSZip();
   for (const [name, content] of parts) {

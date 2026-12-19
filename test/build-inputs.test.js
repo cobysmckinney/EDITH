@@ -35,7 +35,7 @@ test("the desktop build has fixed file names, the demo's are hashed", () => {
 });
 
 test("a changed, removed or stray file makes a build stale", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wingman-build-inputs-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orion-build-inputs-"));
   try {
     const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
     write("package-lock.json", JSON.stringify({ packages: { "node_modules/react": { version: "1.0.0" } } }));

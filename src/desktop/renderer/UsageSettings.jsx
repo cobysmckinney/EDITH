@@ -2,7 +2,7 @@ import React, { memo, useState } from 'react';
 import { FormError, Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
 
 function money(total) {
@@ -104,7 +104,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
   const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
   return <div id="settings-usage">
-    <p className="settings-intro">Includes messages, helpers and scheduled runs. Wingman estimates tokens when a provider omits them.</p>
+    <p className="settings-intro">Includes messages, helpers and scheduled runs. Orion estimates tokens when a provider omits them.</p>
     <div className="page-toolbar">
       <div className="segmented" role="group" aria-label="Period">
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}

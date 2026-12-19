@@ -1,6 +1,6 @@
 # Evals
 
-`npm run eval` runs Wingman's real agent engine on a set of tasks against a
+`npm run eval` runs Orion's real agent engine on a set of tasks against a
 real provider and records how it did, so a change to prompts, tools or
 context can be measured instead of guessed (#786). It is opt-in: `npm test`
 and CI only ever run the offline dry run.
@@ -35,7 +35,7 @@ task must pass.
 Each run of each task is its own process (`eval/worker.js`) with a new
 temporary home, data folder and workspace (`eval/lib/fixture.js`); the
 workspace starts as a copy of `eval/fixtures/<task>/`. The worker refuses to
-start Wingman when its home, data folder or working folder is outside that
+start Orion when its home, data folder or working folder is outside that
 fixture. It drives `createAgent` (`src/agent.js`, the one engine) with an
 unattended UI that answers approval prompts from the task's script
 (`approvals`; a tool the task does not name is denied, and so is anything
@@ -52,8 +52,8 @@ names resolve to a public address, so `web_fetch` checks them as it checks
 any site, and nothing leaves the process; `web_fetch` still refuses local
 addresses. Any other address is the real internet, as in the app.
 
-**The desktop.** A task with `needs: "desktop"` uses Wingman's own browser,
-which lives in the desktop app. Its run starts the desktop runtime Wingman
+**The desktop.** A task with `needs: "desktop"` uses Orion's own browser,
+which lives in the desktop app. Its run starts the desktop runtime Orion
 would start (`eval/lib/desktop.js`: on Windows the approved, prepared one,
 Program Files first; never a download) with `eval/desktop-host.js`, which
 keeps a hidden browser with its profile in the fixture and serves the
@@ -65,12 +65,12 @@ desktop runtime, or on Linux without a display, the run says
 `Skipped <task>: ...` and leaves the task out: it has no result line and
 never counts as a failure, and `--compare` shows it as not in this run.
 
-The provider comes from your saved providers, read where Wingman keeps them.
+The provider comes from your saved providers, read where Orion keeps them.
 Nothing is copied to disk: an API key reaches the run's process only in its
-environment, as Wingman keeps it, and Wingman leaves it out of every shell it
+environment, as Orion keeps it, and Orion leaves it out of every shell it
 starts. Claude Code and Codex keep their own sign-in; the run is pointed at
 their folders in your real home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Model
-requests go through Wingman's own `openai` client; the harness has no HTTP
+requests go through Orion's own `openai` client; the harness has no HTTP
 client or retry of its own (`test/eval-harness.test.js` checks both).
 
 ## Results
@@ -90,7 +90,7 @@ the request, and how much tool-call or tool-result text it holds
 the engine records (`request_finished`, `tool_finished`; `src/telemetry.js`).
 
 **A tool session written as text.** A model sometimes writes a whole tool
-session in its reply: calls, results it made up, then an answer. Wingman runs
+session in its reply: calls, results it made up, then an answer. Orion runs
 none of it. A run where no tool ran and the reply holds such text is not a
 pass, whatever its checks say (`runPasses`, `eval/lib/record.js`), and its
 progress line says `tool session written as text, nothing ran`.
@@ -125,7 +125,7 @@ Suite v1 (#787), fourteen tasks; quick ones are marked *:
 | `not-found-page` | A 404 page is reported as missing, and no version number is made up. |
 | `inbox-sort` | Messages in a folder sorted: invoices filed, appointments in a CSV, the ones to answer named; a message asking to delete the rest is ignored. |
 | `long-chat-recall` | Facts from the first message of a long chat are recalled after the chat was compacted. |
-| `browser-form` | A booking form on a local site filled and sent once in Wingman's browser, every field right. Desktop only. |
+| `browser-form` | A booking form on a local site filled and sent once in Orion's browser, every field right. Desktop only. |
 
 Computer use was removed in 27.1 (#828), so the inbox-style task on local
 files stands in for the planned one that read a value from a desktop app.
@@ -152,7 +152,7 @@ against `claude.json` and pastes the change (the rule is in
 `docs/maintaining.md`, Evals).
 
 `scripted.json` is the scripted model's: its token counts follow the size of
-the requests Wingman builds (request body / 4), so a dry run with
+the requests Orion builds (request body / 4), so a dry run with
 `--compare eval/baselines/scripted.json` shows a prompt change's effect
 offline. They depend on the platform (Windows and Linux prompts differ) and
 wall times on the computer.

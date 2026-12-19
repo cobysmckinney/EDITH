@@ -26,7 +26,7 @@ const realHome = os.homedir();
 const realUser = os.userInfo().username;
 
 const realTemp = os.tmpdir();
-const fixture = mkdtempSync(join(realTemp, 'wingman-site-'));
+const fixture = mkdtempSync(join(realTemp, 'orion-site-'));
 const home = join(fixture, 'alex');
 mkdirSync(home);
 os.homedir = () => home;
@@ -123,7 +123,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- Configuration, memories, schedule and bots --------------------------------
 // Imported once home is the fixture: the resolver reads it when loaded.
-// The data folder as a first start of 27.1 makes it (#765): ~/.wingman with
+// The data folder as a first start of 27.1 makes it (#765): ~/.orion with
 // its marker, and ~/.edith a link to it.
 const { settleDataDir } = await import('../../src/data-dir.js');
 const { createFresh, dataFolders } = await import('../../src/data-folder-move.js');
@@ -190,15 +190,15 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await pause(25); }
     throw new Error(`Timed out: ${code}`);
   }
-  await until("window.wingman.chats.list().then(view => view.chats.some(chat => chat.ready))");
+  await until("window.orion.chats.list().then(view => view.chats.some(chat => chat.ready))");
   await js(`window.__events = [];
-    window.wingman.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
+    window.orion.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
     true`);
 
   // What each page loads. Taken before the scenarios run, so the demo starts
   // from the fixture; usage is taken after, so it has numbers.
   const pageData = keys => js(`(async () => {
-    const api = window.wingman, out = {};
+    const api = window.orion, out = {};
     const chatId = (await api.chats.list()).chats[0].id;
     const calls = {
       overview: () => api.overview(), providers: () => api.providers(), providerModels: () => api.providerModels('default'),
@@ -232,19 +232,19 @@ try {
       console.log(`Recording ${label}...`);
       makeBuilds();
       const before = await pageData(['memories', 'schedule']);
-      const chatId = await js("window.wingman.chats.create({ activate: true }).then(chat => chat.id)");
-      await until(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
-      const startup = (await js(`window.wingman.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
+      const chatId = await js("window.orion.chats.create({ activate: true }).then(chat => chat.id)");
+      await until(`window.orion.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
+      const startup = (await js(`window.orion.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
         .map(({ chatId: _chat, seq: _seq, ...event }) => event);
       await js("window.__events.length = 0; window.__started = performance.now(); true");
-      await js(`window.wingman.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
+      await js(`window.orion.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
       for (let answered = false; ;) {
         const done = await js(`window.__events.some(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'finished')`);
         if (done) break;
         const prompt = await js(`window.__events.find(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'prompt')?.event.id ?? null`);
         if (prompt !== null && !answered) {
           await pause(400);
-          await js(`window.wingman.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
+          await js(`window.orion.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
           answered = true;
         }
         await pause(50);
@@ -252,7 +252,7 @@ try {
       await pause(300);
       const recorded = await js(`window.__events.filter(item => item.event.chatId === ${JSON.stringify(chatId)})
         .map(item => ({ at: Math.round(item.at - window.__started), event: item.event }))`);
-      const view = await js("window.wingman.chats.list()");
+      const view = await js("window.orion.chats.list()");
       const summary = view.chats.find(chat => chat.id === chatId);
       const after = await pageData(['memories', 'schedule']);
       scenarios.push({ id: scenario.id, branch, request: scenario.request, title: summary?.title ?? null, startup,
@@ -264,7 +264,7 @@ try {
 
   const recording = sanitize({ format: 1, model: MODEL, recordedAt: new Date().toISOString(), data, scenarios }, homeForms());
   const text = `${JSON.stringify(recording)}\n`;
-  if (process.env.WINGMAN_TEST_RECORD_REJECTED) writeFileSync(process.env.WINGMAN_TEST_RECORD_REJECTED, text);
+  if (process.env.ORION_TEST_RECORD_REJECTED) writeFileSync(process.env.ORION_TEST_RECORD_REJECTED, text);
   assertRecordingPrivate(text, { home: realHome, user: realUser, temp: realTemp, fixture });
   writeFileSync(OUTPUT, text);
   console.log(`Saved ${scenarios.length} scenarios and ${Object.keys(data).length} data views to ${OUTPUT} (${(text.length / 1024).toFixed(0)} KB).`);

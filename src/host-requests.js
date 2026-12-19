@@ -1,4 +1,4 @@
-// Recognizes bridge-mode host request lines ("wingman: NAME({JSON})"). Shared by
+// Recognizes bridge-mode host request lines ("orion: NAME({JSON})"). Shared by
 // the parser in protocol.js and the streaming response view, so what the view
 // hides and what the parser runs never disagree.
 
@@ -16,7 +16,7 @@ const REQUEST_START = hostLine(/\s*[A-Za-z_][A-Za-z0-9_]*\s*\(/);
 const LEGACY_BARE = /^edith:\s*[A-Za-z_][A-Za-z0-9_]*\s*$/i;
 export const FENCE_LINE = /^```[A-Za-z0-9_+-]*$/;
 
-// A request wrapped in inline code (`wingman: ...`) is still a request.
+// A request wrapped in inline code (`orion: ...`) is still a request.
 export function unwrapInlineCode(line) {
   const match = /^`([^`]+)`$/.exec(line);
   return match ? match[1].trim() : line;

@@ -1,4 +1,4 @@
-// Scheduled tasks and bots, from the user's side: running while Wingman is
+// Scheduled tasks and bots, from the user's side: running while Orion is
 // closed (#227), changing a task in place, its run history and turning it
 // into a bot (#228), what a run's notification says and where the welcome
 // brief leads (#230), and a bot's notebook history (#232).
@@ -470,9 +470,9 @@ test("the welcome brief counts bots in next up and lists the runs since the user
   assert.equal(data.overviewView("yesterday", now).recentRuns.length, 2);
 });
 
-// --- #227: running while Wingman is closed ------------------------------------------
+// --- #227: running while Orion is closed ------------------------------------------
 
-test("the scheduler notice says which process runs tasks and what happens while Wingman is closed, without npm", () => {
+test("the scheduler notice says which process runs tasks and what happens while Orion is closed, without npm", () => {
   const notices = [
     view.schedulerNotice({ enabled: true, running: true, here: true }, { supported: true, enabled: false }),
     view.schedulerNotice({ enabled: true, running: true, role: "background" }, { supported: true, enabled: true }),
@@ -481,10 +481,10 @@ test("the scheduler notice says which process runs tasks and what happens while 
     view.schedulerNotice({ enabled: true, running: true }),
   ].map((notice) => notice.text);
   for (const text of notices) assert.doesNotMatch(text, /npm/);
-  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run when Wingman is closed/);
+  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run when Orion is closed/);
   assert.match(notices[1], /background scheduler runs scheduled tasks, also while this window is open[\s\S]*starts when you sign in/);
   assert.match(notices[2], /switched off in the system's startup apps/);
-  assert.match(notices[4], /Another Wingman window or terminal/);
+  assert.match(notices[4], /Another Orion window or terminal/);
   assert.equal(view.offerBackground({ supported: true, enabled: false }, 1), true);
   assert.equal(view.offerBackground({ supported: true, enabled: false }, 0), false);
   assert.equal(view.offerBackground({ supported: false, enabled: false }, 3), false);
@@ -495,22 +495,22 @@ test("the scheduler notice says which process runs tasks and what happens while 
   assert.equal(view.backgroundOfferDismissed(fake), true);
 });
 
-// #775, #776: where Wingman has a tray, the notes and the switch say so.
-test("with a tray the scheduler notice, the offer and the switch describe Wingman staying in the tray", () => {
+// #775, #776: where Orion has a tray, the notes and the switch say so.
+test("with a tray the scheduler notice, the offer and the switch describe Orion staying in the tray", () => {
   const place = "the notification area";
   const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).text;
   assert.match(notice({ supported: true, enabled: false, tray: place }),
-    /Closing the window keeps Wingman running in the notification area while one is scheduled\.[\s\S]*turn on Start Wingman in the tray at sign-in/);
+    /Closing the window keeps Orion running in the notification area while one is scheduled\.[\s\S]*turn on Start Orion in the tray at sign-in/);
   assert.match(notice({ supported: true, enabled: true, tray: place }), /It also starts there when you sign in\./);
   assert.match(notice({ supported: true, enabled: true, switchedOffElsewhere: true, tray: "the menu bar" }), /menu bar[\s\S]*switched off in the system's startup apps/);
   assert.doesNotMatch(notice({ supported: true, enabled: false, tray: place }), /background scheduler/);
-  assert.match(view.backgroundOfferText({ tray: place }), /^Start Wingman in the tray when you sign in\?/);
-  assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Wingman is closed\?/);
-  assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Wingman in the tray at sign-in",
-    description: "Wingman starts in the notification area with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Wingman." });
-  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks and bots when Wingman is closed");
+  assert.match(view.backgroundOfferText({ tray: place }), /^Start Orion in the tray when you sign in\?/);
+  assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Orion is closed\?/);
+  assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Orion in the tray at sign-in",
+    description: "Orion starts in the notification area with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Orion." });
+  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks and bots when Orion is closed");
   assert.match(view.backgroundSwitchText({ supported: true, enabled: true, switchedOffElsewhere: true, tray: place }).description, /startup apps/);
-  assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Wingman from its shortcut.", tray: place }).description, "Start Wingman from its shortcut.");
+  assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Orion from its shortcut.", tray: place }).description, "Start Orion from its shortcut.");
   assert.equal(view.backgroundSwitchText(null).description, "");
 });
 
@@ -538,15 +538,15 @@ const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\E
 
 test("Windows: the switch writes a Run value that starts the install folder's launcher in the tray, and removes it", async () => {
   const registry = fakeRegistry();
-  const root = String.raw`C:\Users\Some One\Wingman`;
+  const root = String.raw`C:\Users\Some One\Orion`;
   const start = autostart.createSignInStart({ platform: "win32", node: String.raw`C:\Program Files\nodejs\node.exe`, root, reg: registry.reg, home });
   assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false, tray: "the notification area" });
   const enabled = await start.enable();
   assert.deepEqual(enabled, { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: false });
   const value = registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`);
   assert.equal(value.type, "REG_SZ");
-  // The desktop, with no window: Wingman starts in the tray (#776).
-  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Wingman\src\main.js" desktop --hidden`);
+  // The desktop, with no window: Orion starts in the tray (#776).
+  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Orion\src\main.js" desktop --hidden`);
   assert.doesNotMatch(value.data, /versions/, "it points at the launcher, not a versions/<commit> folder");
   assert.equal(daemon.backgroundWanted(), true);
   // Switched off in Task Manager's Startup apps.
@@ -562,7 +562,7 @@ test("Windows: the switch writes a Run value that starts the install folder's la
 
 test("Windows: an entry left pointing elsewhere is rewritten while the switch is on, and never created when it is off", async () => {
   const registry = fakeRegistry();
-  const start = autostart.createSignInStart({ platform: "win32", node: "C:\\node\\node.exe", root: "C:\\Wingman", reg: registry.reg, home });
+  const start = autostart.createSignInStart({ platform: "win32", node: "C:\\node\\node.exe", root: "C:\\Orion", reg: registry.reg, home });
   registry.values.set(`${RUN_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Old\\src\\main.js\" scheduler" });
   assert.equal(await start.repair(), false, "the switch is off: left alone");
   daemon.setBackgroundWanted(true);
@@ -574,32 +574,40 @@ test("Windows: an entry left pointing elsewhere is rewritten while the switch is
   assert.equal(registry.values.size, 0);
 });
 
-test("Windows: an entry named EDITH scheduler (before the rename) counts as on and moves to the new name with Task Manager's switch", async () => {
-  const registry = fakeRegistry();
-  const node = "C:\\node\\node.exe", root = "C:\\Wingman";
-  const start = autostart.createSignInStart({ platform: "win32", node, root, reg: registry.reg, home });
-  const command = autostart.windowsCommandLine(autostart.signInCommand({ node, root, platform: "win32" }));
-  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: command });
-  registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, { type: "REG_BINARY", data: "030000000000000000000000" });
-  daemon.setBackgroundWanted(true);
-  assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: true });
-  assert.equal(await start.repair(), true);
-  assert.equal(registry.values.has(`${RUN_KEY}|EDITH scheduler`), false);
-  assert.equal(registry.values.has(`${APPROVED_KEY}|EDITH scheduler`), false);
-  assert.equal(registry.values.get(`${RUN_KEY}|Wingman scheduler`).data, command);
-  assert.equal((await start.status()).switchedOffElsewhere, true, "switched off in Task Manager stays off");
-  assert.equal(await start.repair(), false, "nothing left to move");
-  // Turning it off removes it under either name.
-  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: command });
-  await start.disable();
-  assert.equal(registry.values.size, 0);
-});
+for (const previous of ["EDITH scheduler", "Wingman scheduler"]) {
+  test(`Windows: ${previous} moves to the new name with Task Manager's switch`, async () => {
+    const registry = fakeRegistry();
+    const node = "C:\\node\\node.exe", root = "C:\\Orion";
+    const command = autostart.windowsCommandLine(autostart.signInCommand({ node, root, platform: "win32" }));
+    const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+    registry.values.set(`${RUN_KEY}|${previous}`, { type: "REG_SZ", data: command });
+    registry.values.set(`${APPROVED_KEY}|${previous}`, disabled);
+    daemon.setBackgroundWanted(true);
+    let blocked = true;
+    const reg = args => blocked && args[0] === "add" && args[1] === APPROVED_KEY ? { ok: false } : registry.reg(args);
+    const start = autostart.createSignInStart({ platform: "win32", node, root, reg, home });
+    assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: true });
+    assert.equal(await start.repair(), false);
+    assert.equal(registry.values.has(`${RUN_KEY}|Orion scheduler`), false, "never enable if the switch can't be copied");
+    assert.equal(registry.values.get(`${RUN_KEY}|${previous}`).data, command);
+    blocked = false;
+    assert.equal(await start.repair(), true);
+    assert.equal(registry.values.has(`${RUN_KEY}|${previous}`), false);
+    assert.equal(registry.values.has(`${APPROVED_KEY}|${previous}`), false);
+    assert.equal(registry.values.get(`${RUN_KEY}|Orion scheduler`).data, command);
+    assert.equal((await start.status()).switchedOffElsewhere, true);
+    assert.equal(await start.repair(), false, "nothing left to move");
+    registry.values.set(`${RUN_KEY}|${previous}`, { type: "REG_SZ", data: command });
+    await start.disable();
+    assert.equal(registry.values.size, 0);
+  });
+}
 
-// #681: an update moves Wingman to another runtime folder, so the entry's
+// #681: an update moves Orion to another runtime folder, so the entry's
 // command changes. Putting that right at startup is not the user turning it on.
 test("Windows: repairing an entry's command leaves it switched off in Task Manager; turning it on here still clears that", async () => {
   const registry = fakeRegistry();
-  const root = "C:\\Wingman";
+  const root = "C:\\Orion";
   const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
   const first = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v1\\electron.exe", root, reg: registry.reg, home });
   await first.enable();
@@ -614,10 +622,10 @@ test("Windows: repairing an entry's command leaves it switched off in Task Manag
 
   // Under the name from before the rename, pointing elsewhere: moved and repaired, still off.
   registry.values.clear();
-  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Wingman\\src\\main.js\" scheduler" });
+  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Orion\\src\\main.js\" scheduler" });
   registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, disabled);
   assert.equal(await second.repair(), true);
-  assert.deepEqual([...registry.values.keys()].sort(), [`${APPROVED_KEY}|Wingman scheduler`, `${RUN_KEY}|Wingman scheduler`]);
+  assert.deepEqual([...registry.values.keys()].sort(), [`${APPROVED_KEY}|Orion scheduler`, `${RUN_KEY}|Orion scheduler`]);
   assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
 
   assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
@@ -626,7 +634,7 @@ test("Windows: repairing an entry's command leaves it switched off in Task Manag
 });
 
 test("Linux: repairing an autostart entry's command keeps it switched off in the desktop's own settings", async () => {
-  const options = { platform: "linux", root: "/opt/wingman", home, env: {} };
+  const options = { platform: "linux", root: "/opt/orion", home, env: {} };
   const path = join(home, ".config", "autostart", "edith-scheduler.desktop");
   const first = autostart.createSignInStart({ ...options, node: "/opt/node-22/bin/node" });
   const second = autostart.createSignInStart({ ...options, node: "/opt/node-24/bin/node" });
@@ -645,7 +653,7 @@ test("Linux: repairing an autostart entry's command keeps it switched off in the
 
 test("without the Node.js the launcher started, the switch explains instead of writing", async () => {
   const registry = fakeRegistry();
-  const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\Wingman", reg: registry.reg, home });
+  const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\Orion", reg: registry.reg, home });
   const status = await start.status();
   assert.equal(status.supported, false);
   assert.match(status.reason, /shortcut/);
@@ -672,10 +680,10 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   await xdg.disable();
   assert.equal(existsSync(join(home, "xdg", "autostart", "edith-scheduler.desktop")), false);
 
-  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Users/a&b/Wingman", home });
+  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Users/a&b/Orion", home });
   await mac.enable();
   const plist = readFileSync(join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist"), "utf8");
-  assert.match(plist, /<string>\/Users\/a&amp;b\/Wingman\/src\/main\.js<\/string>/);
+  assert.match(plist, /<string>\/Users\/a&amp;b\/Orion\/src\/main\.js<\/string>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
   // The desktop in the menu bar, started from Node.js, which then exits (--detach).
   assert.match(plist, /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
@@ -689,7 +697,7 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
 
 // #776: an older release's entry started the Node scheduler. At startup it
 // becomes the tray start, keeping Task Manager's switch, while the switch is on.
-test("Windows and macOS: an older release's scheduler --sign-in entry is rewritten to start Wingman in the tray", async () => {
+test("Windows and macOS: an older release's scheduler --sign-in entry is rewritten to start Orion in the tray", async () => {
   const registry = fakeRegistry();
   const node = String.raw`C:\Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe`, root = String.raw`C:\Program Files\Wingman\app`;
   const old = autostart.windowsCommandLine([node, String.raw`${root}\src\main.js`, "scheduler", "--detach", "--sign-in"]);
@@ -707,17 +715,17 @@ test("Windows and macOS: an older release's scheduler --sign-in entry is rewritt
   assert.equal(autostart.signInCommand({ node, root, platform: "win32" })[0], node);
   assert.equal(await start.repair(), false, "nothing left to rewrite");
 
-  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Applications/Wingman", home });
+  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Applications/Orion", home });
   const plistPath = join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist");
   mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
-  writeFileSync(plistPath, autostart.launchAgentText(["/usr/local/bin/node", "/Applications/Wingman/src/main.js", "scheduler", "--sign-in"], home));
+  writeFileSync(plistPath, autostart.launchAgentText(["/usr/local/bin/node", "/Applications/Orion/src/main.js", "scheduler", "--sign-in"], home));
   assert.equal(await mac.repair(), true);
   assert.match(readFileSync(plistPath, "utf8"), /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
   assert.equal((await mac.status()).current, true);
   await mac.disable();
 });
 
-test("closing the window starts no background scheduler where Wingman stays in the tray", () => {
+test("closing the window starts no background scheduler where Orion stays in the tray", () => {
   const spawned = [];
   const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
   daemon.setBackgroundWanted(true);
@@ -795,13 +803,13 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));
 // The child keeps this file's data folder: left to itself, a start in an
-// empty home makes ~/.wingman (#765), which CONFIG_DIR here does not follow.
-const childEnv = { ...process.env, HOME: home, USERPROFILE: home, WINGMAN_HOME: CONFIG_DIR };
+// empty home makes ~/.orion (#765), which CONFIG_DIR here does not follow.
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home, ORION_HOME: CONFIG_DIR };
 
 test("a sign-in start with the switch off exits at once and runs nothing", () => {
   const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Run when Wingman is closed is off; exiting\./);
+  assert.match(result.stdout, /Run when Orion is closed is off; exiting\./);
   assert.equal(existsSync(join(CONFIG_DIR, "scheduler.lock")), false);
 });
 
@@ -810,5 +818,5 @@ test("a second background scheduler exits instead of waiting", () => {
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
   const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Another Wingman background scheduler \(pid \d+\) is already running; exiting\./);
+  assert.match(result.stdout, /Another Orion background scheduler \(pid \d+\) is already running; exiting\./);
 });

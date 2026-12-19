@@ -5,7 +5,7 @@
 // progress by polling view(), like Updates.
 //
 // The renderer may use the microphone only while the model is installed,
-// only from Wingman's own page, and only for audio (microphonePermissions).
+// only from Orion's own page, and only for audio (microphonePermissions).
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -52,7 +52,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
 
   // Resolves at once; the download continues and view() reports it.
   function startDownload() {
-    if (disposed) throw new Error('Wingman is closing.');
+    if (disposed) throw new Error('Orion is closing.');
     if (!supported) throw new Error('Dictation is not available on this computer.');
     if (state.phase === 'downloading' || installed()) return view();
     controller = new AbortController();
@@ -76,7 +76,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
   }
 
   function removeInstalled() {
-    if (disposed) throw new Error('Wingman is closing.');
+    if (disposed) throw new Error('Orion is closing.');
     if (state.phase === 'downloading') throw new Error('Cancel the download first.');
     if (transcribing) throw new Error('Wait for the current dictation to finish.');
     transcriber?.dispose();
@@ -99,7 +99,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
   // keep only its length and timing, and nothing for a draft: the preview of
   // an utterance still being spoken, decoded again when it ends.
   async function transcribe(samples, { draft = false } = {}) {
-    if (disposed) throw new Error('Wingman is closing.');
+    if (disposed) throw new Error('Orion is closing.');
     if (!installed()) throw new Error('Download the dictation model first (Settings, General).');
     transcriber ??= transcriberFor({ paths: modelPaths(manifest, directory), fork });
     const started = Date.now();
@@ -128,9 +128,9 @@ export function createDictationController({ manifest = readModelManifest(), dire
 }
 
 // Electron's permission handlers for the app window's session: the
-// microphone for Wingman's own page while dictation is ready, nothing else.
+// microphone for Orion's own page while dictation is ready, nothing else.
 // Camera, screen capture, notifications and every other permission stay
-// refused. Wingman's browser has its own session and is not affected.
+// refused. Orion's browser has its own session and is not affected.
 export function microphonePermissions({ contents, page, allowed }) {
   const ownPage = url => typeof url === 'string' && url.split('#')[0] === page;
   return {

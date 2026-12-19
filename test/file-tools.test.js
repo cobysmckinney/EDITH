@@ -204,7 +204,7 @@ test("search_files and find_files search the chat's folder, as the other file to
   writeFileSync(join(chosen, "in-chat-folder.txt"), "token-in-chat-folder\n");
   writeFileSync(join(workspace, "in-start-directory.txt"), "token-in-start-directory\n");
   await inFolder(chosen, async () => {
-    // No path: the chat's folder, not the directory Wingman was started from.
+    // No path: the chat's folder, not the directory Orion was started from.
     const found = await boundedFindFilesTool({ pattern: "*.txt" });
     assert.equal(found.path, chosen);
     assert.deepEqual(found.files, [join(chosen, "in-chat-folder.txt")]);
@@ -465,7 +465,7 @@ test("the guidance editor loads and saves the file of the chat's folder", () => 
   assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
 });
 
-// AGENTS.md is a project file: saving it is not a save of one of Wingman's
+// AGENTS.md is a project file: saving it is not a save of one of Orion's
 // own private files in ~/.edith.
 test("saving guidance keeps the file's mode instead of making it owner-only (#649)", (t) => {
   if (windows) { t.skip("POSIX file modes"); return; }
@@ -1123,7 +1123,7 @@ function removeLink(path) {
   catch (error) { if (error.code !== "ENOENT") fs.rmdirSync(path); }
 }
 
-test("a link inside Wingman's folder is protected wherever it points, and workspace links still work", (t) => {
+test("a link inside Orion's folder is protected wherever it points, and workspace links still work", (t) => {
   const dotfiles = join(fixture, "dotfiles");
   mkdirSync(dotfiles, { recursive: true });
   writeFileSync(join(dotfiles, "linked.md"), "skill");

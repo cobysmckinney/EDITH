@@ -105,7 +105,7 @@ export function installTurnLoop(ctx) {
         try {
           reply = await requestReply(turn, request.messages, request.providerTools, view, thinking);
         } catch (error) {
-          // A provider that refuses Wingman's system or developer message
+          // A provider that refuses Orion's system or developer message
           // gets the instructions as user text: built again, sent once more.
           if (!ctx.adoptUserInstructions(turn, error, request.messages, turn.apiOverrides?.selection ?? ctx.selection)) throw error;
           checkTurn(turn);
@@ -292,7 +292,7 @@ export function installTurnLoop(ctx) {
       content:
         `${PROTOCOL_ERROR_PREFIX}\n` +
         `${err.message}\n\n` +
-        "Nothing executed. Resend corrected host requests: one wingman: NAME({JSON}) " +
+        "Nothing executed. Resend corrected host requests: one orion: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
     turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`, "warning");

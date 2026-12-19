@@ -3,7 +3,7 @@ import { Button } from './ui.jsx';
 import { CloseButton } from './Icons.jsx';
 import { fallbackHeadline } from './updates-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // The active release did not start, so the boot guard started this one
 // (src/update/boot-guard.js). Shown once; Try again starts that release.

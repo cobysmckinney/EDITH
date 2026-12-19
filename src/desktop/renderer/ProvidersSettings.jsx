@@ -5,7 +5,7 @@ import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, Setting
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
-const api = window.wingman;
+const api = window.orion;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
 const BLANK = { timeoutSeconds: String(ENVISION_TIMEOUT_SECONDS), envisionModels: [], kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
@@ -27,7 +27,7 @@ function windowOf(provider, model) {
 const checkFailed = check => Boolean(check.error || check.reachable === false || check.auth === 'rejected');
 
 // An Envision provider's models: the built-in ones, then the names added to
-// it. A name is added only once a query with it answers (Wingman checks it
+// it. A name is added only once a query with it answers (Orion checks it
 // again on save unless this check just did).
 function EnvisionModels({ preset, values, provider, checking, onChange, onCheck }) {
   const [name, setName] = useState('');
@@ -59,7 +59,7 @@ function EnvisionModels({ preset, values, provider, checking, onChange, onCheck 
       {added.map(model => <span key={model} className="tag">{model}
         <Button variant="text" small aria-label={`Remove ${model}`} onClick={() => remove(model)}>Remove</Button></span>)}
     </div>}
-    <small>Text only. Replies arrive all at once. Tools use the text bridge. Wingman shortens messages to fit the 256 KiB request limit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
+    <small>Text only. Replies arrive all at once. Tools use the text bridge. Orion shortens messages to fit the 256 KiB request limit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
   </>;
 }
 
@@ -121,7 +121,7 @@ export function ClaudeCodeNote({ status }) {
     <p className="form-error">{status.problem}</p>
     {status.setupUrl && <Button small onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</Button>}
   </div>;
-  return <p className="wide">Wingman uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>;
+  return <p className="wide">Orion uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Orion handles tool actions and permissions.</p>;
 }
 
 // Setup and Settings use the same address for the selected service.
@@ -131,7 +131,7 @@ export function ProviderAddress({ preset, setup, ...input }) {
   if (preset && !envision && !preset.customAddress) return null;
   const palantir = preset?.id === 'palantir';
   const google = preset?.dialect === 'google';
-  const hint = envision ? 'Paste the complete HTTPS address, including the version. Wingman verifies the address before sending your token.'
+  const hint = envision ? 'Paste the complete HTTPS address, including the version. Orion verifies the address before sending your token.'
     : palantir ? PALANTIR_HINT : google ? 'Google-compatible base URL, without /models. Most end in /v1beta.'
     : 'OpenAI-compatible base URL, without /chat/completions. Most end in /v1.';
   const placeholder = envision ? undefined : palantir ? 'https://foundry.example.com' : google ? 'https://example.com/v1beta' : 'https://example.com/v1';
@@ -227,7 +227,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   const keyHint = foundry ? 'Check connection tests streamed text, then tries a simulated tool call. It reads no files.'
     : envision ? 'Check connection sends “Reply with OK”. Test capabilities sends up to three prompts with a simulated file listing. It reads no files.'
     : preset?.keyless ? 'Not needed for this local server; leave it blank.'
-    : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.';
+    : 'Kept in your Orion data folder, readable only by you. For a local server that needs none, enter any placeholder.';
   const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
   return <EditorForm onSubmit={submit} onCancel={onCancel} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}
     savingLabel="Saving…" submitLabel={useAfterSave ? 'Save and use' : 'Save provider'}>
@@ -244,7 +244,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
           <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
         </select>
       </Field>}
-      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
+      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Orion uses that local sign-in. Check the connection to list the available models. Orion handles tool actions and permissions.</p>}
       {values.kind === 'claude' && <ClaudeCodeNote status={claudeCode} />}
       <Field label="Name" hint="How it appears in the model picker.">
         <input {...input('name')} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
@@ -279,7 +279,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
             placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" required={foundry} />
         </div>
         {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-        <small>{foundry ? 'Check connection tests the entered model RID directly.' : models ? 'Choose a model; Wingman then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small></>}
+        <small>{foundry ? 'Check connection tests the entered model RID directly.' : models ? 'Choose a model; Orion then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small></>}
       </div>
       {values.kind === 'api' && <>
       {envision ? <Field label="Query timeout (seconds)" hint="Allow 1 to 300 seconds for a complete reply. A shorter global request timeout still applies.">
@@ -292,7 +292,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       <Field label="Context window" hint={envision ? 'Tokens this model takes. Blank: Envision’s 256 KiB request limit decides.' : 'Tokens this model takes. Blank: what the server reports, else 32,000 assumed.'}>
         <input inputMode="numeric" {...input('contextTokens')} placeholder="Detected" aria-label="Context window in tokens" />
       </Field>
-      {!envision && <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
+      {!envision && <Field label="Model profile" hint={`${profiles.description} It decides how Orion lays out requests for this provider.`}>
         <select id="provider-profile" {...input('profile')}>
           <option value="">Detected: {profiles.detectedLabel}</option>
           {profiles.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
@@ -355,7 +355,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
   const addButton = editing !== 'new' && <Button small className="add-provider" icon="plus" onClick={() => setEditing('new')}> Add a provider</Button>;
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
-    description="The services Wingman can send your messages to. Switch providers below the message box.">
+    description="The services Orion can send your messages to. Switch providers below the message box.">
       {view.providers.map(provider => editing === provider.id
         ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} claudeCode={view.claudeCode} />
         : <div key={provider.id} className="provider-row hstack">
@@ -367,7 +367,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.modelProfile && <span className="tag" title={`Model profile${provider.modelProfile.chosen ? ', chosen in Edit' : ', detected'}: ${provider.modelProfile.description}`}>{provider.modelProfile.label}</span>}
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
               {provider.kind === 'claude' && view.claudeCode && !view.claudeCode.installed && <span className="tag tag-rose" title={view.claudeCode.problem}>Claude Code not installed</span>}
-              {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
+              {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Orion uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
             <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.dialect === 'envision' ? `Envision · ${provider.timeoutSeconds}s timeout` : provider.dialect === 'google' ? `Google API · ${provider.apiUrl}` : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
@@ -399,7 +399,7 @@ function WindowRow({ item, onChanged, onError }) {
     finally { setSaving(false); }
   };
   const assumed = (item.assumedTokens ?? 32_000).toLocaleString('en-US');
-  return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Wingman assumes ${assumed} tokens.`}>
+  return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Orion assumes ${assumed} tokens.`}>
     <form className="window-form wrap-row" onSubmit={save}>
       <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
         aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
@@ -416,7 +416,7 @@ export function ContextWindowSettings({ unknown = [], view, onChanged, onError }
   const open = unknown.filter(item => !savedWindow(view, item));
   if (!open.length) return null;
   return <SettingsGroup id="settings-context-window" title="Context window"
-    description="How many tokens a model takes. A larger window lets Wingman keep more of your message history before it needs to shorten it.">
+    description="How many tokens a model takes. A larger window lets Orion keep more of your message history before it needs to shorten it.">
     {open.map(item => <WindowRow key={`${item.providerId}\n${item.model}`} item={item} onChanged={onChanged} onError={onError} />)}
   </SettingsGroup>;
 }

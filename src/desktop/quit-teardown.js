@@ -1,4 +1,4 @@
-// What the main process tears down when Wingman quits: the scheduler, the
+// What the main process tears down when Orion quits: the scheduler, the
 // browser, the artifact view, the power blocker, feature background work.
 //
 // app.quit() from outside the close path (the macOS Dock's Quit, logging out)
@@ -18,7 +18,7 @@ export function createQuitTeardown({ app, decided }) {
 
 // Whether a quit was asked for from outside the window (the macOS Dock's
 // Quit, logging out): closing the window then quits instead of keeping
-// Wingman in the tray (src/desktop/tray-host.js). reset(): the close it
+// Orion in the tray (src/desktop/tray-host.js). reset(): the close it
 // started was cancelled, so a later close may go to the tray again.
 export function trackQuitRequests(app) {
   let asked = false;

@@ -45,6 +45,6 @@ export function WorkspacePrompt({ onCancel, onResumeHere }) {
 export function DeleteChatPrompt({ title, onCancel, onDelete }) {
   return <Confirmation id="delete-chat" className="delete-chat-prompt" title={`Delete "${title}"?`} onCancel={onCancel}
     action={<Button id="delete-chat-confirm" variant="danger" onClick={onDelete}>Delete</Button>}>
-    This permanently deletes these messages and their History entry. Files Wingman saved in your folders stay where they are.
+    This permanently deletes these messages and their History entry. Files Orion saved in your folders stay where they are.
   </Confirmation>;
 }

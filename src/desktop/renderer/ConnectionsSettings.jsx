@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Button, FormError, SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 const POLL_MS = 700;
 
 // The choices for a new sign-in: which cloud, and the rarely needed extras.
@@ -27,7 +27,7 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
       <SettingRow label="Organization (tenant)" setting="GRAPH_TENANT" description="Only for a guest account in another organization: its tenant ID or domain.">
         <input value={options.tenant} onChange={event => change('tenant', event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Organization (tenant)" autoComplete="off" />
       </SettingRow>
-      <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Wingman can use."
+      <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Orion can use."
         checked={options.grantedOnly} onChange={value => change('grantedOnly', value)} />
     </details>
     <div className="connection-block">
@@ -99,7 +99,7 @@ export function ConnectionsSettings({ onError }) {
   const state = connectionState(view);
 
   return <SettingsGroup id="settings-connection-microsoft" title="Microsoft 365"
-    description="Lets Wingman read and work with your mail, calendar, contacts, To Do tasks and OneDrive. Sending, deleting and sharing always ask you first.">
+    description="Lets Orion read and work with your mail, calendar, contacts, To Do tasks and OneDrive. Sending, deleting and sharing always ask you first.">
     {state === 'waiting' && <Waiting view={view} onCancel={() => act(api.connections.cancelSignIn())} onError={onError} />}
     {state === 'connected' && <Connected view={view} onRefresh={() => act(api.connections.refresh())} onSignOut={() => act(api.connections.signOut())} />}
     {state === 'expired' && <div className="connection-block">

@@ -33,10 +33,10 @@ function bridgeWith(answer) {
   return { api: exposed, calls };
 }
 
-test("a refused call shows only Wingman's own sentence, without Electron's IPC wrapper", async () => {
+test("a refused call shows only Orion's own sentence, without Electron's IPC wrapper", async () => {
   const { api } = bridgeWith((channel) => {
-    if (channel === "wingman:learning-edit") throw new Error("Error invoking remote method 'wingman:learning-edit': SkillEditError: Not saved: it is empty.");
-    if (channel === "wingman:sessions") throw new Error("Error invoking remote method 'wingman:sessions': Error: History could not be read.");
+    if (channel === "orion:learning-edit") throw new Error("Error invoking remote method 'orion:learning-edit': SkillEditError: Not saved: it is empty.");
+    if (channel === "orion:sessions") throw new Error("Error invoking remote method 'orion:sessions': Error: History could not be read.");
     throw new Error("Plain refusal.");
   });
   await assert.rejects(api.learning.edit("x", "", 1), (error) => error.message === "Not saved: it is empty.");
@@ -50,7 +50,7 @@ const STACK = [
   "TypeError: Cannot read properties of undefined (reading 'secret password text')",
   "    at at fake (C:/not-a-frame:1:2) is part of the message",
   "and so is this line",
-  "    at Vt (file:///C:/Users/Some%20One/AppData/wingman/src/desktop/dist/assets/index.js:40:1234)",
+  "    at Vt (file:///C:/Users/Some%20One/AppData/orion/src/desktop/dist/assets/index.js:40:1234)",
   "    at Object.render [as fn] (file:///C:/x/assets/index.js:9:10)",
   "    at file:///C:/x/assets/index.js:1:2",
   "    at async Promise.all (index 0)",
@@ -88,7 +88,7 @@ test("the preload passes on only a well-formed report", async () => {
   const report = { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [], extra: "dropped" };
   assert.equal(await api.reportRendererError(report), true);
   // Made in the preload's own realm: compared as JSON.
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["wingman:renderer-error", { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["orion:renderer-error", { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [] }]);
   for (const bad of [null, { ...report, kind: "other" }, { ...report, area: "Not An Area" }, { ...report, frames: "Vt" },
     { ...report, frames: Array(26).fill("a") }, { ...report, components: ["x".repeat(201)] }, { ...report, name: 5 }]) {
     await assert.rejects(api.reportRendererError(bad), /Invalid error report\./);
@@ -136,13 +136,13 @@ test("the third crash in a minute shows the crash page; one after a quiet minute
 });
 
 test("only the crash page's own links reload or quit, and only while it is shown", () => {
-  const crashPage = "file:///C:/Program%20Files/Wingman/app/src/desktop/crashed.html";
+  const crashPage = "file:///C:/Program%20Files/Orion/app/src/desktop/crashed.html";
   const shown = `${crashPage}?pack=C%3A%5Cx.txt`;
   assert.equal(crashPageAction(`${crashPage}?action=reload`, shown, crashPage), "reload");
   assert.equal(crashPageAction(`${crashPage}?action=quit`, shown, crashPage), "quit");
   assert.equal(crashPageAction(`${crashPage}?action=delete`, shown, crashPage), null);
   assert.equal(crashPageAction("https://example.com/crashed.html?action=quit", shown, crashPage), null);
-  // The app's own page cannot quit Wingman by linking to the crash page.
-  assert.equal(crashPageAction(`${crashPage}?action=quit`, "file:///C:/Program%20Files/Wingman/app/src/desktop/dist/index.html", crashPage), null);
+  // The app's own page cannot quit Orion by linking to the crash page.
+  assert.equal(crashPageAction(`${crashPage}?action=quit`, "file:///C:/Program%20Files/Orion/app/src/desktop/dist/index.html", crashPage), null);
   assert.equal(crashPageAction("not a url", shown, crashPage), null);
 });

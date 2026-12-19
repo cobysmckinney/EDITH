@@ -12,7 +12,7 @@ import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
 import { temporaryFolder } from './helpers/fixture-home.js';
 
-const root = temporaryFolder('wingman-document-search-');
+const root = temporaryFolder('orion-document-search-');
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 const { extract_document: extract, read_document_excerpt: excerpt } = TOOL_REGISTRY;
 

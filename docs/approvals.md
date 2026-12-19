@@ -6,13 +6,13 @@ Use `/mode` or the button below the message box to choose how much the bot asks 
 
 - **Asks first** (`ask`): every call that can change something waits for your approval.
 - **Works on its own** (`auto`): changes run without asking.
-- **Plans first** (`plan`): read-only. The host refuses anything that would change state (including subagents that can make changes) before anyone is asked. Wingman investigates, then presents a plan with `propose_plan`. **Approve for this session** switches the current session to Works on its own and Wingman carries the plan out in the same turn. Other sessions keep their own mode. "Change the plan" leaves it in Plans first for your feedback.
+- **Plans first** (`plan`): read-only. The host refuses anything that would change state (including subagents that can make changes) before anyone is asked. Orion investigates, then presents a plan with `propose_plan`. **Approve for this session** switches the current session to Works on its own and Orion carries the plan out in the same turn. Other sessions keep their own mode. "Change the plan" leaves it in Plans first for your feedback.
 
-In every mode, commands Wingman flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A session without a chosen mode follows `CONFIRM_TOOLS` (Asks first when it is 1, else Works on its own). A new install starts in Asks first: the configuration Wingman creates has `CONFIRM_TOOLS=1`. An existing configuration keeps its mode; one without the key stays in Works on its own, as before. The mode is saved with the conversation and restored by `/resume`; `/new` keeps the current mode. The commands keep their words: `/mode ask`, `/mode auto` and `/mode plan`.
+In every mode, commands Orion flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A session without a chosen mode follows `CONFIRM_TOOLS` (Asks first when it is 1, else Works on its own). A new install starts in Asks first: the configuration Orion creates has `CONFIRM_TOOLS=1`. An existing configuration keeps its mode; one without the key stays in Works on its own, as before. The mode is saved with the conversation and restored by `/resume`; `/new` keeps the current mode. The commands keep their words: `/mode ask`, `/mode auto` and `/mode plan`.
 
 ## What an approval says
 
-An approval leads with what will happen, in plain words that Wingman's code writes from the call and the risk checks, never the model:
+An approval leads with what will happen, in plain words that Orion's code writes from the call and the risk checks, never the model:
 
 - **What**: for example "Delete every item matching "2024-*" and everything in them (3 found)", with the number of items when it is known.
 - **Where**: the folder, the site or the Microsoft 365 account.
@@ -29,7 +29,7 @@ Unattended runs (bots and scheduled tasks) have no one to ask: anything that wou
 
 ## Approval rules
 
-`~/.wingman/approvals.json` refines when tools need approval:
+`~/.orion/approvals.json` refines when tools need approval:
 
 ```json
 { "rules": [
@@ -41,6 +41,6 @@ Unattended runs (bots and scheduled tasks) have no one to ask: anything that wou
 
 The first matching rule wins. `tool` is a name or `*`; `command` is a regular expression for `run_shell`; `path` is a glob (`**` crosses folders): an allow rule applies when every path argument matches it, a deny or ask rule as soon as one does, so a copy or move with only one end in a blocked folder is blocked too; `operation` matches browser operations. deny blocks a tool even with `CONFIRM_TOOLS=0`; allow and ask refine `CONFIRM_TOOLS=1`. Without a matching rule nothing changes. A command rule never allows a command chained to or substituted into another.
 
-"Always allow" in an approval (a in the terminal) adds the narrowest rule: that exact command, that browser operation, that path for deletes and moves, otherwise the tool. Settings, Rules lists, reorders and removes the rules. Wingman's file tools refuse to change this file. Like the other path policies that is a guard, not a sandbox.
+"Always allow" in an approval (a in the terminal) adds the narrowest rule: that exact command, that browser operation, that path for deletes and moves, otherwise the tool. Settings, Rules lists, reorders and removes the rules. Orion's file tools refuse to change this file. Like the other path policies that is a guard, not a sandbox.
 
 Microsoft 365 has its own rules about what always asks; see [Microsoft 365](microsoft-365.md#what-needs-your-approval).

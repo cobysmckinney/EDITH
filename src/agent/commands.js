@@ -18,7 +18,7 @@ import { DATA_DIR_LABEL } from "../data-dir.js";
 import { MODE_NAMES, modeName } from "../approval-wording.js";
 import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
-// A task id as Wingman makes them (randomUUID).
+// A task id as Orion makes them (randomUUID).
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // What /continue sends when it is given no message.
 const CONTINUE_TEXT = "Continue.";
@@ -253,7 +253,7 @@ export function installCommands(ctx) {
   async function skillsCommand(argument, { raw, offered }) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
-    if (arg === "path") return display("Skills Path", `Built-in skills ship with Wingman. User skills: ${SKILLS_DIR}`);
+    if (arg === "path") return display("Skills Path", `Built-in skills ship with Orion. User skills: ${SKILLS_DIR}`);
     if (/^run\s/.test(arg)) return runSkillCommand(argument, offered);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
@@ -297,7 +297,7 @@ export function installCommands(ctx) {
       const { path } = createCustomToolFile(name);
       await ctx.refreshExtensions();
       const loaded = ctx.userTools.find((tool) => tool.path === path);
-      return display("Tools", `Created ${path}\nEdit its description, parameters and execute, then save; Wingman reloads it.` +
+      return display("Tools", `Created ${path}\nEdit its description, parameters and execute, then save; Orion reloads it.` +
         (loaded?.error ? `\nIt did not load: ${loaded.error}` : `\nLoaded as ${loaded?.name ?? name}.`));
     } catch (err) { return display("Tools", err.message); }
   }
@@ -343,7 +343,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        `Wingman reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
+        `Orion reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
@@ -351,7 +351,7 @@ export function installCommands(ctx) {
       run: (current, files) => ctx.learnCommand(source, current, files) });
   }
 
-  // /exit ends this agent, unless its host decides whether Wingman closes
+  // /exit ends this agent, unless its host decides whether Orion closes
   // (requestExit, src/agent.js): the desktop may ask first, and a chat must
   // still work when the answer is to stay open.
   function exitCommand() {
@@ -359,9 +359,9 @@ export function installCommands(ctx) {
   }
 
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
-  // handlers also run while Wingman is still starting.
+  // handlers also run while Orion is still starting.
   const HANDLERS = {
-    "/help": () => (ui.openHelp ? ui.openHelp("commands") : ui.notice("Wingman help", HELP_TEXT)),
+    "/help": () => (ui.openHelp ? ui.openHelp("commands") : ui.notice("Orion help", HELP_TEXT)),
     "/new": newCommand,
     "/task": taskCommand,
     "/continue": continueCommand,

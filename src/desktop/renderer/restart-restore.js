@@ -7,7 +7,7 @@
 // on their own (workspace-layout.js keeps them).
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
-export const RESTART_RESTORE_KEY = 'wingman.restartRestore';
+export const RESTART_RESTORE_KEY = 'orion.restartRestore';
 // A restore older than this is left alone: the restart did not happen.
 export const RESTORE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_DRAFT_CHARS = 100_000;

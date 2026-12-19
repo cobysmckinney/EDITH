@@ -19,12 +19,12 @@ import { createUpdateController } from "../src/desktop/updates.js";
 import { activateVersion, pruneVersions } from "../src/update/updater.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
-const HANDED_OVER = Symbol.for("wingman.bootGuard.handedOver");
+const HANDED_OVER = Symbol.for("orion.bootGuard.handedOver");
 const PREV = "aaaaaaaaaaaa", BAD = "bbbbbbbbbbbb", OLDER = "cccccccccccc", NEWER = "dddddddddddd";
 const DEAD = 999_999_999;
 const deadOnly = (pid) => pid !== DEAD && pid === process.pid;
 
-function folder(t, prefix = "wingman-boot-guard-") {
+function folder(t, prefix = "orion-boot-guard-") {
   const directory = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return directory;
@@ -197,7 +197,7 @@ test("a release that throws while it starts hands over to the previous one, and 
   const broken = async () => { throw new Error("Cannot find module './agent.js'"); };
   const first = await launchBad(root, dataDir, ["node", "main.js"], broken);
   assert.deepEqual(first.ran, [{ commit: PREV, argv: ["node", "main.js"] }]);
-  assert.match(first.logs.join("\n"), /Wingman 27\.2\.0 did not start, so Wingman 27\.1\.0 runs instead\./);
+  assert.match(first.logs.join("\n"), /Orion 27\.2\.0 did not start, so Orion 27\.1\.0 runs instead\./);
   const decision = readFallback({ dataDir });
   assert.deepEqual([decision.from, decision.to, decision.reason, decision.role, decision.noticeShown],
     [{ commit: BAD, version: "27.2.0" }, { commit: PREV, version: "27.1.0" }, "start_failed", "terminal", false]);
@@ -350,7 +350,7 @@ test("the desktop running in place of the active release says so once and offers
   assert.ok(clearFallback({ dataDir }));
 });
 
-// Wingman 6.4's launcher (src/main.js at 6.4.0), which installed copies keep.
+// Orion 6.4's launcher (src/main.js at 6.4.0), which installed copies keep.
 const LAUNCHER_6_4 = `import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isEntryPoint } from "./entry-point.js";
@@ -368,7 +368,7 @@ async function launch(argv) {
   let release;
   try { release = await import(pathToFileURL(entry).href); }
   catch (error) {
-    console.error(\`Wingman: the installed update could not load (\${error.message}); starting the original copy.\`);
+    console.error(\`Orion: the installed update could not load (\${error.message}); starting the original copy.\`);
     return run(argv);
   }
   registerRunningVersion(root, resolve(entry, "..", "..").split(/[\\\\/]/).pop());
@@ -377,7 +377,7 @@ async function launch(argv) {
 
 if (isEntryPoint(import.meta.url)) {
   launch(process.argv).catch((error) => {
-    console.error(\`Wingman: \${error.message}\`);
+    console.error(\`Orion: \${error.message}\`);
     process.exitCode = 1;
   });
 }
@@ -408,7 +408,7 @@ test("under a 6.4 launcher, a release that does not load or throws in run() ends
     const first = run("--version");
     assert.equal(first.status, 0, first.stderr);
     assert.equal(first.stdout.trim(), '6.4 ran ["--version"]');
-    assert.match(first.stderr, /Wingman 27\.2\.0 did not start, so Wingman 6\.4\.0 runs instead\./);
+    assert.match(first.stderr, /Orion 27\.2\.0 did not start, so Orion 6\.4\.0 runs instead\./);
     assert.equal(JSON.parse(readFileSync(join(home, ".edith", "run", "fallback.json"), "utf8")).to.commit, PREV);
     const second = run();
     assert.deepEqual([second.status, second.stdout.trim(), second.stderr], [0, "6.4 ran []", ""], "the next launch goes straight to 6.4");

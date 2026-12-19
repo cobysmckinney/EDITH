@@ -20,7 +20,7 @@ export const USAGE_PERIODS = Object.freeze({
   "30d": { label: "Last 30 days", unit: "day", count: 30 },
   "90d": { label: "Last 90 days", unit: "day", count: 90 },
 });
-// estimated: the requests whose tokens Wingman estimated because the
+// estimated: the requests whose tokens Orion estimated because the
 // provider reports none (Envision). Releases up to 6.4 do not keep it in a
 // bucket they add to, so a total may count fewer estimated requests.
 const EMPTY = { requests: 0, input: 0, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, estimated: 0 };
@@ -122,7 +122,7 @@ function keepNewest(buckets, limit) {
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
 }
 
-// How long a write waits for another Wingman process to finish its own, which
+// How long a write waits for another Orion process to finish its own, which
 // takes that process a few milliseconds.
 const LEDGER_LOCK_WAIT_MS = 1_000;
 // At exit nothing can try again later, so a write waits longer.
@@ -132,7 +132,7 @@ const LEDGER_EXIT_WAIT_MS = 5_000;
 // together shortly after the first one (LEDGER_FLUSH_MS), before the ledger
 // is read, and when the process exits, instead of reading and rewriting the
 // file for every reply. Each write still starts from the file as it is then,
-// so replies other Wingman processes recorded meanwhile are kept.
+// so replies other Orion processes recorded meanwhile are kept.
 const LEDGER_FLUSH_MS = 2_000;
 const pendingReplies = new Map();
 let ledgerTimer = null;

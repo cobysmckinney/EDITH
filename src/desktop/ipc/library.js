@@ -1,4 +1,4 @@
-// What Wingman keeps and learns: memories, skills and the learning loop,
+// What Orion keeps and learns: memories, skills and the learning loop,
 // the script library and recorded changes. Names and ids are re-validated
 // in main.
 import { arg, method, v } from './declare.js';
@@ -93,7 +93,7 @@ export default [
     doc: {
       table: 'learning',
       returns: '`{ action, name, version, previousVersion }`',
-      notes: 'Saves the edited Markdown as the skill\'s next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Wingman\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',
+      notes: 'Saves the edited Markdown as the skill\'s next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',
     },
   }),
   // Script library: list, show (with diff), delete, export (main shows the save dialog).
@@ -137,7 +137,7 @@ export default [
     doc: {
       table: 'scripts',
       returns: 'import preview or `null`',
-      notes: 'The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Wingman may not import (its own files, not UTF-8/UTF-16 text, too large) rejects.',
+      notes: 'The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Orion may not import (its own files, not UTF-8/UTF-16 text, too large) rejects.',
     },
   }),
   method('importScript', 'script-import', {

@@ -110,11 +110,11 @@ test("letters that lengthen when lowercased do not shift the tags read after the
   assert.deepEqual(pageSource(page(`<title>${dotted}</title><META name="author" content="Ada">`, "<p>x</p>")), { author: "Ada" });
 });
 
-test("pages are fetched as Wingman with its release, never under its old name (#764)", () => {
+test("pages are fetched as Orion with its release, never under its old name (#764)", () => {
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(userAgent("27.1.0"), "Mozilla/5.0 (compatible; Wingman/27.1.0; personal agent)");
-  assert.equal(userAgent(version), `Mozilla/5.0 (compatible; Wingman/${version}; personal agent)`);
-  assert.equal(userAgent("not a version; (x)"), "Mozilla/5.0 (compatible; Wingman; personal agent)");
-  assert.equal(userAgent(""), "Mozilla/5.0 (compatible; Wingman; personal agent)");
+  assert.equal(userAgent("27.1.0"), "Mozilla/5.0 (compatible; Orion/27.1.0; personal agent)");
+  assert.equal(userAgent(version), `Mozilla/5.0 (compatible; Orion/${version}; personal agent)`);
+  assert.equal(userAgent("not a version; (x)"), "Mozilla/5.0 (compatible; Orion; personal agent)");
+  assert.equal(userAgent(""), "Mozilla/5.0 (compatible; Orion; personal agent)");
   assert.doesNotMatch(userAgent(), /edith/i);
 });

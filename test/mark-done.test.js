@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-mark-done-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-mark-done-"));
 const originalCwd = process.cwd();
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");

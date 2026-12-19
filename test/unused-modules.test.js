@@ -9,7 +9,7 @@ import { installModules } from "../src/update/updater.js";
 const root = new URL("../", import.meta.url);
 
 function nodeModulesWith(names) {
-  const folder = mkdtempSync(join(tmpdir(), "wingman-unused-"));
+  const folder = mkdtempSync(join(tmpdir(), "orion-unused-"));
   for (const name of names) {
     mkdirSync(join(folder, "node_modules", name), { recursive: true });
     writeFileSync(join(folder, "node_modules", name, "package.json"), "{}");
@@ -32,7 +32,7 @@ test("Claude Code's bundled binaries are removed; the SDK and everything else st
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
-// pdfjs-dist asks for @napi-rs/canvas only to draw pages; Wingman reads text.
+// pdfjs-dist asks for @napi-rs/canvas only to draw pages; Orion reads text.
 test("the canvas packages are removed", () => {
   const folder = nodeModulesWith(["@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc", "pdfjs-dist"]);
   try {
@@ -73,7 +73,7 @@ test("npm ci for an update leaves out Claude Code's bundled binaries", async () 
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
-// The SDK is optional: Wingman installs and runs without it, and a lockfile
+// The SDK is optional: Orion installs and runs without it, and a lockfile
 // that lists it as optional is a new fingerprint, so no archive built before
 // #811 (with the binaries) is reused.
 test("the Claude Agent SDK is an optional dependency", () => {

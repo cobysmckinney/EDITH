@@ -8,7 +8,7 @@ import { MAIN_BOT } from './bot-appearance.js';
 import { idleChatId, reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).
@@ -43,14 +43,14 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
   // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
-  // byWingman } or null. byWingman: Wingman marked it Done (#748).
+  // byOrion } or null. byOrion: Orion marked it Done (#748).
   const [doneNotice, setDoneNotice] = useState(null);
   useEffect(() => {
     if (!doneNotice) return undefined;
     const timer = setTimeout(() => setDoneNotice(null), DONE_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [doneNotice]);
-  // Done (settled true) moves the chat to History and Wingman shows a new
+  // Done (settled true) moves the chat to History and Orion shows a new
   // chat, which the main process picks; false brings it back. From the
   // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
@@ -73,8 +73,8 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;
   const dismissDone = useCallback(() => setDoneNotice(null), []);
-  // Wingman marked a chat Done after the user had seen it and left it.
-  const showDoneByWingman = useCallback(({ chatId, title }) => setDoneNotice({ chatId, title, byWingman: true }), []);
+  // Orion marked a chat Done after the user had seen it and left it.
+  const showDoneByOrion = useCallback(({ chatId, title }) => setDoneNotice({ chatId, title, byOrion: true }), []);
   // Delete in the chat's menu, once its dialog has been confirmed.
   const deleteChat = useCallback(chatId => {
     return api.chats.delete(chatId).then(refreshSessions).catch(error => report(error, chatId));
@@ -145,7 +145,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
   }, []);
 
-  // Wingman reuses its current work. Only a specialist has a job id to
+  // Orion reuses its current work. Only a specialist has a job id to
   // send to the bot service. Selecting it also delivers any new reports.
   const openBot = useCallback(async botId => {
     closeSidebarIfNarrow();
@@ -253,7 +253,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   }), []);
 
   return {
-    chatActions, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByWingman,
+    chatActions, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByOrion,
     savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,

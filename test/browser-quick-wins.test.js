@@ -1,6 +1,6 @@
 // The Browser panel's quick wins (#847): bookmark folders, the editor and
 // import from an exported file; page zoom; the link under the pointer (the
-// user's and Wingman's own); Back/Forward history and the "+n" tab list as
+// user's and Orion's own); Back/Forward history and the "+n" tab list as
 // native menus; this chat's downloads with Cancel; the loading line and the
 // error pages' "Did you mean". Stores and pure helpers run as they are; the
 // browser manager runs on a stand-in for Electron, as in
@@ -202,13 +202,13 @@ test("a link under the pointer is shown as a web address without credentials", (
 const tabOf = (fields) => ({ id: "t1", title: "Pricing", url: "https://contoso.example/pricing", loading: false, agent: false, failed: null, handoff: null,
   link: null, zoom: 100, loadStage: null, ...fields });
 
-test("the line under the page: the link first, then Wingman's work, a load, a download, the zoom", () => {
+test("the line under the page: the link first, then Orion's work, a load, a download, the zoom", () => {
   assert.deepEqual(statusOf(tabOf({ link: { url: "https://contoso.example/legal/residency", agent: false }, agent: true })),
     { kind: "link", url: "https://contoso.example/legal/residency", host: "contoso.example", rest: "/legal/residency", other: false });
   assert.equal(statusOf(tabOf({ link: { url: "https://fabrikam.example/", agent: false } })).other, true, "a link to another site says so");
-  assert.equal(statusOf(tabOf({ link: { url: "https://facilities.example/bookings/new", agent: true } })).kind, "agent-link", "Wingman's own pointer");
+  assert.equal(statusOf(tabOf({ link: { url: "https://facilities.example/bookings/new", agent: true } })).kind, "agent-link", "Orion's own pointer");
   assert.equal(statusOf(tabOf({ agent: true })).kind, "working");
-  assert.deepEqual(statusOf(tabOf({ agent: true, handoff: { reason: "Sign in", waiting: true, since: 5 } })), { kind: "waiting", since: 5 }, "Wingman waits for the user");
+  assert.deepEqual(statusOf(tabOf({ agent: true, handoff: { reason: "Sign in", waiting: true, since: 5 } })), { kind: "waiting", since: 5 }, "Orion waits for the user");
   assert.deepEqual(statusOf(tabOf({ loading: true })), { kind: "loading", host: "contoso.example" });
   const downloading = { id: "d1", name: "Whitepaper.pdf", state: "progressing", received: 5, total: 10 };
   assert.equal(statusOf(tabOf({}), [downloading]).download, downloading);
@@ -232,7 +232,7 @@ test("the event's view keeps only well-formed links, zoom and load stages", () =
 
 test("the strip shows the tabs it has room for and keeps the shown one; the rest are '+n'", () => {
   const tabs = Array.from({ length: 9 }, (_, index) => ({ id: `t${index + 1}`, byAgent: false }));
-  const ids = ({ wingman, yours, hidden }) => [[...wingman, ...yours].map((tab) => tab.id), hidden];
+  const ids = ({ orion, yours, hidden }) => [[...orion, ...yours].map((tab) => tab.id), hidden];
   assert.deepEqual(ids(groupedTabs(tabs.slice(0, 3), "t1", 5)), [["t1", "t2", "t3"], 0]);
   assert.deepEqual(ids(groupedTabs(tabs, "t2", 4)), [["t1", "t2", "t3", "t4"], 5]);
   assert.deepEqual(ids(groupedTabs(tabs, "t9", 4)), [["t1", "t2", "t3", "t9"], 5], "the shown tab keeps a place");
@@ -250,14 +250,14 @@ test("an error page suggests a site one or two letters off, from this chat's tab
     ["not-found", "offline", "insecure", "blocked", "other"]);
 });
 
-test("bookmark chips narrow the list to a folder or to Wingman's; an import says what it did", () => {
+test("bookmark chips narrow the list to a folder or to Orion's; an import says what it did", () => {
   const list = bookmarksOf([
     { id: "b3", url: "https://a.example/", title: "A", folder: "Work", by: "agent" },
     { id: "b2", url: "https://b.example/", title: "B", folder: "Travel" },
     { id: "b1", url: "https://c.example/", title: "C" },
   ]);
   assert.deepEqual(bookmarkFolders(list), ["Travel", "Work"]);
-  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by Wingman"]]);
+  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by Orion"]]);
   assert.deepEqual(bookmarksIn(list, "folder:Work").map((bookmark) => bookmark.id), ["b3"]);
   assert.deepEqual(bookmarksIn(list, "agent").map((bookmark) => bookmark.id), ["b3"]);
   assert.equal(bookmarksIn(list, "all").length, 3);
@@ -269,7 +269,7 @@ test("bookmark chips narrow the list to a folder or to Wingman's; an import says
   ]);
   const chips = bookmarkChips(named);
   assert.equal(new Set(chips.map(([key]) => key)).size, chips.length, "every chip has a key of its own");
-  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by Wingman"]]);
+  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by Orion"]]);
   assert.deepEqual(bookmarksIn(named, "folder:all").map((bookmark) => bookmark.id), ["b1"]);
   assert.deepEqual(bookmarksIn(named, "folder:agent").map((bookmark) => bookmark.id), ["b2"]);
   assert.deepEqual(bookmarksIn(named, "agent").map((bookmark) => bookmark.id), ["b3"]);
@@ -282,7 +282,7 @@ test("bookmark chips narrow the list to a folder or to Wingman's; an import says
 
 test("a download in the list says how far it is, where it came from and who started it", () => {
   assert.equal(downloadDetail({ state: "progressing", received: 1.1 * 1024 * 1024, total: 2.4 * 1024 * 1024, host: "contoso.example", byAgent: false }), "1.1 MB of 2.4 MB · contoso.example");
-  assert.equal(downloadDetail({ state: "completed", received: 48 * 1024, total: 48 * 1024, host: "contoso.example", byAgent: true }), "48 KB · in Downloads · contoso.example · Wingman downloaded it");
+  assert.equal(downloadDetail({ state: "completed", received: 48 * 1024, total: 48 * 1024, host: "contoso.example", byAgent: true }), "48 KB · in Downloads · contoso.example · Orion downloaded it");
   assert.equal(downloadDetail({ state: "cancelled", received: 0, total: 0, host: "" }), "Cancelled");
   assert.equal(downloadPercent({ received: 46, total: 100 }), 46);
   assert.equal(downloadPercent({ received: 46, total: 0 }), null);
@@ -350,7 +350,7 @@ const created = [];
 // The native menus the manager pops up: their templates.
 const menus = [];
 const Menu = { buildFromTemplate: (template) => ({ popup: () => { menus.push(template); } }) };
-// The file the user "chooses" in Wingman's file window.
+// The file the user "chooses" in Orion's file window.
 let chosenFile = null;
 const dialog = { showOpenDialog: async () => (chosenFile ? { canceled: false, filePaths: [chosenFile] } : { canceled: true, filePaths: [] }) };
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
@@ -384,7 +384,7 @@ function manager(name) {
   return browser;
 }
 
-test("the link under the pointer is the user's, or Wingman's while its action runs", { skip }, async () => {
+test("the link under the pointer is the user's, or Orion's while its action runs", { skip }, async () => {
   const browser = manager("browser-link");
   try {
     const id = browser.user.open("https://contoso.example/pricing");
@@ -393,11 +393,11 @@ test("the link under the pointer is the user's, or Wingman's while its action ru
     contents.emit("update-target-url", {}, "https://ada:pw@contoso.example/legal");
     await waitForPublish();
     assert.deepEqual(tabView(browser, id).link, { url: "https://contoso.example/legal", agent: false }, "the user's pointer, without credentials");
-    // Wingman's key press reaches a link (the same event as the user's).
+    // Orion's key press reaches a link (the same event as the user's).
     contents.onCommand = async (method) => { if (method === "Input.dispatchKeyEvent") contents.emit("update-target-url", {}, "https://contoso.example/book"); return {}; };
     await browser.run("press", { tab: id, key: "Tab" }, {});
     await waitForPublish();
-    assert.deepEqual(tabView(browser, id).link, { url: "https://contoso.example/book", agent: true }, "Wingman's own pointer");
+    assert.deepEqual(tabView(browser, id).link, { url: "https://contoso.example/book", agent: true }, "Orion's own pointer");
     contents.emit("update-target-url", {}, "");
     await waitForPublish();
     assert.equal(tabView(browser, id).link, null, "off the link");
@@ -407,7 +407,7 @@ test("the link under the pointer is the user's, or Wingman's while its action ru
   } finally { browser.dispose(); }
 });
 
-test("page zoom: steps from the panel and the page's keys, not Wingman's text", { skip }, async () => {
+test("page zoom: steps from the panel and the page's keys, not Orion's text", { skip }, async () => {
   const browser = manager("browser-zoom");
   try {
     const id = browser.user.open("https://contoso.example/");
@@ -537,7 +537,7 @@ test("'+n' lists every tab of the chat in view in a native menu, the shown one c
     assert.equal(browser.user.tabMenu(), 3);
     const [items] = menus;
     assert.deepEqual(items.map((item) => [item.label, item.checked]),
-      [["Page at a.example — a.example", false], ["Page at b.example — b.example", false], ["Page at c.example — c.example · Wingman", true]]);
+      [["Page at a.example — a.example", false], ["Page at b.example — b.example", false], ["Page at c.example — c.example · Orion", true]]);
     items[0].click();
     assert.equal(browser.view().activeTabId, first);
     assert.ok(second);
@@ -581,11 +581,11 @@ test("the star's editor and an import go through the one bookmark list", { skip 
     const edited = await browser.user.updateBookmark(saved.id, { title: "Contoso pricing", folder: "CRM shortlist", note: "Prices per seat" });
     assert.deepEqual([edited.title, edited.folder, edited.note], ["Contoso pricing", "CRM shortlist", "Prices per seat"]);
     assert.equal(events.at(-2).type, "browser-bookmarks");
-    // Wingman sees the folder in its list.
+    // Orion sees the folder in its list.
     const listed = await browser.run("bookmarks", {}, {});
     assert.equal(listed.bookmarks[0].folder, "CRM shortlist");
     await assert.rejects(() => browser.user.updateBookmark("b99", { title: "x" }), /no longer saved/);
-    // Import: the user chooses a file in Wingman's file window.
+    // Import: the user chooses a file in Orion's file window.
     chosenFile = null;
     assert.equal(await browser.user.importBookmarks(), null, "no file chosen");
     chosenFile = join(fixture, "exported.html");

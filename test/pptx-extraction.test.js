@@ -167,7 +167,7 @@ test("PPTX hyperlinks keep their text instead of failing the deck", () => {
 
 // A deck create_artifact writes (pptxgenjs: jpg declared as image/jpg, chart
 // targets with a leading "/") reads back through extract_document.
-test("extract_document reads the decks Wingman writes, with charts, tables, pictures and notes", async () => {
+test("extract_document reads the decks Orion writes, with charts, tables, pictures and notes", async () => {
   const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
   const picture = Buffer.from("89504E470D0A1A0A0000000D4948445200000001000000010806000000" + "1F15C4890000000D49444154789C6360000002000154A24F5D0000000049454E44AE426082", "hex");
   const deck = validateDeckSpec({ slides: [

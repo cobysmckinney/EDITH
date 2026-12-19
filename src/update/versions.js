@@ -13,7 +13,7 @@
 // versions/running is a file an administrator wrote instead (the running
 // pointer, src/update/running-folder.js), naming where the records go:
 //
-//   %ProgramData%\Wingman\running\<pid>.json  { pid, commit, install, home }
+//   %ProgramData%\Orion\running\<pid>.json  { pid, commit, install, home }
 //
 // a folder users may add files to but where those rules run nothing. 6.4
 // cannot make a folder where that file is, so it records nothing there and

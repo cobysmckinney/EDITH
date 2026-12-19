@@ -1,6 +1,6 @@
 # Release-note fragments
 
-A pull request with a change people who use Wingman will notice adds one file
+A pull request with a change people who use Orion will notice adds one file
 here, `<slug>.md` (lowercase letters, digits and hyphens): one short paragraph
 written for them, in plain text, with no heading and no blank lines, at most
 600 characters. One or two sentences is usually enough; a larger change can
@@ -8,7 +8,7 @@ take a few more. Say what changed for them and what they do differently, not
 how it was built. Lines may be wrapped: they are joined into one paragraph.
 
 ```
-When DuckDuckGo blocks a web search, Wingman now says the search was blocked
+When DuckDuckGo blocks a web search, Orion now says the search was blocked
 instead of finding "No results", and points to Settings, Web search.
 ```
 

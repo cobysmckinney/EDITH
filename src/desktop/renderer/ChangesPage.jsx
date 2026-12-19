@@ -5,7 +5,7 @@ import {
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
 } from './changes-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Everything here is rendered as text: scripts, diffs and titles never
 // become HTML. The page only reads records; verify and roll back are chat
@@ -58,8 +58,8 @@ function ChangeDetail({ id, onCompose, onError }) {
     <pre className="script-code change-history">{historyLines(detail.history, whenLabel).join('\n')}</pre>
     <p className="page-note">Record: <code>{detail.record_path}</code></p>
     <div className="row-actions">
-      {detail.can_rollback && <Button variant="primary" small onClick={() => onCompose(rollbackRequestText(detail))}>Ask Wingman to roll back</Button>}
-      {detail.can_verify && <Button small onClick={() => onCompose(verifyRequestText(detail))}>Ask Wingman to verify</Button>}
+      {detail.can_rollback && <Button variant="primary" small onClick={() => onCompose(rollbackRequestText(detail))}>Ask Orion to roll back</Button>}
+      {detail.can_verify && <Button small onClick={() => onCompose(verifyRequestText(detail))}>Ask Orion to verify</Button>}
       <Button small icon="folder" onClick={() => api.openChangeFolder(detail.id).catch(onError)}> Open record folder</Button>
     </div>
   </>;
@@ -86,7 +86,7 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
   const [status, setStatus] = useOfferedFilter(['attention', ...statuses]);
   const shown = filterChanges(changes, { host, status, query });
   return <main className="page" aria-label="Changes">
-    <PageHeader description="Compare changes on this computer and your hosts. Wingman asks before rolling back a change.">
+    <PageHeader description="Compare changes on this computer and your hosts. Orion asks before rolling back a change.">
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('changes').catch(onError)}> Open folder</Button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
@@ -109,6 +109,6 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
           ? <div className="rows">{shown.map(change => <ChangeRow key={change.id} change={change} onCompose={onCompose} onError={onError} />)}</div>
           : <Empty title="No matching changes">Try another host, status or words.</Empty>}
       </>
-      : <Empty title="No recorded changes yet">When Wingman changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
+      : <Empty title="No recorded changes yet">When Orion changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
   </main>;
 });

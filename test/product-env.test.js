@@ -158,7 +158,7 @@ test("BROWSER_CHANNEL: a scheduled run takes the desktop's browser when either n
 
 test("the launch time is read from the new name or the one a release before 27.1 sets", () => {
   const now = 1_000_000_000;
-  assert.equal(LAUNCHED_AT_ENV, "WINGMAN_LAUNCHED_AT");
+  assert.equal(LAUNCHED_AT_ENV, "ORION_LAUNCHED_AT");
   assert.equal(launchOrigin({ ORION_LAUNCHED_AT: String(now - 12), WINGMAN_LAUNCHED_AT: String(now - 50) }, now, 1), now - 12);
   assert.equal(launchOrigin({ WINGMAN_LAUNCHED_AT: String(now - 50) }, now, 1), now - 50);
   assert.equal(launchOrigin({ EDITH_LAUNCHED_AT: String(now - 60) }, now, 1), now - 60);
@@ -229,7 +229,7 @@ test("uninstall removes the wingman and edith commands of this copy, and only th
 
 // --- #768: what a web page can see ------------------------------------------------
 
-test("no name a page can see contains edith or wingman", () => {
+test("no name a page can see contains a product name", () => {
   const visible = {
     pageDialogScript: pageDialogScript("0123456789abcdef"),
     frameWindowScript: frameWindowScript(),
@@ -239,6 +239,6 @@ test("no name a page can see contains edith or wingman", () => {
     WORLD_NAME, PAGE_AGENT_INSTALL, PAGE_AGENT_MISSING,
     pageAgentCall: pageAgentCall("snapshot", { limit: 1 }),
   };
-  for (const [name, text] of Object.entries(visible)) assert.doesNotMatch(String(text), /edith|wingman/i, name);
+  for (const [name, text] of Object.entries(visible)) assert.doesNotMatch(String(text), /edith|wingman|orion/i, name);
   assert.match(DIALOG_PATH, /^\/_[0-9a-f]{16}\/$/, "a random path per process");
 });

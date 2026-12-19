@@ -440,7 +440,7 @@ export function fileInfoTool(args = {}) {
   };
 
   if (isProtectedLookup(target)) {
-    info.note = describeProtection(target) || "Wingman internal path.";
+    info.note = describeProtection(target) || "Orion internal path.";
   }
 
   if (stats.isDirectory()) {
@@ -533,7 +533,7 @@ export function movePathTool(args = {}, { signal } = {}) {
     // lstat: a link whose target is gone is still an entry, to move or to find in the way.
     if (!lstatSync(source, { throwIfNoEntry: false })) return { source, destination, error: `Source does not exist: ${source}` };
     if (lstatSync(destination, { throwIfNoEntry: false }) && !isCaseOnlyRename(source, destination)) {
-      return { source, destination, error: `Destination already exists: ${destination}. Wingman never overwrites on move.` };
+      return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on move.` };
     }
     try {
       renameSync(source, destination);
@@ -631,7 +631,7 @@ function copyThenRemove(source, destination, signal) {
 
 // --- Copying -------------------------------------------------------------------
 
-const PRIVATE_SOURCE = "Wingman private configuration is not exposed to the model.";
+const PRIVATE_SOURCE = "Orion private configuration is not exposed to the model.";
 const COPY_CANCELLED = "Copy cancelled. Nothing was copied.";
 
 // copyFile cannot be interrupted. If the request can be stopped, copy to a
@@ -707,7 +707,7 @@ export async function copyPathTool(args = {}, context = {}) {
     if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
     // lstat: a dangling link at the destination is still something there.
     if (lstatSync(destination, { throwIfNoEntry: false })) {
-      return { source, destination, error: `Destination already exists: ${destination}. Wingman never overwrites on copy.` };
+      return { source, destination, error: `Destination already exists: ${destination}. Orion never overwrites on copy.` };
     }
     const stats = statSync(source);
     if (!stats.isDirectory()) {
@@ -715,7 +715,7 @@ export async function copyPathTool(args = {}, context = {}) {
       return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
     }
     if (holdsConfigDirectory(source)) {
-      return { source, destination, error: "This folder contains Wingman's own directory, which holds private configuration. Copy a narrower folder." };
+      return { source, destination, error: "This folder contains Orion's own directory, which holds private configuration. Copy a narrower folder." };
     }
     await copyTree(source, destination, { isPrivate, signal: context.signal });
     return { source, destination, action: "copied", type: "dir" };

@@ -11,7 +11,7 @@ export function placeToShow(target, featurePacks) {
   return isPlace(target) && placeOffered(target, featurePacks) ? target : null;
 }
 
-// Opening History can reuse a blank Wingman session. A draft, including
+// Opening History can reuse a blank Orion session. A draft, including
 // a staged file, stays attached to its original session.
 export function reusableChat({ chats, list, selectedChatId }, draft) {
   const current = chats[selectedChatId];

@@ -99,7 +99,7 @@ export function buildInputsPlugin({ manifest }) {
   const seen = new Set();
   let outDir, configFile;
   return {
-    name: 'wingman-build-inputs',
+    name: 'orion-build-inputs',
     apply: 'build',
     configResolved(config) {
       outDir = path.resolve(config.root, config.build.outDir);

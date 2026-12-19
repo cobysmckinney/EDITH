@@ -3,11 +3,11 @@
 // may not get through the network's proxy the way the signed-in user does,
 // so the desktop downloads for it.
 //
-//   %ProgramData%\Wingman\inbox\
+//   %ProgramData%\Orion\inbox\
 //     blob-<sha256>-<id>             a file the signed manifest lists by that SHA-256
 //     envelope-<channel>-<id>.json   a channel's signed release envelope (format 3)
 //     .keep-<id>                     keeps the folder from ever being empty
-//   %ProgramData%\Wingman\running\  the running-copy records of a copy under
+//   %ProgramData%\Orion\running\  the running-copy records of a copy under
 //                                    Program Files (src/update/running-folder.js, #953)
 //
 // Who may do what:
@@ -19,7 +19,7 @@
 //   registrations use only that very folder. Anything else at that path
 //   (another program's, or a user's who made it first) is moved aside, never
 //   opened, changed or removed.
-// - Wingman\: SYSTEM and Administrators in full control, Users read only.
+// - Orion\: SYSTEM and Administrators in full control, Users read only.
 //   inbox\ and running\: Users may list them and add files, and change or remove only the
 //   files they added (CREATOR OWNER). They cannot add folders, so nothing in
 //   it is a junction, and the administrator's keeper file keeps the folder
@@ -54,7 +54,7 @@ export { inboxFolders, programDataFolder };
 export const INBOX_CAP_BYTES = 2_000_000_000;
 const INBOX_RECORD_FILE = "update-inbox.json";
 const KEEPER_PREFIX = ".keep-";
-const KEEPER_TEXT = "Wingman keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.\r\n";
+const KEEPER_TEXT = "Orion keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.\r\n";
 // The most candidates read for one file; anything past them is ignored.
 const MAX_CANDIDATES = 8;
 const COPY_CHUNK = 8 << 20;
@@ -163,7 +163,7 @@ function addRunningFolder(root, record, { parent, running }, context) {
     throw error;
   }
   const id = folderId(running);
-  if (!id) throw new Error(`${running} changed while Wingman made it.`);
+  if (!id) throw new Error(`${running} changed while Orion made it.`);
   writeRecord(root, { ...record, running: id });
   return { folder: running, id };
 }
@@ -182,7 +182,7 @@ export function ensureUpdateInbox({ root, folders = null, run = spawnSync, platf
     let made = verifiedRunningFolder(root, folders);
     if (!made) {
       try { made = addRunningFolder(root, readRecord(root), paths, context); }
-      catch (error) { return { status: "ready", inbox, running: null, reason: `Wingman could not make ${running}: ${error.message}` }; }
+      catch (error) { return { status: "ready", inbox, running: null, reason: `Orion could not make ${running}: ${error.message}` }; }
     }
     return { status: "ready", inbox, running: made, reason: null };
   }
@@ -200,12 +200,12 @@ export function ensureUpdateInbox({ root, folders = null, run = spawnSync, platf
     moveIntoPlace(building, parent);
   } catch (error) {
     try { removeTreeSync(building); } catch { /* left in Program Files\Wingman */ }
-    return { status: "unavailable", inbox: null, running: null, reason: `Wingman could not make its update inbox in ${parent}: ${error.message}` };
+    return { status: "unavailable", inbox: null, running: null, reason: `Orion could not make its update inbox in ${parent}: ${error.message}` };
   }
   const record = { format: 1, parent: folderId(parent), inbox: folderId(inbox), running: folderId(running) };
-  if (!record.parent || !record.inbox || !record.running) return { status: "unavailable", inbox: null, running: null, reason: `${parent} changed while Wingman made it.` };
+  if (!record.parent || !record.inbox || !record.running) return { status: "unavailable", inbox: null, running: null, reason: `${parent} changed while Orion made it.` };
   try { writeRecord(root, record); }
-  catch (error) { return { status: "unavailable", inbox: null, running: null, reason: `Wingman could not record its update inbox: ${error.message}` }; }
+  catch (error) { return { status: "unavailable", inbox: null, running: null, reason: `Orion could not record its update inbox: ${error.message}` }; }
   return { status: "created", inbox, running: { folder: running, id: record.running }, reason: null };
 }
 

@@ -1,4 +1,4 @@
-// Subagent settings from the desktop app: whether Wingman may delegate at all,
+// Subagent settings from the desktop app: whether Orion may delegate at all,
 // and per subagent (built in or personal) whether it is offered, which model
 // it uses and its budget. Kept in ~/.edith/subagents/settings.json, beside
 // the personal subagent files; a missing or broken file means the defaults.
@@ -109,7 +109,7 @@ export async function updateSubagentSettingsAsync(change, directory = SUBAGENTS_
   });
 }
 
-// The profiles Wingman may delegate to: every profile with its overrides
+// The profiles Orion may delegate to: every profile with its overrides
 // applied, minus the ones switched off. None when delegation is off.
 export function applySubagentSettings(profiles, settings = DEFAULT_SUBAGENT_SETTINGS) {
   if (settings.enabled === false) return [];

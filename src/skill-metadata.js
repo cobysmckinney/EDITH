@@ -2,7 +2,7 @@
 // executes helper paths; these are reviewable references to separately tested JS.
 const MAX_SKILL_FILE_CHARS = 32_000;
 // The block is fenced as edith-skill-metadata; a later release writes
-// wingman-skill-metadata, and both are read alike. Every check that looks for
+// orion-skill-metadata, and both are read alike. Every check that looks for
 // the block (src/learning/safety.js, src/learning/skill-file.js) uses these,
 // so none of them can miss a block the parser reads.
 const HEADER = /^```(?:orion|wingman|edith)-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;

@@ -9,7 +9,7 @@ import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { acceptsAttachments } from '../../message-input.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, mergeAttachments, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // note: said under the chips while they cannot be sent (a task is running).
 function AttachmentChips({ attachments, note, onRemove }) {
@@ -46,7 +46,7 @@ function ModeChip({ mode, onMode }) {
   const current = MODES.find(item => item.id === mode) ?? MODES[0];
   return <div className="tool-menu-root" ref={root}>
     <button ref={trigger} id="mode-chip" type="button" className={`mode-chip mode-${current.id}`} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`How much Wingman asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
+      aria-label={`How much Orion asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
       <Icon name="shield" size={16} />{current.label}<Icon name="chevron" size={14} /></button>
     {open && <div className="tool-menu mode-menu" role="menu" aria-label="How often the bot asks before acting" onKeyDown={onMenuKeys}>
       <p className="tool-menu-head caption">This session</p>
@@ -64,7 +64,7 @@ function folderName(path) {
   return parts.at(-1) ?? String(path ?? '');
 }
 
-// The paperclip's menu: attach files, or choose the folder Wingman works in
+// The paperclip's menu: attach files, or choose the folder Orion works in
 // (without one it works in its default workspace), or open that folder.
 // The main process shows the dialogs; this only asks for them.
 // folder: { directory, ready, onPick, onClear, onOpen }. locked: a task runs
@@ -79,9 +79,9 @@ function AttachMenu({ folder, locked, onAttach }) {
       <MenuItem id="attach-files" autoFocus disabled={locked} onClick={act(onAttach)}>
         <Icon name="clip" size={16} /><span>Attach files…<small>{lockedNote || 'Or drop or paste them on the message box'}</small></span></MenuItem>
       {folder?.ready && <MenuItem id="folder-pick" disabled={locked} onClick={act(folder.onPick)}>
-        <Icon name="folder" size={16} /><span>{folder.directory ? 'Work in a different folder…' : 'Work in a folder…'}<small>{lockedNote || 'Wingman reads and saves files there'}</small></span></MenuItem>}
+        <Icon name="folder" size={16} /><span>{folder.directory ? 'Work in a different folder…' : 'Work in a folder…'}<small>{lockedNote || 'Orion reads and saves files there'}</small></span></MenuItem>}
       {folder?.ready && folder.onOpen && <MenuItem id="folder-open" autoFocus={locked} onClick={act(folder.onOpen)}>
-        <Icon name="external" size={16} /><span>{folder.directory ? `Open ${folderName(folder.directory)}` : "Open Wingman's workspace"}</span></MenuItem>}
+        <Icon name="external" size={16} /><span>{folder.directory ? `Open ${folderName(folder.directory)}` : "Open Orion's workspace"}</span></MenuItem>}
     </div>}
   </div>;
 }
@@ -90,7 +90,7 @@ function AttachMenu({ folder, locked, onAttach }) {
 // the default workspace.
 function FolderChip({ folder, locked }) {
   if (!folder?.ready || !folder.directory || folder.isDefault) return null;
-  return <span className="folder-chip" title={`Wingman works in ${folder.directory}`}>
+  return <span className="folder-chip" title={`Orion works in ${folder.directory}`}>
     <Icon name="folder" size={14} /><span className="folder-name">{folderName(folder.directory)}</span>
     <CloseButton id="folder-clear" label={`Stop working in ${folder.directory}`}
       title={locked ? 'Finish or stop the current task to change the folder' : 'Stop working in this folder (back to the default workspace)'}

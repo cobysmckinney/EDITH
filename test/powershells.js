@@ -16,7 +16,7 @@ export function everyPowerShell(env = process.env) {
 }
 
 // The host's program with args; Windows PowerShell 5.1 without PowerShell 7's
-// module folders, as Wingman starts it.
+// module folders, as Orion starts it.
 export function spawnPowerShell(host, args, options = {}) {
   return spawn(host.path, args, { ...options, env: powerShellChildEnv(host, options.env ?? process.env) });
 }

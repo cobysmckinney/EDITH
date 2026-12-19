@@ -38,8 +38,8 @@ export const REQUIRED_SKILL_FIELDS = Object.freeze(["name", "description", "step
 // The whole Markdown body.
 export const MAX_SKILL_CHARS = 12_000;
 const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used", "source", "title", "summary"];
-// Written only when set, so skills learned from Wingman's own work keep their format.
-// title and summary are the user's (#753): Wingman never writes them, but
+// Written only when set, so skills learned from Orion's own work keep their format.
+// title and summary are the user's (#753): Orion never writes them, but
 // keeps them when it rewrites the file. 6.4 reads such a file and ignores them.
 const OPTIONAL_FIELDS = ["source", "title", "summary"];
 export const MAX_SOURCE_CHARS = 240;

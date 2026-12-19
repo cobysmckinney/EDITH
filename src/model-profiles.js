@@ -7,10 +7,10 @@
 // A profile is chosen by the provider's kind:
 //   runtime-claude  the Claude Code sign-in runtime (src/model-runtimes/claude.js)
 //   runtime-codex   the Codex sign-in runtime (src/model-runtimes/codex.js)
-//   openai-api      the API of a cloud service Wingman knows (OpenAI, Azure
+//   openai-api      the API of a cloud service Orion knows (OpenAI, Azure
 //                   OpenAI, OpenRouter, Anthropic, Google's Gemini API):
 //                   system and developer messages work as documented
-//   gateway         an address Wingman does not know (OpenAI- or
+//   gateway         an address Orion does not know (OpenAI- or
 //                   Google-compatible), which may drop history or system
 //                   messages
 //   local           a model server on this computer or this network (Ollama,
@@ -41,7 +41,7 @@
 //   observationStubs   when a superseded observation (an older snapshot of
 //                      a browser tab) is sent as a stub (#795,
 //                      src/stale-observations.js): "with-rewrite" when the
-//                      next round looks again or where Wingman rewrites the
+//                      next round looks again or where Orion rewrites the
 //                      history anyway (a runtime that caches at
 //                      breakpoints), "when-superseded" also from the next
 //                      request while it is in the working set
@@ -104,8 +104,8 @@ export const PROFILE_DESCRIPTIONS = Object.freeze({
   "runtime-claude": "The Claude Code sign-in on this computer.",
   "runtime-codex": "The Codex sign-in on this computer.",
   "openai-api": "A cloud service's own API, such as OpenAI, Azure OpenAI, OpenRouter, Anthropic or Google Gemini.",
-  "envision": "Text only. Wingman sends a self-contained request and receives one complete reply.",
-  "gateway": "An address Wingman does not know, such as a company gateway. Wingman keeps each request self-contained.",
+  "envision": "Text only. Orion sends a self-contained request and receives one complete reply.",
+  "gateway": "An address Orion does not know, such as a company gateway. Orion keeps each request self-contained.",
   "local": "A model server on this computer or your network, such as Ollama, LM Studio or Open WebUI.",
 });
 

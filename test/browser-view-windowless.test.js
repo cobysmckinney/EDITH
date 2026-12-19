@@ -1,4 +1,4 @@
-// Wingman's browser after the window closes while chats keep working
+// Orion's browser after the window closes while chats keep working
 // (src/desktop/browser-view.js, continueWithoutWindow): nobody can take over
 // a tab any more, so nothing waits for them (#397). The browser manager runs
 // here on a stand-in for Electron, just enough for its tabs to exist; pages
@@ -57,7 +57,7 @@ const standInSession = {
 };
 const created = [];
 const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__wingmanStandInElectron = {
+globalThis.__orionStandInElectron = {
   app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
   WebContentsView: class { constructor() { this.webContents = new StandInContents(); created.push(this.webContents); } setBounds() {} },
   session: { fromPath: () => standInSession },
@@ -69,14 +69,14 @@ if (canStandIn) {
   module.registerHooks({
     resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
     load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
+      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__orionStandInElectron;" }
       : next(url, context)),
   });
 }
 const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-// A tab the user opened and Wingman worked in (so it stays when the window closes).
+// A tab the user opened and Orion worked in (so it stays when the window closes).
 async function workedInTab(browser, url) {
   const id = browser.user.open(url);
   await settle(); await settle();
@@ -97,23 +97,23 @@ test("a hand-off waiting when the window closes ends at once, and nothing waits 
     assert.notEqual(ended, "still waiting", "the hand-off is answered when the window closes, not after its time limit");
     assert.equal(ended.handed_back, false);
     assert.equal(ended.window_closed, true);
-    assert.equal(ended.tab, tab, "the tab Wingman worked in stays for the chat");
-    assert.match(ended.note, /portal\.example needed the user to take over this tab, and Wingman's window is closed/);
+    assert.equal(ended.tab, tab, "the tab Orion worked in stays for the chat");
+    assert.match(ended.note, /portal\.example needed the user to take over this tab, and Orion's window is closed/);
     assert.equal(browser.view().tabs.find((each) => each.id === tab).handoff, null);
 
     // A later hand-off is not started: nobody is there to take it.
     const later = await browser.run("show", { tab, wait: true }, {});
     assert.equal(later.not_executed, true);
-    assert.match(later.error, /Wingman's window is closed, so nobody can do it now/);
+    assert.match(later.error, /Orion's window is closed, so nobody can do it now/);
     assert.equal(browser.view().tabs.find((each) => each.id === tab).handoff, null, "the tab is not handed over");
 
-    // A site that asks for a certificate: Wingman is told nobody can choose one now.
+    // A site that asks for a certificate: Orion is told nobody can choose one now.
     const contents = created.find((each) => each.getURL() === "https://portal.example/login");
     const answers = [];
     app.emit("select-client-certificate", { preventDefault() {} }, contents, "https://portal.example/login", [], (...chosen) => answers.push(chosen));
     const acted = await browser.run("press", { tab, key: "Tab" }, {});
     assert.equal(acted.certificate_request.site, "portal.example");
-    assert.match(acted.note, /client certificate.*Wingman's window is closed, so nobody can do it now/);
+    assert.match(acted.note, /client certificate.*Orion's window is closed, so nobody can do it now/);
   } finally { browser.dispose(); }
 });
 

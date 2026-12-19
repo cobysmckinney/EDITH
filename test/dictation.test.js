@@ -73,7 +73,7 @@ test("downloading the model verifies every file, reports progress and marks it i
 });
 
 test("cancellation before a model download leaves an installed model alone", async t => {
-  const directory = temporaryFolder("wingman-cancel-model-", t);
+  const directory = temporaryFolder("orion-cancel-model-", t);
   const { manifest, downloads, requests } = fakeModel();
   const options = { directory, downloads, baseUrl: "https://example.test/m/" };
   await downloadModel(manifest, options);
@@ -84,7 +84,7 @@ test("cancellation before a model download leaves an installed model alone", asy
 });
 
 test("cancelling after the final model file was verified leaves files for a retry without marking it installed", async t => {
-  const directory = temporaryFolder("wingman-final-model-", t);
+  const directory = temporaryFolder("orion-final-model-", t);
   const { manifest, downloads, requests, served } = fakeModel();
   for (const [file, contents] of Object.entries(served)) writeFileSync(join(directory, file), contents);
   const controller = new AbortController();
@@ -123,7 +123,7 @@ test("recordings must be 16 kHz samples within the length limits", () => {
 });
 
 const recording = (first = 0, seconds = 1) => { const samples = new Float32Array(SAMPLE_RATE * seconds); samples[0] = first; return samples; };
-const fakeWorker = () => forkNodeWorker({ env: { ...process.env, WINGMAN_TEST_DICTATION_ENGINE: FAKE_ENGINE } });
+const fakeWorker = () => forkNodeWorker({ env: { ...process.env, ORION_TEST_DICTATION_ENGINE: FAKE_ENGINE } });
 
 test("the dictation process transcribes, keeps the model loaded, and reports a failed decode", async () => {
   const transcriber = createTranscriber({ paths: { encoder: "e", decoder: "d", joiner: "j", tokens: "t" }, fork: fakeWorker, threads: 1 });
@@ -226,7 +226,7 @@ test("a cancelled download goes back to idle without an error", async () => {
 });
 
 test("a closed desktop cannot restart a dictation download or worker from a late request", async t => {
-  const directory = temporaryFolder("wingman-dictation-close-", t);
+  const directory = temporaryFolder("orion-dictation-close-", t);
   const { manifest, downloads } = fakeModel();
   let started = 0, stopped = 0;
   const controller = createDictationController({ manifest, directory, downloads, supported: true,
@@ -252,7 +252,7 @@ test("dictation is offered only where sherpa-onnx's package for this platform is
   assert.equal(controller.view().supported, false);
 });
 
-test("only Wingman's own page gets the microphone, only for audio, and only while dictation is ready", () => {
+test("only Orion's own page gets the microphone, only for audio, and only while dictation is ready", () => {
   const contents = {};
   const page = "file:///C:/EDITH/src/desktop/dist/index.html";
   let ready = true;
@@ -535,7 +535,7 @@ test("dictation preferences fall back to the defaults and keep only valid choice
   writeDictationPrefs({ removeFillers: false }, storage);
   assert.deepEqual(readDictationPrefs(storage), { microphone: { id: "abc", label: "USB mic" }, removeFillers: false, autoStopSeconds: 5 });
   assert.deepEqual(normalizeDictationPrefs({ autoStopSeconds: 7, removeFillers: "yes", microphone: { id: 3 } }), DEFAULT_DICTATION_PREFS);
-  store.set("wingman.dictation", "{not json");
+  store.set("orion.dictation", "{not json");
   assert.deepEqual(readDictationPrefs(storage), DEFAULT_DICTATION_PREFS);
   assert.deepEqual(readDictationPrefs({ getItem() { throw new Error("blocked"); } }), DEFAULT_DICTATION_PREFS);
 });

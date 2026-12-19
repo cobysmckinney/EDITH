@@ -34,7 +34,7 @@ function SessionNote({ text }) {
   </div>;
 }
 
-// "Wingman learned a new skill: X" with View and Undo. Plain text only.
+// "Orion learned a new skill: X" with View and Undo. Plain text only.
 function LearnedNotice({ entry, onAction }) {
   const { learned } = entry;
   return <article className="message message-notice message-learned" aria-label="Learning">
@@ -62,7 +62,7 @@ function ProblemActions({ entry, onRetry, onHelp }) {
 
 // A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
-// author: who replies in this chat when it is not Wingman itself (a bot's name).
+// author: who replies in this chat when it is not Orion itself (a bot's name).
 // onRetry, onHelp: a problem's actions (ProblemActions).
 export const Message = memo(function Message({ entry, onLearnedAction, author, onRetry, onHelp }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;

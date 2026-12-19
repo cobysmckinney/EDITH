@@ -9,7 +9,7 @@ import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferD
 import { outcomeTagClass } from './outcome-tags.js';
 import { refusedStepsLine } from '../../approval-wording.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // The schedule controls of the Bots page's editor, for bots and tasks alike.
 export function WhenFields({ kind, input, allowManual = false }) {

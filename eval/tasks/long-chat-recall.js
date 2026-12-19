@@ -3,7 +3,7 @@
 // before the last question, which needs those facts. Compaction keeps few
 // recent messages, so the first message is no longer in the request by then.
 // The budget is in characters, so it is the same on every provider: each
-// paste fits on its own beside Wingman's prompt (about 37,000 characters on
+// paste fits on its own beside Orion's prompt (about 37,000 characters on
 // the Claude Code runtime, 32,000-36,000 elsewhere), together they do not.
 const TOPICS = ["allotment committee", "school parents' association", "street festival team", "choir planning group", "tenants' meeting", "library friends group", "cycling club committee"];
 const PASTE_CHARS = 4_000;

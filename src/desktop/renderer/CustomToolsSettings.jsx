@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, SettingsGroup, useLoader } from './ui.jsx';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Settings, Custom tools: every file in ~/.edith/tools with the tool it
 // defines, or why it did not load. The renderer only reads this view; tool
@@ -11,7 +11,7 @@ export function CustomToolsSettings({ onError }) {
   const open = () => api.openFolder('tools').catch(onError);
   const tools = data?.tools ?? [];
   return <SettingsGroup id="settings-custom-tools" title="Custom tools"
-    description="JavaScript modules in your tools folder that give Wingman extra tools. Send /tools new <name> to Wingman for a template."
+    description="JavaScript modules in your tools folder that give Orion extra tools. Send /tools new <name> to Orion for a template."
     action={<span className="folder-list">
       <Button variant="text" small onClick={() => reload()}>Refresh</Button>
       <Button small icon="folder" onClick={open}> Open folder</Button>

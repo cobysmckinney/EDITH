@@ -647,7 +647,7 @@ test("an open ask_user does not stop the clock while a subagent beside it keeps 
   }, "read-only")];
   const api = async (messages) => {
     const text = JSON.stringify(messages);
-    if (text.includes("WINGMAN SUBAGENT: worker")) return messages.some((message) => message.role === "tool") ? call("submit_report", { status: "complete", summary: "Looked up." }) : call("slow_lookup");
+    if (text.includes("ORION SUBAGENT: worker")) return messages.some((message) => message.role === "tool") ? call("submit_report", { status: "complete", summary: "Looked up." }) : call("slow_lookup");
     if (messages.some((message) => message.role === "tool")) return final("Done.");
     return finishReply({ role: "assistant", content: null, tool_calls: [
       { id: `call-${++callSerial}`, type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Which folder?" }) } },

@@ -76,7 +76,7 @@ test("under the test runner there is no store unless a test gives one, and keys 
   assert.equal(keys.keySavedNote(), "saved in plain text on disk");
 });
 
-test("the first read moves config keys into the store; while copies are kept the file still has them for an older Wingman", () => {
+test("the first read moves config keys into the store; while copies are kept the file still has them for an older Orion", () => {
   const backend = useStore();
   const config = readSavedConfig();
   assert.equal(config.API_KEY, "sk-config-fixture");
@@ -108,7 +108,7 @@ test("without copies, a migrated key leaves the file and is read back from the s
   assert.equal(config.API_KEY, "sk-config-fixture");
   assert.equal(config.SEARCH_API_KEY, "search-fixture");
   assert.ok(backend.calls.get > 0);
-  // A key saved through Wingman goes only to the store.
+  // A key saved through Orion goes only to the store.
   saveConfig({ API_KEY: "sk-new-config" });
   assert.doesNotMatch(configText(), /sk-new-config/);
   assert.equal(readSavedConfig().API_KEY, "sk-new-config");
@@ -129,7 +129,7 @@ test("a migrated config key is used only for the address it was saved for", () =
   assert.equal(readSavedConfig().API_KEY, "sk-config-fixture");
 });
 
-test("a key changed in the file by an older Wingman wins, and a copy it removed means the key was deleted", () => {
+test("a key changed in the file by an older Orion wins, and a copy it removed means the key was deleted", () => {
   const backend = useStore();
   readSavedConfig();
   writeFileSync(CONFIG_PATH, configText().replace("sk-config-fixture", "sk-changed-by-6.4"));
@@ -242,7 +242,7 @@ test("a store that cannot be read just now never loses a provider's key on the n
   assert.equal(providers.readProviders().providers[0].apiKey, "sk-provider-fixture");
 });
 
-test("an older Wingman after a migration without copies finds no key and asks for it again", () => {
+test("an older Orion after a migration without copies finds no key and asks for it again", () => {
   useStore({ keepPlainCopies: false });
   writeProvidersFile([provider()]);
   readSavedConfig(); providers.readProviders();

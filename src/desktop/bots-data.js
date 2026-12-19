@@ -20,7 +20,7 @@ function defaultFolder(bot) {
   const { folder } = botComputer(bot);
   if (folder) return checkBotFolder(folder);
   // An older bot's workspace was only for unattended runs. Its messages
-  // still use the folder the user selected, or Wingman's default.
+  // still use the folder the user selected, or Orion's default.
   return bot.computer && bot.workspace !== process.cwd() ? bot.workspace : null;
 }
 

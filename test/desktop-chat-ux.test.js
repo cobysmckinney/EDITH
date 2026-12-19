@@ -327,7 +327,7 @@ test("the renderer keeps turn files as bounded plain data", () => {
   assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
 });
 
-test("Settings, Tools and folders lists Downloads and Outputs among Wingman's own folders", () => {
+test("Settings, Tools and folders lists Downloads and Outputs among Orion's own folders", () => {
   assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
   assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
   const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
@@ -353,8 +353,8 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
 function writeManual(root) {
   const docs = join(root, "docs");
   mkdirSync(docs, { recursive: true });
-  writeFileSync(join(root, "README.md"), "# Wingman\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
-  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while Wingman is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
+  writeFileSync(join(root, "README.md"), "# Orion\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
+  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while Orion is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
   writeFileSync(join(docs, "bots.md"), "# Bots\n\nA bot keeps doing one job.\n\n## Run now\n\nStarts the bot. Its schedule stays.\n\n### Details\n\nNone.\n");
   writeFileSync(join(docs, "microsoft-365.md"), "# Microsoft 365\n\n<!-- a maintainer note -->\nSign in from Settings.\n");
   writeFileSync(join(docs, "commands.md"), "# Commands\n\n## /generated\n\nFrom the catalog.\n");
@@ -441,7 +441,7 @@ test("the user guide comes first in its index's order, and a page marked for adm
   writeFileSync(join(dir, "guide", "second.md"), "# Second\n\nMore.\n");
   writeFileSync(join(dir, "guide", "bots.md"), "# A guide that takes a docs file's id\n");
   writeFileSync(join(dir, "guide", "extra.md"), "# Extra\n\nNot in the index.\n");
-  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Wingman.\n");
+  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Orion.\n");
   writeFileSync(join(dir, "plan.md"), "# A plan\n\n<!-- help: none -->\n\nInternal planning, not for Help.\n");
   writeFileSync(join(dir, "guide", "draft.md"), "# Draft guide\n\n<!-- help: none -->\n\nNot yet.\n");
   const all = helpTopics("", { dir });
@@ -467,7 +467,7 @@ test("Help's home: the six cards whose guides exist, the other guides, the refer
   const topics = [
     { id: "research", title: "Ask for research", section: "guide" }, { id: "getting-started", title: "Getting started", section: "guide" },
     { id: "commands", title: "Commands", section: "reference" }, { id: "shortcuts", title: "Keyboard shortcuts", section: "reference" },
-    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Wingman", section: "admin" },
+    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Orion", section: "admin" },
   ];
   const home = helpHome(topics);
   assert.deepEqual(home.cards.map((card) => card.id), ["research"], "a card needs its guide");
@@ -531,7 +531,7 @@ test("the terminal's /docs lists the topics and shows one; /help keeps its text"
   await agent.submit("/docs zebra-giraffe");
   assert.match(notices.at(-1)[1], /No topic matches "zebra-giraffe"/);
   await agent.submit("/help");
-  assert.deepEqual(notices.at(-1), ["Wingman help", HELP_TEXT]);
+  assert.deepEqual(notices.at(-1), ["Orion help", HELP_TEXT]);
   agent.quit();
 });
 

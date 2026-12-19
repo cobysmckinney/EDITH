@@ -214,14 +214,14 @@ test("save derives parameters, adds help without touching the logic, and version
   assert.equal(same.unchanged, true);
   assert.equal(same.version, 1);
 
-  // script.ps1 edited outside Wingman: saving the recorded text puts it back, at the same version.
+  // script.ps1 edited outside Orion: saving the recorded text puts it back, at the same version.
   const recorded = readFileSync(files.script, "utf8");
   writeFileSync(files.script, "Write-Output 'tampered'\n");
   const restored = await handlers.script_save({ name: "Get-Report", text: PARAM_SCRIPT, description: "Writes a report for one computer.\nSecond line of detail.", overwrite: true });
   assert.equal(restored.unchanged, false);
   assert.equal(restored.restored, true);
   assert.equal(restored.version, 1);
-  assert.match(restored.summary, /^Restored Get-Report version 1: script\.ps1 had been changed outside Wingman/);
+  assert.match(restored.summary, /^Restored Get-Report version 1: script\.ps1 had been changed outside Orion/);
   assert.equal(readFileSync(files.script, "utf8"), recorded);
   assert.deepEqual(readdirSync(files.versions), ["1.ps1"]);
   assert.equal(scripts.readScriptMeta("Get-Report").versions.length, 1);
@@ -373,7 +373,7 @@ test("script_run approval carries the script's risk findings and details", { ski
     assert.match(result.error, /changed on disk after it was approved/);
     const modified = await features.featurePreflight({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" } } }, {});
     assert.equal(modified.details.modified, true);
-    assert.match(formatToolApproval({ name: "script_run", args: { name: "Echo-Params" }, details: modified.details }), /changed outside Wingman/);
+    assert.match(formatToolApproval({ name: "script_run", args: { name: "Echo-Params" }, details: modified.details }), /changed outside Orion/);
   } finally { writeFileSync(files.script, original); }
 });
 
@@ -564,7 +564,7 @@ test("script_test shows the risks of the tests file Pester runs, and refuses one
   assert.deepEqual(plain.findings, []);
   assert.equal(plain.details.tests_file, null);
   assert.equal(scripts.loadScriptTests("Echo-Params"), null);
-  // Wingman's own starter tests are not flagged, so generating them adds no prompt.
+  // Orion's own starter tests are not flagged, so generating them adds no prompt.
   for (const pesterMajor of [3, 4, 5]) {
     const starter = scripts.buildStarterTests({ name: "Echo-Params", parameters: scripts.readScriptMeta("Echo-Params").parameters, pesterMajor });
     assert.deepEqual(await scripts.scriptRiskFindings(starter, {}), [], `Pester ${pesterMajor}`);

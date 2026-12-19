@@ -611,7 +611,7 @@ test("compaction counts serialized prompt and tools, preserves groups, previous 
   // A re-summary folds the earlier record in once, without nesting its header.
   const resummary = summarizeHistory(plan.history);
   assert(resummary.includes("Unfinished: check Windows permissions"));
-  assert.equal(resummary.split("WINGMAN CONVERSATION SUMMARY").length, 2);
+  assert.equal(resummary.split("ORION CONVERSATION SUMMARY").length, 2);
   assert.throws(() => fitRequestHistory(history, build, [{ definition: "x".repeat(5000) }], 4000, 1), /Static prompt/);
   assert.throws(() => fitRequestHistory([{ role: "user", content: "x".repeat(5000) }], build, null, 1000, 1), /single active turn/);
 });
@@ -706,9 +706,9 @@ test("provider builder sanitizes fallback and probe definitions and preserves op
   const request = (value) => buildRequestMessages({ history: [{ role: "user", content: "hi" }], mode: "bridge", guidance: "", guidanceEnabled: false,
     skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: { "Tool approval": value }, turnState: { now: new Date(0) } }).at(-1).content;
   const required = request("required");
-  assert.match(required, /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nrequired\. [^\n]*approve each potentially mutating[^\n]*Shell execution requires host approval/);
+  assert.match(required, /ORION TURN CONTEXT[^]*TOOL APPROVAL\nrequired\. [^\n]*approve each potentially mutating[^\n]*Shell execution requires host approval/);
   assert(!required.includes("Run commands autonomously"));
-  assert.match(request("autonomous (no host confirmation)"), /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nautonomous [^\n]*Run commands autonomously/);
+  assert.match(request("autonomous (no host confirmation)"), /ORION TURN CONTEXT[^]*TOOL APPROVAL\nautonomous [^\n]*Run commands autonomously/);
 });
 
 test("buildRequestMessages only restructures the static preamble into a cacheable content block when PROMPT_CACHING is on", () => {
@@ -719,9 +719,9 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   const system = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now } });
   assert.deepEqual(system.map((message) => message.role), ["system", "user"]);
   assert.equal(typeof system[0].content, "string");
-  assert.match(system[0].content, /^WINGMAN LOCAL CLIENT CONTEXT/);
+  assert.match(system[0].content, /^ORION LOCAL CLIENT CONTEXT/);
   assert.doesNotMatch(system[0].content, /Current local time/);
-  assert.match(system[1].content, /^\[User message\]\nhello\n\nWINGMAN TURN CONTEXT/);
+  assert.match(system[1].content, /^\[User message\]\nhello\n\nORION TURN CONTEXT/);
   const systemCached = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: true, turnState: { now } });
   assert.deepEqual(systemCached[0].content, [{ type: "text", text: system[0].content, cache_control: { type: "ephemeral" } }]);
   assert.deepEqual(systemCached[1], system[1]);
@@ -733,8 +733,8 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   assert.equal(withoutCaching.length, 1);
   const current = withoutCaching[0];
   assert.equal(typeof current.content, "string");
-  assert.match(current.content, /^WINGMAN LOCAL CLIENT CONTEXT/);
-  assert.match(current.content, /\[User message\]\nhello\n\nWINGMAN TURN CONTEXT/);
+  assert.match(current.content, /^ORION LOCAL CLIENT CONTEXT/);
+  assert.match(current.content, /\[User message\]\nhello\n\nORION TURN CONTEXT/);
   assert.match(current.content, /Current local time: .*2026/);
 
   // Explicitly passing false must produce the exact same request shape as
@@ -748,7 +748,7 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   assert.equal(cachedCurrent.content.length, 2);
   assert.deepEqual(Object.keys(cachedCurrent.content[0]).sort(), ["cache_control", "text", "type"]);
   assert.deepEqual(cachedCurrent.content[0].cache_control, { type: "ephemeral" });
-  assert.match(cachedCurrent.content[0].text, /WINGMAN LOCAL CLIENT CONTEXT/);
+  assert.match(cachedCurrent.content[0].text, /ORION LOCAL CLIENT CONTEXT/);
   assert.doesNotMatch(cachedCurrent.content[0].text, /Current local time/);
   assert.equal(cachedCurrent.content[1].type, "text");
   assert.equal(cachedCurrent.content[1].cache_control, undefined);
@@ -1482,7 +1482,7 @@ test("agent compacts completed turns before the next provider request and preser
   config(`MAX_CONTEXT_CHARS=${compactBudget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n`);
   await agent.submit("Continue verification");
   assert.equal(count, 3);
-  assert(agent.conversation[0].content.startsWith("WINGMAN CONVERSATION SUMMARY"));
+  assert(agent.conversation[0].content.startsWith("ORION CONVERSATION SUMMARY"));
   assert(ui.events.some((e) => String(e[1]).startsWith("Context compacted (deterministic summary):")));
 });
 
@@ -1691,7 +1691,7 @@ test("bridge requests share central approval and serialized bounded results", as
   }, [custom("mutation", () => { ran++; return { action: "fixture complete" }; })]);
   await agent.submit("bridge fixture");
   assert.equal(ran, 1); assert(ui.events.some((e) => e[0] === "approval"));
-  assert(agent.conversation.some((m) => m.content?.startsWith("WINGMAN HOST RESULT")));
+  assert(agent.conversation.some((m) => m.content?.startsWith("ORION HOST RESULT")));
 });
 
 test("a bridge note followed by a batch of requests runs them and sends alternating roles", async () => {
@@ -1722,8 +1722,8 @@ test("a repeated read-only result is flagged once before the third repeat stops 
   await agent.submit("read it");
   const results = agent.conversation.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
   assert.equal(reads, 3);
-  assert.equal(results[0].wingman_note, undefined);
-  assert.match(results[1].wingman_note, /already returned this same result/);
+  assert.equal(results[0].orion_note, undefined);
+  assert.match(results[1].orion_note, /already returned this same result/);
   assert.equal(requests, 3, "the third identical result still stops the request");
 });
 
@@ -1746,8 +1746,8 @@ test("a bridge refusal for lack of local access is clarified once and the task c
 
   assert.equal(ran, 1);
   assert.equal(sent.length, 3);
-  assert.match(JSON.stringify(sent[1]), /WINGMAN CLIENT NOTE/);
-  assert.match(JSON.stringify(sent[0]), /request TO THE USER-OPERATED WINGMAN CLIENT/);
+  assert.match(JSON.stringify(sent[1]), /ORION CLIENT NOTE/);
+  assert.match(JSON.stringify(sent[0]), /request TO THE USER-OPERATED ORION CLIENT/);
   assert.doesNotMatch(JSON.stringify(sent[0]), /You remain a cloud service/);
   assert.match(JSON.stringify(sent[0].at(-1)), /you do not need direct access/);
   assert(ui.events.some((e) => e[0] === "activity" && /no local access/.test(e[1])));
@@ -1779,7 +1779,7 @@ test("a malformed bridge batch self-corrects within the same turn instead of sto
   assert.equal(requests, 2, "the model gets a second round in the same turn");
   assert.equal(readerRan, 0); assert.equal(mutatorRan, 0, "nothing executed from the rejected batch");
   assert(!ui.events.some((e) => e[1] === "ERROR"), "the turn does not abort");
-  assert(agent.conversation.some((m) => m.role === "user" && m.content?.startsWith("WINGMAN HOST PROTOCOL ERROR")));
+  assert(agent.conversation.some((m) => m.role === "user" && m.content?.startsWith("ORION HOST PROTOCOL ERROR")));
   assert(agent.conversation.some((m) => m.role === "assistant" && m.content === "all done"));
 });
 
@@ -2151,7 +2151,7 @@ test("an update_plan call after an edit still gets the read-back follow-up", asy
   const { agent } = await agentWith(async (messages) => {
     const text = JSON.stringify(messages);
     // The learning loop's own review after the task is not part of it.
-    if (text.includes("WINGMAN LEARNING REVIEW")) return final("{}");
+    if (text.includes("ORION LEARNING REVIEW")) return final("{}");
     requests++;
     if (text.includes("one bounded follow-up")) offered = true;
     if (requests === 1) return callWith("edit_file", { path: target, old_str: "", new_str: "x" }, "e1");
@@ -2206,7 +2206,7 @@ test("a long task whose call arguments outgrow the budget summarizes its oldest 
   assert(ui.events.some((event) => event[0] === "activity" && /^Summarized \d+ earlier messages of the current task/.test(String(event[1]))));
   const history = agent.sessionSnapshot().messages;
   assert.equal(history[0].content, "write forty long notes");
-  assert.match(String(history[1].content), /^WINGMAN CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task/);
+  assert.match(String(history[1].content), /^ORION CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task/);
   // Every call still has its result.
   const callIds = history.filter((message) => message.role === "assistant").flatMap((message) => (message.tool_calls ?? []).map((call) => call.id));
   const resultIds = history.filter((message) => message.role === "tool").map((message) => message.tool_call_id);

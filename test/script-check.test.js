@@ -187,7 +187,7 @@ test("& $v with a name the script builds, aliases, default parameters and shadow
     assert.ok((await found(command)).includes("Redefines commands or their defaults"), command);
   }
   for (const command of ["& $exe --version", "$exe = 'C:\\Program Files\\Git\\cmd\\git.exe'; & $exe status",
-    "foreach ($t in 'git', 'node') { & $t --version }", "function Get-WingmanFixtureSize { 1 }; Get-WingmanFixtureSize",
+    "foreach ($t in 'git', 'node') { & $t --version }", "function Get-OrionFixtureSize { 1 }; Get-OrionFixtureSize",
     "$exe = 'C:\\tools\\x.exe'; if (Test-Path $exe) { & $exe }"]) {
     assert.deepEqual(await found(command), [], command);
   }
@@ -531,13 +531,13 @@ test("the parse worker is started without the provider's API keys", async () => 
 test("the worker describes a module's command without importing (running) the module", windowsOnly, async () => {
   const modules = join(fixture, "modules");
   const marker = join(fixture, "module-ran.txt");
-  mkdirSync(join(modules, "WingmanProbe"), { recursive: true });
-  writeFileSync(join(modules, "WingmanProbe", "WingmanProbe.psm1"), [
+  mkdirSync(join(modules, "OrionProbe"), { recursive: true });
+  writeFileSync(join(modules, "OrionProbe", "OrionProbe.psm1"), [
     `Set-Content -LiteralPath '${marker}' -Value ran`,
-    "function Invoke-WingmanProbe { [CmdletBinding(SupportsShouldProcess)] param([string]$X) }",
-    "function Get-WingmanProbe { [CmdletBinding()] param() }",
-    "Set-Alias -Name iwp -Value Invoke-WingmanProbe",
-    "Export-ModuleMember -Function Invoke-WingmanProbe, Get-WingmanProbe -Alias iwp",
+    "function Invoke-OrionProbe { [CmdletBinding(SupportsShouldProcess)] param([string]$X) }",
+    "function Get-OrionProbe { [CmdletBinding()] param() }",
+    "Set-Alias -Name iwp -Value Invoke-OrionProbe",
+    "Export-ModuleMember -Function Invoke-OrionProbe, Get-OrionProbe -Alias iwp",
   ].join("\r\n"));
   const savedModulePath = process.env.PSModulePath;
   process.env.PSModulePath = `${modules};${savedModulePath}`;
@@ -545,18 +545,18 @@ test("the worker describes a module's command without importing (running) the mo
   // old module path, and PowerShell keeps what it found: start a new one.
   disposeScriptCheck();
   try {
-    const parsed = await parsePowerShell("Invoke-WingmanProbe -X 1; iwp; Get-WingmanProbe; Get-ChildItem; Set-Content x y; whoami", { resolveTypes: true, readOnly: true, timeoutMs: 60_000 });
+    const parsed = await parsePowerShell("Invoke-OrionProbe -X 1; iwp; Get-OrionProbe; Get-ChildItem; Set-Content x y; whoami", { resolveTypes: true, readOnly: true, timeoutMs: 60_000 });
     assert.equal(parsed.ok, true);
     const byName = Object.fromEntries(parsed.commands.map((command) => [command.name, command]));
-    assert.equal(byName["Invoke-WingmanProbe"].kind, "function");
-    assert.equal(byName["Invoke-WingmanProbe"].whatif, true, "-WhatIf is read by parsing the module, not importing it");
+    assert.equal(byName["Invoke-OrionProbe"].kind, "function");
+    assert.equal(byName["Invoke-OrionProbe"].whatif, true, "-WhatIf is read by parsing the module, not importing it");
     // An alias a module exports names no target until the module is imported:
     // Windows PowerShell 5.1 finds it in the .psm1 and describes it as a
     // command; PowerShell 7 does not see it at all (unknown, so refused as
     // read-only). Either way it conservatively has no -WhatIf.
     assert.equal(byName.iwp.kind, parsed.parser === "7" ? "unknown" : "cmdlet");
     assert.equal(byName.iwp.whatif, false);
-    assert.equal(byName["Get-WingmanProbe"].whatif, false);
+    assert.equal(byName["Get-OrionProbe"].whatif, false);
     assert.equal(byName["Get-ChildItem"].kind, "cmdlet");
     assert.equal(byName["Set-Content"].whatif, true, "built-in modules still answer -WhatIf");
     assert.equal(byName.whoami.kind, "application");
@@ -705,7 +705,7 @@ test("check_script reads a UTF-16 script in its own encoding and refuses bytes t
   await assert.rejects(checkScript({ path: join(dir, "no-bom.ps1") }), /is not readable text/);
 });
 
-test("check_script refuses Wingman's private files and resolves relative paths in the chat's folder", async () => {
+test("check_script refuses Orion's private files and resolves relative paths in the chat's folder", async () => {
   const { PROVIDERS_PATH } = await import("../src/constants.js");
   const { runInWorkspace } = await import("../src/workspace.js");
   mkdirSync(CONFIG_DIR, { recursive: true });
@@ -720,7 +720,7 @@ test("check_script refuses Wingman's private files and resolves relative paths i
     if (!hadConfig) rmSync(CONFIG_PATH);
     rmSync(PROVIDERS_PATH);
   }
-  // A chat with its own folder: the name is looked up there, not where Wingman was started.
+  // A chat with its own folder: the name is looked up there, not where Orion was started.
   const chatFolder = join(fixture, "chat-folder");
   mkdirSync(chatFolder);
   await assert.rejects(runInWorkspace({ directory: chatFolder }, () => checkScript({ path: "deploy.ps1" })),

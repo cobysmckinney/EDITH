@@ -1,4 +1,4 @@
-// The store layer: one way for every small file Wingman keeps in ~/.edith to
+// The store layer: one way for every small file Orion keeps in ~/.edith to
 // be read, changed and replaced, so a damaged file is handled the same
 // everywhere and two processes changing one file never lose a change.
 //
@@ -25,7 +25,7 @@
 // A missing file is never "damaged": it reads as empty, and a .bak is not
 // brought back, since the user may have removed the file on purpose.
 //
-// Files stay readable by older Wingman releases (a beta user who switches
+// Files stay readable by older Orion releases (a beta user who switches
 // back to stable runs older code on newer data): the file keeps its name and
 // format, and the copies' names (.bak, .unreadable-<time>, .lock) are ones
 // no store lists or reads. Writers keep top-level fields they do not know.

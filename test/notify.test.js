@@ -1,6 +1,6 @@
 // Windows notifications (src/notify.js): Electron's in the desktop app under
 // PowerShell 7, Windows PowerShell 5.1's WinRT toast only when 5.1 is the
-// PowerShell Wingman uses, and otherwise a clear "unavailable" with nothing
+// PowerShell Orion uses, and otherwise a clear "unavailable" with nothing
 // started. Stand-ins replace Electron and PowerShell.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -57,12 +57,12 @@ test("in Electron under PowerShell 7 the notification is Electron's, and a failu
 test("with Windows PowerShell 5.1 the WinRT toast script runs, its text carried as base64", async () => {
   const calls = [];
   const runScript = async (script, timeoutMs) => { calls.push({ script, timeoutMs }); return { stdout: "ok\r\n" }; };
-  const result = await notifyExecute({ title: "Wingman", message: "Hello $(calc)" }, {}, { platform: "win32", notifier: "powershell", runScript });
-  assert.deepEqual(result, { ok: true, title: "Wingman", message: "Hello $(calc)" });
+  const result = await notifyExecute({ title: "Orion", message: "Hello $(calc)" }, {}, { platform: "win32", notifier: "powershell", runScript });
+  assert.deepEqual(result, { ok: true, title: "Orion", message: "Hello $(calc)" });
   assert.equal(calls.length, 1);
   assert.ok(calls[0].timeoutMs >= 20_000, "room for a slow PowerShell start");
   assert.doesNotMatch(calls[0].script, /calc/);
-  assert.equal(calls[0].script, toastScript("Wingman", "Hello $(calc)"));
+  assert.equal(calls[0].script, toastScript("Orion", "Hello $(calc)"));
   assert.match(calls[0].script, /ContentType=WindowsRuntime/);
 
   const silent = await notifyExecute({ message: "x" }, {}, { platform: "win32", notifier: "powershell", runScript: async () => ({ stdout: "" }) });

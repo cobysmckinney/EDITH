@@ -54,7 +54,7 @@ export default [
     params: [arg('name', v.string({ max: 240 })), arg('view', v.oneOf('contents', 'file'))],
     invalid: 'Invalid debug pack.',
   }),
-  // "Wingman closed unexpectedly": the notice ({ at, pack, restored } or null) and closing it.
+  // "Orion closed unexpectedly": the notice ({ at, pack, restored } or null) and closing it.
   // Takes no arguments.
   method('uncleanExit.notice', 'unclean-exit', {
     doc: {

@@ -38,11 +38,11 @@ export function startDriver() {
     try {
       if (!await until(() => document.querySelector('.app-shell') && !document.querySelector('.splash, dialog[open]'))) return;
       // Keep earlier examples and drafts available in History. The sample
-      // request belongs to Wingman even when a visitor has opened a bot.
+      // request belongs to Orion even when a visitor has opened a bot.
       const current = document.getElementById('input');
       if (!current || current.disabled || current.value || document.querySelector('#messages .turn') ||
           !document.querySelector('[data-bot-id=main].selected')) {
-        const { id } = await window.wingman.chats.create();
+        const { id } = await window.orion.chats.create();
         if (!await until(() => composerReady() && document.querySelector(`[data-chat-id="${id}"].selected`))) return;
       }
       const input = document.getElementById('input');

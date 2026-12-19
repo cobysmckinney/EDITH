@@ -12,7 +12,7 @@ import { browserObservation } from "../src/features/browser.js";
 import { latestImageOnly } from "../src/agent/request-builder.js";
 import { imageMessageForFile } from "../src/agent-tools.js";
 
-const folder = mkdtempSync(join(tmpdir(), "wingman-observations-"));
+const folder = mkdtempSync(join(tmpdir(), "orion-observations-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
 const OLD = 3_000;
@@ -138,10 +138,10 @@ test("bridge results are stubbed after their header", () => {
   const items = [{ role: "user", content: "Look at the form" }];
   for (let index = 0; index < 2; index++) {
     items.push({ role: "assistant", content: "```tool_call\n{}\n```" });
-    items.push({ role: "user", content: `WINGMAN HOST RESULT\nRequested operation: browser\nArguments: {"operation":"snapshot","tab":"t1"}\nResult: ${result(index)}` });
+    items.push({ role: "user", content: `ORION HOST RESULT\nRequested operation: browser\nArguments: {"operation":"snapshot","tab":"t1"}\nResult: ${result(index)}` });
   }
   const sent = stubStaleObservations(items, 0, { key, mode: "when-superseded", oldResultChars: OLD });
-  assert.match(sent[2].content, /^WINGMAN HOST RESULT\nRequested operation: browser\nArguments: .*\nResult: \{"ok":true,"tab":"t1"/);
+  assert.match(sent[2].content, /^ORION HOST RESULT\nRequested operation: browser\nArguments: .*\nResult: \{"ok":true,"tab":"t1"/);
   assert.match(sent[2].content, /"superseded":"Superseded: a newer look at browser tab t1 outline comes later/);
   assert.equal(sent[4], items[4]);
 });

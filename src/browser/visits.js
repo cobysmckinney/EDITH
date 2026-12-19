@@ -1,10 +1,10 @@
-// Wingman's own list of pages visited in its browser (#848), for the
+// Orion's own list of pages visited in its browser (#848), for the
 // Library's History and the address bar's suggestions. It is kept in its own
 // small file beside the bookmarks, ~/.edith/browser-visits.json, built from
 // the browser's navigation events (src/desktop/browser-view.js): never read
 // from the browser profile's stored site data. It holds addresses (without
 // credentials or the part after #), titles, when, who browsed there (the user
-// or Wingman) and the chat's id, nothing of a page's content.
+// or Orion) and the chat's id, nothing of a page's content.
 //
 // Visits older than 90 days are dropped, and the file goes with "Clear
 // browsing data". The list is the user's: it is never put in diagnostics or

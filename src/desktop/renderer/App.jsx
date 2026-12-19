@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { CloseButton } from './Icons.jsx';
-import { botForShortcut, wingman } from './bots-view.js';
+import { botForShortcut, orion } from './bots-view.js';
 import { Sidebar, SidebarOpenerContext } from './Sidebar.jsx';
 import { ChatView } from './ChatView.jsx';
 import { SectionPage } from './SectionPage.jsx';
@@ -38,15 +38,15 @@ import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 // is where is useWorkspaceLayout's (workspace-layout.js), what a page opens on
 // is usePageRequests' (page-requests.js), and what is done with chats is
 // useChatHandlers' (chat-actions.js); this puts them together.
-const api = window.wingman;
+const api = window.orion;
 const NO_ARTIFACTS = Object.freeze([]);
 
-// Wingman's browser: its page tabs and bookmarks, kept current by events
-// from the main process. onShow(requested) when Wingman opened a page
-// (requested: Wingman asks for the user); the window decides where it shows.
+// Orion's browser: its page tabs and bookmarks, kept current by events
+// from the main process. onShow(requested) when Orion opened a page
+// (requested: Orion asks for the user); the window decides where it shows.
 function useBrowserPanel(onShow) {
   const [view, setView] = useState(EMPTY_BROWSER_VIEW);
-  // The pages saved for later, by the user in the panel or by Wingman.
+  // The pages saved for later, by the user in the panel or by Orion.
   const [bookmarks, setBookmarks] = useState([]);
   const [focusAddress, setFocusAddress] = useState(0);
   // A browser key pressed in a page ({ action, count }) and the latest find result.
@@ -150,7 +150,7 @@ function useWindowPreferences() {
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
-    <span>{notice.byWingman ? <>Wingman marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
+    <span>{notice.byOrion ? <>Orion marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
     <Button id="done-undo" variant="text" small onClick={onUndo}>Undo</Button>
     <CloseButton label="Dismiss" onClick={onDismiss} />
   </div>;
@@ -201,7 +201,7 @@ export function App() {
   const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ store, storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
-  const openMain = useCallback(() => handlers.openBot(wingman.id), []);
+  const openMain = useCallback(() => handlers.openBot(orion.id), []);
   const windowPreferences = useWindowPreferences();
   // Models whose context window is not known, for Settings, AI model (#742); a
   // new list only when the models change.
@@ -295,8 +295,8 @@ export function App() {
       default: break;
     }
   });
-  // Wingman marked a chat Done: the notice offers Undo (#748).
-  useEffect(() => { if (store.doneByWingman) handlers.showDoneByWingman(store.doneByWingman); }, [store.doneByWingman]);
+  // Orion marked a chat Done: the notice offers Undo (#748).
+  useEffect(() => { if (store.doneByOrion) handlers.showDoneByOrion(store.doneByOrion); }, [store.doneByOrion]);
   // Leaving the chat for a page (Settings, History, ...) counts as leaving it.
   useEffect(() => { api.chats.inView?.(page === 'chat')?.catch?.(() => {}); }, [page]);
   const activity = useMemo(() => {
@@ -326,13 +326,13 @@ export function App() {
   const artifactCount = chat?.artifacts.length ?? 0;
   // The panel's head: one object per change, so the memoized panels keep still.
   const rdpShown = panelShown && layout.panel.kind === 'rdp';
-  const botName = shownBot?.name ?? wingman.name;
+  const botName = shownBot?.name ?? orion.name;
   const ownBrowser = shownBot?.computer?.ownBrowser === true;
   const panelHead = useMemo(() => ({ rdp, rdpActive, botName, ownBrowser, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
     onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, botName, ownBrowser, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
-  // "Ask Wingman" in the browser's suggestions: the text goes to the shown
+  // "Ask Orion" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
-  const askWingman = useStableCallback(text => {
+  const askOrion = useStableCallback(text => {
     requests.compose(text, { append: true });
     if (browserSolo) showChatInView(null);
   });
@@ -386,8 +386,8 @@ export function App() {
             : <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
               {launched
                 ? <><p className="page-note">Choose a bot to get started.</p>
-                  <Button variant="primary" small onClick={openMain}>Open Wingman</Button></>
-                : <p className="page-note">Starting Wingman…</p>}
+                  <Button variant="primary" small onClick={openMain}>Open Orion</Button></>
+                : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
@@ -399,9 +399,9 @@ export function App() {
           </ErrorBoundary>
         </div>
         {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
-          shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askWingman} onError={report} /></ErrorBoundary>}
+          shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
         {rdpShown && <ErrorBoundary key={selectedId} area="remote-desktop"><RemoteDesktopPanel head={panelHead} chatId={selectedId}
-          view={rdpView} onAsk={askWingman} onError={report} refresh={refresh} /></ErrorBoundary>}
+          view={rdpView} onAsk={askOrion} onError={report} refresh={refresh} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
           artifact={layout.artifact} artifacts={chat?.artifacts ?? NO_ARTIFACTS} head={panelHead} onPick={pickArtifact}
           onOpenLink={openArtifactLink} onError={report} /></ErrorBoundary>}
@@ -419,7 +419,7 @@ export function App() {
 }
 
 // The window while first-run setup is shown (#755): only its screens, with no
-// sidebar or chat behind them, and the splash while Wingman starts.
+// sidebar or chat behind them, and the splash while Orion starts.
 function FirstRunWindow({ firstRun, providers, onProvidersChanged, launched, version, onSplashGone }) {
   return <ErrorBoundary area="setup">
     <FirstRun providers={providers} onProvidersChanged={onProvidersChanged} onFinish={firstRun.finish} onUseSettings={firstRun.openSettings} />

@@ -62,7 +62,7 @@ function plainText(content) {
   }).join("\n");
 }
 
-// Roles and text only: tool calls travel as text through Wingman's bridge.
+// Roles and text only: tool calls travel as text through Orion's bridge.
 function textHistory(messages) {
   if (!Array.isArray(messages) || !messages.length) throw new Error("Envision takes at least one message.");
   return Array.from(messages, (message) => {
@@ -113,7 +113,7 @@ function shortenText(content, bytes) {
 }
 
 // Fits the conversation within the query's limits: 128 messages, a 256 KiB
-// userMessage and a 512 KiB body. Wingman's request budget
+// userMessage and a 512 KiB body. Orion's request budget
 // (src/context-window.js) keeps requests well inside them, so this is the
 // last step before sending. Leading system messages and the final message
 // stay. The oldest messages between them go first, so the kept turns start
@@ -167,7 +167,7 @@ export function envisionBody(messages, modelChoice) {
   return envisionRequest(messages, modelChoice).body;
 }
 
-// Envision reports no token usage. Wingman estimates it from the text at
+// Envision reports no token usage. Orion estimates it from the text at
 // about four characters a token and marks it estimated, so it never
 // calibrates the request budget (src/usage.js).
 const CHARS_PER_TOKEN = 4;

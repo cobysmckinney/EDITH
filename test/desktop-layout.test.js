@@ -117,7 +117,7 @@ test("History joins live work to saved aliases and keeps unsaved drafts and requ
   assert.equal(rows.filter(item => item.workId === A).length, 1, "a manual save and recovery copy share one entry");
   assert.equal(groups[4].items[0].workId, null, "reopen a finished session through the normal resume path");
   assert.equal(groups[4].items[0].place, "Done automatically after idle days");
-  assert.equal(rows.length, 6, "an untouched blank Wingman session adds no row");
+  assert.equal(rows.length, 6, "an untouched blank Orion session adds no row");
   const unsent = historyRows(saved, list, [{ id: "inbox" }], id => id === D && { text: "Append to finished work" });
   assert.equal(unsent.find(row => row.workId === D).group, "Drafts", "a draft after Done stays reachable");
 });
@@ -127,7 +127,7 @@ test("History matches a manual save even when recovery is off and its record id 
   const saved = [{ id: "manual", ids: ["manual"], conversationId: "work1" }];
   const rows = historyRows(saved, [live], []);
   assert.deepEqual(rows.map(({ id, workId, title }) => [id, workId, title]), [["manual", A, "A label"]]);
-  assert.equal(historyRows([], [{ ...live, active: true }], []).length, 0, "removing a save leaves the current messages on Wingman");
+  assert.equal(historyRows([], [{ ...live, active: true }], []).length, 0, "removing a save leaves the current messages on Orion");
   assert.equal(historyRows([], [live], [])[0].title, live.title, "unsaved work is reachable once it leaves the foreground");
 });
 

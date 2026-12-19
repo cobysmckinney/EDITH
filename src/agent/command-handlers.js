@@ -130,14 +130,14 @@ export function installCommandHandlers(ctx) {
     if (machinePolicy().disableScheduledRuns) return SCHEDULE_BLOCKED;
     if (status.blocked) return `Scheduling is blocked: ${status.reason ?? `the scheduler lock at ${DATA_DIR_LABEL}/scheduler.lock could not be checked.`}`;
     return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
-      : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";
+      : "No scheduler is running; tasks run while Orion is open or `npm start scheduler` runs.";
   }
 
   // A damaged schedule.json that was set aside (#778): one line before the list.
   function scheduleFileText() {
     let notice = null;
     try { notice = scheduleFileNotice(); } catch { /* nothing to say */ }
-    return notice ? "The scheduled tasks file could not be read, so Wingman carried on from its last good copy. " +
+    return notice ? "The scheduled tasks file could not be read, so Orion carried on from its last good copy. " +
       `The damaged file is kept as ${notice.kept} in ${DATA_DIR_LABEL}.\n\n` : "";
   }
 
@@ -147,7 +147,7 @@ export function installCommandHandlers(ctx) {
     try { jobs = readJobs(); }
     catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
     const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
-      : "No scheduled tasks. Ask Wingman to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
+      : "No scheduled tasks. Ask Orion to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
     return `${scheduleFileText()}${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
@@ -216,7 +216,7 @@ export function installCommandHandlers(ctx) {
     const packs = listDebugPacks().slice(0, 10);
     const listing = packs.length
       ? packs.map((pack) => `${pack.modified}  ${pack.trigger}${pack.kind ? ` (${pack.kind})` : ""}\n  ${pack.path}`).join("\n")
-      : "No debug packs yet. Wingman saves one automatically whenever something goes wrong.";
+      : "No debug packs yet. Orion saves one automatically whenever something goes wrong.";
     return display("Debug", `${listing}\n\nDebug packs: ${DEBUG_DIR}\nEvent log: ${LOG_DIR}\n/debug save takes a snapshot now.`);
   }
 
@@ -322,7 +322,7 @@ export function installCommandHandlers(ctx) {
           saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
           ctx.refreshGuidance();
         } else if (choice === "agents_path") {
-          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nWingman reads this file before every request when AGENTS is enabled.`);
+          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nOrion reads this file before every request when AGENTS is enabled.`);
         } else if (choice === "legacy_import") {
           const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
           if (existsSync(agentsPath)) {
@@ -358,12 +358,12 @@ export function installCommandHandlers(ctx) {
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
       `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Wingman's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "Orion's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
       "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
       "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
-      "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
-      "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
+      "orion: tool_name({JSON}) requests, and Orion executes them locally.\n\n" +
+      "Native mode: Orion sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
     );
   }
@@ -398,7 +398,7 @@ export function installCommandHandlers(ctx) {
     const definitions = probeDefinitions();
     // Laid out as this chat's requests are, without cache markers.
     const profile = ctx.requestProfile(mode, { ...tunables, promptCaching: false });
-    // The probe's history, fitted to the budget, in Wingman's request format.
+    // The probe's history, fitted to the budget, in Orion's request format.
     const probeMessages = (history, tools) => {
       const build = (items) => buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
         categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
@@ -429,7 +429,7 @@ export function installCommandHandlers(ctx) {
     if (!probe.ok) {
       throw new Error("The listing worked, but the tool-result round trip did not return final text.");
     }
-    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Wingman listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
+    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, Orion listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
   async function authorSkillCommand(argument, current, files) {
@@ -445,7 +445,7 @@ export function installCommandHandlers(ctx) {
     const skillPath = join(SKILLS_DIR, `${name}.md`);
 
     const seedMessage =
-      `I want to teach Wingman a new reusable skill named "${name}", to be saved at ${skillPath}.` +
+      `I want to teach Orion a new reusable skill named "${name}", to be saved at ${skillPath}.` +
       (description ? ` Here is my first description of the task:\n\n${description}\n\n` : "\n\n") +
       "Interview me conversationally before writing anything: ask focused follow-up questions, " +
       "a couple at a time, about the exact goal, the concrete steps, which applications or " +
@@ -457,10 +457,10 @@ export function installCommandHandlers(ctx) {
       "without asking first. Do not write " +
       "the skill file until you are confident you understand the whole task and I've confirmed it. " +
       "When ready, write a generalized, step-by-step skill (not a one-time transcript) in the same " +
-      "structure as Wingman's built-in workflows: a title, a first paragraph saying what it does " +
-      "(Wingman shows it in the skill index), then When to use (with Don't use for), Before starting " +
+      "structure as Orion's built-in workflows: a title, a first paragraph saying what it does " +
+      "(Orion shows it in the skill index), then When to use (with Don't use for), Before starting " +
       "(inputs and what I authorize), a numbered Procedure where each step ends with how to tell " +
-      "it is done, Pitfalls, Report, and Verification. Name Wingman's real tools, keep it under " +
+      "it is done, Pitfalls, Report, and Verification. Name Orion's real tools, keep it under " +
       `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
       "me the result and ask if it looks right.";
 
@@ -477,7 +477,7 @@ export function installCommandHandlers(ctx) {
 
   // /learn <source>: an ordinary turn whose message is what the user typed.
   // The standards for reading the source and writing its skills travel in
-  // WINGMAN TURN CONTEXT while the task runs (src/learning/from-source.js).
+  // ORION TURN CONTEXT while the task runs (src/learning/from-source.js).
   async function learnCommand(source, current, files) {
     ctx.skillAuthoringName = "";
     ctx.skillLearning = null;

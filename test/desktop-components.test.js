@@ -82,8 +82,8 @@ const described = { ...prompt, id: 95, reason: "You asked to clear out last year
 
 test("a described approval leads with What, Where, Undo and Why, and keeps the exact command in view when risky", () => {
   const html = markup(PromptCard, { prompt: described, onAnswer: NOOP, onCredential: NOOP });
-  assert.match(html, /<h2 id="prompt-title">Wingman wants to delete files<\/h2>/, "the headline is Wingman's, not the model's");
-  assert.match(html, /<dl id="approval-effect" class="approval-effect" aria-label="What will happen"><dt>What<\/dt><dd>Delete every item matching &quot;2024-\*&quot; and everything in them \(3 found\)<\/dd><dt>Where<\/dt><dd>C:\\Users\\alex\\builds<\/dd><dt>Undo<\/dt><dd class="undo-no">Cannot be undone: deleted files skip the Recycle Bin<\/dd><dt>Why<\/dt><dd class="approval-why">&quot;You asked to clear out last year&#x27;s builds.&quot;<small>Wingman&#x27;s own explanation<\/small><\/dd><\/dl>/);
+  assert.match(html, /<h2 id="prompt-title">Orion wants to delete files<\/h2>/, "the headline is Orion's, not the model's");
+  assert.match(html, /<dl id="approval-effect" class="approval-effect" aria-label="What will happen"><dt>What<\/dt><dd>Delete every item matching &quot;2024-\*&quot; and everything in them \(3 found\)<\/dd><dt>Where<\/dt><dd>C:\\Users\\alex\\builds<\/dd><dt>Undo<\/dt><dd class="undo-no">Cannot be undone: deleted files skip the Recycle Bin<\/dd><dt>Why<\/dt><dd class="approval-why">&quot;You asked to clear out last year&#x27;s builds.&quot;<small>Orion&#x27;s own explanation<\/small><\/dd><\/dl>/);
   assert.match(html, /<div class="approval-exact"><div class="approval-exact-label">Exact command<\/div><pre id="prompt-label" class="prompt-details">[^<]*Remove-Item -Recurse -Force/);
   assert.match(html, /<button id="cancel" type="button" class="primary-button">Don&#x27;t allow<\/button>/, "Deny still has the focus on risky prompts");
   assert.match(html, /aria-disabled="true">Allow once<\/button>/, "and Allow once still waits out the arming delay");
@@ -93,7 +93,7 @@ test("a described approval leads with What, Where, Undo and Why, and keeps the e
   // A routine change: the request goes under Details.
   const routine = markup(PromptCard, { prompt: { id: 96, kind: "confirm", tool: "edit_file", label: "edit_file: notes.txt\n+ hello", allowAlways: true, alwaysScope: "edits in C:\\work",
     effect: { kind: "create_file", what: 'Create the file "notes.txt"', where: "C:\\work", undo: "Can be undone: delete the file", undoable: "yes" } }, onAnswer: NOOP });
-  assert.match(routine, /<h2 id="prompt-title">Wingman wants to create a file<\/h2>/);
+  assert.match(routine, /<h2 id="prompt-title">Orion wants to create a file<\/h2>/);
   assert.doesNotMatch(routine, /class="approval-exact"/);
   assert.match(routine, /<details class="approval-more"><summary>Details<\/summary><div class="approval-exact-label">Exact request<\/div><pre id="prompt-label" class="prompt-details">edit_file: notes.txt/);
   assert.match(routine, /<button id="cancel" type="button" class="outline-button">Don&#x27;t allow<\/button>/);
@@ -107,8 +107,8 @@ test("a described approval leads with What, Where, Undo and Why, and keeps the e
 
 test("a plan approval explicitly limits the change to this session", () => {
   const html = markup(PromptCard, { prompt: { id: 98, kind: "confirm", plan: true, planText: "1. Read the invoices\n2. Rename them" }, onAnswer: NOOP });
-  assert.match(html, /<h2 id="prompt-title">Wingman&#x27;s plan<\/h2>/);
-  assert.match(html, /Approval switches <strong>only this session<\/strong> to Works on its own\. Wingman will carry out the plan now\./);
+  assert.match(html, /<h2 id="prompt-title">Orion&#x27;s plan<\/h2>/);
+  assert.match(html, /Approval switches <strong>only this session<\/strong> to Works on its own\. Orion will carry out the plan now\./);
   assert.match(html, /<button id="cancel" type="button" class="outline-button">Change the plan<\/button>/);
   assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this session<\/button>/);
 });
@@ -123,7 +123,7 @@ test("an approval, a question and a credential request show the model's words as
     assert.doesNotMatch(html, /<img|<b>/, card.kind);
     assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/, card.kind);
   }
-  // A routine approval Wingman cannot describe keeps its description: Allow once is the primary button.
+  // A routine approval Orion cannot describe keeps its description: Allow once is the primary button.
   const routine = markup(PromptCard, { prompt: { id: 94, kind: "confirm", title: "Allow this action?", label: "Write notes.txt", tool: "write_file" }, onAnswer: NOOP });
   assert.match(routine, /<h2 id="prompt-title">Allow this action\?<\/h2>/);
   assert.match(routine, /<code class="prompt-tool">write_file<\/code>/);
@@ -138,7 +138,7 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   const base = { chatId: waiting.chatId, commands: [], onDraft: NOOP, onUnsent: NOOP, onSubmit: NOOP, onUpdate: NOOP, onSide: NOOP, onStop: NOOP, onError: NOOP,
     mode: "ask", onMode: NOOP };
   const idle = markup(Composer, { ...base, busy: false, waiting: false });
-  assert.match(idle, /<textarea id="input"[^>]* aria-label="Message Wingman"[^>]* placeholder="Message Wingman…"/);
+  assert.match(idle, /<textarea id="input"[^>]* aria-label="Message Orion"[^>]* placeholder="Message Orion…"/);
   assert.match(idle, /<button id="send" class="send-button" type="submit" aria-label="Send message" disabled="">/, "nothing typed: Send waits");
   assert.match(idle, /<button id="update-task"[^>]* hidden=""/);
   // Four controls under the box: attach (with its folder choice), the
@@ -146,7 +146,7 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   // menu, and the model picker; each has a name that does not rely on title.
   assert.match(idle, /<div class="composer-tools">/);
   assert.match(idle, /<button id="attach" type="button" class="icon-button" aria-haspopup="menu" aria-expanded="false" aria-label="Attach files or work in a folder"/);
-  assert.match(idle, /<button id="mode-chip" type="button" class="mode-chip mode-ask" aria-haspopup="menu" aria-expanded="false" aria-label="How much Wingman asks: Asks first"><svg[^]*?<\/svg>Asks first<svg/);
+  assert.match(idle, /<button id="mode-chip" type="button" class="mode-chip mode-ask" aria-haspopup="menu" aria-expanded="false" aria-label="How much Orion asks: Asks first"><svg[^]*?<\/svg>Asks first<svg/);
   assert.doesNotMatch(idle, /folder-chip/, "no folder chip until a folder is chosen");
   const inFolder = markup(Composer, { ...base, busy: false, waiting: false, folder: { ready: true, onPick: NOOP, onClear: NOOP, directory: "C:\\Users\\Ana\\Reports" } });
   assert.match(inFolder, /<span class="folder-chip"[^>]*>[^]*?<span class="folder-name">Reports<\/span><button id="folder-clear"[^>]* aria-label="Stop working in C:\\Users\\Ana\\Reports"/);
@@ -155,7 +155,7 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.deepEqual(MODES.map((mode) => `${mode.id}:${mode.label}:${mode.description}`),
     Object.entries(MODE_NAMES).map(([id, { label, description }]) => `${id}:${label}:${description}`), "the chip uses the names Settings and /mode use");
   const done = markup(Composer, { ...base, busy: false, waiting: false, done: true });
-  assert.match(done, /placeholder="Message Wingman to continue…"/);
+  assert.match(done, /placeholder="Message Orion to continue…"/);
 
   const busy = markup(Composer, { ...base, busy: true, waiting: false, mode: "auto" });
   assert.match(busy, /aria-label="Follow up on the running task"/);
@@ -175,9 +175,9 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.equal(ANSWER_PLACEHOLDER, "Answer the request above");
   assert.match(asking, /<button id="send"[^>]* hidden=""/);
   assert.match(asking, /<button id="update-task"[^>]* hidden=""/);
-  // A chat another Wingman process is finishing waits too, without a card to answer.
+  // A chat another Orion process is finishing waits too, without a card to answer.
   const background = markup(Composer, { ...base, busy: true, waiting: true });
-  assert.match(background, /placeholder="Wingman is finishing this task in the background…" disabled=""/);
+  assert.match(background, /placeholder="Orion is finishing this task in the background…" disabled=""/);
   // A bot's chat names the bot; no mode chip without a mode.
   const bot = markup(Composer, { ...base, busy: false, waiting: false, mode: undefined, recipient: "Inbox bot" });
   assert.match(bot, /aria-label="Message Inbox bot"/);
@@ -199,7 +199,7 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.match(html, /<button id="new-bot"[^>]*aria-label="New bot"/);
   assert.doesNotMatch(html, /new-chat|chats-list|Other conversations|New conversation/);
   assert.match(html, /<li class="bot-item bot-attention selected" data-bot-id="main"/);
-  assert.match(html, /title="Wingman, Main bot, [^"]*Needs approval[^"]*"><svg class="bot-avatar face-waiting"/);
+  assert.match(html, /title="Orion, Main bot, [^"]*Needs approval[^"]*"><svg class="bot-avatar face-waiting"/);
   assert.equal(html.split('data-chat-id="' + waiting.chatId + '"').length, 2, "one entry point per bot");
   const main = { id: "active", title: "A different request", status: "idle" };
   const other = markup(Sidebar, { ...props, list: [main, ...list], selectedChatId: main.id });
@@ -244,7 +244,7 @@ test("the welcome screen and roster use the same current task results even when 
     const { mainBot } = botRoster({ bots: [] }, [{ id: "digest", newResults }]);
     return markup(Welcome, { mainBot, overview: { newResults: 9 }, onTasks: NOOP });
   };
-  assert.match(home(2), /New results<[^]*2 new reports · Wingman tasks/);
+  assert.match(home(2), /New results<[^]*2 new reports · Orion tasks/);
   assert.doesNotMatch(home(0), /New results/);
 });
 

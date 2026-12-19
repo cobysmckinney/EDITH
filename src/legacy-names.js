@@ -1,25 +1,13 @@
-// The EDITH names that stay, and why (#764). Wingman was called EDITH before
-// 5.5; everything people read now says Wingman, but installed copies, saved
-// data and other programs still depend on some of the old names. This module
-// is the list: a name below is kept on purpose. test/legacy-names.test.js
-// checks that each one is where its comment says, and freezes how often
-// src/ says "edith" outside comments, file by file, so a new use fails until
-// it is listed here or the count is raised on purpose. The request-budget
-// test checks that no request the model reads says EDITH but the data
-// folder's path.
+// Names that saved data, pins, scripts or installed releases depend on.
+// EDITH preceded Wingman, which preceded Orion. The UI and new requests
+// use Orion. test/legacy-names.test.js bounds the remaining uses.
 //
-// Pure, with no imports: the renderer bundles it too.
-//
-// Three kinds of name:
-// - KEPT: written under the old name for good. Changing it would break
-//   installed copies, pins, sign-ins or other people's scripts.
-// - DUAL_READ: read under both names; this release writes the Wingman one.
-// - WRITTEN_FOR_64: read under both names, but still written under the old
-//   one, because 6.4 reads it and a 27.1 copy can fall back to 6.4 (#826).
-//   The writer switches in the release after 27.1.
+// KEPT never changes. DUAL_READ and BEFORE_ORION let Orion read old data.
+// WRITTEN_FOR_64 also stays on disk until 6.4 is no longer a rollback
+// target (#826). Keep this module pure for the renderer.
 
 // Kept for good.
-export const KEPT = Object.freeze({
+export const KEPT = /* @__PURE__ */ Object.freeze({
   // Windows keys taskbar pins, notification settings and the Start Menu
   // shortcut that lets toasts show by it; all-users shortcuts are only
   // rewritten by an administrator (src/desktop/app-identity.js).
@@ -39,20 +27,16 @@ export const KEPT = Object.freeze({
   installerMark: "// EDITH installer",
   // The Linux applications-menu entry: its id is what docks pin.
   linuxMenuEntry: "edith.desktop",
-  // The terminal command people and their scripts type, beside `wingman`.
+  // The terminal command people and their scripts type, beside `orion`.
   terminalCommand: "edith",
-  // The line that marks the command script as Wingman's own, so an installer
+  // The line that marks the command script as our own, so an installer
   // replaces it and never a script of the same name it did not write;
-  // installers from 6.4 look for this exact line (scripts/install-wingman.ps1).
+  // installers from 6.4 look for this exact line (scripts/install-orion.ps1).
   terminalCommandMark: "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\\install-edith.ps1).",
-  // Settings and parent-to-child variables read as WINGMAN_X, then EDITH_X
-  // (src/env-names.js).
+  // Settings and child processes still understand the first prefix.
   environmentPrefix: "EDITH_",
-  // The data folder's old name. The folder is ~/.wingman; 27.1 moves it there
-  // at a host's start and leaves a junction (a symlink on macOS and Linux) at
-  // ~/.edith, through which 6.4 and paths saved under the old name still find
-  // it (#765, src/data-folder-move.js). A copy that cannot move yet keeps it
-  // (src/data-dir.js).
+  // 6.4 uses this path. A junction or symlink keeps it usable after
+  // the data moves. See data-dir.js and data-folder-move.js.
   dataFolder: ".edith",
   // The per-user desktop runtime folder: shortcuts, pins and the edith
   // command point at electron.exe inside it (src/desktop/launch.js).
@@ -64,25 +48,25 @@ export const KEPT = Object.freeze({
 
 // Markers saved conversations from before 5.5 carry; read forever
 // (src/agent/host-posts.js).
-export const PRE_5_5_MARKERS = Object.freeze(["MESSAGE PLACED BY EDITH, SHOWN AS: "]);
+export const PRE_5_5_MARKERS = /* @__PURE__ */ Object.freeze(["MESSAGE PLACED BY EDITH, SHOWN AS: "]);
 
-// Read under both names; written under the Wingman one.
+// Pre-5.5 spellings also accepted when reading.
 export const DUAL_READ = Object.freeze({
-  // The bridge prefix a model writes requests with: `wingman: NAME({JSON})`
+  // The bridge prefix a model writes requests with: `orion: NAME({JSON})`
   // is taught; `edith:` (and `tool:`) stay readable for saved conversations
   // and models that copy them (src/protocol.js).
   bridgePrefix: "edith",
   // Debug packs: file names, header and schema (src/debug.js). 6.4 does
-  // not list wingman-debug-* packs: they are kept where it does not look.
+  // not list orion-debug-* packs: they are kept where it does not look.
   debugPackPrefix: "edith-debug-",
   debugPackHeader: "EDITH DEBUG PACK",
   debugPackSchema: "edith-debug-v",
   debugPackDataField: "edith_dir",
-  // The UI role for Wingman's replies (src/ui-roles.js).
+  // The UI role for Orion's replies (src/ui-roles.js).
   replyRole: "EDITH",
   // Window preferences in the desktop's localStorage: edith.* in the shared
-  // Electron profile before 27.1, copied once into Wingman's own profile
-  // (src/desktop/profile.js), read when no wingman.* value is saved.
+  // Electron profile before 27.1, copied once into Orion's own profile
+  // (src/desktop/profile.js), read when no newer value is saved.
   storageKeyPrefix: "edith.",
   // Model-facing result keys a saved conversation may hold; nothing reads
   // them back, so the model is the only reader (src/agent/tool-dispatch.js,
@@ -93,14 +77,14 @@ export const DUAL_READ = Object.freeze({
 
 // Read under both names, but still written under the old one: 6.4 reads
 // these, and 27.1 can fall back to 6.4 (#826).
-export const WRITTEN_FOR_64 = Object.freeze({
+export const WRITTEN_FOR_64 = /* @__PURE__ */ Object.freeze({
   // Skills in the data folder: 6.4 parses only this fence, and without it a
   // learned skill's metadata (its source, which keeps the curator away)
   // would be lost (src/skill-metadata.js).
   skillMetadataFence: "edith-skill-metadata",
   // Bot notebook versions in the data folder (src/bots.js).
   notebookHeader: "edith-notebook",
-  // A stored script's origin; the model is told "wingman" (src/scripts.js).
+  // A stored script's origin; the model is told "orion" (src/scripts.js).
   scriptOrigin: "edith",
   // Data exports: 6.4 imports only these names (src/data-transfer.js).
   exportManifest: "edith-export.json",
@@ -109,12 +93,30 @@ export const WRITTEN_FOR_64 = Object.freeze({
   exportReleaseField: "edith",
 });
 
-// Before Orion, the app shipped as Wingman. Continue to understand its
-// preferences, reply role and bridge requests in saved work. The same
-// names in the data and installer formats are documented above.
-export const BEFORE_ORION = Object.freeze({
+// Compatibility with Wingman. The signed runtime path, enterprise update
+// task, detection key and policy are externally managed. Keychain names
+// and protected-store entropy keep existing credentials usable. Other
+// entries let upgrades find work, preserve pins or update their shortcuts.
+// Keep core/lease.js on the original pipe name and Unix socket directory
+// so two releases cannot both acquire the scheduler.
+export const PREVIOUS_INSTALL = /* @__PURE__ */ Object.freeze({
+  machineFolder: "Wingman",
+  updateTask: "\\Wingman\\Update",
+  detectionKey: "HKLM\\SOFTWARE\\Wingman",
+  keyService: "Wingman",
+  keyEntropy: "Wingman saved key v1",
+  dataFolder: ".wingman",
+  folderMarker: ".wingman-data",
+  noMove: ".wingman-no-move",
+  environmentPrefix: "WINGMAN_",
+  installerForwarder: "install-wingman",
+  schedulerEntry: "Wingman scheduler",
+  terminalCommand: "wingman",
   // An earlier launcher may ask a new desktop to quit during an update.
   launcherQuit: "wingman:quit",
+});
+
+export const BEFORE_ORION = Object.freeze({
   storageKeyPrefix: "wingman.",
   replyRole: "WINGMAN",
   bridgePrefix: "wingman",

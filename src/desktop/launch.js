@@ -92,17 +92,17 @@ const sizeInMegabytes = bytes => (bytes / 1_000_000).toFixed(0);
 
 // Progress for a terminal: one updating line on a TTY, a few lines otherwise.
 // everyPercent writes a line per percent even when not a TTY, for a program
-// that follows the output (scripts/install-wingman.ps1 draws its own line).
+// that follows the output (scripts/install-orion.ps1 draws its own line).
 export function createProgressReporter(stream = process.stderr, { everyPercent = false } = {}) {
   let shown = -1;
   return {
-    status: message => stream.write(`Wingman: ${message}\n`),
+    status: message => stream.write(`Orion: ${message}\n`),
     progress: ({ received, total }) => {
       const percent = Math.min(100, Math.floor((received / total) * 100));
       const step = stream.isTTY || everyPercent ? percent : percent - (percent % 25);
       if (step === shown) return;
       shown = step;
-      const line = `Wingman: downloading the desktop runtime ${step}% (${sizeInMegabytes(received)} of ${sizeInMegabytes(total)} MB)`;
+      const line = `Orion: downloading the desktop runtime ${step}% (${sizeInMegabytes(received)} of ${sizeInMegabytes(total)} MB)`;
       stream.write(stream.isTTY ? `\r${line}${step === 100 ? '\n' : ''}` : `${line}\n`);
     },
   };
@@ -162,14 +162,14 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     removeTreeSync(destination, { maxRetries: 5, retryDelay: 200 });
     mkdirSync(destination, { recursive: true });
   }
-  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force";
+  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:ORION_ZIP -DestinationPath $env:ORION_DEST -Force";
   // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
   // 5.1 may be blocked by policy. An elevated update unpacks a runtime under
   // Program Files with this, so PowerShell 7 is looked for under the Program
   // Files Windows names (#945).
   const host = elevatedPowerShellHost(exists);
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
+    { ...options, env: powerShellChildEnv(host, { ...env, ORION_ZIP: archive, ORION_DEST: destination }) });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
   }
@@ -197,10 +197,10 @@ function renameDirectoryWithRetry(source, destination) {
 
 // The runtime under Program Files, where an administrator unpacked it: the
 // website's install.ps1 puts it there (it asks for one), as does
-// scripts/install-wingman.ps1 unless -PerUser. No program is then kept in the user's
+// scripts/install-orion.ps1 unless -PerUser. No program is then kept in the user's
 // own folders, and organizations that only allow programs from Program Files
 // (AppLocker's default rules) can run it. It is beside the copy that
-// installer installs (Program Files\Wingman\app), so all of Wingman is in
+// installer installs (Program Files\Wingman\app), so all of Orion is in
 // one folder. Program Files is the one Windows has on the drive it runs
 // from (standardMachineFolders), never %ProgramFiles% (#945): this runs at
 // every desktop start, so it starts no program to ask. null off Windows.
@@ -308,7 +308,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
   const manifest = readRuntimeManifest(manifestPath);
   if (!manifest) return null;
   if (!anyVersion && manifest.version !== TESTED_ELECTRON_VERSION) {
-    throw new Error(`Electron runtime version ${manifest.version} does not match Wingman's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
+    throw new Error(`Electron runtime version ${manifest.version} does not match Orion's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
   }
   for (const directory of [...searchDirectories, cacheDirectory]) {
     const ready = directory && preparedExecutable(directory, manifest);
@@ -342,7 +342,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
       const preparedByAnother = preparedExecutable(cacheDirectory, manifest);
       if (preparedByAnother) return preparedByAnother;
       throw new Error(`Could not put the desktop runtime in place (${error.code ?? error.message}): ${destination}\n` +
-        'A running Wingman may be using that folder. Close every Wingman window and start Wingman again.', { cause: error });
+        'A running Orion may be using that folder. Close every Orion window and start Orion again.', { cause: error });
     }
     return executable;
   } finally { removeTreeSync(staging, { maxRetries: 5, retryDelay: 200 }); }
@@ -388,7 +388,7 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
 }
 
 // The executable this copy's desktop runs on, when it is ready to start
-// now: WINGMAN_ELECTRON_PATH (or EDITH_ELECTRON_PATH), or on Windows x64 the pinned runtime already
+// now: ORION_ELECTRON_PATH (or EDITH_ELECTRON_PATH), or on Windows x64 the pinned runtime already
 // unpacked and verified (nothing is downloaded or unpacked). null: it must
 // be prepared first (resolveElectronExecutable); undefined: no pinned
 // runtime on this platform.
@@ -445,15 +445,15 @@ export async function resolveElectronExecutable({
   let directory = packageDirectory;
   if (!directory) {
     try { directory = dirname(require.resolve('electron/package.json')); }
-    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set WINGMAN_ELECTRON_PATH to an approved Electron executable.`); }
+    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set ORION_ELECTRON_PATH to an approved Electron executable.`); }
   }
   const path = join(directory, 'dist', executableRelativePath(platform));
   if (isFile(path)) return path;
 
   throw new Error(
     `Electron's ${platform} executable is missing at ${path}. The npm package alone does not include the binary. ` +
-    'Install the approved Electron binary for this platform, or set WINGMAN_ELECTRON_PATH to an extracted Electron executable. ' +
-    'Wingman did not attempt a download.'
+    'Install the approved Electron binary for this platform, or set ORION_ELECTRON_PATH to an extracted Electron executable. ' +
+    'Orion did not attempt a download.'
   );
 }
 
@@ -463,7 +463,7 @@ export async function resolveElectronExecutable({
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
     'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
-    'Or run scripts\\install-wingman.ps1 as an administrator (install-edith.ps1 in a copy first installed before Wingman 27.1): it installs the runtime under Program Files.',
+    'Or run scripts\\install-orion.ps1 as an administrator (install-edith.ps1 in a copy first installed before Orion 27.1): it installs the runtime under Program Files.',
   4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
     'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
@@ -491,12 +491,12 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     // Windows' message may be in the user's language: read as UTF-8 below.
     POWERSHELL_UTF8_OUTPUT,
     "$ErrorActionPreference = 'Stop'",
-    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:WINGMAN_PROBE_EXE).Status } catch { '' }",
+    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:ORION_PROBE_EXE).Status } catch { '' }",
     '$result = $null',
     // .NET keeps the numeric Win32 code; Constrained Language Mode refuses
     // the type, and then Start-Process (message only) answers instead.
     'try {',
-    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:WINGMAN_PROBE_EXE',
+    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:ORION_PROBE_EXE',
     "  $info.Arguments = '--version'; $info.UseShellExecute = $false; $info.CreateNoWindow = $true",
     '  $process = [System.Diagnostics.Process]::Start($info); if (-not $process.WaitForExit(15000)) { $process.Kill() }',
     '  $result = @{ started = $true; signature = $signature }',
@@ -506,7 +506,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     '}',
     'if (-not $result) {',
     '  try {',
-    "    Start-Process -FilePath $env:WINGMAN_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
+    "    Start-Process -FilePath $env:ORION_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
     '    $result = @{ started = $true; signature = $signature }',
     '  } catch {',
     '    $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
@@ -516,7 +516,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, WINGMAN_PROBE_EXE: executable }) });
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, ORION_PROBE_EXE: executable }) });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 
@@ -567,10 +567,10 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   };
   const stop = signal => {
-    if (requested) { log('Wingman: forcing the desktop app to quit.'); forceKill(); return; }
+    if (requested) { log('Orion: forcing the desktop app to quit.'); forceKill(); return; }
     requested = true;
-    log('Wingman: closing the desktop app. Press Ctrl+C again to force quit.');
-    try { if (child.connected) child.send({ type: 'wingman:quit' }); } catch {}
+    log('Orion: closing the desktop app. Press Ctrl+C again to force quit.');
+    try { if (child.connected) child.send({ type: 'orion:quit' }); } catch {}
     // The console already delivers Ctrl+C to the child; only forward SIGTERM,
     // and never on Windows, where kill() always terminates immediately.
     if (signal === 'SIGTERM' && platform !== 'win32') child.kill('SIGTERM');
@@ -598,12 +598,12 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   catch (error) { showFailure(error); throw error; }
 }
 
-// The environment the desktop runs with. WINGMAN_NODE names the program that
+// The environment the desktop runs with. ORION_NODE names the program that
 // runs the launcher (src/launcher-executable.js): on Windows the desktop
 // runtime itself, so the desktop moves shortcuts that still start node.exe
 // over to it (src/desktop/app-identity.js); elsewhere this Node.js. It is
 // set as EDITH_NODE too, for a release before 27.1 (src/env-names.js).
-// Elsewhere WINGMAN_LAUNCHER_NODE_VERSION says which Node.js that is, since the
+// Elsewhere ORION_LAUNCHER_NODE_VERSION says which Node.js that is, since the
 // desktop's own is Electron's: updates that need a newer one wait (#833,
 // src/node-floor.js).
 export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath,
@@ -611,7 +611,7 @@ export function desktopEnvironment(executable, { launchedAt = Date.now(), env: b
   const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
   deleteEnv(env, 'LAUNCHER_NODE_VERSION');
-  if (platform !== 'win32') env.WINGMAN_LAUNCHER_NODE_VERSION = nodeVersion;
+  if (platform !== 'win32') env.ORION_LAUNCHER_NODE_VERSION = nodeVersion;
   return setEnv(env, 'NODE', platform === 'win32' ? executable : execPath);
 }
 
@@ -646,7 +646,7 @@ const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 // line written by the caller stands when this cannot open anything.
 // heading: its first line (the boot guard's fallback notice has its own).
 export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date(),
-  heading = 'Wingman could not start.' } = {}) {
+  heading = 'Orion could not start.' } = {}) {
   const lines = [heading, '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
   // Notepad needs Windows line ends, also in the message's own lines.
   const text = lines.join('\n').replace(/\r?\n/g, platform === 'win32' ? '\r\n' : '\n');
@@ -692,7 +692,7 @@ function existingDirectory(read) {
 }
 
 // What "Restart to update" spawns: the install folder's launcher, in the
-// folder this Wingman was started in. That folder is the workspace, and saved
+// folder this Orion was started in. That folder is the workspace, and saved
 // chats only restore into the workspace they were saved in. The home folder
 // stands in when it is gone. Detached: the launcher exits once the window
 // starts. The desktop runtime (Windows) runs the launcher as Node, which
@@ -706,7 +706,7 @@ export function relaunchCommand({ node, root, hidden = false, cwd = () => proces
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
-//   Unpacks and test-starts the runtime (scripts/install-wingman.ps1 uses it).
+//   Unpacks and test-starts the runtime (scripts/install-orion.ps1 uses it).
 //   --runtime-dir unpacks into that folder, for example under Program Files.
 //   --every-percent reports each percent of the download on its own line.
 // node src/desktop/launch.js [entrypoint]
@@ -730,7 +730,7 @@ export async function runRuntimeCheck(options = []) {
 
 if (isEntryPoint(import.meta.url)) {
   Promise.resolve().then(() => runCli(process.argv.slice(2))).catch(error => {
-    console.error(`Wingman: ${error.message}`);
+    console.error(`Orion: ${error.message}`);
     process.exitCode = 1;
   });
 }

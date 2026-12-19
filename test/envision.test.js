@@ -10,10 +10,10 @@ import { removeTreeSync } from "../src/core/remove-tree.js";
 import { ENVISION_MODELS, findPreset } from "../src/provider-presets.js";
 import { checkFields, saveFields, checkPassed } from "../src/desktop/renderer/first-run-view.js";
 
-const home = mkdtempSync(join(tmpdir(), "wingman-envision-"));
+const home = mkdtempSync(join(tmpdir(), "orion-envision-"));
 const env = { ...process.env };
 process.env.HOME = process.env.USERPROFILE = home;
-process.env.WINGMAN_HOME = join(home, "data");
+process.env.ORION_HOME = join(home, "data");
 for (const key of ["MODEL_RUNTIME", "API_DIALECT", "API_KEY", "API_URL", "MODEL", "TOOL_MODE"]) delete process.env[key];
 const { executeLlmCall, fetchAvailableModels, fetchModelListing } = await import("../src/api.js");
 const { envisionBody, envisionRequest, checkEnvisionToken, envisionTimeout } = await import("../src/envision.js");
@@ -210,7 +210,7 @@ test("no retries or leaked secrets on permanent failures. Check distinguishes au
 test("optional capabilities check uses only fixed prompts and a simulated tool result", async () => {
   const controller = createProvidersController({ chats: {} });
   const history = [];
-  const replies = ["BLUE", 'wingman: list_files({"path":"."})', "Done"];
+  const replies = ["BLUE", 'orion: list_files({"path":"."})', "Done"];
   globalThis.fetch = async (_, { body }) => {
     history.push(JSON.parse(JSON.parse(body).parameters.userMessage).messages);
     return answer(replies.shift());
@@ -321,14 +321,14 @@ test("desktop setup, saved keys, restarts, selection, windows and compatible rou
   Object.assign(process.env, config);
 });
 
-test("Wingman's bridge accepts a complete call and sends the tool result as text", async () => {
+test("Orion's bridge accepts a complete call and sends the tool result as text", async () => {
   const profile = planProfile({ endpoint });
   let count = 0;
   globalThis.fetch = async (_, { body }) => {
     const { parameters } = JSON.parse(body);
     const history = JSON.parse(parameters.userMessage).messages;
     assert.ok(history.every(({ content }) => typeof content === "string"));
-    if (++count === 1) return answer('wingman: list_files({"path":"."})');
+    if (++count === 1) return answer('orion: list_files({"path":"."})');
     assert.match(parameters.userMessage, /fixture\.txt/);
     return answer("Done");
   };
@@ -423,5 +423,5 @@ test("a request that still exceeds the limit after the budget is fitted and the 
   assert.equal(result.text, "OK");
   await executeLlmCall(history, undefined, null, { endpoint, retries: 0, onNotice: (text) => notices.push(text) });
   assert.ok(size <= KIB_256);
-  assert.deepEqual(notices, ["To stay within Envision's 256 KiB request limit, Wingman left out 2 earlier messages in this request. The saved conversation is unchanged."]);
+  assert.deepEqual(notices, ["To stay within Envision's 256 KiB request limit, Orion left out 2 earlier messages in this request. The saved conversation is unchanged."]);
 });

@@ -5,7 +5,7 @@ import { MAX_RESPONSE_CHARS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
 
 // JSON-RPC over the official local app-server protocol, never HTTP with copied
-// OAuth tokens. A fresh ephemeral thread keeps Wingman history authoritative.
+// OAuth tokens. A fresh ephemeral thread keeps Orion history authoritative.
 // resolveCommand is a test seam; production resolves the real executable.
 export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand = codexCommand } = {}) {
   signal?.throwIfAborted();
@@ -29,9 +29,9 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
   }
   function receive(message) {
     if (message.method && message.id != null) {
-      // Runtime-side approvals and tools must never bypass Wingman's dispatcher.
-      send({ id: message.id, error: { code: -32601, message: 'Use Wingman host operations.' } });
-      fail(new Error('Codex requested a runtime tool or approval. No Wingman operation was executed.'));
+      // Runtime-side approvals and tools must never bypass Orion's dispatcher.
+      send({ id: message.id, error: { code: -32601, message: 'Use Orion host operations.' } });
+      fail(new Error('Codex requested a runtime tool or approval. No Orion operation was executed.'));
     } else if (message.id != null) {
       const entry = pending.get(message.id);
       if (!entry) return;
@@ -58,7 +58,7 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
   // Drain, but never expose stderr: it may contain account or conversation data.
   child.stderr.resume();
   child.stdin.on('error', () => fail(new Error('Codex disconnected. The reply is incomplete.')));
-  child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set WINGMAN_CODEX_PATH to its executable.')));
+  child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set ORION_CODEX_PATH to its executable.')));
   child.on('exit', () => { if (!closed) fail(new Error('Codex exited before completing the request.')); });
   const abort = () => terminate(signal.reason);
   function terminate(reason) { fail(reason); close(); }
@@ -92,7 +92,7 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
 }
 
 async function initialize(client) {
-  await client.request('initialize', { clientInfo: { name: 'wingman', version: '1.0.0' } });
+  await client.request('initialize', { clientInfo: { name: 'orion', version: '1.0.0' } });
   client.notify('initialized');
   const result = await client.request('account/read', { refreshToken: false });
   if (result?.account?.type !== 'chatgpt') throw new Error('Codex needs a ChatGPT sign-in. Run codex login, then try again.');
@@ -115,7 +115,7 @@ export async function codexModels(signal, dependencies) {
 }
 
 // One app-server process per agent: starting Codex for each model request
-// costs seconds. Every request still uses a fresh ephemeral thread, so Wingman
+// costs seconds. Every request still uses a fresh ephemeral thread, so Orion
 // history stays authoritative. The process is shared by every request of the
 // agent that runs at once (parallel subagents, the learning call), so a
 // cancelled or timed-out request terminates it only when no other request is

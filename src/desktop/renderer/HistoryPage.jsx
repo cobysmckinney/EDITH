@@ -4,7 +4,7 @@ import { Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, R
 import { groupHistory, rowDate, rowDetails, historyRows, searchRows, contentSearchNote, unreadableSessionsText } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
-const api = window.wingman;
+const api = window.orion;
 const SCHEDULED_PREFIX = '[Scheduled] ';
 // Words inside conversations are searched once typing pauses; while older
 // conversations are still being indexed the search is repeated a few times.
@@ -98,8 +98,8 @@ export const HistoryPage = memo(function HistoryPage({ sessions, list, bots, sav
     </section>)}
     {unreadable && !query && <p className="store-notice wrap-row subtext" role="status"><span>{unreadable}</span></p>}
     {!groups.length && <Empty title={query ? 'Nothing matches' : 'No saved work yet'}>
-      {query ? 'Try other words.' : 'Your work with Wingman will appear here.'}
+      {query ? 'Try other words.' : 'Your work with Orion will appear here.'}
     </Empty>}
-    <p className="page-note">Open an item to continue with Wingman. Specialist reports stay with their bot. Pinned items are exempt from the limit in <SettingsLink tab="system" />.</p>
+    <p className="page-note">Open an item to continue with Orion. Specialist reports stay with their bot. Pinned items are exempt from the limit in <SettingsLink tab="system" />.</p>
   </main>;
 });

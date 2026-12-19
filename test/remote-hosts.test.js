@@ -44,7 +44,7 @@ const { writeOutputFile } = await import("../src/output-files.js");
 const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
 const events = await import("../src/windows-events.js");
 const health = await import("../src/health.js");
-// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+// The PowerShell Orion itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
 const { remotePowerShellBody } = await import("../src/powershell-json.js");
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
@@ -990,7 +990,7 @@ test("host_update and host_add always ask before protection is dropped, and are 
     [{ name: "test01", address: "dc01.corp.example" }, "address"], [{ name: "test01", port: 5999 }, "port"], [{ name: "test01", use_ssl: true }, "use_ssl"],
     [{ name: "test01", auth: "credential", credential_ref: "host-dc01" }, "auth, credential_ref"], [{ name: "dc01", credential_ref: "other-admin" }, "credential_ref"],
     [{ name: "dc01", auth: "default", clear: ["credential_ref"] }, "auth, credential_ref"], [{ name: "test01", transport: "ssh", user: "root" }, "transport, use_ssl, auth, user"],
-  ]) assert.deepEqual(update(args).policy.reasons, [`changes where Wingman connects for ${args.name}, or as which account (${fields})`], JSON.stringify(args));
+  ]) assert.deepEqual(update(args).policy.reasons, [`changes where Orion connects for ${args.name}, or as which account (${fields})`], JSON.stringify(args));
 
   // Adding protection, and changes that move nothing, run as before.
   for (const args of [{ name: "test01", read_only: true }, { name: "test01", production: true, tags: ["lab"] }, { name: "dc01", notes: "PDC emulator" },
@@ -1006,7 +1006,7 @@ test("host_update and host_add always ask before protection is dropped, and are 
   assert.deepEqual(add({ name: "dc01b", address: "DC01.corp.example" }).policy.reasons, ["dc01b has the address of dc01 without its read-only and production protection"]);
   assert.deepEqual(add({ name: "dc01b", address: "dc01.corp.example", read_only: true }).policy.reasons, ["dc01b has the address of dc01 without its production protection"]);
   assert.equal(add({ name: "dc01b", address: "dc01.corp.example", read_only: true, production: true }), null);
-  // An IP address may be the same machine: Wingman cannot tell, so it asks.
+  // An IP address may be the same machine: Orion cannot tell, so it asks.
   assert.deepEqual(add({ name: "new01", address: "10.0.0.5" }).policy.reasons,
     ["10.0.0.5 may be another address of a protected host (dc01, web01), and new01 would not have that protection"]);
   assert.equal(add({ name: "new01", address: "10.0.0.5", read_only: true, production: true }), null);

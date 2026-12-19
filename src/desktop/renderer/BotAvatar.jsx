@@ -3,7 +3,7 @@ import { botLook, SHAPES, COLORS, MAIN_BOT } from './bot-appearance.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { useStoredFlag } from './ui.jsx';
 
-const LOOKS_KEY = 'wingman.botLooks';
+const LOOKS_KEY = 'orion.botLooks';
 const Profiles = createContext({ lookFor: botLook, animate: true });
 export const useBotProfiles = () => useContext(Profiles);
 export const SpeakingBot = createContext(MAIN_BOT);
@@ -20,7 +20,7 @@ function readLooks() {
 // header and already rendered replies together, even without storage.
 export function BotProfiles({ children }) {
   const [looks, setLooks] = useState(readLooks);
-  const [animate, setAnimate] = useStoredFlag('wingman.animateBots', true);
+  const [animate, setAnimate] = useStoredFlag('orion.animateBots', true);
   const profiles = useMemo(() => ({
     animate, setAnimate,
     lookFor: (id = MAIN_BOT) => botLook(id, looks[id]),

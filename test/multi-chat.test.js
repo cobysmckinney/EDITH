@@ -332,7 +332,7 @@ test("Done saves a chat, shows a new chat, persists, and a new message or Undo b
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("specialists never displace Wingman's open work, even at the old list limit", async t => {
+test("specialists never displace Orion's open work, even at the old list limit", async t => {
   const { createChatListStore, MAX_OPEN_CHATS } = await import("../src/desktop/chats/chat-list-store.js");
   const path = join(fixture, "loaded-roster.json");
   const store = createChatListStore(path);
@@ -386,7 +386,7 @@ test("an unavailable computer blocks just its bot and can be repaired without lo
   await manager.quitAll({ timeoutMs: 2000 });
   const restarted = await start();
   manager = restarted.manager;
-  assert.equal(restarted.first, first, "Wingman opens even if the last specialist cannot start");
+  assert.equal(restarted.first, first, "Orion opens even if the last specialist cannot start");
   assert.equal(manager.get(id).botId, bot.id);
   available = true;
   assert.equal(manager.openBot(bot.id).id, id);
@@ -478,7 +478,7 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   // The restored view shows the earlier report as a run report, not as a note and a reply.
   const shown = chatEvents(events, reopened.id).filter((event) => event.type === "message").map((event) => event.entry);
   assert.equal(shown.filter((entry) => entry.role === "RUN REPORT").length, 3);
-  assert.ok(!shown.some((entry) => /MESSAGE PLACED BY (EDITH|WINGMAN)/.test(entry.text)));
+  assert.ok(!shown.some((entry) => /MESSAGE PLACED BY (EDITH|ORION)/.test(entry.text)));
   await manager.quitAll({ timeoutMs: 2000 });
 
   // After a restart the chat is still the bot's; once the bot is deleted it is an ordinary chat.

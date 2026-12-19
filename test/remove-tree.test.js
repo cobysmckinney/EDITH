@@ -18,7 +18,7 @@ const REMOVERS = [
 ];
 
 function scratch(t) {
-  const folder = mkdtempSync(join(tmpdir(), 'wingman-remove-tree-'));
+  const folder = mkdtempSync(join(tmpdir(), 'orion-remove-tree-'));
   // The fix under test cleans up after itself, links and all.
   t.after(() => removeTreeSync(folder));
   return folder;

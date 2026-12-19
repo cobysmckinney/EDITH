@@ -115,7 +115,7 @@ test("updates after an undo take new version numbers, so the undone version stay
   assert.deepEqual(skillHistory("demo").map((entry) => entry.version), [5, 4, 3, 2, 1]);
 });
 
-test("undo leaves a hand-written skill alone until Wingman actually changes it", () => {
+test("undo leaves a hand-written skill alone until Orion actually changes it", () => {
   for (const extension of ["md", "txt"]) {
     const name = "written-" + extension;
     const path = join(SKILLS_DIR, name + "." + extension);

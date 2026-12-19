@@ -16,7 +16,7 @@ export function useDesktopFixture(app, root, { home = root, env = process.env } 
   delete env.WINGMAN_HOME;
   Object.assign(env, {
     HOME: home, USERPROFILE: home, TEMP: temp, TMP: temp, TMPDIR: temp,
-    WINGMAN_BIN_DIR: folder("bin"), XDG_DATA_HOME: folder("share"),
+    ORION_BIN_DIR: folder("bin"), XDG_DATA_HOME: folder("share"),
     APPDATA: folder("AppData", "Roaming"), LOCALAPPDATA: folder("AppData", "Local"),
   });
   app.setPath("userData", folder("electron"));

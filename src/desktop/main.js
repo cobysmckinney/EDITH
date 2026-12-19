@@ -30,7 +30,7 @@ import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
 import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
 import { adoptOwnProfile } from './profile.js';
-import { BEFORE_ORION } from '../legacy-names.js';
+import { PREVIOUS_INSTALL } from '../legacy-names.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
 import { reportUncleanExit } from './unclean-exit.js';
@@ -109,11 +109,11 @@ const crashPage = new URL('./crashed.html', import.meta.url).href;
 // the window and taskbar show the Electron runtime's own icon.
 const appIcon = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
 // inBackground: the window closed while chats were working; they finish
-// here, then Wingman exits. stopEverything: a quit that must not leave work
+// here, then Orion exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 // The tray host (./tray-host.js), on Windows and macOS: inTray while the
-// window is hidden and Wingman goes on in the tray. STARTED_HIDDEN: the
+// window is hidden and Orion goes on in the tray. STARTED_HIDDEN: the
 // sign-in entry (or a hidden restart into an update) started it so.
 // relaunchHidden: the restart into an update starts the new release hidden.
 // trayIcon and hostCheck are set once Electron is ready. resident: the
@@ -131,7 +131,7 @@ const resident = createResidentClaim(() => holdDaemon());
 const quitRequests = trackQuitRequests(app);
 // The release this process runs, as the boot guard's launch record names it.
 const LAUNCHED_RELEASE = { install: installRoot(PACKAGE_ROOT), commit: releaseCommitOf(PACKAGE_ROOT) };
-// "Wingman closed unexpectedly" (#774): the window's notice, when the run
+// "Orion closed unexpectedly" (#774): the window's notice, when the run
 // before this one ended without a clean quit (./unclean-exit.js).
 let uncleanNotice = null;
 // How often this process tells its launch record it is alive, so the next
@@ -181,7 +181,7 @@ function sendEvent(event) {
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
-// "Run when Wingman is closed" (src/desktop/autostart.js): the sign-in entry
+// "Run when Orion is closed" (src/desktop/autostart.js): the sign-in entry
 // runs the install folder's launcher, so it survives updates. Its status is
 // read from the system at most every STATUS_TTL_MS (the Schedule and Bots
 // views show it) and again after every change.
@@ -197,10 +197,10 @@ function backgroundStatus({ fresh = false } = {}) {
 const withBackground = async view => ({ ...view, background: await backgroundStatus() });
 
 // A run's notification, raised here while this window runs the scheduler, so
-// that a click brings Wingman forward on that bot's chat or that task's run
+// that a click brings Orion forward on that bot's chat or that task's run
 // (the 'open-run' event). Where the system cannot show it, the run's own
 // kind of notification is shown instead, without the click: also on Windows
-// while no Start Menu shortcut carries Wingman's ID (nativeNotifications).
+// while no Start Menu shortcut carries Orion's ID (nativeNotifications).
 const shownNotices = new Set();
 async function notifyRun({ title, message, job, result }) {
   if (!nativeNotifications || !Notification.isSupported()) return sendRunNotification({ title, message });
@@ -219,7 +219,7 @@ async function notifyRun({ title, message, job, result }) {
   return { ok: true };
 }
 
-// Wingman's own name and Electron profile (./profile.js, #763), before the
+// Orion's own name and Electron profile (./profile.js, #763), before the
 // single-instance lock, which follows the profile. A desktop of another
 // release still running from this install (a 6.x finishing chats) keeps the
 // old profile for this start, so the lock still finds it.
@@ -227,7 +227,7 @@ adoptOwnProfile(app, {
   otherReleaseRunning: () => [...runningCommits(LAUNCHED_RELEASE.install)].some(commit => commit !== LAUNCHED_RELEASE.commit),
   record: (outcome, error) => recordDiagnostic('desktop_profile', { outcome, ...(error ? { error } : {}) }),
 });
-// A second Wingman desktop would run its own agent and scheduler against the
+// A second Orion desktop would run its own agent and scheduler against the
 // same data folder; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
@@ -245,7 +245,7 @@ else {
   // ready, so every process it starts is covered.
   startCrashDumps({ app, crashReporter, record: error => recordDiagnostic('crash_reporter_failed', { phase: 'desktop', error }) });
 }
-// Starting Wingman again brings this window forward, also out of the tray.
+// Starting Orion again brings this window forward, also out of the tray.
 // Another sign-in start (--hidden) leaves it as it is.
 app.on('second-instance', (_event, argv) => {
   if (startsHidden(argv)) return;
@@ -322,7 +322,7 @@ const quitGracefully = () => {
 };
 process.on('SIGINT', quitGracefully);
 process.on('SIGTERM', quitGracefully);
-process.on('message', message => { if (message?.type === 'orion:quit' || message?.type === BEFORE_ORION.launcherQuit) quitGracefully(); });
+process.on('message', message => { if (message?.type === 'orion:quit' || message?.type === PREVIOUS_INSTALL.launcherQuit) quitGracefully(); });
 // Node removes these once it owns the launcher's IPC channel; never pass them
 // on to tool subprocesses.
 delete process.env.NODE_CHANNEL_FD;
@@ -333,15 +333,15 @@ function configuredMaxWorking() {
   try { return readSavedConfig().MAX_WORKING_CHATS; } catch { return undefined; }
 }
 
-// Windows: Wingman's identity for the taskbar, pins and notifications, set
+// Windows: Orion's identity for the taskbar, pins and notifications, set
 // before any window exists (src/desktop/app-identity.js).
 if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 // Whether Windows will show Electron's notifications: only once a Start Menu
-// shortcut carries Wingman's ID (set in installAppIdentity).
+// shortcut carries Orion's ID (set in installAppIdentity).
 let nativeNotifications = process.platform !== 'win32';
 
 // A notification was clicked: bring the window forward on that chat. With
-// no window (chats finishing after it closed), open Wingman again.
+// no window (chats finishing after it closed), open Orion again.
 function showChat(chatId) {
   if (!window || window.isDestroyed()) {
     const node = readEnv(process.env, 'NODE');
@@ -387,7 +387,7 @@ function raiseNotification({ title, body, chatId }) {
 }
 
 // Flashes the taskbar entry and notifies when a chat finishes or needs the
-// user while Wingman is not in front (Settings, General can turn it off).
+// user while Orion is not in front (Settings, General can turn it off).
 const attention = createAttentionNotifier({
   attending: () => windowInFront(window),
   flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
@@ -433,7 +433,7 @@ function createChats() {
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: (chatId, options) => { remoteDesktop.endChat(chatId); browser?.endChat(chatId, options); },
     resetBrowser: chatId => browser?.endChat(chatId),
-    // Done by Wingman (./chats/model-done.js): the setting, whether the
+    // Done by Orion (./chats/model-done.js): the setting, whether the
     // window is on screen (visible, not minimized, and focused), and the
     // chats whose browser waits on the user:
     // a hand-off, a dialog or certificate, or a tab the user has taken over.
@@ -766,7 +766,7 @@ function installUpdateHandlers(scheduler) {
     onChange: view => sendEvent({ type: 'update-status', view }),
     prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, downloads }),
     pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths),
-    // Where a new runtime goes when Wingman is installed under Program Files.
+    // Where a new runtime goes when Orion is installed under Program Files.
     machineRuntime: machineRuntimeDirectory() });
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
@@ -776,7 +776,7 @@ function installUpdateHandlers(scheduler) {
   handle('update-retry', restore => restartFromWindow(scheduler, restore, () => updates.retryRelease()));
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
-  // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
+  // Turns on the Orion Update task (src/update/system-task.js): Windows asks once.
   handle('update-automatic', () => updates.turnOnAutomatic());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version, releaseNotesOf(PACKAGE_ROOT));
@@ -893,7 +893,7 @@ function installArtifactHandlers() {
 // transcribing recordings. The speech model runs in a utility process, so
 // its native code and memory stay out of this one. Main re-checks the audio.
 function forkDictationWorker() {
-  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'Wingman dictation', stdio: 'ignore', env: workerEnvironment() });
+  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'Orion dictation', stdio: 'ignore', env: workerEnvironment() });
   return { send: message => child.postMessage(message), onMessage: handler => child.on('message', handler),
     onExit: handler => child.on('exit', handler), kill: () => child.kill() };
 }
@@ -909,7 +909,7 @@ function installDictationHandlers() {
   app.on('will-quit', () => dictation.dispose());
 }
 
-// Wingman's own browser: the Browser panel (the user's side) and the browser
+// Orion's own browser: the Browser panel (the user's side) and the browser
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
@@ -970,18 +970,18 @@ function installBrowserHandlers() {
     checkCertificateAnswer(requestId, index);
     return browser.user.chooseCertificate(tab(id), requestId, index);
   });
-  // The user hands back a tab Wingman handed them: done, or "I can't do this".
+  // The user hands back a tab Orion handed them: done, or "I can't do this".
   handle('browser:handoff', (id, done) => {
     if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
     return browser.user.handoff(tab(id), done);
   });
-  // Take over and hand back (#848): the note is plain text for Wingman.
+  // Take over and hand back (#848): the note is plain text for Orion.
   handle('browser:take-over', id => browser.user.takeOver(tab(id)));
   handle('browser:hand-back', (id, note = '') => {
     if (typeof note !== 'string' || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error('Invalid note.');
     return browser.user.handBack(tab(id), note);
   });
-  // Wingman's own list of visited pages and the chat's timeline (#848): for
+  // Orion's own list of visited pages and the chat's timeline (#848): for
   // the Library and the address bar's suggestions.
   handle('browser:history', (query = '', limit = 50, chatId) => {
     if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
@@ -996,7 +996,7 @@ function installBrowserHandlers() {
   };
   handle('browser:show-download', id => browser.user.showDownload(download(id)));
   handle('browser:cancel-download', id => browser.user.cancelDownload(download(id)));
-  // Bookmarks: pages saved for later, by the user here or by Wingman. One is
+  // Bookmarks: pages saved for later, by the user here or by Orion. One is
   // named by its id; the address to open comes from the saved list.
   const bookmark = id => {
     if (typeof id !== 'string' || !/^b[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid bookmark.');
@@ -1030,7 +1030,7 @@ function installDataHandlers() {
     globalActivity(`Debug pack saved: ${path}`);
     return path;
   });
-  // Only Wingman's own folders can be opened, by name.
+  // Only Orion's own folders can be opened, by name.
   const openFolder = async name => {
     if (!Object.hasOwn(data.FOLDERS, name)) throw new Error('Unknown folder.');
     mkdirSync(data.FOLDERS[name], { recursive: true, mode: 0o700 });
@@ -1058,7 +1058,7 @@ function installDataHandlers() {
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
   handle('overview', since => data.overviewView(since));
-  // "Run when Wingman is closed": the renderer sends only a boolean.
+  // "Run when Orion is closed": the renderer sends only a boolean.
   handle('autostart', () => backgroundStatus({ fresh: true }));
   handle('autostart-set', async enabled => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
@@ -1164,7 +1164,7 @@ function installDataHandlers() {
   });
   // A listed pack, by name: its plain-text summary or its file's text.
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
-  // "Wingman closed unexpectedly" (./unclean-exit.js): the notice, until
+  // "Orion closed unexpectedly" (./unclean-exit.js): the notice, until
   // it is closed. Details opens its pack through debug-pack.
   handle('unclean-exit', () => uncleanNotice);
   handle('unclean-exit-dismiss', () => {
@@ -1174,7 +1174,7 @@ function installDataHandlers() {
   });
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
-  // Settings, Tools and folders: moving Wingman's data to another computer. Folders come
+  // Settings, Tools and folders: moving Orion's data to another computer. Folders come
   // from dialogs shown here, never from the renderer; null when cancelled.
   handle('data-export', async includeKeys => {
     if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
@@ -1185,7 +1185,7 @@ function installDataHandlers() {
     return exportForDesktop(filePaths[0], includeKeys);
   });
   handle('data-import-preview', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose a Wingman export', properties: ['openDirectory'] });
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an Orion export', properties: ['openDirectory'] });
     if (canceled || !filePaths[0]) return null;
     const { importPreviewForDesktop } = await import('../data-transfer.js');
     return importPreviewForDesktop(filePaths[0]);
@@ -1221,7 +1221,7 @@ function showTheme(theme) {
   if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground(nativeTheme));
 }
 
-// Right-click in the app's own page (Wingman's browser pages are other
+// Right-click in the app's own page (Orion's browser pages are other
 // contents and keep their rules): copy, paste, spelling suggestions and Copy
 // link address (src/desktop/context-menu.js). Nothing in it navigates.
 function installContextMenu() {
@@ -1235,7 +1235,7 @@ function installContextMenu() {
   });
 }
 
-// Linux: the menu entry scripts/install-wingman.sh made shows Wingman's name
+// Linux: the menu entry scripts/install-orion.sh made shows Orion's name
 // and icon (an entry from before the rename said EDITH). Best effort.
 function refreshLinuxMenuEntry() {
   const applications = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications');
@@ -1245,29 +1245,29 @@ function refreshLinuxMenuEntry() {
   }
 }
 
-// macOS and Linux: the `wingman` command beside an `edith` command the
+// macOS and Linux: the `orion` command beside an `edith` command the
 // website's install.sh wrote for this install (#762). Best effort.
-function addPosixWingmanCommand() {
+function addPosixOrionCommand() {
   const paths = { wingman: posixCommandPath(process.env, homedir(), 'wingman'), edith: posixCommandPath(process.env, homedir(), 'edith') };
   if (addWingmanCommand({ paths, launcherRoot: installRoot(PACKAGE_ROOT) })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
 }
 
-// Windows: the taskbar pin starts Wingman again (this install's launcher,
-// run by the desktop runtime), with Wingman's icon; the current user's
-// shortcuts get the ID and icon (so Windows shows Wingman's notifications),
+// Windows: the taskbar pin starts Orion again (this install's launcher,
+// run by the desktop runtime), with Orion's icon; the current user's
+// shortcuts get the ID and icon (so Windows shows Orion's notifications),
 // those an earlier version named EDITH.lnk are renamed, and those, a pin, the
-// wingman and edith commands and the installer's .cmd launchers that start
+// orion and edith commands and the installer's .cmd launchers that start
 // node.exe or an older runtime are pointed at this one (#565, #680); a
-// wingman command is added beside this install's edith (#762). Best effort.
+// orion command is added beside this install's edith (#762). Best effort.
 function installAppIdentity() {
   if (process.platform === 'linux') refreshLinuxMenuEntry();
-  if (process.platform !== 'win32') return addPosixWingmanCommand();
+  if (process.platform !== 'win32') return addPosixOrionCommand();
   const launcherRoot = installRoot(PACKAGE_ROOT);
   const icon = stableIconPath({ configDir: CONFIG_DIR });
   const node = readEnv(process.env, 'NODE');
   try {
     window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
-      ...(node ? { relaunchCommand: relaunchCommandLine({ node, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
+      ...(node ? { relaunchCommand: relaunchCommandLine({ node, root: launcherRoot }), relaunchDisplayName: 'Orion' } : {}) });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
   const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
@@ -1328,13 +1328,13 @@ function scheduledWorkExists() {
   try { return hasScheduledWork(readJobs()); } catch { return false; }
 }
 
-// Hides the window in the tray (closing it while Wingman has work, or a
+// Hides the window in the tray (closing it while Orion has work, or a
 // hidden start). Its chats, the scheduler, the browser and the updater go on
 // here. Meanwhile this process holds the background scheduler's place
 // (src/scheduler-daemon.js, #769's atomic claim), so the Node scheduler an
 // older sign-in entry starts exits at once; the scheduler lock decides who
 // runs tasks either way. explain: the window was closed, and the first such
-// close says where Wingman went.
+// close says where Orion went.
 function enterTray({ explain = false } = {}) {
   inTray = true;
   hostCheck?.reset();
@@ -1379,7 +1379,7 @@ function installTrayHost(scheduler) {
   }
   // Hidden with nothing working: restart into a staged update through the
   // same path as Restart to update (the launcher and its boot guard start
-  // the active release), hidden; or quit when nothing keeps Wingman here.
+  // the active release), hidden; or quit when nothing keeps Orion here.
   // Never while the window is shown.
   hostCheck = createHostCheck({
     hidden: () => inTray && !closing,
@@ -1418,7 +1418,7 @@ app.whenReady().then(async () => {
   const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
   const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
-    ...placement, minWidth: 480, minHeight: 480, title: 'Wingman',
+    ...placement, minWidth: 480, minHeight: 480, title: 'Orion',
     backgroundColor: windowBackground(nativeTheme), show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, zoomFactor: 1.2 ** textZoom.level() },
@@ -1462,7 +1462,7 @@ app.whenReady().then(async () => {
   window.webContents.on('did-start-loading', () => remoteDesktop.reset());
   window.on('closed', () => remoteDesktop.reset());
   window.on('focus', () => { window.flashFrame(false); attention.focused(); chats?.windowShown(); });
-  // Back on screen: the shown chat's finished reply is seen (Done by Wingman).
+  // Back on screen: the shown chat's finished reply is seen (Done by Orion).
   for (const name of ['show', 'restore']) window.on(name, () => chats?.windowShown());
   windowState.track(window);
   window.on('close', () => windowState.saveNow(window));
@@ -1505,8 +1505,8 @@ app.whenReady().then(async () => {
   const schedulerResumed = () => scheduler.resumed();
   powerMonitor.on('resume', schedulerResumed);
   onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
-  // With "Run when Wingman is closed" on, the background scheduler takes over
-  // when this window goes (Linux; on Windows and macOS Wingman stays in the
+  // With "Run when Orion is closed" on, the background scheduler takes over
+  // when this window goes (Linux; on Windows and macOS Orion stays in the
   // tray instead); an entry left pointing elsewhere, or an older release's
   // `scheduler --sign-in` entry, is rewritten now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
@@ -1516,7 +1516,7 @@ app.whenReady().then(async () => {
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
     onLockChange: (locked) => globalActivity(locked
-      ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
+      ? 'Screen locked: Orion keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
   // Stalls and process health of this process (../watchdog.js). A computer
@@ -1553,9 +1553,9 @@ app.whenReady().then(async () => {
   });
   // Closing the window while chats work keeps them going without a window
   // when the user chooses so (closeChoice), and always when restarting into
-  // an update; Wingman exits once they finish. On Windows and macOS the
-  // window is hidden in the tray instead while Wingman has work (closeOutcome).
-  // Opening Wingman again shows them as finishing in the background.
+  // an update; Orion exits once they finish. On Windows and macOS the
+  // window is hidden in the tray instead while Orion has work (closeOutcome).
+  // Opening Orion again shows them as finishing in the background.
   // relaunching: Restart to update starts the new release, whose window runs
   // the scheduler; the background scheduler is not started besides it (#914).
   // Restart waits while chats work (restartFromWindow), so this is only a
@@ -1570,7 +1570,7 @@ app.whenReady().then(async () => {
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => { if (relaunching) startNewWindow(); app.quit(); } });
     recordDiagnostic('desktop_background', { count });
-    // Pages nobody can see any more: the user's close, Wingman's go quiet.
+    // Pages nobody can see any more: the user's close, Orion's go quiet.
     browser.continueWithoutWindow();
     window.destroy();
   };
@@ -1592,7 +1592,7 @@ app.whenReady().then(async () => {
   // window (in the tray where there is one); "stop" stops them and quits.
   const closeWindow = choice => {
     remoteDesktop.reset();
-    // The user left the shown chat: Wingman may mark it Done now, before
+    // The user left the shown chat: Orion may mark it Done now, before
     // the chats quit (./chats/model-done.js).
     try { chats.windowLeft(); } catch { /* best effort */ }
     // Only a task goes on without the window; an open picker or setup prompt does not.
@@ -1612,7 +1612,7 @@ app.whenReady().then(async () => {
     // Restart to update starts the new release only once this one has let go
     // of what the two would share: its chats, the scheduler lock, the
     // background scheduler's place and the browser profile (#914). The
-    // browser's hidden window goes first, so closing this one ends Wingman.
+    // browser's hidden window goes first, so closing this one ends Orion.
     const finish = async () => {
       try {
         if (relaunching) await scheduler.idle({ timeoutMs: 10_000 });
@@ -1649,6 +1649,6 @@ app.whenReady().then(async () => {
   setTimeout(() => { try { pruneRetiredCuaFolders(); } catch { /* the next start tries again */ } }, 5_000).unref?.();
 
 }).catch(error => {
-  dialog.showErrorBox('Wingman could not start', error.message);
+  dialog.showErrorBox('Orion could not start', error.message);
   exitApp(1);
 });

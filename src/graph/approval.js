@@ -52,7 +52,7 @@ const field = (object, name) => fields(object, name)[0];
 
 // Who a message, meeting or file share reaches, as written in a request or
 // read from Graph. Every recipient is listed in full: a long list or a long
-// address is never shortened, and an entry Wingman cannot read is shown as it
+// address is never shortened, and an entry Orion cannot read is shown as it
 // was given.
 const RECIPIENT_FIELDS = new Map([
   ["torecipients", "To"], ["ccrecipients", "Cc"], ["bccrecipients", "Bcc"], ["replyto", "Reply-To"], ["attendees", "Attendees"],

@@ -31,7 +31,7 @@ export function createChat(id) {
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '', unknownWindow: null,
     activity: [], reasoning: false,
-    // A follow-up sent while the task runs, until Wingman reads it: { text }.
+    // A follow-up sent while the task runs, until Orion reads it: { text }.
     followUp: null,
     // The unfinished task the next message continues: { objective, outcome }.
     continuation: null,
@@ -46,7 +46,7 @@ export function createChat(id) {
     conversation: 0,
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
-    // Wingman asks to bring an artifact into view: { id, nonce }.
+    // Orion asks to bring an artifact into view: { id, nonce }.
     artifactRequest: null,
   };
 }
@@ -61,7 +61,7 @@ export function createStore() {
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
-    doneByWingman: null,  // { chatId, title, serial }: Wingman marked that chat Done (offer Undo)
+    doneByOrion: null,  // { chatId, title, serial }: Orion marked that chat Done (offer Undo)
   };
 }
 
@@ -134,12 +134,12 @@ function addMessage(chat, event, now) {
   return addOutsideRun(chat, entry);
 }
 
-// A notice from the learning loop ("Wingman learned a new skill: X"), shown as
+// A notice from the learning loop ("Orion learned a new skill: X"), shown as
 // its own row with View and Undo. Fields are copied as plain, bounded values.
 function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
-    text: boundedText(source.text, 300) || 'Wingman learned something from this task.',
+    text: boundedText(source.text, 300) || 'Orion learned something from this task.',
     learned: { kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: boundedText(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
@@ -154,7 +154,7 @@ function addLearned(chat, event, now) {
   return addOutsideRun(chat, entry);
 }
 
-// A document Wingman created or showed. It joins the chat's artifacts (a new
+// A document Orion created or showed. It joins the chat's artifacts (a new
 // version replaces the one listed), gets a card in the reply being written,
 // and, when it just happened, asks the view to show it.
 function addArtifact(chat, event, now, replay) {
@@ -256,7 +256,7 @@ function releaseFollowUp(chat, nonce, replay) {
   return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
 }
 
-// 'queued': waiting for Wingman to read it. 'applied': it was read and follows
+// 'queued': waiting for Orion to read it. 'applied': it was read and follows
 // as the user's own message. 'cancelled': the task stopped first.
 function applyFollowUp(chat, event, now, replay) {
   if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? ''), ...(event.next === true ? { next: true } : {}) } };
@@ -437,7 +437,7 @@ function updateChat(store, chatId, update) {
   return { ...store, draftRevision, chats: { ...store.chats, [chatId]: next } };
 }
 
-// Routes one event from window.wingman.chats.onEvent.
+// Routes one event from window.orion.chats.onEvent.
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {
@@ -462,9 +462,9 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'activity': return addGlobalActivity(store, event, now);
     // A notification about this chat was clicked.
     case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
-    // Wingman marked a chat Done once it had been seen and left (#748).
-    case 'done-by-wingman': return typeof event.id === 'string'
-      ? { ...store, doneByWingman: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByWingman?.serial ?? 0) + 1 } } : store;
+    // Orion marked a chat Done once it had been seen and left (#748).
+    case 'done-by-orion': return typeof event.id === 'string'
+      ? { ...store, doneByOrion: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByOrion?.serial ?? 0) + 1 } } : store;
     default: return store;
   }
 }
@@ -604,13 +604,13 @@ export function livePhase(phase, summary, busy) {
 }
 
 // Whether Undo on a "… is Done" notice shows the chat it brings back: after
-// the user's own Done, yes (they were in that chat); after Wingman marked it
+// the user's own Done, yes (they were in that chat); after Orion marked it
 // Done, no: the user has moved on and stays where they are (#825 round 5).
-export const undoShowsChat = notice => !notice?.byWingman;
+export const undoShowsChat = notice => !notice?.byOrion;
 
 export function chatTitle(summary) {
   const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
-  return (title || 'Wingman').slice(0, MAX_TITLE);
+  return (title || 'Orion').slice(0, MAX_TITLE);
 }
 
 // "now", "5m", "3h", "Yesterday", or a short date.
@@ -665,7 +665,7 @@ export function foldSummary(entries, turn, { showUsage = true } = {}) {
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
-// The live status line of a running turn: what Wingman is doing right now.
+// The live status line of a running turn: what Orion is doing right now.
 export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;

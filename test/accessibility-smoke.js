@@ -42,7 +42,7 @@ const FAILING = new Set(['serious', 'critical']);
 const MAX_TAB_STOPS = 80;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon' };
 
-const fixture = mkdtempSync(join(os.tmpdir(), 'wingman-a11y-'));
+const fixture = mkdtempSync(join(os.tmpdir(), 'orion-a11y-'));
 app.setPath('userData', join(fixture, 'electron'));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const failures = [];
@@ -229,9 +229,9 @@ async function checkNewChat() {
     await press('Tab');
     await until("document.activeElement.id === 'new-bot'", 'New bot follows search');
     await press('Tab');
-    await until("document.activeElement.matches('[data-bot-id=main] .chat-open')", 'Wingman is first in the roster');
+    await until("document.activeElement.matches('[data-bot-id=main] .chat-open')", 'Orion is first in the roster');
     await press('Tab');
-    await until("document.activeElement.getAttribute('aria-label') === 'Manage Wingman'", 'Wingman settings follow the bot');
+    await until("document.activeElement.getAttribute('aria-label') === 'Manage Orion'", 'Orion settings follow the bot');
     await js("document.getElementById('settings').focus()");
     await press('Tab');
     await until(sidebarFocus, 'Tab wraps inside the sidebar');
@@ -334,7 +334,7 @@ async function selectWork(id) {
   const item = `document.querySelector('.session-row[data-work-id="${id}"] .session-open')`;
   await until(`!!${item}`, 'History includes the earlier work');
   await js(`${item}.click()`);
-  await until(`!!document.querySelector('[data-chat-id="${id}"].selected') && !!document.getElementById('input')`, 'the selection opens in Wingman');
+  await until(`!!document.querySelector('[data-chat-id="${id}"].selected') && !!document.getElementById('input')`, 'the selection opens in Orion');
 }
 
 async function checkDictation() {
@@ -342,7 +342,7 @@ async function checkDictation() {
   await js("window.a11yDemo.enableDictation()");
   // Simulate work left open by an earlier version. Switch through History,
   // including when the only thing identifying this session is a draft.
-  const active = await js("window.wingman.chats.create().then(item => item.id)");
+  const active = await js("window.orion.chats.create().then(item => item.id)");
   await until(`!!document.querySelector('[data-chat-id="${active}"].selected') && !!document.getElementById('dictate')`, 'the simulated microphone');
   const input = "document.getElementById('input')";
   const mic = 'window.a11yDemo.mic';
@@ -447,7 +447,7 @@ async function checkAttachments() {
   await js("window.a11yDemo.releaseOpen()");
   await settle();
   if (!await js(`document.querySelector('.bot-item.selected')?.dataset.botId === '${original}' && ${chips} === 1`)) {
-    failures.push('the late reply to opening a specialist stole focus from Wingman');
+    failures.push('the late reply to opening a specialist stole focus from Orion');
   }
   // A lesson is offered to the specialist with its own draft. Nothing is sent.
   await js("document.getElementById('nav-bots').click()");
@@ -528,7 +528,7 @@ async function checkBotProfiles() {
   }
   await click('#place-back');
   await click('.bots-page .row[data-bot-id=main] .row-controls button:last-child');
-  await check('Wingman appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
+  await check('Orion appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
   await click('#place-back');
   await click('#bots-view-upcoming');
   await check('Upcoming');
@@ -664,9 +664,9 @@ async function run() {
   await checkDictation();
   await checkAttachments();
 
-  // Finish this work before asking Wingman for something else.
+  // Finish this work before asking Orion for something else.
   await js("document.getElementById('settle-chat').click()");
-  await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'Wingman is ready again');
+  await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'Orion is ready again');
   await send("Clear out last year's build folders under builds.");
   await until("!!document.getElementById('prompt')", 'the approval');
   await check('approval', { keys: false });

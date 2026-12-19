@@ -181,7 +181,7 @@ test("changing mode during a tool check also changes the saved conversation", as
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
   let count = 0;
   const api = async (messages) => {
-    if (JSON.stringify(messages).includes("WINGMAN SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
+    if (JSON.stringify(messages).includes("ORION SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
     count++;
     if (count === 1) return calls(["delegate_task", { agent: "worker", task: "change things" }], ["delegate_task", { agent: "researcher", task: "read things" }]);
     return final("ok");
@@ -241,7 +241,7 @@ for (const mode of ["ask", "auto"]) {
 test("the mode is saved with the conversation and restored by /resume; /mode reports and changes it", async () => {
   const { agent, ui } = await agentWith(async () => final("hi"));
   await agent.submit("/mode plan");
-  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: Plans first \(plan\)\. Wingman only reads/);
+  assert.match(ui.events.filter((event) => event[0] === "message" || event[0] === "notice").map((event) => event[2]).join("\n"), /Approval mode: Plans first \(plan\)\. Orion only reads/);
   await agent.submit("Hello");
   assert.equal(agent.sessionSnapshot().approvalMode, "plan");
   await agent.submit("/save");

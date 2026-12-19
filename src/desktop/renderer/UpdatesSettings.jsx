@@ -6,7 +6,7 @@ import { fullTour, latestNews } from './tour-steps.js';
 import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
 import { displayVersion } from '../../update/version-scheme.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 const time = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -28,7 +28,7 @@ function ProgressMeter({ progress }) {
   </div>;
 }
 
-// The top of the tab: where Wingman stands now, and the one thing to do next.
+// The top of the tab: where Orion stands now, and the one thing to do next.
 function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, restarting }) {
   const status = updateStatus(view);
   const { current } = view;
@@ -62,7 +62,7 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
     </div>
     {['downloading', 'installing', 'updating'].includes(status.state) && <ProgressMeter progress={view.progress} />}
     {notes && <div className="update-notes-block">
-      <strong>What's new in Wingman {notes.version}</strong>
+      <strong>What's new in Orion {notes.version}</strong>
       <p className="update-notes subtext">{notes.text}</p>
     </div>}
     {status.state === 'ready' && <small className="update-hero-foot caption">Running tasks continue. Their results appear in the new window.</small>}
@@ -86,8 +86,8 @@ function ChannelChoice({ view, disabled, onChoose }) {
   </SettingsGroup>;
 }
 
-// Where Wingman is installed under Program Files: whether Windows installs
-// updates by itself (the Wingman Update task), and turning that on once.
+// Where Orion is installed under Program Files: whether Windows installs
+// updates by itself (the Orion Update task), and turning that on once.
 function AutomaticUpdates({ view, working, onTurnOn }) {
   const automatic = automaticUpdates(view);
   if (!automatic) return null;
@@ -102,12 +102,12 @@ function AutomaticUpdates({ view, working, onTurnOn }) {
 function UpdateDetails({ view }) {
   const { last } = view;
   return <SettingsGroup id="settings-update-details" title="How updates work"
-    description="Wingman checks every few hours and downloads newer releases in the background. Only releases signed by the Wingman release key are installed, and every file is checked against the signed list before it is used.">
+    description="Orion checks every few hours and downloads newer releases in the background. Only releases signed by the Orion release key are installed, and every file is checked against the signed list before it is used.">
     <dl className="update-facts">
       <div><dt>Release server</dt><dd><code>{view.server}</code></dd></div>
-      <div><dt>Last checked</dt><dd>{view.checkedAt ? `${day(view.checkedAt)}, ${time(view.checkedAt)}` : 'Not yet since Wingman started'}</dd></div>
+      <div><dt>Last checked</dt><dd>{view.checkedAt ? `${day(view.checkedAt)}, ${time(view.checkedAt)}` : 'Not yet since Orion started'}</dd></div>
       {last && <div><dt>Last update</dt><dd>{last.ok
-        ? <>{last.version ? `Wingman ${displayVersion(last.version)}` : 'A release'} {last.to && <code>{shortCommit(last.to)}</code>} downloaded {day(last.at)}</>
+        ? <>{last.version ? `Orion ${displayVersion(last.version)}` : 'A release'} {last.to && <code>{shortCommit(last.to)}</code>} downloaded {day(last.at)}</>
         : <span className="form-error" role="alert">Did not install: {last.error}</span>}</dd></div>}
     </dl>
   </SettingsGroup>;
@@ -127,7 +127,7 @@ function RunningNotes({ version }) {
 // Replays the feature tour, or what the newest release added.
 function TourButtons({ version, onStart }) {
   const news = latestNews(version);
-  return <SettingsGroup id="settings-tour" title="Tour" description="A short walk through Wingman, or what this release added.">
+  return <SettingsGroup id="settings-tour" title="Tour" description="A short walk through Orion, or what this release added.">
     <div className="tour-row">
       <Button small className="tour-replay" icon="play" onClick={() => onStart(fullTour())}> Take the tour</Button>
       {news && <Button small className="tour-news" icon="help" onClick={() => onStart(news)}> {news.steps[0].title}</Button>}

@@ -7,10 +7,10 @@
 //   runScript({ script, scriptPath, logPath, timeoutMs, signal })
 //     -> { exit_code, output_head, output_tail, bytes, error?, timed_out?, cancelled?, not_executed? }
 //     A change's own apply, verify or rollback script, logged in full.
-// The local runner runs as Wingman's own user; the others are chosen per call
+// The local runner runs as Orion's own user; the others are chosen per call
 // from the handler context (runnerFor):
-// - host "localhost": Wingman's own process. When the change needs admin and
-//   Wingman is not elevated, the change_* call runs in the chat's elevated
+// - host "localhost": Orion's own process. When the change needs admin and
+//   Orion is not elevated, the change_* call runs in the chat's elevated
 //   session (src/elevation.js runElevated, owner = the handler context) --
 //   only for calls the user approved as "Runs as Administrator"
 //   (approveElevation, from the approval-time assessment). Unattended runs,
@@ -52,7 +52,7 @@ const runTimeout = (ms) => ms ?? DEFAULT_PROGRAM_TIMEOUT_MS;
 // private temp file, and the command line only loads and runs it.
 export async function runLocalProgram(script, timeoutMs, signal, run = runPowerShellScript, options = {}) {
   if (fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(script))) return run(script, timeoutMs, signal, options);
-  const directory = mkdtempSync(join(tmpdir(), "wingman-change-"));
+  const directory = mkdtempSync(join(tmpdir(), "orion-change-"));
   try {
     const path = join(directory, "program.ps1");
     writeFileSync(path, `﻿${script}`, { mode: 0o600 });
@@ -70,7 +70,7 @@ const localRunner = {
 let elevationOverride = null;
 let elevationCache;
 
-// Tests may answer the "is Wingman itself elevated" question.
+// Tests may answer the "is Orion itself elevated" question.
 export function setElevationProbe(probe) { elevationOverride = probe ?? null; elevationCache = undefined; }
 
 export async function isElevated(signal) {
@@ -219,7 +219,7 @@ export function changedPlace(record, host, args) {
 const mayElevate = (context) => context.headless?.() !== true && context.subagent !== true;
 
 // The runner for one change_* call: the record's remote host, else the
-// chat's elevated session when the change needs admin, Wingman is not
+// chat's elevated session when the change needs admin, Orion is not
 // elevated and the user approved this call to run elevated, else local.
 export async function runnerFor(record, { signal, args, context } = {}) {
   const host = isRemoteRecord(record) ? winRmTarget(record.host) : null;

@@ -1,4 +1,4 @@
-// When Wingman may move keyboard focus by itself.
+// When Orion may move keyboard focus by itself.
 //
 // A prompt that appears, or a reply that finishes, used to take focus
 // wherever the user was. Mid-sentence that sent the next Space or Enter to
@@ -12,7 +12,7 @@
 //   - a prompt's affirmative buttons accept nothing for a moment after it
 //     appears, which also covers a double-click landing on the next prompt.
 //
-// The same rules hold for the prompts of Wingman's browser (a page's
+// The same rules hold for the prompts of Orion's browser (a page's
 // confirm(), a site asking for a client certificate) and its address bar.
 
 import { useEffect, useState } from "react";

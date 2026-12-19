@@ -18,7 +18,7 @@ import { byteLabel } from './text-format.js';
 import { MODE_NAMES } from '../../approval-wording.js';
 import { FIRST_RUN_MODES, modeSettings } from './first-run-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Five plain tabs, then Advanced (./settings-tabs.js, board M6); only the
 // chosen one is shown. Every change saves as it is made: toggles and choices
@@ -60,7 +60,7 @@ function SettingsTabs({ tab, onTab }) {
   </nav>;
 }
 
-// Problems in the settings file (~/.edith/config: a value Wingman cannot
+// Problems in the settings file (~/.edith/config: a value Orion cannot
 // use, a key it does not know, a file it could not read). Each is also in
 // the Activity log; the chat no longer shows them (#756).
 function ConfigWarnings({ warnings }) {
@@ -68,7 +68,7 @@ function ConfigWarnings({ warnings }) {
   return <section id="settings-config-warnings" className="settings-warning" role="status" aria-labelledby="settings-config-warnings-title">
     <h3 id="settings-config-warnings-title"><Icon name="shield" size={15} /> {warnings.length === 1 ? 'A problem in your settings file' : `${warnings.length} problems in your settings file`}</h3>
     <ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
-    <p>Wingman uses the default for each setting named here. Changing that setting here saves a correct value.</p>
+    <p>Orion uses the default for each setting named here. Changing that setting here saves a correct value.</p>
   </section>;
 }
 
@@ -87,14 +87,14 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
 
-// "Start Wingman in the tray at sign-in" (Windows, macOS) or "Run when
-// Wingman is closed" (Linux): a sign-in entry main creates or removes
+// "Start Orion in the tray at sign-in" (Windows, macOS) or "Run when
+// Orion is closed" (Linux): a sign-in entry main creates or removes
 // (src/desktop/autostart.js). Its state is the system's, not a setting.
 function BackgroundToggle() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { window.wingman.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
-  const change = enabled => { setError(''); window.wingman.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
+  useEffect(() => { window.orion.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
+  const change = enabled => { setError(''); window.orion.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
   if (!status && !error) return null;
   const { label, description } = backgroundSwitchText(status);
   return <>
@@ -119,7 +119,7 @@ function SafetySettings({ values, commit, onTab }) {
   const { data } = useLoader(api.permissions);
   const count = Array.isArray(data?.rules) ? data.rules.length : null;
   return <>
-    <SettingsGroup title="How much Wingman asks">
+    <SettingsGroup title="How much Orion asks">
       <NewChatMode confirmTools={values.confirmTools} commit={commit} />
     </SettingsGroup>
     <SettingsGroup title="Things you always allowed" description="Rules saved with Always allow in an approval, and any you added. Risky commands and Administrator actions still ask.">
@@ -138,7 +138,7 @@ function WorkSettings({ values, commit, preferences, onPreferences, onError, onE
     {windowPreferences && <>
       <SettingSelect id="auto-done-days" label="Mark idle work Done" description="Move idle work to History. Pinned work, running tasks and requests waiting for you stay open."
         value={preferences.autoDoneDays} onChange={days => save({ autoDoneDays: Number(days) })} choices={AUTO_DONE_LABELS} />
-      <Toggle id="model-done" label="Let Wingman mark finished work Done" description="After you read the reply and leave, Wingman can move completed work to History. Pinned work stays open."
+      <Toggle id="model-done" label="Let Orion mark finished work Done" description="After you read the reply and leave, Orion can move completed work to History. Pinned work stays open."
         checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
       <Toggle label="Show usage and cost" description="Show totals under replies and in the bot menu. The full report stays in Usage."
         checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
@@ -163,12 +163,12 @@ const ON_CLOSE_LABELS = [['ask', 'Ask each time'], ['background', 'Keep working 
 function WindowSettings({ values, commit }) {
   return <SettingsGroup title="Window">
     <SettingSelect setting="ON_CLOSE" label="When you close the window during a task"
-      description="Choose whether bots keep working in the background when you close Wingman."
+      description="Choose whether bots keep working in the background when you close Orion."
       value={values.onClose} onChange={onClose => commit({ onClose })} choices={ON_CLOSE_LABELS} />
-    <Toggle setting="NOTIFY_CHATS" label="Tell me when a bot finishes or needs me" description="When Wingman is in the background, flash the taskbar and show a notification."
+    <Toggle setting="NOTIFY_CHATS" label="Tell me when a bot finishes or needs me" description="When Orion is in the background, flash the taskbar and show a notification."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
     <Toggle setting="KEEP_AWAKE" label="Keep the PC awake during tasks" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'WINGMAN_KEEP_AWAKE'} in the environment Wingman was started with.` : 'Prevents sleep during active and scheduled tasks. The screen may still turn off and lock.'}
+      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'ORION_KEEP_AWAKE'} in the environment Orion was started with.` : 'Prevents sleep during active and scheduled tasks. The screen may still turn off and lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
     <BackgroundToggle />
   </SettingsGroup>;
@@ -181,17 +181,17 @@ function GeneralSettings({ values, commit, onEditGuidance, preferences, onPrefer
     {values.onClose !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Bots and scheduled tasks">
       <Toggle setting="SCHEDULER_ENABLED" label="Run scheduled tasks and bots" disabled={values.runsDisabled}
-        description={values.runsDisabled ? 'Paused by your administrator. Your schedule is saved.' : 'Turn off to pause them all, also while Wingman is closed.'}
+        description={values.runsDisabled ? 'Paused by your administrator. Your schedule is saved.' : 'Turn off to pause them all, also while Orion is closed.'}
         checked={!values.runsDisabled && values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
     </SettingsGroup>
   </>;
 }
 
-// Advanced, Learning details: whether Wingman learns from finished work.
+// Advanced, Learning details: whether Orion learns from finished work.
 function LearningSettings({ values, commit }) {
-  return <SettingsGroup title="Learning" description="What Wingman learned is on the Skills, Memory and Bots pages, where you can review or undo it.">
+  return <SettingsGroup title="Learning" description="What Orion learned is on the Skills, Memory and Bots pages, where you can review or undo it.">
     {values.learningMode && <SettingSelect setting="LEARNING" label="Learn from my work"
-      description="After multi-step tasks Wingman saves reusable skills and lasting facts as memories, and specialists update their notebooks from your messages."
+      description="After multi-step tasks Orion saves reusable skills and lasting facts as memories, and specialists update their notebooks from your messages."
       value={values.learningMode} onChange={learningMode => commit({ learningMode })} choices={Object.entries(LEARNING_MODE_LABELS)} />}
   </SettingsGroup>;
 }
@@ -279,7 +279,7 @@ const DECISIONS = [['allow', 'Allow'], ['ask', 'Ask first'], ['deny', 'Block']];
 const decisionTag = { allow: 'tag-sage', ask: 'tag-brass', deny: 'tag-rose' };
 const BLANK_RULE = { tool: '', decision: 'allow', command: '', path: '', operation: '' };
 
-// tools: the tool names Wingman knows now; a rule for another name is saved
+// tools: the tool names Orion knows now; a rule for another name is saved
 // but matches nothing until such a tool exists.
 function RuleForm({ tools, onAdded, onCancel }) {
   const { values: rule, input } = useFields(BLANK_RULE);
@@ -343,7 +343,7 @@ function Permissions({ onError }) {
   const row = ({ item, index, detail }, position, list) => <RuleRow key={`${index}-${JSON.stringify(item)}`} item={item} detail={detail} index={index}
     onRemove={remove} onMove={list === ordered ? move : null} first={position === 0} last={position === list.length - 1} />;
   return <SettingsGroup id="settings-permissions" title="Rules"
-    description="Block rules stop a call wherever they are in the list, even when Wingman works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
+    description="Block rules stop a call wherever they are in the list, even when Orion works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
     action={!adding && <Button small icon="plus" onClick={() => setAdding(true)}> Add a rule</Button>}>
     {adding && <RuleForm tools={data?.tools} onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
     {blocks.length > 0 && <p className="rule-section-head">Block: apply wherever they are</p>}
@@ -363,11 +363,11 @@ function Storage({ onError }) {
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
   return <SettingsGroup id="settings-storage" title="Storage"
-    description={`Everything Wingman keeps lives in ${data?.dataFolder ?? 'your Wingman data folder'}. The event log and debug packs hold metadata only: no conversation text, arguments or keys.`}>
+    description={`Everything Orion keeps lives in ${data?.dataFolder ?? 'your Orion data folder'}. The event log and debug packs hold metadata only: no conversation text, arguments or keys.`}>
     <div className="folder-list">
       {FOLDERS.map(([name, label]) => <Button key={name} small icon="folder" onClick={() => open(name)}> {label}</Button>)}
     </div>
-    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; Wingman adds one whenever something goes wrong.</p>}
+    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; Orion adds one whenever something goes wrong.</p>}
     <HistoryBudget />
   </SettingsGroup>;
 }

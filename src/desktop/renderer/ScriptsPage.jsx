@@ -5,7 +5,7 @@ import {
   SCRIPT_NAME_INPUT_PATTERN,
 } from './scripts-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Everything here is rendered as text: script code, diffs and descriptions
 // never become HTML.
@@ -71,7 +71,7 @@ function ImportForm({ preview, onImported, onCancel }) {
     {preview.admin && <p className="page-note">Needs administrator rights{preview.admin.length ? `: ${preview.admin.join('; ')}` : ''}</p>}
     {preview.risks.length > 0 && <ul className="script-risks">{preview.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
     {importable && <div className="editor-grid">
-      <Field label="Name" hint="Letters, digits, - and _. This is how Wingman and you refer to the script.">
+      <Field label="Name" hint="Letters, digits, - and _. This is how Orion and you refer to the script.">
         <input value={name} onChange={event => setName(event.target.value)} maxLength={64} pattern={SCRIPT_NAME_INPUT_PATTERN} required autoFocus />
       </Field>
       <div className="wide"><Field label="Description" hint="What the script does. Taken from the script's own help when it has some.">
@@ -112,8 +112,8 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
   }, onError);
   return <>
     <p className="page-note">{detail.description}</p>
-    <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by Wingman'}</p>
-    {detail.modified_outside_wingman && <p className="load-error">script.ps1 was changed outside Wingman after it was saved.</p>}
+    <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by Orion'}</p>
+    {detail.modified_outside_orion && <p className="load-error">script.ps1 was changed outside Orion after it was saved.</p>}
     {detail.requires?.admin?.required && <p className="page-note">Needs administrator rights: {detail.requires.admin.reasons.join('; ')}</p>}
     {detail.risks?.length > 0 && <ul className="script-risks">{detail.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
     <h3 className="section-title">Parameters</h3>
@@ -133,7 +133,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
     <pre className="script-code" aria-label={`${detail.name} version ${detail.version}`}><code>{detail.text}</code></pre>
     {notice && <p className="page-note" role="status">{notice}</p>}
     <div className="row-actions">
-      <Button variant="primary" small onClick={() => onCompose(runRequestText(detail))}>Ask Wingman to run</Button>
+      <Button variant="primary" small onClick={() => onCompose(runRequestText(detail))}>Ask Orion to run</Button>
       <Button small onClick={exportScript}>Export…</Button>
       <ConfirmButton confirmLabel="Delete? Click again" onConfirm={remove}>Delete</ConfirmButton>
     </div>
@@ -162,7 +162,7 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
   const [tag, setTag] = useOfferedFilter(tags);
   const shown = filterScripts(scripts, query, tag);
   return <main className="page" aria-label="Scripts">
-    <PageHeader description="Reuse saved PowerShell scripts. Wingman checks parameters and asks before running them.">
+    <PageHeader description="Reuse saved PowerShell scripts. Orion checks parameters and asks before running them.">
       <Button icon="plus" iconSize={15} onClick={chooseImport}> Import…</Button>
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('scripts').catch(onError)}> Open folder</Button>
     </PageHeader>
@@ -182,6 +182,6 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
           ? <div className="rows">{shown.map(script => <ScriptRow key={script.name} script={script} onCompose={onCompose} onDeleted={reload} onChanged={reload} onError={onError} />)}</div>
           : <Empty title="No matching scripts">Try other words or another tag.</Empty>}
       </>
-      : <Empty title="No saved scripts yet">When a script Wingman wrote works for you, ask it to save the script, or import a .ps1 file you already have. Saved scripts keep every version and can be run again with new parameters.</Empty>)}
+      : <Empty title="No saved scripts yet">When a script Orion wrote works for you, ask it to save the script, or import a .ps1 file you already have. Saved scripts keep every version and can be run again with new parameters.</Empty>)}
   </main>;
 });

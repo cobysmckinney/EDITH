@@ -74,7 +74,7 @@ const reports = (agent) => toolResults(agent).filter((result) => result.action =
 // Routes each model request: a subagent's requests carry its briefing.
 function subagentOf(messages) {
   const text = JSON.stringify(messages);
-  const name = /WINGMAN SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
+  const name = /ORION SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
   const task = /\\nGOAL\\n(.*?)\\n/.exec(text)?.[1] ?? null;
   const rounds = messages.filter((message) => message.role === "assistant").length;
   return name ? { name, task, rounds, text } : null;
@@ -173,7 +173,7 @@ test("report checks: redirects, failed reads, conflicts and unsettled changes ke
   assert.equal(failed.status, "failed");
 });
 
-// A subagent's redone work is judged like Wingman's own (#643).
+// A subagent's redone work is judged like Orion's own (#643).
 const endRuns = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);
 function outcomeUi() {
   const ui = mockUi();
@@ -203,10 +203,10 @@ test("a subagent that redoes its own failed change reports complete, and the req
   agent.quit();
 });
 
-test("Wingman's failed edit is settled by a subagent's later edit of the same file, and the other way round (#643)", async () => {
+test("Orion's failed edit is settled by a subagent's later edit of the same file, and the other way round (#643)", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=0\n`);
   const miss = (path) => ["edit_file", { path, old_str: "absent", new_str: "new" }];
-  // Wingman fails first, then a worker does the edit and reads it back.
+  // Orion fails first, then a worker does the edit and reads it back.
   writeFileSync(join(workspace, "handed-over.txt"), "old text\n");
   const first = outcomeUi();
   const handedOver = router({
@@ -222,7 +222,7 @@ test("Wingman's failed edit is settled by a subagent's later edit of the same fi
   assert.equal(reports(one.agent)[0].status, "complete");
   assert.deepEqual(endRuns(first), ["Verified"]);
   one.agent.quit();
-  // A worker fails and gives up; Wingman then does the edit itself. The
+  // A worker fails and gives up; Orion then does the edit itself. The
   // worker's attempt no longer blocks the task; its report was partial.
   writeFileSync(join(workspace, "taken-back.txt"), "old text\n");
   const second = outcomeUi();
@@ -269,7 +269,7 @@ test("a worker's run_shell is judged as the one-off workspace run it is, not in 
   agent.quit();
 });
 
-test("a worker's change is approved like Wingman's own, labelled with the worker, and recorded by the host", async () => {
+test("a worker's change is approved like Orion's own, labelled with the worker, and recorded by the host", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   const { api } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the out folder" }]),
@@ -371,7 +371,7 @@ test("a brief's fields reach the subagent in their own sections", async () => {
   await agent.submit("When is the depot open?");
   const brief = sent.find((entry) => entry.sub).messages.find((message) => message.role === "user").content;
   assert.match(brief, /\nGOAL\nFind the opening hours\n/);
-  assert.match(brief, /\nCONTEXT FROM WINGMAN \(known facts, paths, what is ruled out\)\nThe depot is in Eastfield\./);
+  assert.match(brief, /\nCONTEXT FROM ORION \(known facts, paths, what is ruled out\)\nThe depot is in Eastfield\./);
   assert.match(brief, /\nCONSTRAINTS\nOfficial pages only\./);
   assert.match(brief, /\nEXPECTED REPORT\nHours per weekday\./);
   agent.quit();
@@ -505,7 +505,7 @@ test("a subagent that keeps working past its reply budget is stopped with a part
   agent.quit();
 });
 
-test("subagents never get delegation, conversation tools or Wingman's own configuration tools", () => {
+test("subagents never get delegation, conversation tools or Orion's own configuration tools", () => {
   const worker = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "worker");
   const names = subagentDefinitions(worker, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
   for (const excluded of ["delegate_task", "update_plan", "use_skill", "memory_save", "save_skill", "schedule_task", "run_shell_elevated", "shell_session", "host_credential_set"]) {
@@ -890,7 +890,7 @@ test("a subagent over its context budget shortens earlier results as valid tool 
   const [result] = reports(agent);
   assert.equal(result.status, "complete");
   const last = sent.filter((entry) => entry.sub).at(-1).messages;
-  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("wingman_truncated"));
+  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("orion_truncated"));
   assert.ok(shortened.length >= 1);
   for (const message of shortened) assert.doesNotThrow(() => JSON.parse(message.content));
   agent.quit();

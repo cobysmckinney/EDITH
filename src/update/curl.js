@@ -56,7 +56,7 @@ function waitBeforeRetry(ms, signal) {
   });
 }
 
-// curl's exit code and message as a Wingman error. A missing file carries
+// curl's exit code and message as an Orion error. A missing file carries
 // notFound, like the other transports.
 export function curlError(url, code, stderr) {
   const detail = String(stderr ?? "").trim().split(/\r?\n/).filter(Boolean).at(-1) ?? `exit ${code}`;
@@ -123,7 +123,7 @@ function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, plat
 
 // A small file (the manifest or its signature) as a Buffer.
 export async function curlDownloadBuffer(url, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "wingman-curl-"));
+  const directory = mkdtempSync(join(tmpdir(), "orion-curl-"));
   const path = join(directory, "download");
   try {
     await curlDownload(url, path, options);

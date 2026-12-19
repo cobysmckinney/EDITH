@@ -34,7 +34,7 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
   // STREAM_USAGE default as this process's requests use it.
   snapshot.agentsEnabled = agentsEnabled;
   snapshot.streamUsage = tunables.streamUsage;
-  // WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
+  // ORION_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
   // the saved value; Settings names the one that is set.
   const keepAwake = settingSource('KEEP_AWAKE', saved, env);
   snapshot.keepAwakeFromEnvironment = keepAwake.source === 'environment';

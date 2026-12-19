@@ -72,7 +72,7 @@ export function whenFromSchedule(spec) {
 
 // --- The scheduler line and the background offer ------------------------------
 
-const OFFER_KEY = 'wingman.backgroundOffer';
+const OFFER_KEY = 'orion.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
 export function backgroundOfferDismissed(storage = globalThis.localStorage) {
@@ -88,7 +88,7 @@ function text(value) {
 
 // --- A damaged schedule.json (#778) --------------------------------------------
 
-const FILE_NOTICE_KEY = 'wingman.scheduleFileNotice';
+const FILE_NOTICE_KEY = 'orion.scheduleFileNotice';
 
 // The quiet banner for a schedule.json that could not be read and was set
 // aside (main's scheduler.fileNotice: { kept, at, folder }), or '' for none.
@@ -99,7 +99,7 @@ export function scheduleFileNoticeText(notice) {
   const at = Date.parse(notice.at ?? '');
   const when = Number.isNaN(at) ? '' : ` on ${formatDate(new Date(at), { dateStyle: 'medium', timeStyle: 'short' })}`;
   const folder = text(notice.folder);
-  return `The scheduled tasks file could not be read${when}, so Wingman carried on from its last good copy. ` +
+  return `The scheduled tasks file could not be read${when}, so Orion carried on from its last good copy. ` +
     `The damaged file is kept as ${kept}${folder ? ` in ${folder}` : ''}.`;
 }
 
@@ -111,7 +111,7 @@ export function dismissScheduleFileNotice(notice, storage = globalThis.localStor
   if (notice?.kept) writeStoredText(FILE_NOTICE_KEY, notice.kept, storage);
 }
 
-// Where Wingman waits when its window closes ("the notification area", "the
+// Where Orion waits when its window closes ("the notification area", "the
 // menu bar"), from the sign-in status (main's `background.tray`), or ''
 // where it has no tray (src/desktop/tray-host.js).
 function trayPlace(background) {
@@ -119,45 +119,45 @@ function trayPlace(background) {
 }
 
 // The sign-in switch as Settings, General shows it: { label, description }.
-// With a tray it starts Wingman there (#776); without one, the background scheduler.
-export const TRAY_SWITCH_LABEL = 'Start Wingman in the tray at sign-in';
+// With a tray it starts Orion there (#776); without one, the background scheduler.
+export const TRAY_SWITCH_LABEL = 'Start Orion in the tray at sign-in';
 export function backgroundSwitchText(status) {
   const state = status && typeof status === 'object' ? status : {};
   const place = trayPlace(state);
-  const label = place ? TRAY_SWITCH_LABEL : 'Run scheduled tasks and bots when Wingman is closed';
+  const label = place ? TRAY_SWITCH_LABEL : 'Run scheduled tasks and bots when Orion is closed';
   if (!status) return { label, description: '' };
   if (!state.supported) return { label, description: text(state.reason) || 'Not available here.' };
   if (state.enabled && state.switchedOffElsewhere) return { label, description: 'Switched off in the system\'s startup apps; turn it on there, or off and on here.' };
   return { label, description: place
-    ? `Wingman starts in ${place} with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Wingman.`
-    : 'Starts a background scheduler when you sign in and when you close Wingman. Off: tasks and bots wait until Wingman is open.' };
+    ? `Orion starts in ${place} with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Orion.`
+    : 'Starts a background scheduler when you sign in and when you close Orion. Off: tasks and bots wait until Orion is open.' };
 }
 
 // The offer beside a list of tasks or bots (offerBackground).
 export function backgroundOfferText(background) {
   return trayPlace(background)
-    ? 'Start Wingman in the tray when you sign in? Scheduled tasks then run after a restart too, before you open Wingman.'
-    : 'Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.';
+    ? 'Start Orion in the tray when you sign in? Scheduled tasks then run after a restart too, before you open Orion.'
+    : 'Run scheduled tasks when Orion is closed? Orion then starts a background scheduler when you sign in.';
 }
 
-// What happens while Wingman is closed, from the sign-in status (main's
+// What happens while Orion is closed, from the sign-in status (main's
 // `background`: { supported, enabled, switchedOffElsewhere, tray }).
 function whileClosed(background) {
   const state = background && typeof background === 'object' ? background : {};
   const place = trayPlace(state);
   if (place) {
-    const kept = `Closing the window keeps Wingman running in ${place} while one is scheduled.`;
-    if (state.enabled && state.switchedOffElsewhere) return `${kept} ${TRAY_SWITCH_LABEL} is on, but its sign-in entry is switched off in the system's startup apps, so after you sign in they wait until Wingman opens.`;
+    const kept = `Closing the window keeps Orion running in ${place} while one is scheduled.`;
+    if (state.enabled && state.switchedOffElsewhere) return `${kept} ${TRAY_SWITCH_LABEL} is on, but its sign-in entry is switched off in the system's startup apps, so after you sign in they wait until Orion opens.`;
     if (state.enabled) return `${kept} It also starts there when you sign in.`;
-    return `${kept} After you sign in they wait until Wingman opens, and a missed one runs once then. To start it there at sign-in, turn on ${TRAY_SWITCH_LABEL} (Settings, General).`;
+    return `${kept} After you sign in they wait until Orion opens, and a missed one runs once then. To start it there at sign-in, turn on ${TRAY_SWITCH_LABEL} (Settings, General).`;
   }
-  if (state.enabled && state.switchedOffElsewhere) return 'Run when Wingman is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until Wingman opens.';
-  if (state.enabled) return 'While Wingman is closed, its background scheduler runs them (it starts when you sign in).';
-  return 'While Wingman is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when Wingman is closed (Settings, General).';
+  if (state.enabled && state.switchedOffElsewhere) return 'Run when Orion is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until Orion opens.';
+  if (state.enabled) return 'While Orion is closed, its background scheduler runs them (it starts when you sign in).';
+  return 'While Orion is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when Orion is closed (Settings, General).';
 }
 
 // One line about whether scheduled tasks will run, with a tone for styling.
-// background: whether they run while Wingman is closed (see whileClosed).
+// background: whether they run while Orion is closed (see whileClosed).
 export function schedulerNotice(scheduler, background = null) {
   const state = scheduler && typeof scheduler === 'object' ? scheduler : {};
   if (state.runsDisabled) return { tone: 'note', text: 'Scheduling is paused by your administrator. Your saved schedule and reports are still available.' };
@@ -171,14 +171,14 @@ export function schedulerNotice(scheduler, background = null) {
   const closed = whileClosed(background);
   if (state.running) {
     const who = state.here ? 'This window runs scheduled tasks while it is open.'
-      : state.role === 'background' ? 'Wingman\'s background scheduler runs scheduled tasks, also while this window is open.'
-        : 'Another Wingman window or terminal runs scheduled tasks.';
+      : state.role === 'background' ? 'Orion\'s background scheduler runs scheduled tasks, also while this window is open.'
+        : 'Another Orion window or terminal runs scheduled tasks.';
     return { tone: 'note', text: `${who} ${closed} Each run saves a report and sends a notification.` };
   }
-  return { tone: 'note', text: `Scheduled tasks run while Wingman is open. ${closed}` };
+  return { tone: 'note', text: `Scheduled tasks run while Orion is open. ${closed}` };
 }
 
-// Whether to offer turning on "Run when Wingman is closed" beside a list of
+// Whether to offer turning on "Run when Orion is closed" beside a list of
 // tasks or bots: there is something to run, it is off and it can be on.
 export function offerBackground(background, count) {
   return Boolean(background && background.supported && !background.enabled && count > 0);
@@ -251,7 +251,7 @@ export function newResultsText(job) {
 }
 
 // Whether a task's editor offers "Learns from each run" (the task's "Make
-// this a bot"): a task Wingman carries out with a model (not a health
+// this a bot"): a task Orion carries out with a model (not a health
 // check), not running now.
 export function canBecomeBot(job) {
   return Boolean(job) && !job.kind && !job.botId && job.lastStatus !== 'running';

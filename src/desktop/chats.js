@@ -88,7 +88,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //   onChatEnd(chatId, { closed })  a chat was made Done (settled) or closed: what it
 //                                  kept open for itself (its browser tabs) closes
 //   resetBrowser(chatId)           a bot changed browser settings or its download folder
-//   modelDone()                    whether Wingman may mark finished chats Done
+//   modelDone()                    whether Orion may mark finished chats Done
 //                                  (Settings, General; ./chats/model-done.js)
 //   onScreen()                     whether the window is in front of the user
 //   browserWaiting()               ids of the chats whose browser waits on the user
@@ -113,7 +113,7 @@ export function createChatManager(options) {
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
   // The chat the window showed at the last status: when another is shown,
-  // the user has left it (Done by Wingman, ./chats/model-done.js).
+  // the user has left it (Done by Orion, ./chats/model-done.js).
   let shownChatId = null;
   // Restoring a saved session takes time. A later selection, even of the
   // current bot, should win while that work finishes in the background.
@@ -177,7 +177,7 @@ export function createChatManager(options) {
       kept: chat.agent?.conversation.length ? Boolean(chat.agent.kept)
         : Boolean(chat.restoreSessionId && savedSessionInfo(chat.restoreSessionId)?.kept === true),
       // settled is Done; settledAuto: it became Done by itself (autoDone);
-      // settledByModel: Wingman marked it Done (./chats/model-done.js).
+      // settledByModel: Orion marked it Done (./chats/model-done.js).
       admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt, settledAuto: chat.settledAuto === true,
       settledByModel: chat.settledByModel === true,
       selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
@@ -265,13 +265,13 @@ export function createChatManager(options) {
       case "admin-session": chat.admin = event.active === true; break;
       // A new or resumed conversation: the view drops a queued note, so it is not sent either.
       case "reset": chat.heldNotes = []; return;
-      // Saved now, so a chat whose first task is cut short (Wingman killed,
+      // Saved now, so a chat whose first task is cut short (Orion killed,
       // a power cut) still opens again with what the task did (#774).
       case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); modelDoneRule.cancel(chat); persistList(); reportRun({ type: "start", chatId: chat.id }); break;
       case "finished":
         chat.lastOutcome = event.outcome;
         chat.unseen = chat.id !== activeChatId;
-        // A chat finishing without a window cannot be seen: no Done by Wingman.
+        // A chat finishing without a window cannot be seen: no Done by Orion.
         modelDoneRule.finished(chat, event.done === true && !handoffs.drainingChat(chat.id));
         chat.lastActivity = now();
         persistList();
@@ -318,7 +318,7 @@ export function createChatManager(options) {
     const open = [...chats.values()].filter(chat => !chat.closing);
     if (open.length < MAX_SAVED_CHATS && (restoring || botId || open.filter(chat => !chat.botId).length < MAX_OPEN_CHATS)) return;
     const oldest = [...chats.values()].filter(closable).sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))[0];
-    if (!oldest) throw new Error(`Wingman has reached its limit of ${MAX_OPEN_CHATS} open items. Mark one Done first. You can reopen it from History.`);
+    if (!oldest) throw new Error(`Orion has reached its limit of ${MAX_OPEN_CHATS} open items. Mark one Done first. You can reopen it from History.`);
     close(oldest.id).catch(() => { /* its conversation is in History already */ });
   }
 
@@ -464,7 +464,7 @@ export function createChatManager(options) {
     return summary(chat);
   }
 
-  // A chat that has not started (or failed to) starts now, once Wingman is
+  // A chat that has not started (or failed to) starts now, once Orion is
   // configured: the first chat's start runs first-time setup.
   function startWhenNeeded(chat) {
     if (chat.startPromise) return chat.startPromise.catch(() => {});
@@ -508,7 +508,7 @@ export function createChatManager(options) {
       } catch { /* Skip an entry that cannot be restored. */ }
     }
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
-    // A missing bot folder is local to that bot. Start Wingman normally
+    // A missing bot folder is local to that bot. Start Orion normally
     // without mistaking it for a failed provider setup or changing the bot.
     const active = chats.get(activeChatId);
     if (active?.botId) {
@@ -598,7 +598,7 @@ export function createChatManager(options) {
     if (!configured || !chat.agent.ready) throw new Error(chat.startError && configured ? `The bot could not start. ${chat.startError}` : "Finish setup before sending a message.");
     if (chat.starting) throw new Error("The bot is still opening this conversation.");
     if (chat.botId && bots?.defaultFolder && bots.defaultFolder(chat.botId) !== (chat.botFolder ?? null)) {
-      throw new Error("This bot’s computer changed. Restart Wingman before sending a message.");
+      throw new Error("This bot’s computer changed. Restart Orion before sending a message.");
     }
     if (isWorking(chat) || chat.ui.prompting) throw new Error(TASK_BUSY);
     const limit = readMaxWorking();
@@ -668,7 +668,7 @@ export function createChatManager(options) {
       onAttachmentsTaken?.();
     };
     // Writing in a settled chat picks its work back up; a new message
-    // cancels a Done Wingman marked and that is still to happen.
+    // cancels a Done Orion marked and that is still to happen.
     if (chat.settled) { chat.settled = false; chat.settledAt = null; chat.settledAuto = false; chat.settledByModel = false; }
     modelDoneRule.cancel(chat);
     return { done: run(chat, () => chat.agent.submit(message, { attachments, onMessageAccepted, plainText: Boolean(notes) })) };
@@ -676,7 +676,7 @@ export function createChatManager(options) {
 
   // --- Hand-back notes (#848) ------------------------------------------------
   // A note the user handed back with one of this chat's browser tabs while
-  // no operation of Wingman's waited there for it (src/desktop/browser-view.js
+  // no operation of Orion's waited there for it (src/desktop/browser-view.js
   // onHandBackNote) is the user's own message in this chat. A running task
   // reads it before its next step, as a follow-up. An idle chat shows it
   // queued and sends it with the user's next message: it does not start a
@@ -687,7 +687,7 @@ export function createChatManager(options) {
     const text = typeof note === "string" ? note.trim() : "";
     if (!text || text.length > MAX_HELD_NOTE_CHARS) throw new Error("Invalid note.");
     // The note is the user's message: like a new one, it cancels a Done
-    // Wingman marked and that is still to happen.
+    // Orion marked and that is still to happen.
     modelDoneRule.cancel(chat);
     if (await followUpToTask(chat, text)) return "follow-up";
     chat.heldNotes = [...chat.heldNotes, text].slice(-MAX_HELD_NOTES);
@@ -755,10 +755,10 @@ export function createChatManager(options) {
 
   // Done (settle) marks a chat's work complete: its conversation is saved
   // to History, the chat leaves Chats for History, and when it was the
-  // shown chat Wingman shows a new chat. Undoing it (settled false) or
+  // shown chat Orion shows a new chat. Undoing it (settled false) or
   // sending a message in it brings it back to Chats.
   // automatic: made Done by autoDone, which History says. byModel: made
-  // Done by Wingman (./chats/model-done.js), which History says too.
+  // Done by Orion (./chats/model-done.js), which History says too.
   function settle(chatId, settled = true, { automatic = false, byModel = false } = {}) {
     if (typeof settled !== "boolean") throw new Error("Invalid settle request.");
     const chat = get(chatId);
@@ -803,7 +803,7 @@ export function createChatManager(options) {
     return savedSessionInfo(chat.restoreSessionId)?.kept !== true;
   }
 
-  // Done by Wingman (./chats/model-done.js): what keeps a chat whose work
+  // Done by Orion (./chats/model-done.js): what keeps a chat whose work
   // the model marked finished in Chats when the user leaves it.
   const modelDoneOn = () => { try { return modelDone() === true; } catch { return false; } };
   function modelDoneBlocked(chat) {
@@ -820,8 +820,8 @@ export function createChatManager(options) {
     settle: (chat) => {
       settle(chat.id, true, { byModel: true });
       // The window offers Undo, as for a Done the user chose.
-      // A global event: `id`, not chatId (PROTOCOL.md, done-by-wingman).
-      send({ type: "done-by-wingman", id: chat.id, title: titleOf(chat) });
+      // A global event: `id`, not chatId (PROTOCOL.md, done-by-orion).
+      send({ type: "done-by-orion", id: chat.id, title: titleOf(chat) });
     },
   });
 

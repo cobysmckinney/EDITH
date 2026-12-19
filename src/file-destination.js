@@ -41,7 +41,7 @@ export function replaceableFile(path, { protectionOf, isKind, extension, refuse 
   if (!isKind(writePath)) refuse(`${path} leads to ${writePath}, which is not a ${extension} file; nothing was replaced.`);
   const stats = statSync(writePath);
   if (!stats.isFile()) refuse("The destination is not a regular file.");
-  if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside Wingman first.");
+  if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside Orion first.");
   return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev,
     revision: fileRevision(readFileSync(writePath)) } };
 }

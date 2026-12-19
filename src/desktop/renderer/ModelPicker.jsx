@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, MODE_LABEL, providerOff, offUntilLabel, useMenu, SearchField, savedWindow } from './ui.jsx';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Models to offer for one provider: recent ones first, then any loaded list,
 // narrowed by the search text.
@@ -18,7 +18,7 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
   const offerTyped = provider.dialect !== 'envision' && typed && !/\s/.test(typed) && !models.includes(typed);
   return <section className="model-group" aria-label={provider.name}>
     <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span>
-      {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; Wingman uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
+      {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; Orion uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
     {provider.dialect === 'envision' && <p className="model-group-note caption">Text only · up to 256 KiB per request · {provider.timeoutSeconds}s timeout. Add models in Manage providers.</p>}
     <div role="listbox" aria-label={`${provider.name} models`}>
       {models.map(model => {
@@ -52,7 +52,7 @@ export function ModelPicker({ view, selection, routing, busy, unknownWindow = nu
   const balanced = routing?.providers ?? view?.balance?.providers ?? [];
   const activeDisabled = routing ? routing.activeDisabled : view?.activeDisabled;
   const windowNote = unknownWindow && unknownWindow.providerId === current.provider && unknownWindow.model === current.model && !savedWindow(view, unknownWindow)
-    ? `${unknownWindow.model} does not report its context window, so Wingman assumes ${(unknownWindow.assumedTokens ?? 32_000).toLocaleString('en-US')} tokens and shortens long conversations sooner.`
+    ? `${unknownWindow.model} does not report its context window, so Orion assumes ${(unknownWindow.assumedTokens ?? 32_000).toLocaleString('en-US')} tokens and shortens long conversations sooner.`
     : '';
 
   const load = id => {

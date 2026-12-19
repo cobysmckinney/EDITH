@@ -1,5 +1,5 @@
 // Every method of the desktop bridge, declared once (#772). The tables
-// (./<domain>.js) give each method's path on window.wingman, its channel and
+// (./<domain>.js) give each method's path on window.orion, its channel and
 // the checks on its arguments; from them scripts/build-ipc.js writes
 // src/desktop/preload.cjs and the method tables in src/desktop/PROTOCOL.md,
 // and main.js's handle() checks every call with the same declaration

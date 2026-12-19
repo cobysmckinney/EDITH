@@ -1,7 +1,7 @@
 // What closing the window does while chats are working: ON_CLOSE in
 // ~/.edith/config (Settings, General).
 //   ask         ask each time (the default)
-//   background  keep them working without a window; Wingman exits when they end
+//   background  keep them working without a window; Orion exits when they end
 //               (on Windows and macOS it waits in the tray instead, while it
 //               has work: src/desktop/tray-host.js)
 //   stop        stop them and quit
@@ -27,24 +27,24 @@ const named = (tasks) => {
 
 // The native message box's options. tasks: the chat manager's runningTasks()
 // ({ title, waiting }); only chat titles are shown, never conversation text.
-// trayPlace: where Wingman waits when the window closes ("the notification
+// trayPlace: where Orion waits when the window closes ("the notification
 // area", src/desktop/tray-host.js), or null where it has no tray.
 export function closePromptOptions(tasks, { trayPlace = null } = {}) {
   const count = tasks.length;
   const waiting = tasks.filter((task) => task.waiting);
   const detail = [trayPlace
-    ? `Wingman keeps working in ${trayPlace}. Reopen Wingman to check progress.`
-    : "Wingman finishes running tasks in the background, then closes.",
+    ? `Orion keeps working in ${trayPlace}. Reopen Orion to check progress.`
+    : "Orion finishes running tasks in the background, then closes.",
   ];
   if (waiting.length) {
     // A hidden window can keep a question waiting. A closed window cannot.
     const outcome = trayPlace
-      ? "Reopen Wingman to answer pending requests."
+      ? "Reopen Orion to answer pending requests."
       : "Closing the window stops work that needs your approval or answer.";
     detail.push(`${outcome}\n${named(waiting)}`);
   }
   return {
-    type: "question", title: "Wingman",
+    type: "question", title: "Orion",
     message: workInProgress(count),
     detail: detail.join("\n\n"),
     buttons: BUTTONS, defaultId: 0, cancelId: 2, noLink: true,

@@ -1,5 +1,5 @@
 // First run in three screens (#755, board M5): Welcome, Connect, and how
-// much Wingman should ask. What the screens offer and send, apart from
+// much Orion should ask. What the screens offer and send, apart from
 // React. Pure; unit-tested in Node.
 import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, presetConnection, formKey } from '../../provider-presets.js';
 import { MODE_NAMES } from '../../approval-wording.js';
@@ -94,15 +94,15 @@ export function checkPassed(check) {
 // "I don't have a key": what to ask whoever runs the model server for,
 // ready to copy into a message.
 export const NO_KEY_REQUEST = [
-  "I'd like to use Wingman, a general-purpose AI agent, on my computer.",
+  "I'd like to use Orion, a general-purpose AI agent, on my computer.",
   'It needs access to an AI model service that you approve:',
   '• the service\'s address (an OpenAI-compatible endpoint, for example an Azure OpenAI resource)',
   '• a key for it',
   '• which model to use',
-  'Wingman keeps the key on this computer and sends my requests only to that service.',
+  'Orion keeps the key on this computer and sends my requests only to that service.',
 ].join('\n');
 
-// How much Wingman asks, chosen on the third screen: the same two choices as
+// How much Orion asks, chosen on the third screen: the same two choices as
 // The default approval mode in Settings. Asks first is chosen for you (#751).
 // Plans first is a chat's mode, chosen in each chat's message box, not a
 // default (PLANS_FIRST_NOTE says so on the screen).
@@ -110,7 +110,7 @@ export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto'].map(id => Object.fr
   id, label: MODE_NAMES[id].label, description: id === 'ask' ? `${MODE_NAMES[id].description} Recommended.` : MODE_NAMES[id].description,
 })));
 export const DEFAULT_FIRST_RUN_MODE = 'ask';
-export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Wingman looks around and shows a plan before it changes anything, is available below the message box.`;
+export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Orion looks around and shows a plan before it changes anything, is available below the message box.`;
 
 // What the third screen saves: new chats start in Asks first unless
 // Works on its own was chosen (CONFIRM_TOOLS, as Settings, Asking and

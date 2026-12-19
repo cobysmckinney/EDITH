@@ -15,20 +15,20 @@ import { latestOnly } from './latest-only.js';
 import { placeToShow } from './workspace-view.js';
 import { placeOffered } from './nav-view.js';
 
-const api = window.wingman;
-const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
+const api = window.orion;
+const SIDEBAR_KEY = 'orion.sidebarCollapsed';
 // '1' while the sidebar is hidden to make room for the panel, not by the
 // user: kept across launches, so closing the panel after a relaunch brings
 // the sidebar back (#962).
-const SIDEBAR_FOR_PANEL_KEY = 'wingman.sidebarHiddenForPanel';
+const SIDEBAR_FOR_PANEL_KEY = 'orion.sidebarHiddenForPanel';
 // Browser, Files or Remote Desktop, beside the chat or in the whole window.
-const PANEL_KEY = 'wingman.panel';
+const PANEL_KEY = 'orion.panel';
 // The tabs releases before 27.1 kept as edith.tabs (never written now; read
 // through readStoredText's fallback): the panel starts from the browser's
 // place in them until it has a saved state of its own.
-const LEGACY_TABS_KEY = 'wingman.tabs';
-// '0' once the user closes the browser: Wingman opening a page then no longer opens it.
-const BROWSER_FOLLOW_KEY = 'wingman.browserFollow';
+const LEGACY_TABS_KEY = 'orion.tabs';
+// '0' once the user closes the browser: Orion opening a page then no longer opens it.
+const BROWSER_FOLLOW_KEY = 'orion.browserFollow';
 
 // When a panel or a page gives way, a waiting question has priority over
 // the composer. Focus its card, never an answer, and respect any newer focus.
@@ -70,7 +70,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const [desktopCollapsed, setDesktopCollapsed] = useStoredFlag(SIDEBAR_KEY, false);
   const [overlayClosed, setOverlayClosed] = useState(true);
   const collapsed = narrow ? overlayClosed : desktopCollapsed;
-  const [compact, setCompact] = useStoredFlag('wingman.compactBots', false);
+  const [compact, setCompact] = useStoredFlag('orion.compactBots', false);
   const sidebar = useLatest({ collapsed, compact });
   useEffect(() => { if (!narrow) setOverlayClosed(true); }, [narrow]);
   // The place open over the chat (a page id: 'settings', 'history'...), or null.
@@ -147,7 +147,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     const current = panelRef.current;
     if (!(current.open && current.kind === 'browser' && shownNow())) openPanel('browser');
   }, []);
-  // Wingman opened a page in the chat in view (the main process never asks
+  // Orion opened a page in the chat in view (the main process never asks
   // for another chat's): the browser shows unless the user closed it; a
   // page that needs the user always shows.
   const followBrowser = useCallback(requested => {
@@ -211,7 +211,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   useEffect(() => { if (store.showChatRequest) openPage('chat'); }, [store.showChatRequest]);
   // A place this platform turns out not to have (the overview came later) closes.
   useEffect(() => { if (place && !placeOffered(place, featurePacks)) setPlace(null); }, [place, featurePacks]);
-  // Wingman made or showed a document in the chat on screen.
+  // Orion made or showed a document in the chat on screen.
   const artifactSeen = useRef(null);
   const artifactRequest = page === 'chat' ? chat?.artifactRequest ?? null : null;
   useEffect(() => {
@@ -236,7 +236,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // The panel's switch.
   const switchPanel = useStableCallback(kind => choosePanel(kind));
   // "Chat" in a panel with the whole place, "Show the chat" for a chat that
-  // waits, and "Ask Wingman": the chat comes back into view.
+  // waits, and "Ask Orion": the chat comes back into view.
   const showChatInView = useStableCallback(chatId => {
     if (chatId) showChat(chatId);
     if (!layout.solo) return;
@@ -244,7 +244,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     if (wantsBeside) fitSidebar();
     focusChatAfterRender();
   });
-  // A link a document asked to open goes to Wingman's browser.
+  // A link a document asked to open goes to Orion's browser.
   const openLink = useStableCallback(url => { api.browser.open(url, storeRef.current.selectedChatId).then(showBrowser, report); });
 
   return {

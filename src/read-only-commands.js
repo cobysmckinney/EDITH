@@ -28,7 +28,7 @@ import { ipCommandProblem, systemctlVerb } from "./command-verbs.js";
 // The command as text
 
 // Commands that change nothing outside the running PowerShell although their
-// verb (or a verb Wingman does not otherwise trust) says they might.
+// verb (or a verb Orion does not otherwise trust) says they might.
 // Decision: run_remote accepted the location and variable cmdlets, which
 // change_preview refused (they would "really run", in PowerShell itself);
 // change_preview accepted Out-Host, Out-Default, New-Guid and the Import
@@ -584,7 +584,7 @@ export async function powerShellReadOnlyProblem(command, { suffix = "The command
   if (textProblem) return textProblem;
   let parsed = null;
   try { parsed = await parse(command, { signal, ...READ_ONLY_PARSE }); } catch (error) { if (signal?.aborted) throw error; }
-  if (!parsed?.available) return `Refused: Wingman could not parse the command to confirm it is read-only. ${suffix}`;
+  if (!parsed?.available) return `Refused: Orion could not parse the command to confirm it is read-only. ${suffix}`;
   if (!parsed.ok) return `Refused: the command has syntax errors (${formatParseErrors(parsed.errors).join("; ")}). ${suffix}`;
   const findings = classifyParsedCommands(parsed).findings;
   if (findings.length) return `Refused: the safety classifier flagged this command (${describeRisk(findings).join("; ")}). ${suffix}`;
@@ -858,7 +858,7 @@ function sedBracketEnd(script, at, delimiter) {
   }
 }
 
-// awk: only -F and -v are accepted (-f, -i, -l and -E load a program Wingman
+// awk: only -F and -v are accepted (-f, -i, -l and -E load a program Orion
 // cannot see; gawk's -p, -o and -d write files). In the program, system(),
 // a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write, and
 // gawk's @name() calls whatever function a variable names (f="system").

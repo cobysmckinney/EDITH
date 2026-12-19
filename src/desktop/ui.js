@@ -302,7 +302,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       try {
         return await request('credential', { title: 'Credential for remote host', host: String(host ?? '').slice(0, 80),
           address: String(address ?? '').slice(0, 253),
-          label: 'Wingman stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
+          label: 'Orion stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
       } finally { signal?.removeEventListener('abort', cancel); }
     },
     async ask(label, secret = false, options = {}) {
@@ -319,7 +319,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       signal?.addEventListener('abort', cancel, { once: true });
       try {
         const items = (Array.isArray(options) ? options : []).slice(0, MAX_ASK_OPTIONS).map(label => ({ key: String(label).slice(0, 200), label: String(label).slice(0, 200) }));
-        return await request('question', { title: 'Wingman asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
+        return await request('question', { title: 'Orion asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
       } finally { signal?.removeEventListener('abort', cancel); }
     },
     // The unfinished task the next plain message continues ({ objective,
@@ -355,7 +355,7 @@ export function createDesktopUI(send, onClose = () => {}) {
         const admin = elevated === true || tool?.elevated === true;
         if (admin) allowAlways = false;
         const hosts = approvalTargets(targets ?? tool?.targets);
-        // What the call will do (built by Wingman's code) and the model's
+        // What the call will do (built by Orion's code) and the model's
         // reason, each as bounded plain data (src/approval-wording.js).
         const effect = effectView(tool?.effect);
         const reason = effect ? reasonView(tool?.reason) : '';

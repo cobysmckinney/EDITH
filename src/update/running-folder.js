@@ -1,6 +1,6 @@
 // Where a copy under Program Files keeps its running-copy records (#953).
 //
-// Every Wingman process records the release it runs (versions.js,
+// Every Orion process records the release it runs (versions.js,
 // registerRunningVersion), so no update removes a release in use. Up to
 // 27.1 those records were in <install>\versions\running, which every user
 // could add files to (#924). Under Program Files that let a user put a
@@ -34,7 +34,7 @@
 // AppLocker's default rules run nothing) keeps #924's versions\running:
 // users may add records there, beside an administrator's keeper file.
 //
-// Wingman 6.4 (a copy the boot guard falls back to, or a 6.4 launcher that
+// Orion 6.4 (a copy the boot guard falls back to, or a 6.4 launcher that
 // an older install keeps) looks only in versions\running. With a file there:
 // it cannot make the folder (EEXIST), so it records nothing; it reads no
 // records (ENOTDIR), so an update 6.4 runs keeps only the channels' releases
@@ -63,7 +63,7 @@ const USERS_SID = "*S-1-5-32-545", CREATOR_OWNER_SID = "*S-1-3-0";
 // The file that keeps a folder of records from ever being empty: .keep-<uuid>.
 // site/public/install.ps1 (Protect-RunningFolder) makes the same.
 export const KEEPER_PREFIX = ".keep-";
-const KEEPER_TEXT = "Wingman keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.\r\n";
+const KEEPER_TEXT = "Orion keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.\r\n";
 
 // The pointer's text for shared ({ folder, id }, or null: no records).
 export function runningPointerText(shared) {
@@ -277,6 +277,6 @@ export function moveRunningRecords({ root, folders = null, run = spawnSync, plat
     const { status } = lockRunningFolder(root, shared, { run, platform, ...(isAlive ? { isAlive } : {}) });
     return { status, folder: shared?.folder ?? null, reason };
   } catch (error) {
-    return { status: "failed", folder: null, reason: `Wingman could not protect ${runningDir(root)}: ${error.message}` };
+    return { status: "failed", folder: null, reason: `Orion could not protect ${runningDir(root)}: ${error.message}` };
   }
 }

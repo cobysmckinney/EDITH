@@ -29,7 +29,7 @@ function fakeHost() {
   return host;
 }
 
-// Both Wingman and Node's readline check TERM. The fake terminal has cursor
+// Both Orion and Node's readline check TERM. The fake terminal has cursor
 // keys and supports erasing a line even when the test runner has neither.
 process.env.TERM = "xterm-256color";
 
@@ -424,7 +424,7 @@ test("a signal the program handles shuts down its own way and restores once", po
   assert.equal(run.killedBy, null);
 });
 
-test("terminal output strips untrusted escape controls but keeps Wingman colors", () => {
+test("terminal output strips untrusted escape controls but keeps Orion colors", () => {
   const input = "hello\x1b]0;malicious title\x07\x1b[2J\x1b[31mred\x1b[0m\x1b[999m";
   assert.equal(terminalText(input), "hellored".replace("red", "\x1b[31mred\x1b[0m"));
 });

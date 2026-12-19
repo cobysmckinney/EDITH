@@ -36,7 +36,7 @@
 //                                     and shown like one.
 //                shellCommand: "remote" the `command` argument runs on other hosts:
 //                                     Always allow saves that exact command, on any host.
-//                subagents: false     subagents never get the tool (it changes Wingman
+//                subagents: false     subagents never get the tool (it changes Orion
 //                                     itself: its configuration, hosts, scripts, bots).
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
@@ -45,7 +45,7 @@
 //                retrying an interrupted write. A read must return the same
 //                key to count as an inspection. Only a digest survives.
 //                evidence: false keeps a tool's calls out of the task record: they are
-//                Wingman's own validated bookkeeping, not an effect of the task (a bot's
+//                Orion's own validated bookkeeping, not an effect of the task (a bot's
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
@@ -105,7 +105,7 @@
 //                ended, optional (may be async). An unattended run awaits it, for a
 //                bounded time, before its agent quits (settleFeatureStates); a chat
 //                that closes does not wait, and disposeState cancels the work.
-//   turnNotes(state, turn):    { title: text } added to WINGMAN TURN CONTEXT, optional;
+//   turnNotes(state, turn):    { title: text } added to ORION TURN CONTEXT, optional;
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
 //   parameters:  { toolName: { property: schema } }, optional. Extra optional
@@ -160,7 +160,7 @@
 //                hook above restored its state before the view was cleared.
 //   webRoute:    { tool, label, group }, optional. Declares the feature's tool
 //                as where websites that need a sign-in or interaction go in
-//                this process (Wingman's browser in the desktop app). The
+//                this process (Orion's browser in the desktop app). The
 //                always-sent prompt and web_fetch then name it; without
 //                one they say such pages cannot be read (src/web-routing.js).
 // Handler and hook contexts carry taskId: the active task's id, or null.
@@ -199,7 +199,7 @@
 //                it, summary(result, args) one line, detail(result, args) the
 //                expanded plain text. Plain text only, never HTML.
 //   background(): optional. Periodic work that belongs to no chat (Microsoft
-//                365 keeps its sign-in fresh). The long-lived Wingman processes
+//                365 keeps its sign-in fresh). The long-lived Orion processes
 //                (desktop, terminal, scheduler daemon) call it once after
 //                startup through startFeatureBackground; a job's child
 //                process never does. Returns a function that stops the work.

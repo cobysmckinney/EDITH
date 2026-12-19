@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { EditorForm, useFields } from './EditorForm.jsx';
 import { Button, Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
 
-const api = window.wingman;
+const api = window.orion;
 
 // The whole settings object the main process expects, from a view, with
 // one subagent's fields changed. Values equal to its defaults are dropped
@@ -84,7 +84,7 @@ function SubagentCreator({ onCreated, onCancel }) {
           <option value="act">Can make changes, with your approvals</option>
         </select>
       </Field>
-      <div className="wide"><Field label="Description" hint="Wingman reads this to decide when to delegate to it.">
+      <div className="wide"><Field label="Description" hint="Orion reads this to decide when to delegate to it.">
         <input {...input('description')} placeholder="Drafts replies to customer emails" required maxLength={300} />
       </Field></div>
       <Field label="Tools">
@@ -104,7 +104,7 @@ function SubagentCreator({ onCreated, onCancel }) {
   </EditorForm>;
 }
 
-// Settings, Subagents: delegation on or off, and per subagent whether Wingman
+// Settings, Subagents: delegation on or off, and per subagent whether Orion
 // may use it, its model and its budget. Personal ones can be added here or as
 // Markdown files in the subagents folder.
 export function SubagentsSettings({ providers, onError }) {
@@ -118,12 +118,12 @@ export function SubagentsSettings({ providers, onError }) {
   const newButton = !creating && <Button small icon="plus" onClick={() => { setCreating(true); setExpanded(null); }}>New subagent</Button>;
   return <>
     <SettingsGroup title="Delegation">
-      <Toggle label="Let Wingman use subagents" checked={data.enabled}
-        description="Wingman can hand self-contained work to a subagent with its own context, tools and budget. Your bot gets the report."
+      <Toggle label="Let Orion use subagents" checked={data.enabled}
+        description="Orion can hand self-contained work to a subagent with its own context, tools and budget. Your bot gets the report."
         onChange={enabled => report(save({ ...settingsFrom(data), enabled }))} />
     </SettingsGroup>
     <SettingsGroup id="settings-subagents" title="Subagents" action={newButton}
-      description="Switch one off and Wingman stops delegating to it. Changes a subagent makes still go through your usual approvals.">
+      description="Switch one off and Orion stops delegating to it. Changes a subagent makes still go through your usual approvals.">
       {creating && <SubagentCreator onCreated={view => { setData(view); setCreating(false); }} onCancel={() => setCreating(false)} />}
       {data.profiles.map(profile => <SubagentRow key={profile.name} profile={profile} limits={data.limits}
         expanded={expanded === profile.name} onExpand={() => toggleRow(profile.name)}
@@ -131,7 +131,7 @@ export function SubagentsSettings({ providers, onError }) {
         onSave={change => save(settingsFrom(data, profile.name, change)).then(() => setExpanded(null))}
         onDelete={() => report(api.subagents.remove(profile.name).then(view => { setData(view); setExpanded(null); }))} />)}
     </SettingsGroup>
-    {!data.enabled && <p className="page-warning">Delegation is off, so Wingman works on everything itself. The subagents above keep their settings.</p>}
+    {!data.enabled && <p className="page-warning">Delegation is off, so Orion works on everything itself. The subagents above keep their settings.</p>}
     {data.warnings.map(warning => <p key={warning} className="page-warning">{warning}</p>)}
     <p className="page-note">Personal subagents are Markdown files in your subagents folder; edit them there to change their instructions or tools.{' '}
       <button type="button" onClick={() => api.openFolder('subagents').catch(onError)}>Open the folder</button></p>

@@ -1,12 +1,12 @@
 // How long the desktop app takes to start, in the event log (~/.edith/logs):
 // one desktop_launch event per phase, with the milliseconds since the
-// launcher started (WINGMAN_LAUNCHED_AT, set by src/desktop/launch.js) or,
+// launcher started (ORION_LAUNCHED_AT, set by src/desktop/launch.js) or,
 // without it, since this process started. Content-free: a phase name and a
 // number. Each phase is recorded once per process.
 import { recordDiagnostic } from '../diagnostics.js';
 import { deleteEnv, readEnv } from '../env-names.js';
 
-export const LAUNCHED_AT_ENV = 'WINGMAN_LAUNCHED_AT';
+export const LAUNCHED_AT_ENV = 'ORION_LAUNCHED_AT';
 // A launcher time older than this is not this launch's (an inherited value).
 const MAX_LAUNCH_MS = 10 * 60_000;
 

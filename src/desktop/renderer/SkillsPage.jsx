@@ -4,7 +4,7 @@ import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, Setti
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // A text editor for skill Markdown with Save and Cancel. onSave resolves when
 // the text was saved; main checks it and its refusal is shown here.
@@ -150,12 +150,12 @@ function Learning({ view, onChanged, onError }) {
   </>;
 }
 
-// Files in the skills folder that Wingman left out, each with the reason. The
+// Files in the skills folder that Orion left out, each with the reason. The
 // names and reasons are shown as text.
 function SkippedFiles({ files }) {
   if (!files.length) return null;
   return <div role="status" aria-label="Skipped files">
-    <p className="page-note">Skipped files: Wingman could not load {files.length === 1 ? 'this file' : 'these files'} from your skills folder.</p>
+    <p className="page-note">Skipped files: Orion could not load {files.length === 1 ? 'this file' : 'these files'} from your skills folder.</p>
     <dl className="row-facts">{files.map(({ file, reason }) => <React.Fragment key={file}><dt>{file}</dt><dd>{reason}</dd></React.Fragment>)}</dl>
   </div>;
 }
@@ -172,9 +172,9 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
   const builtIn = shown.filter(skill => skill.builtIn);
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
-    <PageHeader description="Wingman picks a skill when it fits your request. You can also start one here.">
+    <PageHeader description="Orion picks a skill when it fits your request. You can also start one here.">
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills').catch(onError)}> Open folder</Button>
-      <Button icon="layers" iconSize={15} title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
+      <Button icon="layers" iconSize={15} title="Point Orion at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
         onClick={() => onCompose('/learn ')}> Learn from documents</Button>
       <Button variant="primary" icon="plus" iconSize={16} onClick={() => onCompose('/author-skill ')}> Teach a new skill</Button>
     </PageHeader>
@@ -190,7 +190,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
       <SkippedFiles files={skippedSkillFiles(learning)} />
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
-        : <Empty title="No skills of your own yet">Describe a task you repeat, or teach Wingman from a document, folder or web page.</Empty>}
+        : <Empty title="No skills of your own yet">Describe a task you repeat, or teach Orion from a document, folder or web page.</Empty>}
     </>}
     {data && (!searching || builtIn.length > 0) && <>
       <h2 className="section-title">Built in</h2>

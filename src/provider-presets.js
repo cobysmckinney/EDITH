@@ -11,7 +11,7 @@
 //   customAddress: the form asks for the address (any server of the dialect);
 //   toolMode:  the tool mode to start with until a connection check says
 //              otherwise (src/provider-check.js);
-//   keyless:   a local server that takes no key (Wingman saves a placeholder);
+//   keyless:   a local server that takes no key (Orion saves a placeholder);
 //              its tool mode is checked when it is added (needsToolCheck);
 //   keyHint:   where to get a key, in one line.
 
@@ -81,7 +81,7 @@ export const ENVISION_MESSAGE_BYTES = 256 * 1024;
 // An Envision model name as the query's modelChoice takes it: letters and
 // digits, with single spaces, periods, hyphens, underscores or parentheses
 // between them, up to 64 characters. Built-in names have spaces, so this is
-// the only model name Wingman accepts with one.
+// the only model name Orion accepts with one.
 export function isEnvisionModelName(name) {
   return typeof name === "string" && name.length <= 64 && /^[A-Za-z0-9(](?:[A-Za-z0-9._()-]| (?! ))*$/.test(name) && !name.endsWith(" ");
 }
@@ -140,7 +140,7 @@ export function sameAddress(a, b) {
 }
 
 // The key a provider form sends for what was typed. Blank keeps the saved
-// key, which Wingman only does while the address is the one it was saved for
+// key, which Orion only does while the address is the one it was saved for
 // (src/providers.js); a keyless local server is sent the placeholder unless a
 // saved key is kept.
 //   provider: the saved provider being edited ({ apiUrl, keyConfigured }), or null.

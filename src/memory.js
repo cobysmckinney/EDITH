@@ -209,7 +209,7 @@ function memoryToSave({ name, description, type = "fact", content, provenance, p
   if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
   if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
   if (holdsControlCharacters(content)) throw new Error("content holds control characters (such as terminal color codes); remove them and save again.");
-  if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. Wingman does not store secrets in memory.");
+  if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. Orion does not store secrets in memory.");
   const memories = listMemories();
   const existing = memories.find((memory) => memory.name === name) ?? null;
   if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');

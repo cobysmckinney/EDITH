@@ -1,5 +1,5 @@
 // Runs one program as an administrator on Windows: Windows asks (UAC), and
-// only that program runs elevated. Used where Wingman is installed under
+// only that program runs elevated. Used where Orion is installed under
 // Program Files, which only administrators can change: installing an update
 // there (src/desktop/updates.js runs `src/main.js update`), and removing it
 // (src/update/uninstall.js).
@@ -43,7 +43,7 @@ const MAX_OUTPUT_CHARS = 64_000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // How often the program's output is read while it runs.
 const OUTPUT_POLL_MS = 500;
-// The elevated output folders in Program Files\Wingman: .elevated-<guid>.
+// The elevated output folders in Program Files\Orion: .elevated-<guid>.
 export const OUTPUT_FOLDER_PREFIX = ".elevated-";
 const OUTPUT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Well-known accounts, by SID so they work in any language: Administrators,
@@ -83,11 +83,11 @@ function outputFolderLines(outputId) {
   const grant = (sid, rights) => "$elevatedOutputAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(" +
     `(New-Object System.Security.Principal.SecurityIdentifier('${sid}')), '${rights}', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))`;
   return [
-    "$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
+    "$orionFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
     ...removeTreeNoFollowLines(),
-    `Get-ChildItem -LiteralPath $wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '${OUTPUT_FOLDER_PREFIX}*' -and $_.Name -ne ${name} } | ` +
+    `Get-ChildItem -LiteralPath $orionFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '${OUTPUT_FOLDER_PREFIX}*' -and $_.Name -ne ${name} } | ` +
       "ForEach-Object { Remove-TreeNoFollow $_.FullName }",
-    `$elevatedOutput = Join-Path $wingmanFolder ${name}`,
+    `$elevatedOutput = Join-Path $orionFolder ${name}`,
     "$elevatedOutputAcl = New-Object System.Security.AccessControl.DirectorySecurity",
     "$elevatedOutputAcl.SetAccessRuleProtection($true, $false)",
     grant(ADMINISTRATORS_SID, "FullControl"), grant(SYSTEM_SID, "FullControl"), grant(USERS_SID, "ReadAndExecute"),
@@ -190,7 +190,7 @@ export async function runElevated({ program, args = [], env = {}, after = [], sc
   const known = knownMachineFolders(folders);
   // Before anything is written: without a PowerShell there is nothing to ask.
   const host = elevationHost(exists, known);
-  const work = mkdtempSync(join(tmpdir(), "wingman-elevated-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-elevated-"));
   let keep = false, poll = null;
   try {
     const outputId = randomUUID();
@@ -232,7 +232,7 @@ export async function runElevated({ program, args = [], env = {}, after = [], sc
 export function lastLine(...texts) {
   for (const text of texts) {
     const line = String(text ?? "").split(/\r?\n/).map((entry) => entry.trim()).filter((entry) => entry && !isProgressLine(entry)).pop();
-    if (line) return line.replace(/^(EDITH|Wingman): /, "").slice(0, 300);
+    if (line) return line.replace(/^(EDITH|Wingman|Orion): /, "").slice(0, 300);
   }
   return "";
 }

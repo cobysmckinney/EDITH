@@ -392,7 +392,7 @@ test("the full-screen interface is only for real terminals", () => {
   assert.equal(tuiSupported({ stdin: tty, stdout: tty, env: {} }), true);
   assert.equal(tuiSupported({ stdin: { isTTY: false }, stdout: tty, env: {} }), false);
   assert.equal(tuiSupported({ stdin: tty, stdout: tty, env: { TERM: "dumb" } }), false);
-  assert.equal(tuiSupported({ stdin: tty, stdout: tty, env: { WINGMAN_CLASSIC_CLI: "1" } }), false);
+  assert.equal(tuiSupported({ stdin: tty, stdout: tty, env: { ORION_CLASSIC_CLI: "1" } }), false);
   assert.equal(tuiSupported({ stdin: tty, stdout: { ...tty, rows: 8 }, env: {} }), false);
 });
 
@@ -421,7 +421,7 @@ test("the Ink view draws the transcript, a prompt and the status bar", async () 
     ui.setState("Ready", false);
     await wait(60);
     const text = stripVTControlCharacters(output);
-    for (const expected of ["W I N G M A N", "◆ Wingman", "Done", "• one item", "Which file?", "2. b.txt", "✓ Finished", "Ready"]) {
+    for (const expected of ["W I N G M A N", "◆ Orion", "Done", "• one item", "Which file?", "2. b.txt", "✓ Finished", "Ready"]) {
       assert(text.includes(expected), `missing ${expected}`);
     }
   } finally {
@@ -431,7 +431,7 @@ test("the Ink view draws the transcript, a prompt and the status bar", async () 
 });
 
 test("/guidance in the full-screen terminal starts an editor that is a .cmd file (#508)", { skip: process.platform !== "win32" && "cmd.exe is Windows only" }, async () => {
-  const bin = mkdtempSync(join(tmpdir(), "wingman editor "));
+  const bin = mkdtempSync(join(tmpdir(), "orion editor "));
   const before = { EDITOR: process.env.EDITOR, VISUAL: process.env.VISUAL, PATH: process.env.PATH };
   try {
     // Like VS Code's code.cmd: the path arrives quoted as its second word.

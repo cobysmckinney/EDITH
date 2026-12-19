@@ -282,7 +282,7 @@ test('a job whose finish write fails is retried on the next tick instead of stay
 });
 
 // Quit from the tray (#775): the run in progress is ended and recorded as
-// interrupted, and the lock is released before Wingman goes.
+// interrupted, and the lock is released before Orion goes.
 test('stop({ endRun }) ends the run in progress, records it as interrupted and releases the lock', async () => {
   schedule.updateJobs(() => [job('quit-run')]);
   const killed = [];

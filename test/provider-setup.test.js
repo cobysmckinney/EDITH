@@ -291,7 +291,7 @@ test("a turn that failed after a tool ran still says earlier edits are not undon
   assert.match(messages(ui, "ERROR")[0], /Earlier completed edits are not undone/);
 });
 
-test("a Wingman chat on the Palantir Google proxy streams text and uses the result of a real read-only call", async () => {
+test("an Orion chat on the Palantir Google proxy streams text and uses the result of a real read-only call", async () => {
   const preset = findPreset("envision-google");
   const provider = addProvider({ name: preset.name, dialect: preset.dialect, apiUrl: preset.apiUrl, model: preset.defaultModel });
   const marker = "foundry-" + crypto.randomUUID() + ".txt";
@@ -396,7 +396,7 @@ test("the connection check sends a system message; a provider that refuses it is
   };
   const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" }, { listModels, callModel: refusing });
   assert.deepEqual([refused.nativeTools, refused.toolMode, refused.instructionRole], ["pass", "native", "user"]);
-  assert.match(refused.message, /Gateway refuses a system message, so Wingman sends its instructions as user text./);
+  assert.match(refused.message, /Gateway refuses a system message, so Orion sends its instructions as user text./);
   assert.deepEqual(roles, ["system", "user", "user"]);
   // One that takes it says so; OpenAI's reasoning models get a developer message.
   const seen = [];
@@ -420,7 +420,7 @@ test("a gateway that drops tool calls, or refuses them, gets the text bridge", a
   const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" },
     { listModels, callModel: async () => { throw Object.assign(new Error("Gateway refused the request (HTTP 400): tools unsupported."), { status: 400, failureKind: "bad_request", cause: new Error("400") }); } });
   assert.deepEqual([refused.nativeTools, refused.toolMode], ["fail", "bridge"]);
-  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so Wingman uses the text bridge/);
+  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so Orion uses the text bridge/);
   const unlisted = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "missing" }, { listModels, callModel: async () => final("no") });
   assert.match(unlisted.message, /missing is not in its model list/);
 });
@@ -658,7 +658,7 @@ test("a server's stated context limit is saved for its model and explained, with
   const { agent, ui } = await agentWith((messagesSent, onText, signal, options) => executeLlmCall(messagesSent, onText, signal, { ...options, retries: 2 }));
   await agent.submit("A long question");
   assert.equal(requests, 1, "an overflow is not retried");
-  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; Wingman now uses it\. Send the message again\./);
+  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; Orion now uses it\. Send the message again\./);
   assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows.fixture, 16_384);
   const budgets = [];
   globalThis.fetch = originalFetch;

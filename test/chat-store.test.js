@@ -284,7 +284,7 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(chatStatusView({ status: "error" }).tone, "error");
   assert.equal(chatStatusView({ status: "done" }).label, "Finished", "not Done: that is what the user marks a chat (#748)");
   assert.equal(chatStatusView({ status: "bogus" }).status, "idle");
-  assert.equal(chatTitle({ title: "  " }), "Wingman");
+  assert.equal(chatTitle({ title: "  " }), "Orion");
   assert.equal(chatTitle({ title: "x".repeat(200) }).length, 80);
   const now = new Date(2026, 10, 23, 15, 0).getTime();
   assert.equal(relativeTime(now - 10_000, now), "now");
@@ -345,7 +345,7 @@ const parts = (chat) => chat.groups.map((group) => (group.turnId ? "reply" : gro
 
 test("a notice that arrives while a step is running follows it: the reply stays whole and a subagent's later steps are shown (#662)", () => {
   const rule = { entry: { id: 10, role: "SYSTEM", text: "Saved an approval rule: this prompt is skipped from now on for curl." } };
-  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Wingman learned a new skill: price-check" } };
+  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Orion learned a new skill: price-check" } };
   let store = twoChats();
   store = receiveEvents(store, [
     ev(A, "run-start"),

@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icons.jsx';
 import { BotAvatar, SpeakingBot } from './BotAvatar.jsx';
-import { botPresence, taskCountText, wingman } from './bots-view.js';
+import { botPresence, taskCountText, orion } from './bots-view.js';
 import { SidebarOpener } from './Sidebar.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
@@ -48,7 +48,7 @@ function StuckStop({ phase, busy, onForceQuit }) {
   if (!stuck) return null;
   return <div className="force-quit wrap-row subtext" role="alert">
     <span>Stopping is taking longer than expected.</span>
-    <Button variant="danger" small onClick={onForceQuit}>Force quit Wingman</Button>
+    <Button variant="danger" small onClick={onForceQuit}>Force quit Orion</Button>
   </div>;
 }
 
@@ -111,7 +111,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   </div>;
 });
 
-// A follow-up sent while the task runs, until Wingman reads it: it then joins
+// A follow-up sent while the task runs, until Orion reads it: it then joins
 // the conversation as the user's message. If the task stops first, its text
 // goes back to the message box. A note the user handed back with a browser
 // tab while the chat was idle (next, #848) waits for their next message
@@ -180,7 +180,7 @@ function useRouting(chatId, selection, providers) {
   useEffect(() => {
     if (!chatId) return undefined;
     let live = true;
-    window.wingman.chats.routing(chatId).then(value => { if (live) setRouting(value); }, () => { if (live) setRouting(null); });
+    window.orion.chats.routing(chatId).then(value => { if (live) setRouting(value); }, () => { if (live) setRouting(null); });
     return () => { live = false; };
   }, [chatId, key, providers]);
   return routing;
@@ -218,7 +218,7 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
       {bot && !bot.runsDisabled && <MenuItem disabled={bot.lastStatus === 'running'} onClick={act(() => actions.runBot(bot.id))}>
         <Icon name="play" size={16} />Run instructions now</MenuItem>}
       {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'notebook'))}><Icon name="library" size={16} />Notebook</MenuItem>}
-      <MenuItem onClick={act(() => actions.manageBot((bot ?? wingman).id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>
+      <MenuItem onClick={act(() => actions.manageBot((bot ?? orion).id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>
       {!bot && <MenuItem id="keep-conversation" role="menuitemcheckbox" aria-checked={kept}
         disabled={busy || !summary?.sessionId} onClick={act(() => onKeep(!kept))}>
         <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Keeps this work at the top of History</small></span></MenuItem>}
@@ -296,7 +296,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, mainBot = wingman, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, rdpOpen, rdpActive, artifactOpen, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, rdpOpen, rdpActive, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null }) {
   const actions = useChatActions();
   const conversation = useRef(null);
@@ -316,7 +316,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
   // A follow-up handed back while this chat was not on screen is still owed
   // to its message box (a request to compose something else comes first).
   const [draft, setDraft] = useState(() => composeRequest ?? pendingRestore(chat));
-  // A chat another Wingman process is finishing: Stop works, input waits.
+  // A chat another Orion process is finishing: Stop works, input waits.
   const backgroundWork = summary?.background === true;
   const busy = chat.busy || backgroundWork;
   const waiting = Boolean(chat.prompt) || backgroundWork;

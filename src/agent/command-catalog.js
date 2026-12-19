@@ -14,7 +14,7 @@ import { DATA_DIR_LABEL } from "../data-dir.js";
 export const COMMANDS = [
   { name: "/help", description: "Browse all commands", help: "Show this help. In the desktop app, opens Help on the commands." },
   { name: "/new", description: "Start a fresh conversation", help:
-    "Clear local conversation context and return to the Wingman splash screen.\n" +
+    "Clear local conversation context and return to the Orion splash screen.\n" +
     "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
   { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
     "Show the active task, its objective and its open actions (numbered for\n" +
@@ -23,11 +23,11 @@ export const COMMANDS = [
   { name: "/continue", description: "Continue the active task", usage: "[message]", help:
     "Continue the active task, finished or not, with its plan and obligations." },
   { name: "/update", desktop: false, description: "Send a follow-up to a running task", usage: "<message>", help:
-    "Queue a follow-up for the running task. Wingman reads it before its next action or\n" +
+    "Queue a follow-up for the running task. Orion reads it before its next action or\n" +
     "final answer; prior effects cannot be undone. In the desktop app, just type while\n" +
     "a task runs." },
-  { name: "/btw", description: "Ask a side question while Wingman works", usage: "<question>", help:
-    "Ask a quick side question. Wingman answers from the conversation so far, without\n" +
+  { name: "/btw", description: "Ask a side question while Orion works", usage: "<question>", help:
+    "Ask a quick side question. Orion answers from the conversation so far, without\n" +
     "tools, while the running task keeps going. The answer is shown beside the\n" +
     "conversation and is not added to it." },
   { name: "/scope-drop", description: "Stop counting an open action", usage: "<number|all>", help:
@@ -47,10 +47,10 @@ export const COMMANDS = [
     "conversation is kept until you delete it, within History's budget (the\n" +
     "oldest conversations not pinned go first; /save pins one).\n" +
     `Set RECOVERY_ENABLED=0 in ${DATA_DIR_LABEL}/config to disable future checkpoints.` },
-  { name: "/settings", description: "Configure Wingman", help:
+  { name: "/settings", description: "Configure Orion", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
   { name: "/config", description: `Show or change a setting in ${DATA_DIR_LABEL}/config`, usage: "[all|<KEY> [value|default]]", help:
-    `Every setting in ${DATA_DIR_LABEL}/config is known to Wingman. /config lists the ones that\n` +
+    `Every setting in ${DATA_DIR_LABEL}/config is known to Orion. /config lists the ones that\n` +
     "differ from their defaults and where each comes from (the file or the\n" +
     "environment), plus any problem with the file, such as a misspelt key.\n" +
     "/config all lists every setting. /config <KEY> explains one: what it does, its\n" +
@@ -65,7 +65,7 @@ export const COMMANDS = [
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
     "Includes ticket triage, research, inbox triage, data entry, weekly review\n" +
     `and troubleshooting. Personal workflows live in ${DATA_DIR_LABEL}/skills.\n` +
-    "Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
+    "Orion also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
     `in ${DATA_DIR_LABEL}/config). /skills undo <name> restores a skill's previous version;\n` +
     "/skills curate merges near-duplicate learned skills and archives unused ones.",
   picker: [
@@ -76,8 +76,8 @@ export const COMMANDS = [
     { command: "/skills curate", description: "Merge and tidy learned skills" },
   ] },
   { name: "/author-skill", description: "Create a reusable workflow", usage: "<name> [description]", help:
-    "Teach Wingman a new reusable skill by describing the task in conversation\n" +
-    "instead of recording one. Wingman interviews you with follow-up questions\n" +
+    "Teach Orion a new reusable skill by describing the task in conversation\n" +
+    "instead of recording one. Orion interviews you with follow-up questions\n" +
     "(and may look at a website itself in its browser) until it understands\n" +
     "the task, then writes\n" +
     `${DATA_DIR_LABEL}/skills/<name>.md. The name is lowercase letters, digits and\n` +
@@ -85,25 +85,25 @@ export const COMMANDS = [
     "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
     "it again. Keep answering normally; there is no separate stop step." },
   { name: "/learn", description: "Learn skills from documents, a page or a workflow", usage: "<what to learn from>", help:
-    "Have Wingman learn from something and save it as skills: a folder of SOPs or\n" +
+    "Have Orion learn from something and save it as skills: a folder of SOPs or\n" +
     "manuals, a single document (text, PDF, Word, Excel, PowerPoint), a web page, a\n" +
     "workflow you describe, or what was just done in this conversation. Attached\n" +
     "files count too. Examples:\n" +
     "  /learn the SOPs in C:\\Company\\SOPs\n" +
     "  /learn https://docs.example.com/returns-policy, focus on refunds\n" +
     "  /learn how I just filed that expense report\n" +
-    "Wingman reads the source one document at a time and saves one skill per\n" +
+    "Orion reads the source one document at a time and saves one skill per\n" +
     `procedure in ${DATA_DIR_LABEL}/skills, each naming the document it came from. It keeps\n` +
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
     "follows the chat's approval mode: in ask mode you see every skill first.\n" +
-    "Skills with passwords or keys, or that tell Wingman to skip approvals, are refused.\n" +
-    "Afterwards Wingman follows a learned skill when a task matches it, or start one\n" +
+    "Skills with passwords or keys, or that tell Orion to skip approvals, are refused.\n" +
+    "Afterwards Orion follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
   { name: "/mode", description: "Asks first, Works on its own or Plans first: how this chat approves changes", usage: "[ask|auto|plan]", help:
     "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
-    "changes run without asking. plan (Plans first): read-only. Wingman investigates and\n" +
+    "changes run without asking. plan (Plans first): read-only. Orion investigates and\n" +
     "presents a plan; approve it and this chat switches to auto and carries the plan out.\n" +
     "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
     "runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto).\n" +
@@ -113,8 +113,8 @@ export const COMMANDS = [
     { command: "/mode auto", description: "Works on its own: run changes without asking" },
     { command: "/mode plan", description: "Plans first: read-only, then run the plan on approval" },
   ] },
-  { name: "/subagents", description: "Browse the subagents Wingman can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
-    "Wingman hands self-contained work to subagents with delegate_task. Each works in\n" +
+  { name: "/subagents", description: "Browse the subagents Orion can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
+    "Orion hands self-contained work to subagents with delegate_task. Each works in\n" +
     "its own context with its own tools and budget and returns a checked report.\n" +
     "Built in: researcher and verifier (read-only) and worker (can make changes;\n" +
     "every change goes through your usual approvals). Several run at once.\n" +
@@ -132,10 +132,10 @@ export const COMMANDS = [
     "/notes remains as a compatibility alias and points here." },
   { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test|new <name>]", help:
     "Inspect/change the host protocol or run a read-only connection test.\n" +
-    "Bridge mode asks the Wingman client for local operations using machine-readable text;\n" +
+    "Bridge mode asks the Orion client for local operations using machine-readable text;\n" +
     "it does not require the provider to attach filesystem functions to the model.\n" +
     "Built-in tools include run_shell, which executes PowerShell on Windows or\n" +
-    "bash on Unix with your own privileges. Wingman does not control desktop apps:\n" +
+    "bash on Unix with your own privileges. Orion does not control desktop apps:\n" +
     "web work goes to its own browser in the desktop app.\n" +
     `Custom user tools located in ${DATA_DIR_LABEL}/tools (*.js) are automatically loaded;\n` +
     "/tools new <name> writes a commented template there (never over a file)." },
@@ -147,8 +147,8 @@ export const COMMANDS = [
     "In the desktop app, use the paperclip, drag files in, or paste an image." },
   { name: "/schedule", description: "Manage scheduled tasks", usage: "[list|pause|resume|run|remove] [id]",
     helpUsage: "/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]", help:
-    "Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run\n" +
-    "while Wingman is open, or headless with npm start scheduler. Each run is saved\n" +
+    "Manage scheduled tasks. Ask Orion in plain words to schedule one. Tasks run\n" +
+    "while Orion is open, or headless with npm start scheduler. Each run is saved\n" +
     `as a session, logged in ${DATA_DIR_LABEL}/schedule-runs and announced by notification.\n` +
     "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
     "unless a task process it started is still running; stop that process first.\n" +
@@ -162,21 +162,21 @@ export const COMMANDS = [
     "The model's context window and where it comes from, how much of the request\n" +
     "budget the conversation uses (instructions and tools, conversation, tool\n" +
     "results), and how often older turns were compacted. /context window <tokens>\n" +
-    "saves the window of this chat's model on its provider when Wingman cannot\n" +
+    "saves the window of this chat's model on its provider when Orion cannot\n" +
     "detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
-    `List debug packs saved in ${DATA_DIR_LABEL}/debug, or take a snapshot now. Wingman saves\n` +
+    `List debug packs saved in ${DATA_DIR_LABEL}/debug, or take a snapshot now. Orion saves\n` +
     "one automatically whenever a request, tool or the app itself fails." },
   { name: "/thinking", description: "Show or hide reasoning", help:
     "Show or hide model reasoning (THINKING blocks). Hidden by default." },
-  { name: "/status", description: "See what Wingman is doing", help:
+  { name: "/status", description: "See what Orion is doing", help:
     "Show the current action, elapsed time, model, and tool mode." },
   { name: "/stop", description: "Stop the current task", help: "Cancel the active request." },
-  { name: "/docs", description: "Read the Wingman manual", usage: "[topic]", help:
+  { name: "/docs", description: "Read the Orion manual", usage: "[topic]", help:
     "List the manual's topics, or show one (/docs bots). In the desktop app this\n" +
     "opens the Help page, where topics and headings can be searched." },
-  { name: "/exit", desktop: false, aliases: ["/bye", "/quit"], description: "Leave Wingman", helpUsage: "/bye  /exit  /quit", help:
-    "Exit Wingman. Ctrl+C stops a request, or quits when idle.\n" +
+  { name: "/exit", desktop: false, aliases: ["/bye", "/quit"], description: "Leave Orion", helpUsage: "/bye  /exit  /quit", help:
+    "Exit Orion. Ctrl+C stops a request, or quits when idle.\n" +
     "Ctrl+D on an empty prompt quits too." },
 ];
 
@@ -257,19 +257,19 @@ ${CONFIG_TUNING}
 
 PROJECT GUIDANCE
 
-Wingman reads AGENTS.md from the folder a chat works in, and from the folders
+Orion reads AGENTS.md from the folder a chat works in, and from the folders
 above it, before each request when AGENTS is enabled. /agents path shows the
 file /agents edits. The model cannot change these files itself. This is
 project guidance, not a replacement system prompt. The provider's own identity,
-policy, and formatting instructions remain in force. Wingman describes its local
+policy, and formatting instructions remain in force. Orion describes its local
 client operations as the user-operated local file/code environment available to that prompt.
 
 The old ${LEGACY_NOTES_PATH} file is preserved but no longer injected automatically.
 If it exists and AGENTS.md does not, Settings offers an import action.
 
-API keys typed into Wingman are kept in the system's protected store where there
+API keys typed into Orion are kept in the system's protected store where there
 is one (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux),
 otherwise in plain text in ${CONFIG_PATH} and providers.json.${KEEP_PLAIN_COPIES ? `
-For now a plain-text copy also stays in those files, so an older Wingman still works.` : ""}`;
+For now a plain-text copy also stays in those files, so an older Orion still works.` : ""}`;
 
-export const HELP_TEXT = `WINGMAN COMMANDS\n\n${COMMANDS.map(helpEntry).join("\n\n")}\n\n${HELP_REFERENCE}`;
+export const HELP_TEXT = `ORION COMMANDS\n\n${COMMANDS.map(helpEntry).join("\n\n")}\n\n${HELP_REFERENCE}`;

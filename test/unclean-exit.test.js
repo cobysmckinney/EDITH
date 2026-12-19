@@ -1,4 +1,4 @@
-// "Wingman closed unexpectedly" (#774): the boot guard's launch record says
+// "Orion closed unexpectedly" (#774): the boot guard's launch record says
 // whether the last run ended cleanly, the desktop reports an unclean end
 // once (one incident pack, one notice), and crash dumps stay on this
 // computer, ten kept, listed in packs by name and size only.
@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 
 import { join } from "node:path";
 import { fixtureHome, temporaryFolder } from "./helpers/fixture-home.js";
 
-const fixture = fixtureHome("unclean-exit", { env: { EDITH_LOG: "1", WINGMAN_HOME: "" } });
+const fixture = fixtureHome("unclean-exit", { env: { EDITH_LOG: "1", ORION_HOME: "" } });
 const { beginLaunch, closeLaunch, launchRecordPath, launchRelease, noteLaunchAlive, readLaunchRecord, takeUncleanExit } =
   await import("../src/update/boot-guard.js");
 const { CRASH_REPORTER_OPTIONS, MAX_CRASH_DUMPS, listCrashDumps, pruneCrashDumps, startCrashDumps } = await import("../src/crash-dumps.js");
@@ -25,7 +25,7 @@ const launch = (dataDir, pid, options = {}) => beginLaunch("desktop", { install:
 const own = (dataDir, pid) => ({ install: INSTALL, pid, dataDir });
 
 test("a run that never quit cleanly is kept in the next launch's record and taken once", (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   assert.equal(launch(dataDir, DEAD).uncleanExit, null, "the first launch has nothing before it");
   noteLaunchAlive("desktop", { ...own(dataDir, DEAD), run: "0a1b2c3d", now: new Date("2026-12-11T14:02:00Z") });
   // That process is killed: nothing says it closed. The next launch finds it.
@@ -40,7 +40,7 @@ test("a run that never quit cleanly is kept in the next launch's record and take
 });
 
 test("a clean quit, a live process and a record from before the notice are never reported", (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   launch(dataDir, DEAD);
   assert.equal(closeLaunch("desktop", own(dataDir, 77)), null, "another process cannot close it");
   assert.equal(readLaunchRecord("desktop", { dataDir }).closedAt, null);
@@ -51,12 +51,12 @@ test("a clean quit, a live process and a record from before the notice are never
   assert.equal(noteLaunchAlive("desktop", own(dataDir, 4242)).closedAt, null);
 
   // Another release still running (an update started while chats finish) is not an unclean end.
-  const running = temporaryFolder("wingman-unclean-", t);
+  const running = temporaryFolder("orion-unclean-", t);
   launch(running, LIVE, { install: join(fixture.root, "older") });
   assert.equal(launch(running, 4242).uncleanExit, null);
 
   // A record written before 27.1's notice has no closedAt: not judged.
-  const older = temporaryFolder("wingman-unclean-", t);
+  const older = temporaryFolder("orion-unclean-", t);
   mkdirSync(join(older, "run"), { recursive: true });
   writeFileSync(launchRecordPath("desktop", older), JSON.stringify({ role: "desktop", install: INSTALL, commit: null, pid: DEAD,
     started: "2026-12-10T10:00:00Z", attempts: 1, healthy: true, healthyAt: "2026-12-10T10:00:31Z" }));
@@ -68,7 +68,7 @@ test("a clean quit, a live process and a record from before the notice are never
 // runs, and its idle restart into a staged update (updates.restart(), whose
 // quit closes the record), are never an unclean end.
 test("the tray host's second hidden start and its idle restart into an update are never reported", (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   launch(dataDir, LIVE);
   // Another `desktop --hidden` start of the same release while the host runs leaves its record alone.
   const second = launch(dataDir, 4242);
@@ -82,14 +82,14 @@ test("the tray host's second hidden start and its idle restart into an update ar
   assert.equal(readLaunchRecord("desktop", { dataDir }).closedAt, null);
 
   // The host had already quit (its record closed) when the new release started.
-  const quitFirst = temporaryFolder("wingman-unclean-", t);
+  const quitFirst = temporaryFolder("orion-unclean-", t);
   launch(quitFirst, DEAD);
   closeLaunch("desktop", own(quitFirst, DEAD));
   assert.equal(launch(quitFirst, 4444, { commit: "cccccccccccc" }).uncleanExit, null);
 });
 
 test("the record's release that the boot guard fell back from is not reported as the last run", (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   const commit = "bbbbbbbbbbbb";
   beginLaunch("desktop", { install: INSTALL, commit, pid: DEAD, parentPid: 1, dataDir, isAlive: alive });
   writeFileSync(join(dataDir, "run", "fallback.json"), JSON.stringify({ install: INSTALL, from: { commit, version: "27.2.0" },
@@ -98,7 +98,7 @@ test("the record's release that the boot guard fell back from is not reported as
 });
 
 test("a launcher's hand-on to its own child keeps what it found", (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   launch(dataDir, DEAD);
   launch(dataDir, 600);
   const child = launch(dataDir, 601, { parentPid: 600 });
@@ -107,7 +107,7 @@ test("a launcher's hand-on to its own child keeps what it found", (t) => {
 });
 
 test("a copy that is not a versioned release records its desktop launches, and only those", async (t) => {
-  const dataDir = temporaryFolder("wingman-unclean-", t);
+  const dataDir = temporaryFolder("orion-unclean-", t);
   const packageRoot = join(fixture.root, "checkout");
   mkdirSync(packageRoot, { recursive: true });
   const started = [];
@@ -132,9 +132,9 @@ test("the desktop reports an unclean end once, with names and times only, and wo
   const recorded = [], reported = [];
   const notice = reportUncleanExit(previous, { restored: true, events: () => events,
     record: (event, fields) => recorded.push({ event, fields }),
-    report: (kind, fields) => { reported.push({ kind, fields }); return join("somewhere", "wingman-debug-x-incident-previous_run_unclean.txt"); },
+    report: (kind, fields) => { reported.push({ kind, fields }); return join("somewhere", "orion-debug-x-incident-previous_run_unclean.txt"); },
     packs: () => { throw new Error("not needed"); } });
-  assert.deepEqual(notice, { at: "2026-12-11T14:02:00.000Z", pack: "wingman-debug-x-incident-previous_run_unclean.txt", restored: true });
+  assert.deepEqual(notice, { at: "2026-12-11T14:02:00.000Z", pack: "orion-debug-x-incident-previous_run_unclean.txt", restored: true });
   assert.deepEqual(recorded.map((entry) => [entry.event, entry.fields.duration_ms, entry.fields.outcome]), [["previous_run_unclean", 22 * 60_000, "started"]]);
   assert.deepEqual(reported.map((entry) => entry.kind), ["previous_run_unclean"]);
   assert.equal(reported[0].fields.previousRun.lastEvents.length, 10);
@@ -145,10 +145,10 @@ test("the desktop reports an unclean end once, with names and times only, and wo
 
   const today = new Date(2026, 11, 11, 18, 0);
   const at = new Date(2026, 11, 11, 14, 2);
-  assert.match(uncleanExitHeadline({ at: at.toISOString() }, today), /^Wingman closed unexpectedly at .*2.*\.$/);
+  assert.match(uncleanExitHeadline({ at: at.toISOString() }, today), /^Orion closed unexpectedly at .*2.*\.$/);
   assert.doesNotMatch(uncleanExitHeadline({ at: at.toISOString() }, today), / on /);
-  assert.match(uncleanExitHeadline({ at: at.toISOString() }, new Date(2026, 11, 13)), /^Wingman closed unexpectedly on .+ at .+\.$/);
-  assert.equal(uncleanExitHeadline({ at: "never" }), "Wingman closed unexpectedly.");
+  assert.match(uncleanExitHeadline({ at: at.toISOString() }, new Date(2026, 11, 13)), /^Orion closed unexpectedly on .+ at .+\.$/);
+  assert.equal(uncleanExitHeadline({ at: "never" }), "Orion closed unexpectedly.");
   assert.equal(uncleanExitDetail({ restored: true }), "Your work was restored.");
   assert.equal(uncleanExitDetail({ restored: false }), "");
 });
@@ -158,7 +158,7 @@ test("the incident pack keeps the run's facts and dump names and sizes, never an
   writeFileSync(join(CRASH_DIR, "reports", "0b3c5d7e-1111-2222-3333-444455556666.dmp"), Buffer.alloc(2048, 7));
   const pack = buildDebugPack({ incident: { kind: "previous_run_unclean", phase: "desktop", previousRun: {
     started: "2026-12-11T13:40:00.000Z", seenAt: "2026-12-11T14:02:00.000Z", version: "27.1.0", healthy: false, run: "0a1b2c3d",
-    lastEvents: ["tool_started", "C:\\Users\\someone\\secret.txt", "main_stall"], install: "C:\\Program Files\\Wingman", message: "private" } } });
+    lastEvents: ["tool_started", "C:\\Users\\someone\\secret.txt", "main_stall"], install: "C:\\Program Files\\Orion", message: "private" } } });
   assert.deepEqual(pack.previous_run, { started: "2026-12-11T13:40:00.000Z", last_seen: "2026-12-11T14:02:00.000Z", uptime_s: 1320,
     version: "27.1.0", healthy: false, run: "0a1b2c3d", last_events: ["tool_started", "main_stall"] });
   assert.deepEqual(pack.crash_dumps.map(({ name, bytes }) => ({ name, bytes })), [{ name: "0b3c5d7e-1111-2222-3333-444455556666.dmp", bytes: 2048 }]);
@@ -167,7 +167,7 @@ test("the incident pack keeps the run's facts and dump names and sizes, never an
   assert.doesNotMatch(text, /secret|Program Files|private/);
   assert.ok(!text.includes(Buffer.alloc(8, 7).toString("base64")), "never a dump's bytes");
   const described = describeDebugPack(pack);
-  assert.match(described, /Last run: {2}started \S+, last seen \S+ \(up 1320 s\), Wingman 27\.1\.0, had not finished starting, run 0a1b2c3d; last events: tool_started, main_stall/);
+  assert.match(described, /Last run: {2}started \S+, last seen \S+ \(up 1320 s\), Orion 27\.1\.0, had not finished starting, run 0a1b2c3d; last events: tool_started, main_stall/);
   assert.match(described, /Crashes: {3}1 in the data folder \(0b3c5d7e-1111-2222-3333-444455556666\.dmp 2 kB\); kept on this computer, never in a pack/);
 });
 
@@ -184,7 +184,7 @@ test("a real report saves one incident pack that reads back", () => {
 });
 
 test("crash dumps are local only: ten kept, the reporter never uploads, nothing reaches the network", (t) => {
-  const directory = temporaryFolder("wingman-crashes-", t);
+  const directory = temporaryFolder("orion-crashes-", t);
   mkdirSync(join(directory, "reports"));
   mkdirSync(join(directory, "new"));
   writeFileSync(join(directory, "new", "being-written.dmp"), "x");

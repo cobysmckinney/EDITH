@@ -4,8 +4,8 @@
 import { filterByWords } from './search-view.js';
 
 export const MEMORY_SOURCES = [
-  ['inferred', 'Wingman inferred'],
-  ['user-explicit', 'You told Wingman'],
+  ['inferred', 'Orion inferred'],
+  ['user-explicit', 'You told Orion'],
   ['legacy', 'Earlier (no source)'],
 ];
 
@@ -28,8 +28,8 @@ export function memorySlug(text) {
 
 // Who stated the memory. Older files do not say, so they get no tag.
 export function provenanceTag(memory) {
-  if (memory?.provenance === 'user-explicit') return { label: 'You told Wingman', tone: 'tag-sage' };
-  if (memory?.provenance === 'inferred') return { label: 'Wingman inferred', tone: 'tag-brass' };
+  if (memory?.provenance === 'user-explicit') return { label: 'You told Orion', tone: 'tag-sage' };
+  if (memory?.provenance === 'inferred') return { label: 'Orion inferred', tone: 'tag-brass' };
   return null;
 }
 
@@ -84,7 +84,7 @@ export function scopesOf(memories = []) {
   return { choices, labels };
 }
 
-// Memories Wingman uses, and those a newer memory has replaced (kept, not used).
+// Memories Orion uses, and those a newer memory has replaced (kept, not used).
 export function splitMemories(memories = []) {
   const list = listOf(memories);
   return { current: list.filter(memory => memory.status !== 'replaced'), replaced: list.filter(memory => memory.status === 'replaced') };
@@ -99,7 +99,7 @@ export function sortMemories(memories = [], sort = 'newest') {
   return list.sort((a, b) => String(b.updated ?? '').localeCompare(String(a.updated ?? '')));
 }
 
-// Count of active memories Wingman inferred and the user has not confirmed yet.
+// Count of active memories Orion inferred and the user has not confirmed yet.
 export function countInferredMemories(memories = []) {
   return listOf(memories).filter(memory => memory?.status !== 'replaced' && memory?.provenance === 'inferred').length;
 }
@@ -114,14 +114,14 @@ export function memoryFacts(memory, memories = [], when = value => value) {
   const list = listOf(memories);
   const facts = [];
   const origin = provenanceTag(memory);
-  if (origin) facts.push(['Source', memory.provenance === 'inferred' ? 'Wingman inferred this; it may be wrong.' : 'You told Wingman this.']);
+  if (origin) facts.push(['Source', memory.provenance === 'inferred' ? 'Orion inferred this; it may be wrong.' : 'You told Orion this.']);
   const scope = scopeTags(memory);
   if (scope.length) facts.push(['Applies to', scope.join(', ')]);
   if (memory.learnedFrom) {
     facts.push(['Learned in', memory.learnedFrom.sessionId ? memory.learnedFrom.title || 'A saved conversation' : 'A conversation that is no longer saved']);
   }
   if (memory.observedAt) facts.push(['Observed', when(memory.observedAt)]);
-  if (memory.replacedBy) facts.push(['Replaced by', `${summaryOf(list, memory.replacedBy)}. Wingman no longer uses this one.`]);
+  if (memory.replacedBy) facts.push(['Replaced by', `${summaryOf(list, memory.replacedBy)}. Orion no longer uses this one.`]);
   else if (memory.replaces && list.some(item => item.name === memory.replaces && item.replacedBy === memory.name)) {
     facts.push(['Replaces', `${summaryOf(list, memory.replaces)}. Forgetting this memory makes that one current again.`]);
   }
@@ -202,7 +202,7 @@ export function prepareMemorySave(fields, { editing = false, existingMemories = 
   if (!description) return { error: 'Enter a one-line summary.' };
   if (description.length > MAX_MEMORY_DESCRIPTION) return { error: `Summary must be at most ${MAX_MEMORY_DESCRIPTION} characters.` };
   if (allowedTypes.length && !allowedTypes.includes(type)) return { error: 'Choose a memory kind.' };
-  if (!content) return { error: 'Enter the details Wingman should remember.' };
+  if (!content) return { error: 'Enter the details Orion should remember.' };
   if (content.length > MAX_MEMORY_CONTENT) return { error: `Details must be at most ${MAX_MEMORY_CONTENT.toLocaleString()} characters.` };
   const name = editing ? String(fields?.name ?? '').trim() : memorySlug(String(fields?.name ?? '').trim() || description);
   if (!name) return { error: 'Enter a short name using lowercase letters, digits or dashes.' };

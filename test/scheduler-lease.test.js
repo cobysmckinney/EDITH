@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-scheduler-lease-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-scheduler-lease-"));
 const home = join(fixture, "home");
 mkdirSync(home);
 const originalEnv = { ...process.env };

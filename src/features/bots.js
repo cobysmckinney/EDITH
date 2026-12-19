@@ -55,7 +55,7 @@ const definitions = [
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
-    // The notebook is Wingman's own validated record of the bot's lessons, not a
+    // The notebook is Orion's own validated record of the bot's lessons, not a
     // task effect: writing it must not leave a bot run Partial. A bot run
     // saves its own notebook without asking; anywhere else the notebook is
     // the steps a bot will follow unattended, so a write follows the chat's
@@ -130,7 +130,7 @@ const handlers = {
     const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule,
       computer: { ownFolder: true, ownBrowser: true }, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "bot_created", ...botSummary(bot),
-      note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
+      note: "Runs while Orion is open, or while it is closed when Settings has \"Run when Orion is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),
   bot_list: guarded(() => {
     const bots = listBots().map(botSummary);
@@ -152,7 +152,7 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while Wingman is open, or while it is closed when \"Run when Wingman is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
+      note: "Starts within a minute while Orion is open, or while it is closed when \"Run when Orion is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);
@@ -169,7 +169,7 @@ const handlers = {
   }),
 };
 
-// A specialist manages its own schedule. Wingman can manage every task.
+// A specialist manages its own schedule. Orion can manage every task.
 handlers.schedule_task = scheduleTaskTool;
 handlers.update_scheduled_task = (args, context) => updateScheduledTaskTool(args, context.state?.botId);
 handlers.cancel_scheduled_task = (args, context) => cancelScheduledTaskTool(args, removeScheduledJob, context.state?.botId);

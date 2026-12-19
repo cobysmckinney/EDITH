@@ -1,5 +1,5 @@
 // Safe changes (src/changes.js, src/features/changes.js). Only user-scope
-// targets are touched: HKCU:\Software\Wingman-Test-<random> keys, temp files
+// targets are touched: HKCU:\Software\Orion-Test-<random> keys, temp files
 // and (when creatable without admin) a root-folder scheduled task. HOME is a
 // temp directory so change records land under <temp>/.edith/changes.
 import test, { before } from "node:test";
@@ -24,7 +24,7 @@ const runners = await import("../src/change-runners.js");
 const { decideApproval } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
-// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+// The PowerShell Orion itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
 const { disposeScriptCheck } = await import("../src/script-check.js");
 
@@ -34,7 +34,7 @@ const run = (script) => spawnSync(powerShellPath(), ["-NoProfile", "-NonInteract
 const testKeys = [];
 const testTasks = [];
 function newKey() {
-  const key = `HKCU:\\Software\\Wingman-Test-${randomBytes(4).toString("hex")}`;
+  const key = `HKCU:\\Software\\Orion-Test-${randomBytes(4).toString("hex")}`;
   testKeys.push(key);
   return key;
 }
@@ -59,8 +59,8 @@ harness.teardown(() => {
 // Pure validation, diff, preview classification and approval decisions
 
 const basePlan = (extra = {}) => ({
-  title: "Test", reason: "Testing", targets: [{ type: "registry", path: "HKCU:\\Software\\Wingman-Test-x" }],
-  apply_script: "Set-ItemProperty -Path HKCU:\\Software\\Wingman-Test-x -Name A -Value 1", verify_script: "exit 0", ...extra,
+  title: "Test", reason: "Testing", targets: [{ type: "registry", path: "HKCU:\\Software\\Orion-Test-x" }],
+  apply_script: "Set-ItemProperty -Path HKCU:\\Software\\Orion-Test-x -Name A -Value 1", verify_script: "exit 0", ...extra,
 });
 
 test("plan validation rejects incomplete or unsafe plans", () => {
@@ -88,7 +88,7 @@ test("plan validation rejects incomplete or unsafe plans", () => {
     { type: "registry", path: "HKEY_LOCAL_MACHINE/SOFTWARE/Policies/X/" },
     { type: "registry", path: "HKCU:\\Software\\Y" },
     { type: "file", path: "C:\\Windows\\System32\\drivers\\etc\\hosts" },
-    { type: "scheduled_task", path: "\\Wingman-Test" },
+    { type: "scheduled_task", path: "\\Orion-Test" },
     { type: "custom", read_command: "Get-Date", requires_admin: true },
   ], rollback_script: "exit 0" }));
   assert.equal(plan.host, "localhost");
@@ -675,7 +675,7 @@ test("preview refuses what could switch the dry run off, and method calls on unk
 });
 
 test("a user-scope scheduled task is removed again on rollback", { skip: skipWindows }, async (t) => {
-  const name = `Wingman-Test-${randomBytes(4).toString("hex")}`;
+  const name = `Orion-Test-${randomBytes(4).toString("hex")}`;
   testTasks.push(name);
   const probe = run(`$a = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'; Register-ScheduledTask -TaskName '${name}-probe' -TaskPath '\\' -Action $a -ErrorAction Stop | Out-Null; Unregister-ScheduledTask -TaskName '${name}-probe' -TaskPath '\\' -Confirm:$false`);
   if (probe.status !== 0) return t.skip("this account cannot create scheduled tasks without admin");
@@ -847,7 +847,7 @@ test("through the agent, a risky verify_script asks with CONFIRM_TOOLS off, show
 // ---------------------------------------------------------------------------
 // Changes that need admin run in the chat's elevated session. No UAC prompt
 // ever appears: configureElevationForTests starts the helper NOT elevated
-// with the real loader, pipes and protocol, and Wingman is told it is not
+// with the real loader, pipes and protocol, and Orion is told it is not
 // elevated (setElevationProbe), so a custom target marked requires_admin
 // takes the elevated path on HKCU test keys.
 

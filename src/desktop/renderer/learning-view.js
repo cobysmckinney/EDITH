@@ -107,5 +107,5 @@ export function skillSummaryText(skill) {
 export function skillsBriefText(count) {
   const own = Number.isSafeInteger(count) && count > 0 ? count : 0;
   return own ? { title: `${own} ${own === 1 ? 'skill' : 'skills'} of your own`, detail: 'Browse skills' }
-    : { title: 'Browse skills', detail: 'Workflows Wingman can follow' };
+    : { title: 'Browse skills', detail: 'Workflows Orion can follow' };
 }

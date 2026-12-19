@@ -13,8 +13,8 @@ afterEach(() => useClipboard(null));
 
 test("without Electron's clipboard the tools say so and change nothing", async () => {
   assert.equal(clipboardAvailable(), false);
-  assert.match((await readClipboardTool()).error, /only available in the Wingman desktop app/);
-  assert.match((await writeClipboardTool({ text: "x" })).error, /only available in the Wingman desktop app/);
+  assert.match((await readClipboardTool()).error, /only available in the Orion desktop app/);
+  assert.match((await writeClipboardTool({ text: "x" })).error, /only available in the Orion desktop app/);
   // Something that is not a clipboard is not taken.
   useClipboard({ readText: () => "x" });
   assert.equal(clipboardAvailable(), false);

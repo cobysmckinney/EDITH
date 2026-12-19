@@ -11,11 +11,11 @@
 // check and shape are [name, options?]; prepare is a preload-only step that
 // turns what the page passed into what is sent (dropped files into paths).
 
-// The bridge's names: the renderer's window.wingman and its channels (#766;
+// The bridge's names: the renderer's window.orion and its channels (#766;
 // there is no alias under the old name). They are written nowhere else.
-export const BRIDGE_NAME = 'wingman';
-export const CHANNEL_PREFIX = 'wingman:';
-export const EVENT_CHANNEL = 'wingman:event';
+export const BRIDGE_NAME = 'orion';
+export const CHANNEL_PREFIX = 'orion:';
+export const EVENT_CHANNEL = 'orion:event';
 
 // Id formats. test/desktop-ipc-parity.test.js pins them to the main
 // process's own (src/desktop/ids.js, src/artifacts/store.js).

@@ -2,23 +2,23 @@
 
 <!-- help: administrators -->
 
-Most settings are in the desktop app's Settings. They are saved in `~/.wingman/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+Most settings are in the desktop app's Settings. They are saved in `~/.orion/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Orion re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
 
-Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Orion does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
 
-A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never saved. Saved providers are in `~/.wingman/providers.json` (see [Providers and models](providers.md)).
+A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never saved. Saved providers are in `~/.orion/providers.json` (see [Providers and models](providers.md)).
 
 ## Saved API keys
 
 API keys typed at a prompt or in Settings (`API_KEY`, `SEARCH_API_KEY` and each saved provider's key) are kept in the system's protected store:
 
-- Windows: `~/.wingman/keys`, one file per key encrypted with DPAPI for your Windows account (only that account on that computer can read it), in a folder only you can open.
-- macOS: the login Keychain, as `Wingman` items.
-- Linux: the desktop's keyring through the Secret Service (`secret-tool`, from libsecret), as `Wingman` items.
+- Windows: `~/.orion/keys`, one file per key encrypted with DPAPI for your Windows account (only that account on that computer can read it), in a folder only you can open.
+- macOS: the login Keychain, as `Orion` items.
+- Linux: the desktop's keyring through the Secret Service (`secret-tool`, from libsecret), as `Orion` items.
 
-Where there is no such store (Linux without `secret-tool`, for example), or it fails, keys stay in `~/.wingman/config` and `providers.json` in plain text, as before. A key you type into one of those files by hand is moved into the store the next time Wingman reads it. `~/.wingman/keys/index.json` says which keys are stored, for which address, without the keys themselves. Keys are read only in Wingman's own processes: never sent to the window, a tool result or a debug pack, and a saved key is still only sent to the address it was saved for.
+Where there is no such store (Linux without `secret-tool`, for example), or it fails, keys stay in `~/.orion/config` and `providers.json` in plain text, as before. A key you type into one of those files by hand is moved into the store the next time Orion reads it. `~/.orion/keys/index.json` says which keys are stored, for which address, without the keys themselves. Keys are read only in Orion's own processes: never sent to the window, a tool result or a debug pack, and a saved key is still only sent to the address it was saved for.
 
-For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Wingman (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Wingman started after that asks for the key again. `wingman export --with-keys` writes keys in plain text, labelled as such.
+For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Orion (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Orion started after that asks for the key again. `orion export --with-keys` writes keys in plain text, labelled as such.
 
 ## Environment variables
 
@@ -26,22 +26,22 @@ These are read from the environment only:
 
 | Variable | What it does |
 | --- | --- |
-| `WINGMAN_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
-| `WINGMAN_CODEX_PATH`, `WINGMAN_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A full path, not a shell command. Wingman does not include Claude Code; see [Providers and models](providers.md). |
-| `WINGMAN_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
-| `WINGMAN_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
-| `WINGMAN_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
-| `WINGMAN_UPDATE_URL` | Another update server (https:// or http://). |
-| `WINGMAN_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |
-| `WINGMAN_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
-| `WINGMAN_INSTALL_DIR`, `WINGMAN_BIN_DIR` | Where the website installer puts Wingman, and the `wingman` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
-| `WINGMAN_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
-| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-wingman.sh` makes, separated by `;`. |
-| `WINGMAN_HOME` | Another folder for Wingman's data, instead of `~/.wingman` (an absolute path). |
+| `ORION_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
+| `ORION_CODEX_PATH`, `ORION_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Orion cannot find it. A full path, not a shell command. Orion does not include Claude Code; see [Providers and models](providers.md). |
+| `ORION_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
+| `ORION_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
+| `ORION_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
+| `ORION_UPDATE_URL` | Another update server (https:// or http://). |
+| `ORION_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |
+| `ORION_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
+| `ORION_INSTALL_DIR`, `ORION_BIN_DIR` | Where the website installer puts Orion, and the `orion` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
+| `ORION_PER_USER` | Windows: `1` has the website installer put Orion and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Orion`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
+| `ORION_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-orion.sh` makes, separated by `;`. |
+| `ORION_HOME` | Another folder for Orion's data, instead of `~/.orion` (an absolute path). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
 
-Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `EDITH_` name it had before Wingman 27.1 (`EDITH_KEEP_AWAKE`, ...); when both are set, the `WINGMAN_` one is used. A copy of Wingman 6 reads only the `EDITH_` names, and never `WINGMAN_HOME`: it always keeps its data in `~/.edith`, so data in a folder `WINGMAN_HOME` names is not there for 6.4 after an update falls back to it.
+Use the `ORION_` spelling for new settings. When more than one value is set, Orion looks for `ORION_`, then `WINGMAN_`, then `EDITH_`. Home overrides only accept absolute paths in `ORION_HOME` or `WINGMAN_HOME`. Version 6.4 always looks in `~/.edith` and cannot find a custom home after a rollback.
 
 <!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->
 
@@ -122,7 +122,7 @@ Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix
 
 The endpoint's API key. A key set in the environment is used for that process only and never saved; a key typed at a prompt or in Settings is kept in the system's protected store (see Saved API keys above), or here in plain text where there is none.
 
-A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.
+A saved key is only sent to the address it was saved for: change API_URL and Orion asks for the key again.
 
 *Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, AI model*
 
@@ -196,13 +196,13 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 
 ### ADMIN_IDLE_MINUTES
 
-Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it.
+Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Orion closes it.
 
 *Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
 
 ### SHELL_IDLE_MINUTES
 
-On Windows, how many minutes a persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory. 0 keeps it until the bot's session ends. The next command starts a new session and its result says the earlier state is gone.
+On Windows, how many minutes a persistent PowerShell session (run_shell) may sit unused before Orion ends it to free memory. 0 keeps it until the bot's session ends. The next command starts a new session and its result says the earlier state is gone.
 
 *Default: 20 · Values: a whole number of at least 0 (above 1440 counts as 1440)*
 
@@ -216,7 +216,7 @@ Tool rounds one request may take. Raise it for long tasks that need many steps i
 
 ### REQUEST_DEADLINE_MS
 
-Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
+Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
 
 *Default: 1800000 · Values: a whole number from 60000 to 86400000*
 
@@ -268,7 +268,7 @@ How long one model call may wait for the first part of its reply, in millisecond
 
 ### REQUEST_RETRIES
 
-Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Wingman never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count.
+Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Orion never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count.
 
 *Default: 3 · Values: a whole number from 0 to 8*
 
@@ -288,13 +288,13 @@ How many requests your bots can work on at once in the desktop app. Changes appl
 
 ### NOTIFY_CHATS
 
-1 flashes the taskbar and shows a notification when a bot finishes or needs your approval or answer while Wingman is in the background. The notification includes a title and status. It omits message text. Select it to return to the request.
+1 flashes the taskbar and shows a notification when a bot finishes or needs your approval or answer while Orion is in the background. The notification includes a title and status. It omits message text. Select it to return to the request.
 
 *Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
 
 ### ON_CLOSE
 
-What closing the window does while tasks are running. Choose ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working.
+What closing the window does while tasks are running. Choose ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and Orion quits). Restart to update always keeps them working.
 
 *Default: ask · Values: one of ask, background, stop · Changed in: Settings, General*
 
@@ -302,7 +302,7 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 ### SCHEDULER_ENABLED
 
-0 pauses every scheduled task and bot, in every Wingman process.
+0 pauses every scheduled task and bot, in every Orion process.
 
 *Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
 
@@ -310,7 +310,7 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 ### LEARNING
 
-How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
+How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
 
 *Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
 
@@ -354,7 +354,7 @@ Where web_search gets results: duckduckgo needs no key, brave and tavily need SE
 
 ### SEARCH_API_KEY
 
-The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Wingman's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
+The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Orion's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
 
 *Default: none · Values: text · Changed in: Settings, Web search*
 

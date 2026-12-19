@@ -79,7 +79,7 @@ test('runtime transcript keeps message text unescaped and escapes look-alike lab
 // #790: one block per message, the turn context last, and a cache mark on the
 // last block the next request repeats; each block reads the same next time.
 test('runtime blocks repeat the previous request up to its turn context, byte for byte', () => {
-  const tail = text => ({ type: 'text', text, wingman_turn_tail: true });
+  const tail = text => ({ type: 'text', text, orion_turn_tail: true });
   const first = runtimeInput([{ role: 'system', content: 'CONTEXT' },
     { role: 'user', content: [{ type: 'text', text: 'Do it' }, tail('TURN 1')] }]);
   const second = runtimeInput([{ role: 'system', content: 'CONTEXT' }, { role: 'user', content: 'Do it' },
@@ -154,7 +154,7 @@ test('Codex malformed protocol output fails pending requests without echoing con
 });
 
 // Tests never start a real Claude Code: the SDK's query is a stand-in.
-const FAKE_CLAUDE = join(tmpdir(), 'wingman-test', 'claude.exe');
+const FAKE_CLAUDE = join(tmpdir(), 'orion-test', 'claude.exe');
 function fakeClaude(events, inspect = () => {}) {
   let closed = false;
   return { executable: FAKE_CLAUDE, get closed() { return closed; }, query(args) {
@@ -202,7 +202,7 @@ test('the Codex lookup searches only fully qualified PATH folders, never the cur
 });
 
 test('a codex file in the current folder is not run when PATH has an empty entry (#906)', { skip: process.platform !== 'win32' }, () => {
-  const root = mkdtempSync(join(tmpdir(), 'wingman-codex-lookup-'));
+  const root = mkdtempSync(join(tmpdir(), 'orion-codex-lookup-'));
   const originalCwd = process.cwd();
   try {
     const planted = join(root, 'cwd'); const npm = join(root, 'npm');
@@ -223,7 +223,7 @@ test('a codex file in the current folder is not run when PATH has an empty entry
 });
 
 test('on macOS and Linux a codex file in the current folder is not run when PATH has an empty entry (#992)', { skip: process.platform === 'win32' }, () => {
-  const root = mkdtempSync(join(tmpdir(), 'wingman-codex-posix-'));
+  const root = mkdtempSync(join(tmpdir(), 'orion-codex-posix-'));
   const originalCwd = process.cwd();
   try {
     const planted = join(root, 'cwd'); const bin = join(root, 'bin');
@@ -248,7 +248,7 @@ test('on macOS and Linux a codex file in the current folder is not run when PATH
   }
 });
 
-// #811: Wingman starts the user's own Claude Code, found the way the Codex
+// #811: Orion starts the user's own Claude Code, found the way the Codex
 // lookup is (#906): only fully qualified folders, never the current one.
 test('Claude Code is the user\'s own install: the path setting, then where its installers put it', () => {
   const home = 'C:\\Users\\me';
@@ -268,11 +268,11 @@ test('Claude Code is the user\'s own install: the path setting, then where its i
   assert.ok(seen.every(candidate => /^[A-Za-z]:\\/.test(candidate)), seen.join(' '));
   // The setting wins, and must be a full path to claude.exe that is there.
   const chosen = 'D:\\apps\\claude.exe';
-  assert.equal(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: chosen }, home, exists: present([chosen, native]) }).path, chosen);
+  assert.equal(claudeCodeStatus({ platform: 'win32', env: { ORION_CLAUDE_PATH: chosen }, home, exists: present([chosen, native]) }).path, chosen);
   assert.equal(claudeCodeStatus({ platform: 'win32', env: { EDITH_CLAUDE_PATH: chosen }, home, exists: present([chosen]) }).source, 'setting');
-  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: 'claude.exe' }, home, exists: () => true }).problem, /full path/);
-  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: 'C:\\tools\\cli.js' }, home, exists: () => true }).problem, /claude\.exe/);
-  assert.match(claudeCodeStatus({ platform: 'win32', env: { WINGMAN_CLAUDE_PATH: chosen }, home, exists: present([native]) }).problem, /is not there/);
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { ORION_CLAUDE_PATH: 'claude.exe' }, home, exists: () => true }).problem, /full path/);
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { ORION_CLAUDE_PATH: 'C:\\tools\\cli.js' }, home, exists: () => true }).problem, /claude\.exe/);
+  assert.match(claudeCodeStatus({ platform: 'win32', env: { ORION_CLAUDE_PATH: chosen }, home, exists: present([native]) }).problem, /is not there/);
   // Linux and macOS: the native installer's ~/.local/bin, PATH, then Homebrew on macOS.
   assert.equal(claudeCodeStatus({ platform: 'linux', env: { PATH: '/usr/bin::.' }, home: '/home/me', exists: present(['/usr/bin/claude']) }).path, '/usr/bin/claude');
   assert.equal(claudeCodeStatus({ platform: 'darwin', env: { PATH: '/usr/bin' }, home: '/Users/me', exists: present(['/opt/homebrew/bin/claude']) }).path, '/opt/homebrew/bin/claude');
@@ -282,10 +282,10 @@ test('Claude Code is the user\'s own install: the path setting, then where its i
 // #826: a copy that used the Claude Code runtime on 6.4, updated without
 // installing Claude Code, gets a message to act on, before anything starts.
 test('without Claude Code a request fails with how to install it, and the SDK is never started', async () => {
-  const empty = mkdtempSync(join(tmpdir(), 'wingman-no-claude-'));
+  const empty = mkdtempSync(join(tmpdir(), 'orion-no-claude-'));
   const saved = { ...process.env };
   try {
-    for (const name of ['WINGMAN_CLAUDE_PATH', 'EDITH_CLAUDE_PATH']) delete process.env[name];
+    for (const name of ['ORION_CLAUDE_PATH', 'EDITH_CLAUDE_PATH']) delete process.env[name];
     Object.assign(process.env, { PATH: empty, Path: empty, HOME: empty, USERPROFILE: empty, APPDATA: empty, LOCALAPPDATA: empty });
     let started = false;
     const query = () => { started = true; throw new Error('started'); };
@@ -358,7 +358,7 @@ test('Codex gets the instructions as base instructions and the transcript as one
     return {};
   });
   const transcript = runtimeInput([{ role: 'system', content: 'CONTEXT' }, { role: 'user', content: 'Do it' },
-    { role: 'assistant', content: 'edith: list_files({})' }, { role: 'user', content: [{ type: 'text', text: 'RESULT' }, { type: 'text', text: 'TURN', wingman_turn_tail: true }] }]);
+    { role: 'assistant', content: 'edith: list_files({})' }, { role: 'user', content: [{ type: 'text', text: 'RESULT' }, { type: 'text', text: 'TURN', orion_turn_tail: true }] }]);
   await codexReply(transcript, { model: 'test', signal: AbortSignal.timeout(1000), onText() {}, onReasoning() {} }, mock);
   assert.ok(mock.requests.find(r => r.method === 'thread/start').params.baseInstructions.startsWith('CONTEXT\n\nThe conversation below'));
   assert.deepEqual(mock.requests.find(r => r.method === 'turn/start').params.input,

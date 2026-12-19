@@ -173,7 +173,7 @@ test("the Security log reports that it needs administrator rights when not eleva
 });
 
 test("a missing log is a clear error", { skip: !windows, timeout: 60_000 }, async () => {
-  const result = await events.queryEventLog({ log: "No-Such-Log-Wingman" });
+  const result = await events.queryEventLog({ log: "No-Such-Log-Orion" });
   assert.match(result.error, /No event log named/);
 });
 

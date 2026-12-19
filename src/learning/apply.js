@@ -75,9 +75,9 @@ function resolveMode(proposal, skills) {
 }
 
 function noticeText(result) {
-  if (result.status === "queued") return `Wingman suggests ${result.mode === "update" ? `an update to the skill ${result.name}` : `a new skill: ${result.name}`}. Review it on the Skills page.`;
-  if (result.kind === "memory") return `Wingman ${result.action === "updated" ? "updated" : "saved"} a memory: ${result.name}`;
-  return result.action === "created" ? `Wingman learned a new skill: ${result.name}` : `Wingman updated the skill ${result.name} (version ${result.version})`;
+  if (result.status === "queued") return `Orion suggests ${result.mode === "update" ? `an update to the skill ${result.name}` : `a new skill: ${result.name}`}. Review it on the Skills page.`;
+  if (result.kind === "memory") return `Orion ${result.action === "updated" ? "updated" : "saved"} a memory: ${result.name}`;
+  return result.action === "created" ? `Orion learned a new skill: ${result.name}` : `Orion updated the skill ${result.name} (version ${result.version})`;
 }
 
 // A learned memory may not reuse an existing name unless it says it replaces
@@ -113,7 +113,7 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], see
     if (mode === "suggest") {
       const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason: "" });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
-      return { ...result, text: `Wingman suggests remembering: ${proposal.memory.description}. Review it on the Memory page.` };
+      return { ...result, text: `Orion suggests remembering: ${proposal.memory.description}. Review it on the Memory page.` };
     }
     let saved;
     try {

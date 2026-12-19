@@ -1,4 +1,4 @@
-// Wingman's browser opens no window for a page, and keeps what it writes and
+// Orion's browser opens no window for a page, and keeps what it writes and
 // holds to itself: what a page asked for and did not get, screenshots, the
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
 import test, { after } from "node:test";
@@ -71,7 +71,7 @@ const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path
 test("what a page asked for and did not get is told once each, in words", () => {
   assert.deepEqual(pageRequestNotes([]), []);
   const [limit] = pageRequestNotes(new Set(["tab_limit"]), { maxTabs: 8 });
-  assert.match(limit, /Wingman already has 8 tabs open in this chat, the most allowed, so none was opened/);
+  assert.match(limit, /Orion already has 8 tabs open in this chat, the most allowed, so none was opened/);
   assert.match(pageRequestNotes(["loaded_limit"], { maxLoaded: 24 })[0], /already has 24 pages loaded, the most at once/);
   assert.match(limit, /close_tab/);
   const [address] = pageRequestNotes(["not_web", "not_web"]);
@@ -307,7 +307,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   const first = store.save(Buffer.from("one"), "png");
   const folder = dirname(first);
   assert.equal(dirname(folder), directory);
-  assert.match(basename(folder), new RegExp(`^wingman-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
+  assert.match(basename(folder), new RegExp(`^orion-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
   assert.equal(readFileSync(first, "utf8"), "one");
   if (process.platform !== "win32") {
     assert.equal(statSync(folder).mode & 0o777, 0o700);
@@ -320,7 +320,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   assert.ok(paths.every((path) => dirname(path) === folder));
   // What a process that is gone left there is removed on request; this process's own stays.
   // Under either name: releases before 27.1 wrote edith-browser-pages-.
-  for (const name of ["edith-browser-pages-999999999-AbC123", "wingman-browser-pages-999999998-AbC123"]) mkdirSync(join(directory, name));
+  for (const name of ["edith-browser-pages-999999999-AbC123", "orion-browser-pages-999999998-AbC123"]) mkdirSync(join(directory, name));
   store.prune();
   assert.deepEqual(readdirSync(directory), [basename(folder)]);
   // Closing the browser removes them all; a later screenshot starts a new folder.
@@ -341,7 +341,7 @@ test("screenshots a process left behind are removed by the next one", () => {
   const directory = emptyFolder("stale");
   const LIVE = 4242, GONE = 4343, SELF = 4444;
   const alive = (pid) => pid === LIVE;
-  const folderOf = (pid, suffix = "AbC123", prefix = "wingman") => { const path = join(directory, `${prefix}-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
+  const folderOf = (pid, suffix = "AbC123", prefix = "orion") => { const path = join(directory, `${prefix}-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
   const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF);
   // What a release before 27.1 left, under its name: removed alike, unless its process runs.
   const goneEarlier = folderOf(GONE, "XyZ789", "edith"), liveEarlier = folderOf(LIVE, "XyZ789", "edith");
@@ -385,7 +385,7 @@ test("a link where a screenshot folder should be is never followed", { skip: pro
   assert.equal(readdirSync(directory).length, 2);
 });
 
-test("one Wingman process at a time holds the browser's profile", () => {
+test("one Orion process at a time holds the browser's profile", () => {
   const profile = join(emptyFolder("profiles"), "browser");
   const record = profileOwnerPath(profile);
   const NOW = 1_800_000_000_000;

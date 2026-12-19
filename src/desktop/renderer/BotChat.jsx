@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from './Icons.jsx';
 import { taskCountText } from './bots-view.js';
 
-// The same destinations for Wingman and every specialist, including bots
+// The same destinations for Orion and every specialist, including bots
 // that haven't been given any scheduled work yet.
 export function BotBar({ bot, onManage }) {
   return <div className="bot-bar hstack">

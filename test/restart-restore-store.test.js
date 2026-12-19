@@ -16,7 +16,7 @@ import { methodForChannel } from "../src/desktop/ipc/index.js";
 import { checkArguments } from "../src/desktop/ipc/contract.js";
 import { saveRestartRestore as saveInWindow, restoreToApply, RESTART_RESTORE_KEY } from "../src/desktop/renderer/restart-restore.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-restart-restore-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-restart-restore-"));
 after(() => removeTreeSync(fixture));
 const NOW = Date.parse("2026-12-13T10:00:00Z");
 const CHAT = "chat-00000000000a";

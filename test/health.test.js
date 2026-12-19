@@ -288,7 +288,7 @@ test("a run and its baseline record the PowerShell edition, and a comparison say
   assert.equal(baseline.ps_edition, "Desktop");
   assert.match(health.editionChangeNote(baseline, run), /taken in Windows PowerShell 5\.1 and this run in PowerShell 7/);
   assert.equal(health.editionChangeNote(baseline, { ps_edition: "Desktop" }), null);
-  assert.equal(health.editionChangeNote({ checks: {} }, run), null, "a baseline from an older Wingman records no edition");
+  assert.equal(health.editionChangeNote({ checks: {} }, run), null, "a baseline from an older Orion records no edition");
 });
 
 test("custom checks refuse risky or state-changing commands", async () => {

@@ -1,6 +1,6 @@
-// The Microsoft 365 sign-in of this Wingman process: who is signed in, the
+// The Microsoft 365 sign-in of this Orion process: who is signed in, the
 // current access token, and silent renewal. Every chat, bot and scheduled run
-// in the process shares it; other Wingman processes share it through the token
+// in the process shares it; other Orion processes share it through the token
 // store. Tokens stay in this module and the store. Nothing here returns one
 // to a tool result.
 import {
@@ -16,7 +16,7 @@ import { accountSummary } from "./token-store.js";
 // An access token this close to expiry is renewed before use.
 const RENEW_MARGIN_MS = 5 * 60_000;
 const MAX_SIGN_IN_URL_CHARS = 2_000;
-const CHANGING_SIGN_IN = "The Microsoft 365 sign-in was being updated by another Wingman process. Nothing is wrong with it; try again.";
+const CHANGING_SIGN_IN = "The Microsoft 365 sign-in was being updated by another Orion process. Nothing is wrong with it; try again.";
 export const SIGN_IN_METHODS = ["browser", "device_code"];
 
 // The public sign-in summary stays the same through silent renewals. An
@@ -67,7 +67,7 @@ export function createGraphSession({
     return { version: -1, loaded: null, failure: CHANGING_SIGN_IN };
   }
 
-  // Picks up a sign-in, renewal or sign-out made by another Wingman process.
+  // Picks up a sign-in, renewal or sign-out made by another Orion process.
   // While this process is writing the store, the change on disk is its own.
   // A read that failed (the PowerShell or keyring call can time out once) is
   // tried again at the next call.
@@ -127,7 +127,7 @@ export function createGraphSession({
     return actual && actual.name !== cloud.name ? actual : null;
   }
 
-  // A sign-in saved under the wrong one of those clouds (before Wingman
+  // A sign-in saved under the wrong one of those clouds (before Orion
   // checked) moves to its tenant's cloud before its next renewal. Checked
   // once per cloud and tenant in this process.
   const checkedTenants = new Set();
@@ -257,7 +257,7 @@ export function createGraphSession({
       renewed = await refreshTokens({ cloud: actual, tenant: request.tenant, clientId: request.clientId, refreshToken: signedIn.refreshToken, scope }, { fetch, signal, now });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new GraphAuthError(`This account's organization uses the ${actual.name} cloud, not ${request.cloud.name}, and Wingman could not move the sign-in there ` +
+      throw new GraphAuthError(`This account's organization uses the ${actual.name} cloud, not ${request.cloud.name}, and Orion could not move the sign-in there ` +
         `(${error.message}). Nothing was saved; sign in again with cloud ${actual.name}.`, { code: error.code || "wrong_cloud" });
     }
     return { cloud: actual, scope, tokens: { ...renewed, refreshToken: renewed.refreshToken || signedIn.refreshToken, account: signedIn.account } };
@@ -274,7 +274,7 @@ export function createGraphSession({
         throw new GraphAuthError("That is too many permissions for one sign-in. Ask for fewer extra scopes, or use granted_only.", { code: "too_many_scopes" });
       }
       if (!(await openBrowser(url))) {
-        throw new GraphAuthError("Wingman could not open a browser on this computer. Sign in with method \"device_code\" instead.", { code: "no_browser" });
+        throw new GraphAuthError("Orion could not open a browser on this computer. Sign in with method \"device_code\" instead.", { code: "no_browser" });
       }
       announce({ method: "browser" });
       const { code } = await listener.result;
@@ -307,7 +307,7 @@ export function createGraphSession({
         ? await signInWithDeviceCode(request, { fetch, signal, now, announce: (code) => announce({ method: "device_code", ...code }) })
         : await browserSignIn(request, { signal, announce });
       if (!signedIn.refreshToken) {
-        throw new GraphAuthError("Microsoft signed you in but issued no refresh token, so Wingman cannot keep the sign-in. Nothing was saved.", { code: "no_refresh_token" });
+        throw new GraphAuthError("Microsoft signed you in but issued no refresh token, so Orion cannot keep the sign-in. Nothing was saved.", { code: "no_refresh_token" });
       }
       const tenantId = signedIn.account?.tenant_id || request.tenant;
       const { tokens, cloud: used, scope } = await inTenantsCloudAtSignIn(signedIn, { ...request, tenant: tenantId }, signal);

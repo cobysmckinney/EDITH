@@ -1,4 +1,4 @@
-// Done by Wingman (#748): the model marked a chat's work finished
+// Done by Orion (#748): the model marked a chat's work finished
 // (mark_done, src/agent/mark-done.js) and the chat moves to Done, but not at
 // once. It moves only after the user has seen the reply (the chat was on
 // screen after the reply finished: shown, with the window in front and
@@ -9,7 +9,7 @@
 // The signal is dropped, and the chat stays in Chats, when the chat is
 // pinned, a bot's, waiting on the user (an approval, a question, its browser
 // waiting for a hand-off, a page dialog or a certificate), working, holding a
-// reply not read yet, or when Settings has "Wingman may mark finished chats
+// reply not read yet, or when Settings has "Orion may mark finished chats
 // Done" off. A new message (any run) cancels it. The idle rule (autoDone in
 // ../chats.js) is a separate backstop.
 //
@@ -22,7 +22,7 @@
 //   browserWaiting()      ids of the chats whose browser waits on the user
 //   blocked(chat)         why the chat may not move now ("" when it may):
 //                         working, waiting, unread, pinned, a bot's, Done
-//   settle(chat)          moves the chat to Done (by Wingman)
+//   settle(chat)          moves the chat to Done (by Orion)
 // Whether the window is in front of the user: visible, not minimized, and
 // focused. A window another program's covers, or that sits behind it, is not
 // (owner decision, #825 round 5). window: an Electron BrowserWindow or null.

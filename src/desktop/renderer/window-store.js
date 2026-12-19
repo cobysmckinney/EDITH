@@ -7,7 +7,7 @@ import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
 
-const api = window.wingman;
+const api = window.orion;
 const TOAST_MS = 6000;
 
 export function storeReducer(store, action) {
@@ -120,7 +120,7 @@ export function useProblems(storeRef, dispatch) {
   return { toast: shown.text, toastKind: shown.kind, setToast, dismissToast, report, shownRef };
 }
 
-const WELCOME_SINCE_KEY = 'wingman.welcomeSince';
+const WELCOME_SINCE_KEY = 'orion.welcomeSince';
 const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 

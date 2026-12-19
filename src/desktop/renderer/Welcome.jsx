@@ -9,7 +9,7 @@ import { BRAND } from './brand.js';
 import { outcomeTagClass } from './outcome-tags.js';
 import { skillsBriefText } from './learning-view.js';
 
-// What ran since the user last left Wingman: each opens that bot's chat or
+// What ran since the user last left Orion: each opens that bot's chat or
 // that task's run.
 function RecentRuns({ runs, now, onOpenRun }) {
   if (!Array.isArray(runs) || !runs.length) return null;
@@ -51,7 +51,7 @@ function BriefRow({ icon, title, detail, onClick, hint }) {
 // from App, or null. card: startupNotice's (whats-new-view.js).
 export const WhatsNewContext = createContext(null);
 
-// "What's new in Wingman 27.2": a few lines from the release notes the
+// "What's new in Orion 27.2": a few lines from the release notes the
 // update carried, shown on the welcome screen until dismissed (×). It never
 // takes the keyboard.
 export function WhatsNewCard({ card, onDismiss, onTour, onNotes }) {

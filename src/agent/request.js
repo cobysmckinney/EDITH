@@ -10,7 +10,7 @@ import { partialOutcome, isSuccess } from "../outcomes.js";
 // request is aborted (a tool or model call that never returns).
 export const DEADLINE_GRACE_MS = 5 * 60_000;
 
-// A request's time budget (REQUEST_DEADLINE_MS), counted only while Wingman
+// A request's time budget (REQUEST_DEADLINE_MS), counted only while Orion
 // works. work() marks a unit of work in flight (a frame's model round, a
 // tool call; src/agent/turn-loop.js, src/agent/tool-dispatch.js) and hold()
 // a prompt waiting on the user (an approval, a plan, ask_user); each returns

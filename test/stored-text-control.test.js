@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, rmSync, readdirSync, existsSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-stored-text-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-stored-text-"));
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 mkdirSync(home);

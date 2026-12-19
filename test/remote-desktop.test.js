@@ -10,7 +10,7 @@ import { disconnectNotice, matchingHosts } from '../src/desktop/renderer/remote-
 import { CLOSED_PANEL, readPanel, showPanel, storedPanel } from '../src/desktop/renderer/panel-view.js';
 
 const home = fixtureHome('remote-desktop', { workspace: true, env: {
-  WINGMAN_HOME: '', MODEL_RUNTIME: 'api', API_URL: 'https://fixture.invalid/v1', MODEL: 'fixture', API_KEY: 'fixture-only', TOOL_MODE: 'native',
+  ORION_HOME: '', MODEL_RUNTIME: 'api', API_URL: 'https://fixture.invalid/v1', MODEL: 'fixture', API_KEY: 'fixture-only', TOOL_MODE: 'native',
 } });
 const { createRemoteDesktop, startControl, targetOf } = await import('../src/desktop/remote-desktop.js');
 

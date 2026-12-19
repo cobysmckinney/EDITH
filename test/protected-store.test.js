@@ -35,7 +35,7 @@ test("the ACL helper uses the instance method in 5.1 and FileSystemAclExtensions
   assert.doesNotMatch(ACL_FUNCTION, /\(Get-Item [^\n]*\)\.SetAccessControl/);
 });
 
-test("a store's PowerShell is the resolver's, started by full path without Wingman's keys", async () => {
+test("a store's PowerShell is the resolver's, started by full path without Orion's keys", async () => {
   const calls = [];
   const saved = process.env.API_KEY;
   process.env.API_KEY = "sk-fixture-not-a-secret";

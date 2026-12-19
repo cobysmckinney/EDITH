@@ -4,8 +4,8 @@
 // channel's release, so the next launch runs it. "Restart to update" starts
 // it now; chats still working finish in the background first.
 //
-// Where only administrators can change the install folder (Wingman is
-// installed under Program Files), the Wingman Update task installs updates
+// Where only administrators can change the install folder (Orion is
+// installed under Program Files), the Orion Update task installs updates
 // (src/update/system-task.js): this process downloads the release's files
 // into the update inbox, each checked against the signed manifest
 // (src/update/update-inbox.js), starts the task, and shows the progress it
@@ -134,7 +134,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   const fallbackAtStart = fallbackInEffect(packageRoot, records);
   let fallbackNotice = Boolean(fallbackAtStart && !fallbackAtStart.noticeShown);
   if (fallbackNotice) markFallbackNoticed(records);
-  // The Node.js that starts Wingman (macOS and Linux): a release that needs a
+  // The Node.js that starts Orion (macOS and Linux): a release that needs a
   // newer one waits (held), and one notice says what the next release needs.
   const nodeVersion = launcherNodeVersion({ platform, env });
   const nodeNotice = nextNodeNotice(nodeVersion, { platform });
@@ -178,7 +178,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     } catch { return "missing"; }
   }
 
-  // The release server an elevated update may be given: WINGMAN_UPDATE_URL
+  // The release server an elevated update may be given: ORION_UPDATE_URL
   // (or EDITH_UPDATE_URL) only when it is https://, since an administrator
   // runs what comes from it (signatures are checked either way). Passed on
   // under both names, for a release that reads only the old one (#826).
@@ -308,13 +308,13 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     let requestedAt = now(), restarted = false, sawEarlier = false;
     const start = () => {
       const started = updateTask.start();
-      if (!started.started) throw Object.assign(new Error(`Windows did not start the Wingman Update task: ${started.error}`), { notStarted: true });
+      if (!started.started) throw Object.assign(new Error(`Windows did not start the Orion Update task: ${started.error}`), { notStarted: true });
     };
     start();
     for (;;) {
       await pause(taskPollMs, signal);
       signal.throwIfAborted();
-      if (now() - begun > taskLimitMs) throw new Error("The Wingman Update task did not finish in time.");
+      if (now() - begun > taskLimitMs) throw new Error("The Orion Update task did not finish in time.");
       const status = updateTask.status();
       const startedAt = Date.parse(status?.startedAt ?? "");
       const ours = Number.isFinite(startedAt) && startedAt >= requestedAt - TASK_CLOCK_MS;
@@ -332,7 +332,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
         start();
         continue;
       }
-      if (now() - requestedAt > taskStartMs) throw Object.assign(new Error("The Wingman Update task did not start."), { notStarted: true });
+      if (now() - requestedAt > taskStartMs) throw Object.assign(new Error("The Orion Update task did not start."), { notStarted: true });
     }
   }
 
@@ -356,7 +356,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       taskRunning = true;
       const status = await followTask(signal);
       taskRunning = false;
-      if (status.state === "failed") throw new Error(`The Wingman Update task did not install it: ${status.message || "it stopped"}`);
+      if (status.state === "failed") throw new Error(`The Orion Update task did not install it: ${status.message || "it stopped"}`);
       recordDiagnostic("update_install", { ok: true, duration_ms: Date.now() - started, mode: channel, source: "task" });
       if (!disposed) set({ phase: "idle", available: false, needsAdmin: null, progress: null });
     } catch (error) {
@@ -426,7 +426,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     try {
       const program = readEnv(env, "NODE");
       if (!inside(program, machineRuntime)) {
-        throw new Error("Wingman's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
+        throw new Error("Orion's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
       }
       const running = releaseCommitOf(packageRoot);
       const updateUrl = elevatedUpdateUrl();
@@ -466,7 +466,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   // no prompt; a release already waiting is installed through it at once.
   async function turnOnAutomatic() {
     if (blocker) throw new Error(blocker);
-    if (!adminNeeded()) throw new Error("Wingman updates itself here; automatic updates are for a copy under Program Files.");
+    if (!adminNeeded()) throw new Error("Orion updates itself here; automatic updates are for a copy under Program Files.");
     if (BUSY.has(state.phase) || disposed) return view();
     const started = Date.now();
     set({ phase: "installing", error: "", progress: { phase: "turning-on" } });
@@ -474,7 +474,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     try {
       const program = readEnv(env, "NODE");
       if (!inside(program, machineRuntime)) {
-        throw new Error("Wingman's desktop runtime is not under Program Files, so automatic updates cannot be turned on. Run the install command again.");
+        throw new Error("Orion's desktop runtime is not under Program Files, so automatic updates cannot be turned on. Run the install command again.");
       }
       const result = await elevate({ program, env: isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {},
         args: [join(root, "src", "main.js"), "update-task", "on", "--runtime-dir", machineRuntime] });
@@ -575,7 +575,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     disposed = true;
     cancelPendingProgress();
     for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
-    controller?.abort(new DOMException("Wingman closed.", "AbortError"));
+    controller?.abort(new DOMException("Orion closed.", "AbortError"));
   }
 
   return { view, checkNow, setChannel, install, turnOnAutomatic, restart: restartNow, retryRelease, dismissFallbackNotice, start, dispose };

@@ -212,7 +212,7 @@ export function createResponseView(ui, hideHostRequests = true) {
   let held = "";
   function show(text) {
     if (!text) return;
-    if (!entry) entry = ui.message("WINGMAN", "");
+    if (!entry) entry = ui.message("ORION", "");
     ui.append(entry, text);
   }
   function showProse(text) {

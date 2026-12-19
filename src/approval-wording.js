@@ -2,21 +2,21 @@
 // Ink TUI and the readline REPL (src/terminal-ui-shared.js uses it; the
 // renderer bundles it). Pure, with no imports.
 //
-// An approval may carry `effect`, built by Wingman's code from the tool's
+// An approval may carry `effect`, built by Orion's code from the tool's
 // arguments and the risk findings (src/approval-effect.js), never by the
 // model:
 //   { kind, what, where, undo, undoable: "yes" | "no" | "unknown", count? }
 // and `reason`: the model's own explanation, shown last, quoted and labelled
-// as Wingman's. A model that wants an approval can write a reassuring
+// as Orion's. A model that wants an approval can write a reassuring
 // sentence, so the reason never becomes the headline or part of the effect.
 
 // The approval modes as people read them (#751), one name everywhere: the
 // composer, Settings, the terminals. Stored values stay ask, auto and plan,
 // and /ask, /auto and /plan keep working.
 export const MODE_NAMES = Object.freeze({
-  ask: Object.freeze({ label: "Asks first", description: "Wingman asks before it changes anything." }),
+  ask: Object.freeze({ label: "Asks first", description: "Orion asks before it changes anything." }),
   auto: Object.freeze({ label: "Works on its own", description: "Changes run without asking. Risky and Administrator actions still ask." }),
-  plan: Object.freeze({ label: "Plans first", description: "Wingman only reads, then shows a plan for you to approve." }),
+  plan: Object.freeze({ label: "Plans first", description: "Orion only reads, then shows a plan for you to approve." }),
 });
 export const modeName = (mode) => MODE_NAMES[mode]?.label ?? "";
 
@@ -52,27 +52,27 @@ export function refusedStepsLine(approval) {
 
 // The lines' labels, in the order they are shown.
 export const EFFECT_LABELS = Object.freeze({ what: "What", where: "Where", undo: "Undo", why: "Why" });
-export const REASON_NOTE = "Wingman's own explanation";
+export const REASON_NOTE = "Orion's own explanation";
 
 // The card's headline for each kind of effect. Fixed text: the headline is
 // never written from anything in the call.
 const EFFECT_TITLES = Object.freeze({
-  delete: "Wingman wants to delete files",
-  move: "Wingman wants to move files",
-  copy: "Wingman wants to copy files",
-  create_file: "Wingman wants to create a file",
-  change_file: "Wingman wants to change a file",
-  replace_file: "Wingman wants to replace a file",
-  create_folder: "Wingman wants to create a folder",
-  save_document: "Wingman wants to save a file",
-  run_command: "Wingman wants to run a command",
-  submit_form: "Wingman wants to send a form",
-  fill_form: "Wingman wants to fill in a form",
-  send_mail: "Wingman wants to send email as you",
-  answer_meeting: "Wingman wants to answer a meeting invitation",
-  share: "Wingman wants to share something",
-  delete_item: "Wingman wants to delete something in Microsoft 365",
-  change_account: "Wingman wants to change your Microsoft 365 data",
+  delete: "Orion wants to delete files",
+  move: "Orion wants to move files",
+  copy: "Orion wants to copy files",
+  create_file: "Orion wants to create a file",
+  change_file: "Orion wants to change a file",
+  replace_file: "Orion wants to replace a file",
+  create_folder: "Orion wants to create a folder",
+  save_document: "Orion wants to save a file",
+  run_command: "Orion wants to run a command",
+  submit_form: "Orion wants to send a form",
+  fill_form: "Orion wants to fill in a form",
+  send_mail: "Orion wants to send email as you",
+  answer_meeting: "Orion wants to answer a meeting invitation",
+  share: "Orion wants to share something",
+  delete_item: "Orion wants to delete something in Microsoft 365",
+  change_account: "Orion wants to change your Microsoft 365 data",
 });
 export const EFFECT_KINDS = Object.freeze(Object.keys(EFFECT_TITLES));
 const UNDOABLE = new Set(["yes", "no", "unknown"]);
@@ -96,7 +96,7 @@ export function plainLine(value, limit) {
 }
 
 // An effect as bounded plain data, or null when it is not a usable one
-// (no what, or a kind Wingman does not know). Everything that shows an
+// (no what, or a kind Orion does not know). Everything that shows an
 // approval reads it through here.
 export function effectView(value) {
   if (!value || typeof value !== "object" || !EFFECT_KINDS.includes(value.kind)) return null;

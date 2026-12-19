@@ -26,7 +26,7 @@ export default [
     doc: {
       table: 'history',
       returns: '`true`',
-      notes: 'Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it.',
+      notes: 'Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Orion process holds it.',
     },
   }),
   method('keepSession', 'sessions:keep', {
@@ -35,7 +35,7 @@ export default [
     doc: {
       table: 'history',
       returns: '`true`',
-      notes: 'Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it.',
+      notes: 'Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Orion process holds it.',
     },
   }),
   // The budget History keeps conversations within.

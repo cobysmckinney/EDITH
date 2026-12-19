@@ -28,7 +28,7 @@ const BASH_EXECUTABLE = "bash";
 export { withoutPowerShell7ModulePaths };
 
 // The PSModulePath this process passes on to its PowerShell children: without
-// PowerShell 7's module folders when Wingman runs Windows PowerShell 5.1, and
+// PowerShell 7's module folders when Orion runs Windows PowerShell 5.1, and
 // unchanged for PowerShell 7, which puts its own folders first.
 export function childModulePath(modulePath, host = POWERSHELL_HOST, platform = process.platform) {
   return platform === "win32" && host?.edition === "desktop" ? withoutPowerShell7ModulePaths(modulePath) : modulePath;
@@ -294,7 +294,7 @@ export function createShellCapture({ kind = "run_shell", spool = createOutputSpo
 // the command text itself.
 export function fullOutputHeader(result) {
   return [
-    `Wingman run_shell full output, saved ${new Date().toISOString()}`,
+    `Orion run_shell full output, saved ${new Date().toISOString()}`,
     `shell: ${result.shell ?? ""}`,
     `cwd: ${result.cwd ?? ""}`,
     `exit_code: ${result.exit_code ?? "none"}`,

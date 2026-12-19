@@ -2,7 +2,7 @@
 // process, a window's renderer, the GPU process, a utility process) crashes
 // in native code, Electron's crash reporter writes a minidump to
 // <data>/crashes. Nothing is uploaded: the reporter starts with
-// uploadToServer false and no address to send to, and Wingman has no
+// uploadToServer false and no address to send to, and Orion has no
 // support or report feature. A dump holds process memory, so it leaves the
 // computer only when the user attaches one themselves.
 //
@@ -63,7 +63,7 @@ export function pruneCrashDumps(directory = CRASH_DIR, keep = MAX_CRASH_DUMPS) {
 }
 
 // The reporter's options: local dumps only, with no address to send to. No
-// extra annotations either, so a dump carries nothing Wingman added (paths,
+// extra annotations either, so a dump carries nothing Orion added (paths,
 // titles, settings).
 export const CRASH_REPORTER_OPTIONS = Object.freeze({ uploadToServer: false });
 

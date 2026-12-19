@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-result-store-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-result-store-"));
 const home = join(fixture, "home");
 mkdirSync(home);
 process.env.HOME = home; process.env.USERPROFILE = home;
@@ -65,8 +65,8 @@ test("a long page is saved whole in the conversation's folder and sent as a prev
   assert.equal(page.error, undefined);
   assert.match(page.content, /## Section 21/);
   // It is the user's chat content: never sent out of the computer.
-  const { isWingmanPrivateFile } = await import("../src/shareable-files.js");
-  assert.equal(isWingmanPrivateFile(sent.full_output_path), true);
+  const { isOrionPrivateFile } = await import("../src/shareable-files.js");
+  assert.equal(isOrionPrivateFile(sent.full_output_path), true);
 });
 
 // The owner's condition for keeping results in the data folder (#963): the

@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-scheduler-limits-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-scheduler-limits-"));
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
 mkdirSync(home); mkdirSync(workspace);
@@ -237,7 +237,7 @@ test("a job edited during the network check runs and reports under its new name"
     notify: async (notice) => seen.push(notice.title),
   });
   try { await loop.tick(); } finally { loop.stop(); }
-  assert.deepEqual(seen, ["Updated", "New instructions.", "Wingman · Updated", "Updated"]);
+  assert.deepEqual(seen, ["Updated", "New instructions.", "Orion · Updated", "Updated"]);
 });
 
 test("a run waits for the network at most its limit of waking time, then runs and reports itself", async () => {

@@ -1,7 +1,7 @@
 // Direct web access: web_fetch reads a page as text, web_search queries a
 // configured search backend. Both are read-only and much cheaper than driving
 // a browser through screenshots. Pages that need a login or interaction go to
-// Wingman's own browser in the desktop app; elsewhere they cannot be read
+// Orion's own browser in the desktop app; elsewhere they cannot be read
 // (src/web-routing.js). web_fetch says so when a page comes back unreadable.
 import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
@@ -34,9 +34,9 @@ const MAX_PASSAGES = 8;
 const PASSAGE_MIN_SHARE = 0.4;
 const MAX_QUERY_CHARS = 300;
 const MAX_REDIRECTS = 5;
-// Wingman/<release>, from package.json: the release that makes the request.
+// Orion/<release>, from package.json: the release that makes the request.
 export function userAgent(version = packageVersion()) {
-  const product = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/.test(String(version)) ? `Wingman/${version}` : "Wingman";
+  const product = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/.test(String(version)) ? `Orion/${version}` : "Orion";
   return `Mozilla/5.0 (compatible; ${product}; personal agent)`;
 }
 function packageVersion() {

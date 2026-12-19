@@ -1,7 +1,7 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
-// Screenshots: set WINGMAN_TEST_SCREENSHOT_DIR, or pass --screenshots.
+// Screenshots: set ORION_TEST_SCREENSHOT_DIR, or pass --screenshots.
 // Focus: checks use the page's own focus (document.activeElement), so the
 // run passes with another window in front, such as another session's smoke
 // test. --os-focus (CI) also checks what needs the operating system's focus:
@@ -29,7 +29,7 @@ const STREAM_COMMAND = process.platform === 'win32'
   ? "1..6 | ForEach-Object { \"live line $_ <b>bold</b>\"; Start-Sleep -Milliseconds 700 }"
   : "for i in 1 2 3 4 5 6; do echo \"live line $i <b>bold</b>\"; sleep 0.7; done";
 
-// A small site for Wingman's browser: a form whose Save shows what was entered.
+// A small site for Orion's browser: a form whose Save shows what was entered.
 const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head><body>
 <h1>Supplier portal</h1><p>Three open orders.</p>
 <form onsubmit="event.preventDefault();document.getElementById('out').textContent='Saved: '+document.getElementById('name').value">
@@ -53,7 +53,7 @@ const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></h
 // The first page of a tab that a page opened says what its first script found.
 const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
   + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
-// A form Wingman fills in one call; Save shows what arrived.
+// A form Orion fills in one call; Save shows what arrived.
 const SITE_FILL = `<!doctype html><html><head><title>Smoke profile</title></head><body><main><form id="f">
 <label for="n">Full name</label> <input id="n" value="Old name">
 <label for="p">Password</label> <input id="p" type="password">
@@ -107,7 +107,7 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 let screenshotSeen = false;
 // A tab of the user's that the scheduled run must not see.
 let smokeOtherTab = 't1';
-// The tab the user takes over while Wingman reads it ("Pause check", #848).
+// The tab the user takes over while Orion reads it ("Pause check", #848).
 let smokePauseTab = 't1';
 // The file the "Write the summary file" reply creates: an absolute path.
 let summaryPath = '';
@@ -116,7 +116,7 @@ function browserScript(messages, response, site) {
   const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
-  // The newest request this script answers (Wingman adds messages of its own after it).
+  // The newest request this script answers (Orion adds messages of its own after it).
   const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Pause check|Use the browser/.test(text)) ?? '';
   // A read in a tab the user has taken over: it waits for the hand-back
   // (#848). The note handed back while the chat was idle came with the message.
@@ -125,7 +125,7 @@ function browserScript(messages, response, site) {
     const read = results.get('call_pause_read');
     return say(response, `Pause check: first note sent: ${lastUser.includes('Use the blue folder')}; second note in result: ${/"note":\s*"Second note"/.test(read)}.`);
   }
-  // Wingman hands a tab to the user for a sign-in and waits for it back.
+  // Orion hands a tab to the user for a sign-in and waits for it back.
   if (lastUser.includes('Hand the browser to me')) {
     if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
     if (!results.has('call_ho_show')) return toolCall(response, 'call_ho_show', 'browser', { operation: 'show', tab: tabOf('call_ho_open'), reason: 'Sign in to the smoke portal', wait: true });
@@ -184,7 +184,7 @@ const ARTIFACT_PAGE = version => `<!doctype html><html><head><meta charset="utf-
 <style>body{font-family:sans-serif;padding:24px} h1{color:#0f766e}</style></head><body><h1 id="title">Supplier summary v${version}</h1>
 <p id="out">pending</p><a id="link" href="https://example.com/suppliers?from=artifact">Supplier list</a>
 <script src="https://cdn.example.com/chart.js"></script>
-<script>window.checks = { bridge: typeof window.wingman, require: typeof require };
+<script>window.checks = { bridge: typeof window.orion, require: typeof require };
 fetch('https://example.com/').then(() => { window.checks.fetch = 'loaded'; }, () => { window.checks.fetch = 'blocked'; });
 document.getElementById('out').textContent = 'script ran';</script></body></html>`;
 // Where the workbook of the artifact checks is saved (inside the fixture).
@@ -251,7 +251,7 @@ function fakeProvider(request, response, body) {
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
   // The provider form's connection check asks for one list_files call.
-  if (lastText.includes('Check the Wingman tool connection') && !messages.some(message => message.role === 'tool')) {
+  if (lastText.includes('Check the Orion tool connection') && !messages.some(message => message.role === 'tool')) {
     sse(response,
       { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_probe', type: 'function', function: { name: 'list_files', arguments: JSON.stringify({ path: '.' }) } }] } }] },
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
@@ -267,7 +267,7 @@ function fakeProvider(request, response, body) {
     } else say(response, 'Saved **smoke-summary.md**.');
     return;
   }
-  // Done by Wingman (#748): the final reply marks the work finished, with
+  // Done by Orion (#748): the final reply marks the work finished, with
   // mark_done beside its text, when the chat is offered it.
   if (lastText.includes('Finish the smoke errand')) {
     const offered = (() => { try { return (JSON.parse(body).tools ?? []).some(tool => tool.function?.name === 'mark_done'); } catch { return false; } })();
@@ -306,7 +306,7 @@ const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
-const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
+const screenshotDirectory = process.env.ORION_TEST_SCREENSHOT_DIR ||
   (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
 const originalHome = os.homedir;
 os.homedir = () => fixture;
@@ -332,7 +332,7 @@ const memoryFixture = (name, lines, text) => writeFileSync(join(fixture, `.edith
 memoryFixture('uses-helix', ['description: Edits in Helix', 'type: preference', 'updated: 2026-09-19T10:00:00.000Z', 'provenance: inferred', 'application: terminal', 'learned_from: conversation-no-longer-saved'], 'Seems to edit files in Helix.');
 memoryFixture('office-city', ['description: Office is in Berlin', 'type: fact', 'updated: 2026-09-10T10:00:00.000Z', 'provenance: inferred'], 'The office is in Berlin.');
 memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact', 'updated: 2026-09-18T10:00:00.000Z', 'provenance: user-explicit', 'replaces: office-city'], 'The office moved to Austin.');
-// A memory Wingman proposed while learning was set to "suggest".
+// A memory Orion proposed while learning was set to "suggest".
 mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
 writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
@@ -410,7 +410,7 @@ try {
     assert.equal(window.isFocused(), false, "with --window-in-front the app's window is not the focused one");
   };
   if (windowInFront) {
-    frontWindow = new BrowserWindow({ width: 480, height: 360, title: 'In front of Wingman', webPreferences: { sandbox: true, contextIsolation: true } });
+    frontWindow = new BrowserWindow({ width: 480, height: 360, title: 'In front of Orion', webPreferences: { sandbox: true, contextIsolation: true } });
     // The app focuses its own window at times (the find bar, a page's
     // dialog); another program in front would keep the front, so this does.
     window.on('focus', () => setImmediate(() => { if (!frontWindow.isDestroyed()) frontWindow.focus(); }));
@@ -477,7 +477,7 @@ try {
     await js(`${node}.click()`);
   };
 
-  const browserState = () => js('window.wingman.browser.state()');
+  const browserState = () => js('window.orion.browser.state()');
   const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
 
   // Compare the actual Electron sessions without reading a site's data.
@@ -485,11 +485,11 @@ try {
   // restore the same folder and browser when switching back.
   async function checkBotComputer(id, saved, bot) {
     const row = `#bots-list [data-bot-id="${id}"] .chat-open`;
-    const directory = "window.wingman.chats.list().then(view => window.wingman.chats.snapshot(view.activeChatId)).then(view => view.events.findLast(event => event.type === 'meta')?.meta.directory)";
-    const history = "window.wingman.browser.history('', 200).then(items => items.map(item => item.url))";
+    const directory = "window.orion.chats.list().then(view => window.orion.chats.snapshot(view.activeChatId)).then(view => view.events.findLast(event => event.type === 'meta')?.meta.directory)";
+    const history = "window.orion.browser.history('', 200).then(items => items.map(item => item.url))";
     const visit = async (name, path = '/site/orders?bot=') => {
       const url = new URL(path + name, endpoint).href;
-      const tab = await js(`window.wingman.browser.open(${JSON.stringify(url)})`);
+      const tab = await js(`window.orion.browser.open(${JSON.stringify(url)})`);
       await until(`${history}.then(urls => urls.includes(${JSON.stringify(url)}))`);
       return { tab, url, session: tabContents(url).session };
     };
@@ -515,16 +515,16 @@ try {
     const previous = JSON.stringify((await browserState()).chatId);
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
     await until("document.getElementById('input')?.value !== 'Keep this draft with this bot'");
-    const main = await visit('wingman');
+    const main = await visit('orion');
     assert.notEqual(main.session, separate.session);
     // Even a delayed command from the retired panel must not reach this profile.
     for (const request of [`clearData(${previous})`, `clearHistory(${previous})`, `history('', 20, ${previous})`, `open('', ${previous})`]) {
-      const error = await js(`window.wingman.browser.${request}.then(() => '', error => error.message)`);
+      const error = await js(`window.orion.browser.${request}.then(() => '', error => error.message)`);
       assert.match(error, /bot in view has changed/);
     }
     assert.ok((await js(history)).includes(main.url));
     assert.equal((await js(history)).includes(separate.url), false);
-    await js(`window.wingman.browser.close(${JSON.stringify(main.tab)})`);
+    await js(`window.orion.browser.close(${JSON.stringify(main.tab)})`);
     await clickBot(row);
     await until("document.getElementById('input')?.value === 'Keep this draft with this bot'");
     assert.equal((await browserState()).activeTabId, separate.tab);
@@ -545,7 +545,7 @@ try {
     const before = await js(history);
     await checkScheduledBrowser(id, specialist.tab, 'Scout');
     assert.deepEqual(await js(history), before, 'an unattended task does not add to the user’s history');
-    await js(`window.wingman.browser.clearHistory(${previous})`);
+    await js(`window.orion.browser.clearHistory(${previous})`);
     assert.deepEqual(await js(history), []);
     // Recreate a moved folder only when the user asks. Leave its old files alone.
     const moved = join(fixture, 'bot-folder-backup');
@@ -565,7 +565,7 @@ try {
 
   async function checkBotProfile(id) {
     const row = `#bots-list [data-bot-id="${id}"]`;
-    const profile = `JSON.parse(localStorage.getItem('wingman.botLooks'))[${JSON.stringify(id)}]`;
+    const profile = `JSON.parse(localStorage.getItem('orion.botLooks'))[${JSON.stringify(id)}]`;
     await until(`${profile}?.shape === 4 && ${profile}.color === 1`);
     const colorOf = selector => `document.querySelector('${selector} .bot-avatar path')?.getAttribute('fill')`;
     await until(`${colorOf(row)} === '#02ae99' && ${colorOf('.chat-heading')} === '#02ae99'`);
@@ -605,7 +605,7 @@ try {
       await until(`!document.querySelector('.task-dialog[open]') && document.querySelector('.bots-page .rows')?.textContent.includes('${name}')`);
     }
     await shot('specialist-tasks');
-    const assigned = `window.wingman.schedule().then(view => view.jobs.filter(job => job.botId === ${JSON.stringify(id)}))`;
+    const assigned = `window.orion.schedule().then(view => view.jobs.filter(job => job.botId === ${JSON.stringify(id)}))`;
     const items = await js(assigned);
     assert.deepEqual(items.map(item => item.name), ['Daily research', 'Weekly check']);
     const first = `.row[data-task-id="${items[0].id}"]`;
@@ -634,7 +634,7 @@ try {
     assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Updated form bot');
     await clickBot('.bot-editor [type=submit]');
     await until("document.getElementById('chat-title')?.textContent === 'Updated form bot'");
-    const saved = `window.wingman.bots.view().then(view => view.bots.find(bot => bot.id === ${JSON.stringify(id)}))`;
+    const saved = `window.orion.bots.view().then(view => view.bots.find(bot => bot.id === ${JSON.stringify(id)}))`;
     const bot = await js(saved);
     assert.deepEqual([bot.name, bot.schedule, bot.approvalMode, bot.notebook], ['Updated form bot', '0 8 * * 1-5', 'ask', 'A preference for this bot only.']);
     await checkBotComputer(id, saved, bot);
@@ -670,8 +670,8 @@ try {
   async function checkUpdateLineRestart(chatId) {
     const draft = 'Draft kept across the restart';
     let restarts = 0;
-    ipcMain.removeHandler('wingman:update-restart');
-    ipcMain.handle('wingman:update-restart', () => { restarts++; setTimeout(() => window.webContents.reload(), 50); });
+    ipcMain.removeHandler('orion:update-restart');
+    ipcMain.handle('orion:update-restart', () => { restarts++; setTimeout(() => window.webContents.reload(), 50); });
     try {
       await fill('#input', draft);
       assert.equal(await js("!!document.querySelector('#sidebar.collapsed')"), false, 'the sidebar shows before the panel opens');
@@ -679,11 +679,11 @@ try {
       await js("document.getElementById('browser-toggle').click()");
       await until("!!document.getElementById('browser-panel')");
       await js("document.getElementById('input').focus()");
-      const current = await js('window.wingman.updates.status().then(view => view.current)');
-      window.webContents.send('wingman:event', { type: 'update-status', view: { phase: 'idle', available: false, blocker: '', error: '', progress: null, checkedAt: null,
+      const current = await js('window.orion.updates.status().then(view => view.current)');
+      window.webContents.send('orion:event', { type: 'update-status', view: { phase: 'idle', available: false, blocker: '', error: '', progress: null, checkedAt: null,
         channel: 'stable', current, latest: null, fallback: null, ready: { version: '27.2.0', commit: 'c'.repeat(40), releasedAt: new Date().toISOString(), since: new Date().toISOString() } } });
       await until("document.getElementById('update-line')?.dataset.state === 'ready'");
-      assert.match(await js("document.getElementById('update-line').textContent"), /Wingman 27\.2 is ready.*Running tasks continue\./);
+      assert.match(await js("document.getElementById('update-line').textContent"), /Orion 27\.2 is ready.*Running tasks continue\./);
       assert.equal(await js("document.activeElement?.id"), 'input', 'the update line does not take the keyboard');
       await shot('update-line-ready');
       await js("window.beforeRestart = true; document.querySelector('#update-line .primary-button').click()");
@@ -700,8 +700,8 @@ try {
       await until("!document.querySelector('#sidebar.collapsed')");
       await fill('#input', '');
     } finally {
-      ipcMain.removeHandler('wingman:update-restart');
-      ipcMain.handle('wingman:update-restart', () => { throw new Error('No update is ready to start.'); });
+      ipcMain.removeHandler('orion:update-restart');
+      ipcMain.handle('orion:update-restart', () => { throw new Error('No update is ready to start.'); });
     }
   }
   async function openMenuFor(itemId, toggleId = 'chat-menu-toggle') {
@@ -754,7 +754,7 @@ try {
     await js("document.getElementById('chat-menu-toggle').click()");
     await until("!!document.querySelector('.bot-bar-close')");
     await js("document.querySelector('.bot-bar-close').click()");
-    await until("!!document.querySelector('.bot-bar [aria-label=\"Tasks for Wingman\"]') && !!document.querySelector('[data-bot-id=main].selected')");
+    await until("!!document.querySelector('.bot-bar [aria-label=\"Tasks for Orion\"]') && !!document.querySelector('[data-bot-id=main].selected')");
   };
   const shot = async name => {
     if (!screenshotDirectory) return;
@@ -798,11 +798,11 @@ try {
   async function checkPanelFault() {
     const errorsBefore = errors.length;
     const answers = await js("document.querySelectorAll('#messages .answer').length");
-    await js("window.__wingmanTestFault = 'activity'");
+    await js("window.__orionTestFault = 'activity'");
     await chooseInMenu('activity-toggle');
     await until("!!document.querySelector('.view-error[data-area=activity]')");
     assert.equal(await js("document.querySelectorAll('.view-error').length"), 1, 'only the drawer failed');
-    assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Wingman hit an error.');
+    assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Orion hit an error.');
     await shot('panel-error');
     await send('Hello while the drawer failed');
     await until(`document.querySelectorAll('#messages .answer').length > ${answers} && ${idle}`);
@@ -813,7 +813,7 @@ try {
     assert.ok(pack.incident.error.frames.length > 0, 'frames are reported');
     for (const frame of pack.incident.error.frames) assert.match(frame, /^at (<[a-z-]+> )?(?:[\w$.<>]+|<anonymous>)(?: \([\w.-]+:\d+:\d+\))?$/);
     assert.ok(!JSON.stringify(pack).includes('Test fault'), 'never the message');
-    await js("window.__wingmanTestFault = null");
+    await js("window.__orionTestFault = null");
     await js("document.querySelector('.view-error[data-area=activity] button').click()");
     await until("!document.querySelector('.view-error') && !document.getElementById('activity').hidden");
     await chooseInMenu('activity-toggle');
@@ -833,8 +833,8 @@ try {
       if (crash < 3) await until("!!document.getElementById('input')");
     }
     assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
-    assert.match(await js("document.getElementById('pack-path').textContent"), /wingman-debug-.+-incident-renderer_gone\.txt$/);
-    assert.equal(await js("window.wingman.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
+    assert.match(await js("document.getElementById('pack-path').textContent"), /orion-debug-.+-incident-renderer_gone\.txt$/);
+    assert.equal(await js("window.orion.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
     await shot('crash-page');
     const realQuit = app.quit;
     let quitAsked = false;
@@ -853,7 +853,7 @@ try {
   // Only bots are navigation destinations. Earlier work, including a
   // request still in flight from an older window, stays available in History.
   const selectedIs = id => `document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(id)}`;
-  const workIsOpen = id => `window.wingman.chats.list().then(view => view.chats.some(item => item.id === ${JSON.stringify(id)} && !item.settled))`;
+  const workIsOpen = id => `window.orion.chats.list().then(view => view.chats.some(item => item.id === ${JSON.stringify(id)} && !item.settled))`;
   async function openEarlier(id) {
     if (await js(`!!${chatItem(id)}`)) await js(`${chatItem(id)}.querySelector('.chat-open').click()`);
     else {
@@ -866,7 +866,7 @@ try {
   }
   // Seed a second open session through the existing API, as on upgrade.
   async function seedOpenWork() {
-    const id = await js("window.wingman.chats.create().then(item => item.id)");
+    const id = await js("window.orion.chats.create().then(item => item.id)");
     await until(`${selectedIs(id)} && !!document.getElementById('input') && !document.querySelector('#messages .turn')`);
     assert.equal(await js("document.querySelectorAll('#bots-list [data-bot-id=main]').length"), 1);
     return id;
@@ -897,7 +897,7 @@ try {
     mkdirSync(notesFolder, { recursive: true });
     const realOpenDialog = dialog.showOpenDialog;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [notesFolder] });
-    try { assert.equal(await js(`window.wingman.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
+    try { assert.equal(await js(`window.orion.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
     finally { dialog.showOpenDialog = realOpenDialog; }
     summaryPath = join(notesFolder, 'smoke-summary.md');
     await send('Write the summary file');
@@ -913,7 +913,7 @@ try {
     assert.equal(readFileSync(written, 'utf8'), '# Summary\n');
     await shot('reply-files');
     rmSync(written, { force: true });
-    assert.equal(await js(`window.wingman.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
+    assert.equal(await js(`window.orion.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
     await stayBehind();
     await watchClipboard(async copied => {
       await window.webContents.executeJavaScript("lastTurn().querySelector('.message-actions button').click()", true);
@@ -923,12 +923,12 @@ try {
       assert.ok(await copiedBecomes(copied, text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
       await openMenuFor('copy-conversation');
       await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
-      assert.ok(await copiedBecomes(copied, text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
+      assert.ok(await copiedBecomes(copied, text => lines(text).includes('### You\n\nWrite the summary file\n\n### Orion\n\n## Ready\n\nA **clean** reply')),
         'the conversation copies as Markdown, without the work steps');
     });
     await closeMenu();
     // Show in folder takes only an id this chat recorded.
-    assert.match(await js(`window.wingman.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
+    assert.match(await js(`window.orion.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
     await openMenuFor('folder-open', 'attach');
     assert.match(await js("document.getElementById('folder-open').textContent"), /^Open /, 'the attach menu opens the folder');
     await closeMenu('attach');
@@ -956,7 +956,7 @@ try {
     await js("document.getElementById('help-home-button').click()");
     await until("document.querySelectorAll('#help-home .help-card').length === 6");
     assert.equal(await js("document.querySelector('#help-home .help-admin')?.open"), false, 'the maintainer pages are not on the first screen');
-    assert.equal(await js("[...document.querySelectorAll('#help-home .help-admin .help-link')].some(node => node.textContent === 'Maintaining Wingman')"), true);
+    assert.equal(await js("[...document.querySelectorAll('#help-home .help-admin .help-link')].some(node => node.textContent === 'Maintaining Orion')"), true);
     await shot('help-home');
     await js("document.querySelector('#help-home .help-card[data-topic=\"research\"]').click()");
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Ask for research'");
@@ -1000,7 +1000,7 @@ try {
   // The panel and the browser tool work in the same tabs, shown or not.
   async function checkBrowser() {
     const site = endpoint.replace(/\/v1$/, '');
-    // Approves whatever Wingman asks until the run ends; returns what it asked.
+    // Approves whatever Orion asks until the run ends; returns what it asked.
     const approveUntilIdle = async () => {
       const asked = [];
       for (let i = 0; i < 1200; i++) {
@@ -1019,11 +1019,11 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { chatId: (await js('window.wingman.chats.list()')).activeChatId,
+    assert.deepEqual(await browserState(), { chatId: (await js('window.orion.chats.list()')).activeChatId,
       tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
-    assert.match(await js("window.wingman.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
-    assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
-    assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+    assert.match(await js("window.orion.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
+    assert.match(await js("window.orion.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+    assert.match(await js("window.orion.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
 
     // The panel opens beside the chat; the sidebar makes room for it.
     await js("document.getElementById('browser-toggle').click()");
@@ -1043,7 +1043,7 @@ try {
     const stage = await js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
     // Larger text (#208): the page still lines up with its panel.
-    await js("window.wingman.zoom('in')");
+    await js("window.orion.zoom('in')");
     const zoomedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }; })()");
     const lined = async () => {
       const css = await zoomedStage(), view = window.contentView.children[0].getBounds(), factor = window.webContents.getZoomFactor();
@@ -1052,15 +1052,15 @@ try {
     };
     for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await lined(), true, 'with larger text the page still covers the stage');
-    await js("window.wingman.zoom('reset')");
+    await js("window.orion.zoom('reset')");
     for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     const page = tabContents(`${site}/site/form`);
     assert.ok(page, 'the tab loaded the page');
     // A page in the browser gets no bridge, no Node, and a plain browser identity.
-    assert.equal(await page.executeJavaScript('typeof window.wingman + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
-    assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|Wingman|Wingman/i);
+    assert.equal(await page.executeJavaScript('typeof window.orion + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
+    assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|Orion|Orion/i);
     assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`);
-    // Its profile is Wingman's own folder, and the user's typing reaches the page.
+    // Its profile is Orion's own folder, and the user's typing reaches the page.
     assert.equal(existsSync(join(fixture, '.edith', 'browser')), true, 'the browser profile lives in ~/.edith/browser');
     // A key reaches the page only while its window has the operating
     // system's focus (--os-focus); otherwise text is put into the field the
@@ -1090,18 +1090,18 @@ try {
     for (let i = 0; i < 80 && await status() === 'link'; i++) { page.sendInputEvent({ type: 'mouseMove', x: 300, y: 4 }); await new Promise(resolve => setTimeout(resolve, 50)); }
     assert.notEqual(await status(), 'link', 'off the link, the line is clear');
 
-    // Page zoom: Ctrl+= in the page zooms the page, not Wingman's text;
+    // Page zoom: Ctrl+= in the page zooms the page, not Orion's text;
     // Ctrl+- in the panel does too, and the chip in the address resets it.
     page.focus();
     page.sendInputEvent({ type: 'keyDown', keyCode: '=', modifiers: [commandKey] });
     await until("document.getElementById('browser-zoom')?.textContent === '110 %'");
     assert.equal(Math.round(page.getZoomFactor() * 100), 110, 'the page is zoomed');
-    assert.equal(window.webContents.getZoomLevel(), 0, "Wingman's text size is unchanged");
+    assert.equal(window.webContents.getZoomLevel(), 0, "Orion's text size is unchanged");
     assert.equal(await status(), 'zoom');
     await panelKey({ key: '-' });
     await panelKey({ key: '-' });
     await until("document.getElementById('browser-zoom')?.textContent === '90 %'");
-    assert.equal(window.webContents.getZoomLevel(), 0, "the panel's zoom keys leave Wingman's text alone");
+    assert.equal(window.webContents.getZoomLevel(), 0, "the panel's zoom keys leave Orion's text alone");
     await shot('browser-zoom');
     await js("document.getElementById('browser-zoom').click()");
     await until("!document.getElementById('browser-zoom')");
@@ -1109,24 +1109,24 @@ try {
 
     // Bookmarks: the star saves the page the user is on; the list under the
     // toolbar says where each one leads, and the page moves down for it.
-    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), []);
-    assert.match(await js("window.wingman.browser.removeBookmark('1').then(() => 'accepted', error => error.message)"), /Invalid bookmark/);
-    assert.match(await js("window.wingman.browser.openBookmark('b7').then(() => 'accepted', error => error.message)"), /no longer saved/);
+    assert.deepEqual(await js('window.orion.browser.bookmarks()'), []);
+    assert.match(await js("window.orion.browser.removeBookmark('1').then(() => 'accepted', error => error.message)"), /Invalid bookmark/);
+    assert.match(await js("window.orion.browser.openBookmark('b7').then(() => 'accepted', error => error.message)"), /no longer saved/);
     assert.equal(await js("document.getElementById('browser-bookmark').getAttribute('aria-pressed')"), 'false');
     await js("document.getElementById('browser-bookmark').click()");
     await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'true'");
     assert.equal((await browserState()).tabs[0].bookmark, 'b1');
-    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', folder: '', by: 'user' }]);
+    assert.deepEqual(await js('window.orion.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', folder: '', by: 'user' }]);
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8')).bookmarks.length, 1, 'bookmarks are kept in ~/.edith/bookmarks.json');
     // The star also opens its editor: a strip under the toolbar with the
-    // name, a folder (one level) and the note Wingman reads (#847).
+    // name, a folder (one level) and the note Orion reads (#847).
     await until("!!document.getElementById('browser-bookmark-editor')");
     assert.equal(await js("document.querySelector('#browser-bookmark-editor input').value"), 'Smoke portal');
     await fill('#browser-bookmark-editor input[list]', 'Suppliers');
     await shot('browser-bookmark-editor');
     await js("document.getElementById('browser-bookmark-editor').requestSubmit()");
     await until("!document.getElementById('browser-bookmark-editor')");
-    assert.equal((await js('window.wingman.browser.bookmarks()'))[0].folder, 'Suppliers');
+    assert.equal((await js('window.orion.browser.bookmarks()'))[0].folder, 'Suppliers');
     const storedBookmark = JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8'));
     assert.deepEqual([storedBookmark.version, storedBookmark.bookmarks[0].folder], [1, 'Suppliers'], 'a folder is a field of the version 6.4 reads');
     // The Library (#848) takes the page's place while it is open: the page
@@ -1144,7 +1144,7 @@ try {
     await until("document.querySelector('#browser-library .browser-bookmark-title')?.textContent === 'Smoke portal'");
     assert.equal(await js("document.querySelector('#browser-library .browser-bookmark-detail').textContent"), new URL(site).host);
     await shotAcross('browser-library-bookmarks');
-    // History: Wingman's own list of the pages visited, by day, saying
+    // History: Orion's own list of the pages visited, by day, saying
     // which chat; kept in ~/.edith/browser-visits.json, not in the profile.
     await js("document.querySelector('#browser-library [data-section=history]').click()");
     await until("[...document.querySelectorAll('#browser-library .browser-row-title')].some(node => node.textContent === 'Smoke portal')");
@@ -1166,7 +1166,7 @@ try {
       const realOpenDialog = dialog.showOpenDialog;
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportParent] });
       let exported;
-      try { exported = JSON.parse(await js('window.wingman.dataExport(false).then(JSON.stringify)')); }
+      try { exported = JSON.parse(await js('window.orion.dataExport(false).then(JSON.stringify)')); }
       finally { dialog.showOpenDialog = realOpenDialog; }
       const labels = exported.categories.map(category => category.label);
       for (const label of ['Browser history', 'Browser bookmarks', 'Desktop preferences']) assert.ok(labels.includes(label), `the export holds ${label}: ${labels.join(', ')}`);
@@ -1184,7 +1184,7 @@ try {
 
     // Typing in the address bar searches the Library in the page's place:
     // this chat's other tabs, bookmarks, visited pages, the web, and asking
-    // Wingman, which only puts the text in the message box (#848).
+    // Orion, which only puts the text in the message box (#848).
     const addressKey = key => js(`document.getElementById('browser-address').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
     const typeSmoke = async () => {
       await js("document.getElementById('browser-address').focus()");
@@ -1195,7 +1195,7 @@ try {
     const groups = await js("[...document.querySelectorAll('#browser-suggest .browser-group')].map(node => node.textContent)");
     assert.equal(groups[0], 'Bookmarks', JSON.stringify(groups));
     assert.equal(groups.at(-1), 'More');
-    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Wingman: "smoke"']);
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Orion: "smoke"']);
     await pageShown(false);
     await shotAcross('browser-suggestions', typeSmoke);
     await typeSmoke();
@@ -1208,7 +1208,7 @@ try {
     assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`, 'Escape puts the address back');
     await js("document.getElementById('browser-address').focus()");
     await fill('#browser-address', 'compare the order totals');
-    await until("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1)?.textContent.startsWith('Ask Wingman')");
+    await until("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1)?.textContent.startsWith('Ask Orion')");
     await js("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1).click()");
     await until("document.getElementById('input')?.value === 'compare the order totals'");
     assert.equal(await js("document.activeElement?.id === 'browser-address'"), false, 'the address bar lets go');
@@ -1254,8 +1254,8 @@ try {
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
     const { id: shownTab, certificate: certificateRequest } = (await browserState()).tabs[0];
     assert.deepEqual(Object.keys(certificateRequest.choices[0]).sort(), ['expired', 'expires', 'issuer', 'name', 'serial', 'uses'], 'the renderer gets descriptions, not certificates');
-    assert.match(await js(`window.wingman.browser.chooseCertificate(${JSON.stringify(shownTab)}, 'request', 0).then(() => 'accepted', error => error.message)`), /Invalid certificate choice/);
-    assert.match(await js(`window.wingman.browser.chooseCertificate(${JSON.stringify(shownTab)}, ${JSON.stringify(certificateRequest.id)}, 7).then(() => 'accepted', error => error.message)`), /not one of the choices/);
+    assert.match(await js(`window.orion.browser.chooseCertificate(${JSON.stringify(shownTab)}, 'request', 0).then(() => 'accepted', error => error.message)`), /Invalid certificate choice/);
+    assert.match(await js(`window.orion.browser.chooseCertificate(${JSON.stringify(shownTab)}, ${JSON.stringify(certificateRequest.id)}, 7).then(() => 'accepted', error => error.message)`), /not one of the choices/);
     assert.equal(fromSite.answers.length, 0, 'a refused choice answers nothing');
     await shot('browser-certificate');
     await js("document.querySelectorAll('.browser-certificate input[type=radio]')[1].click()");
@@ -1272,7 +1272,7 @@ try {
     assert.deepEqual(declined.answers, [[]]);
     const abandoned = askForCertificate(page);
     await until("!!document.querySelector('.browser-certificate')");
-    await js(`window.wingman.browser.stop(${JSON.stringify(shownTab)})`);
+    await js(`window.orion.browser.stop(${JSON.stringify(shownTab)})`);
     await until("!document.querySelector('.browser-certificate')");
     assert.equal(abandoned.answers.length, 0);
     // A page's Bluetooth request is cancelled, never answered with the first device found (#395).
@@ -1298,7 +1298,7 @@ try {
     // page, and offers to try again. A closed tab can be opened again.
     const closedPort = await new Promise(resolve => { const probe = createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
     const unreachable = `http://127.0.0.1:${closedPort}/`;
-    const failedTab = await js(`window.wingman.browser.open(${JSON.stringify(unreachable)})`);
+    const failedTab = await js(`window.orion.browser.open(${JSON.stringify(unreachable)})`);
     await until(`document.querySelector('.browser-failed h2')?.textContent === "This site didn't connect"`);
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'the message about the failed load stays in view');
@@ -1310,16 +1310,16 @@ try {
     assert.equal(await js("document.querySelector('.browser-failed-host')?.textContent"), new URL(unreachable).host, 'the site in large type');
     assert.equal(await js("[...document.querySelectorAll('.browser-failed-actions button')].map(button => button.textContent).join()"), 'Try again', 'a new tab has no page to go back to');
     await shot('browser-failed');
-    await js(`window.wingman.browser.close(${JSON.stringify(failedTab)})`);
+    await js(`window.orion.browser.close(${JSON.stringify(failedTab)})`);
     await until(`!document.querySelector('.browser-failed')`);
-    const reopened = await js('window.wingman.browser.reopen()');
+    const reopened = await js('window.orion.browser.reopen()');
     await until(`!!document.querySelector('.browser-failed') && document.querySelector('.browser-tab.selected')?.dataset.tabId === ${JSON.stringify(reopened)}`);
     // The address bar follows the tab one render later (an effect), so it is
     // waited for rather than read at once.
     await until(`document.getElementById('browser-address').value === ${JSON.stringify(unreachable)}`);
     assert.equal(await js(`document.getElementById('browser-address').value`), unreachable, 'the closed tab comes back with its address');
-    assert.equal(await js('window.wingman.browser.reopen()'), null, 'nothing more to reopen');
-    await js(`window.wingman.browser.close(${JSON.stringify(reopened)})`);
+    assert.equal(await js('window.orion.browser.reopen()'), null, 'nothing more to reopen');
+    await js(`window.orion.browser.close(${JSON.stringify(reopened)})`);
     await until("(document.querySelectorAll('.browser-tab').length === 1) && !document.querySelector('.browser-failed')");
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 1, 'the form page is shown again');
@@ -1331,9 +1331,9 @@ try {
     Menu.buildFromTemplate = template => { builtMenus.push(template); return { popup() {} }; };
     try {
       // Back's history: right-click (or hold) Back lists the tab's pages.
-      const historyTab = await js(`window.wingman.browser.open(${JSON.stringify(`${site}/site/orders`)})`);
+      const historyTab = await js(`window.orion.browser.open(${JSON.stringify(`${site}/site/orders`)})`);
       await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
-      await js(`window.wingman.browser.navigate(${JSON.stringify(historyTab)}, ${JSON.stringify(`${site}/site/invoices`)})`);
+      await js(`window.orion.browser.navigate(${JSON.stringify(historyTab)}, ${JSON.stringify(`${site}/site/invoices`)})`);
       await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke invoices'");
       await js("document.querySelector('.browser-toolbar button[aria-label=Back]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
       for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
@@ -1342,7 +1342,7 @@ try {
       await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
       // Many tabs: the strip keeps them readable and lists the rest under "+n".
       const extraTabs = [historyTab];
-      for (let i = 0; i < 9; i++) extraTabs.push(await js("window.wingman.browser.open('')"));
+      for (let i = 0; i < 9; i++) extraTabs.push(await js("window.orion.browser.open('')"));
       await until("!!document.getElementById('browser-more-tabs')");
       const strip = await js("({ shown: document.querySelectorAll('.browser-tab').length, more: Number(document.getElementById('browser-more-tabs').textContent.slice(1)), selected: document.querySelector('.browser-tab.selected')?.dataset.tabId })");
       assert.equal(strip.shown + strip.more, 11, `every tab is on the strip or under +n: ${JSON.stringify(strip)}`);
@@ -1364,7 +1364,7 @@ try {
       await shotAcross('browser-library-chat');
       await js("document.querySelector('#browser-library .browser-row-open').click()");
       await until("!document.getElementById('browser-library') && document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
-      for (const id of extraTabs) await js(`window.wingman.browser.close(${JSON.stringify(id)})`);
+      for (const id of extraTabs) await js(`window.orion.browser.close(${JSON.stringify(id)})`);
       await until("!document.getElementById('browser-more-tabs') && document.querySelectorAll('.browser-tab').length === 1");
     } finally { Menu.buildFromTemplate = buildMenu; }
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await pause();
@@ -1382,10 +1382,10 @@ try {
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 1, 'the page comes back');
 
-    // Wingman works in the browser. A malformed call is refused unasked; every
+    // Orion works in the browser. A malformed call is refused unasked; every
     // change is approved by what it does, not by a bare ref.
     const browserChat = await selectedChat();
-    await js(`window.wingman.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
     await js("document.getElementById('input').focus()");
     await send('Use the browser');
     const asked = await approveUntilIdle();
@@ -1394,13 +1394,13 @@ try {
     // Ask mode: three changes (open, type, click); looking never asks, and
     // neither does saving a bookmark.
     assert.equal(asked.length, 3, 'only the changes ask');
-    assert.deepEqual((await js('window.wingman.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', folder: '', by: 'agent' });
+    assert.deepEqual((await js('window.orion.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', folder: '', by: 'agent' });
     assert.equal(asked.some(text => /click needs either a ref/.test(text)), false, 'a malformed call never asks');
     assert.ok(asked[0].includes(`Open ${site}/site/form in a new tab`), 'opening a page says which page');
     assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
     assert.ok(/Click \[e\d+\] button "Save"/.test(asked[2]), 'a click names its control');
     const agentPage = webContents.getAllWebContents().filter(contents => !contents.isDestroyed() && contents.getURL() === `${site}/site/form`).find(contents => contents !== page);
-    assert.ok(agentPage, 'Wingman opened its own tab');
+    assert.ok(agentPage, 'Orion opened its own tab');
     assert.equal(await agentPage.executeJavaScript("document.getElementById('out').textContent"), 'Saved: Ada Lovelace');
     assert.equal(await agentPage.executeJavaScript('window.typedTrusted'), true, 'typing arrives as real input');
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Old name', "the user's own tab is untouched");
@@ -1412,17 +1412,17 @@ try {
     const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
     for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page', 'Saving bookmark']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
-    // The tabs in two groups (#848): Wingman's, with the 8 it may open, then
-    // the user's. A tab's tooltip says who opened it and what Wingman did there.
+    // The tabs in two groups (#848): Orion's, with the 8 it may open, then
+    // the user's. A tab's tooltip says who opened it and what Orion did there.
     const agentTabId = (await browserState()).tabs.find(tab => tab.byAgent).id;
-    assert.equal(await js("document.getElementById('browser-group-wingman')?.textContent"), "Wingman's tabs: 1/8");
-    assert.equal(await js("document.querySelector('#browser-group-wingman + .browser-tab')?.dataset.tabId"), agentTabId, "Wingman's tab comes first");
+    assert.equal(await js("document.getElementById('browser-group-orion')?.textContent"), "Orion's tabs: 1/8");
+    assert.equal(await js("document.querySelector('#browser-group-orion + .browser-tab')?.dataset.tabId"), agentTabId, "Orion's tab comes first");
     assert.equal(await js("document.querySelector('#browser-group-yours')?.textContent"), 'Yours');
     assert.equal(await js("document.querySelector('#browser-group-yours + .browser-tab .browser-tab-title')?.textContent"), 'Smoke portal');
-    assert.match(await js(`document.querySelector('[data-tab-id=${agentTabId}] .browser-tab-open').title`), /Opened by Wingman at .* · Wingman \w+/);
+    assert.match(await js(`document.querySelector('[data-tab-id=${agentTabId}] .browser-tab-open').title`), /Opened by Orion at .* · Orion \w+/);
     await shotAcross('browser-groups');
 
-    // Closing the panel keeps the tabs; Wingman still works in them, and the
+    // Closing the panel keeps the tabs; Orion still works in them, and the
     // panel stays closed because the user closed it.
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
@@ -1434,22 +1434,22 @@ try {
     await until(`(${answerText}).includes('Read in the closed browser')`);
     assert.match(await js(answerText), /Read in the closed browser: Order 1042 is open\./);
     assert.equal(await js("!!document.getElementById('browser-panel')"), false, 'the panel stays closed');
-    assert.equal(await js("document.activeElement?.id"), 'input', "Wingman's browsing never takes the keyboard from the chat");
+    assert.equal(await js("document.activeElement?.id"), 'input', "Orion's browsing never takes the keyboard from the chat");
     assert.equal(window.contentView.children.length, 0);
     assert.equal((await browserState()).tabs.length, 3);
 
     // Opening the panel again (its one entry point, in the chat header) shows the tabs; closing them empties it.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelectorAll('.browser-tab').length === 3");
-    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
+    for (const tab of (await browserState()).tabs) await js(`window.orion.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     assert.equal(window.contentView.children.length, 0);
 
     // With no tab open the saved pages are on the panel: the user's, and the
-    // one Wingman saved, marked as its own. One opens in a tab; × removes one.
+    // one Orion saved, marked as its own. One opens in a tab; × removes one.
     await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 2");
     assert.deepEqual(await js("[...document.querySelectorAll('.browser-empty .browser-bookmark')].map(row => [row.dataset.bookmarkId, row.querySelector('.browser-bookmark-title').textContent, row.querySelector('.tag')?.textContent ?? ''])"),
-      [['b2', 'Open orders', 'Wingman'], ['b1', 'Smoke portal', '']]);
+      [['b2', 'Open orders', 'Orion'], ['b1', 'Smoke portal', '']]);
     assert.equal(await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-detail').textContent"), `${new URL(site).host} · Check order 1042`);
     await shot('browser-bookmarks-empty');
     await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-open').click()");
@@ -1460,14 +1460,14 @@ try {
     await until("!!document.querySelector('#browser-bookmark-editor .browser-editor-remove')");
     await js("document.querySelector('#browser-bookmark-editor .browser-editor-remove').click()");
     await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false' && !document.getElementById('browser-bookmark-editor')");
-    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
+    for (const tab of (await browserState()).tabs) await js(`window.orion.browser.close(${JSON.stringify(tab.id)})`);
     await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 1");
     await js("document.querySelector('.browser-empty [data-bookmark-id=b1] .browser-bookmark-remove').click()");
     await until("!document.querySelector('.browser-empty .browser-bookmark')");
-    assert.deepEqual(await js('window.wingman.browser.bookmarks()'), []);
+    assert.deepEqual(await js('window.orion.browser.bookmarks()'), []);
     assert.equal(window.contentView.children.length, 0);
 
-    // Import from an exported bookmarks file, chosen in Wingman's own file
+    // Import from an exported bookmarks file, chosen in Orion's own file
     // window: web addresses without credentials, titles and folders only (#847).
     const exported = join(fixture, 'exported-bookmarks.html');
     writeFileSync(exported, `<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -1484,41 +1484,41 @@ try {
       await js("document.getElementById('browser-bookmarks-import').click()");
       await until("document.querySelector('.browser-bookmarks-foot [role=status]')?.textContent === 'Imported 1 bookmark. 1 link is not a web address and was left out.'");
     } finally { dialog.showOpenDialog = pickFile; }
-    const imported = await js('window.wingman.browser.bookmarks()');
+    const imported = await js('window.orion.browser.bookmarks()');
     assert.deepEqual(imported.map(({ url, title, folder, by }) => ({ url, title, folder, by })), [{ url: `${site}/site/fill`, title: 'Profile form', folder: 'Suppliers', by: 'user' }]);
     await shot('browser-bookmarks-imported');
-    await js(`window.wingman.browser.removeBookmark(${JSON.stringify(imported[0].id)})`);
+    await js(`window.orion.browser.removeBookmark(${JSON.stringify(imported[0].id)})`);
     await js("document.getElementById('browser-library-page').click()");
     await until("!document.getElementById('browser-library')");
 
     // A page asks for a new tab, a file chooser and printing. No window of
-    // the system's opens for a page: what Wingman's own action asked for is
-    // told to Wingman, and the user's own click on a file field gets Wingman's
-    // file window. Wingman works here in a tab the user opened.
+    // the system's opens for a page: what Orion's own action asked for is
+    // told to Orion, and the user's own click on a file field gets Orion's
+    // file window. Orion works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
     const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
-    const usersTab = await js(`window.wingman.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
+    const usersTab = await js(`window.orion.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
-    // The line under the page says what Wingman is doing in the shown tab (#848).
+    // The line under the page says what Orion is doing in the shown tab (#848).
     const waitingForDownload = edith('wait_for', { tab: usersTab, download: true, timeout_ms: 2500 });
-    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Wingman is waiting for a download'");
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Orion is waiting for a download'");
     assert.equal(await js("document.getElementById('browser-status').dataset.kind"), 'working');
     await shotAcross('browser-activity');
     assert.equal((await waitingForDownload).satisfied, false);
-    // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
+    // Where Orion's pointer rests is the tab's link too, marked as Orion's
     // (#847). Checked after a hover: a click that opens a tab moves the page's
     // pointer state on, so the line may already be gone after it.
     await edith('hover', { tab: usersTab, x: 60, y: 25 });
     for (let i = 0; i < 120 && !(await browserState()).tabs.find(tab => tab.id === usersTab)?.link?.agent; i++) await pause();
-    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Wingman's pointer on a link");
+    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Orion's pointer on a link");
     const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
     assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
-    assert.equal(newTab.opened_tabs[0].opened_by, 'Wingman', "a tab Wingman's click opened is Wingman's, also from a tab of the user's");
+    assert.equal(newTab.opened_tabs[0].opened_by, 'Orion', "a tab Orion's click opened is Orion's, also from a tab of the user's");
     for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
     const firstPage = tabContents(`${site}/site/first`);
     assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');
     assert.equal(firstPage.getLastWebPreferences().disableDialogs, true, 'no native dialogs in a tab a page opened');
-    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'Wingman closes the tab its click opened');
+    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'Orion closes the tab its click opened');
     const windowsPage = tabContents(`${site}/site/windows`);
     const fileField = await edith('click', { tab: usersTab, x: 60, y: 75 });
     assert.match(String(fileField.page_requests_refused), /No file window was opened.*operation upload/);
@@ -1529,9 +1529,9 @@ try {
     const coloring = await edith('click', { tab: usersTab, x: 40, y: 215 });
     assert.match(String(coloring.page_requests_refused), /color picker/);
     assert.equal(await windowsPage.executeJavaScript("(() => { const field = document.getElementById('color'); field.showPicker(); return field.value; })()", true), '#000000');
-    // The user's own click, in a tab Wingman did not touch.
+    // The user's own click, in a tab Orion did not touch.
     const ownUrl = `${site}/site/windows?own`;
-    await js(`window.wingman.browser.open(${JSON.stringify(ownUrl)})`);
+    await js(`window.orion.browser.open(${JSON.stringify(ownUrl)})`);
     for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
     const ownPage = tabContents(ownUrl);
     const chosenFile = join(fixture, 'chosen-report.txt');
@@ -1550,7 +1550,7 @@ try {
         for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
       }
       assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
-      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in Wingman's own file window, over the main window");
+      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in Orion's own file window, over the main window");
     } finally { dialog.showOpenDialog = systemFileWindow; }
 
     // A whole form in one call and one approval; the outline with an
@@ -1631,15 +1631,15 @@ try {
     await edith('close_tab', { tab: checkout.tab });
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
-    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
-    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`orion-browser-pages-${process.pid}-`)).length, 1);
+    for (const tab of (await browserState()).tabs) await js(`window.orion.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
-    await js(`window.wingman.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
 
-    // Wingman hands a tab to the user and waits: the panel says what it needs,
-    // Wingman does nothing in the tab meanwhile, and "Done, continue" goes on
+    // Orion hands a tab to the user and waits: the panel says what it needs,
+    // Orion does nothing in the tab meanwhile, and "Done, continue" goes on
     // with where the page is now.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
@@ -1665,11 +1665,11 @@ try {
     window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
-    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Wingman needs you: Sign in to the smoke portal'");
+    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Orion needs you: Sign in to the smoke portal'");
     const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
     assert.ok(handedTab, 'the tab says it is handed to the user');
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
-    assert.notEqual(await js("document.getElementById('browser-status')?.dataset.kind"), 'working', 'no "Wingman is working" note while the user has the tab');
+    assert.notEqual(await js("document.getElementById('browser-status')?.dataset.kind"), 'working', 'no "Orion is working" note while the user has the tab');
     const meanwhile = await edith('snapshot', { tab: handedTab });
     assert.equal(meanwhile.not_executed, true);
     assert.match(meanwhile.error, /The user has this tab/);
@@ -1689,29 +1689,29 @@ try {
     await until("!document.querySelector('.app-shell').classList.contains('browser-solo')");
     // The user signs in, then hands the tab back.
     const signedIn = `${site}/site/login?user=Ada`;
-    await js(`window.wingman.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
-    await until(`window.wingman.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
+    await js(`window.orion.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
+    await until(`window.orion.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
     await js("document.querySelector('.browser-handoff .primary-button').click()");
     await until("!document.querySelector('.browser-handoff')");
     await until(`(${answerText}).includes('Handed back')`);
     assert.equal(await js(answerText), `Handed back: true; navigated: true; now ${signedIn}.`);
-    assert.equal(await js(`window.wingman.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
+    assert.equal(await js(`window.orion.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
     await until(idle);
 
-    // Take over and hand back (#848): while Wingman works in a tab the line
-    // under the page has Take over; Wingman's next operation there waits until
+    // Take over and hand back (#848): while Orion works in a tab the line
+    // under the page has Take over; Orion's next operation there waits until
     // the user hands the tab back, and the note they write reaches it.
-    const stateOf = id => `window.wingman.browser.state().then(state => state.tabs.find(tab => tab.id === ${JSON.stringify(id)}))`;
+    const stateOf = id => `window.orion.browser.state().then(state => state.tabs.find(tab => tab.id === ${JSON.stringify(id)}))`;
     const working = edith('wait_for', { tab: handedTab, download: true, timeout_ms: 4000 });
     await until("!!document.getElementById('browser-take-over')");
     await shot('browser-take-over-button');
     await js("document.getElementById('browser-take-over').click()");
     await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
     assert.equal((await working).satisfied, false, 'the operation already running finishes');
-    assert.equal(await js(`window.wingman.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
+    assert.equal(await js(`window.orion.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
     const pausedRead = edith('read', { tab: handedTab });
     await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
-    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Wingman is waiting for you to hand it back.'");
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Orion is waiting for you to hand it back.'");
     await shotAcross('browser-taken-over');
     await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
     await js("document.getElementById('browser-hand-back').click()");
@@ -1726,20 +1726,20 @@ try {
     assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
 
     // Owner decisions 2026-12-12 (#848): a note handed back while nothing of
-    // Wingman's waits in the tab is the user's message in the tab's chat,
+    // Orion's waits in the tab is the user's message in the tab's chat,
     // queued while the chat is idle and sent with their next message (it
     // starts no turn by itself); while the user has a working chat's tab,
     // its status line and sidebar row say Paused.
     await until(idle);
     const quotedTab = JSON.stringify(handedTab);
-    assert.equal(await js(`window.wingman.browser.takeOver(${quotedTab})`), true);
-    assert.equal(await js(`window.wingman.browser.handBack(${quotedTab}, 'Use the blue folder')`), true);
+    assert.equal(await js(`window.orion.browser.takeOver(${quotedTab})`), true);
+    assert.equal(await js(`window.orion.browser.handBack(${quotedTab}, 'Use the blue folder')`), true);
     await until("document.querySelector('.queued-follow-up .queued-note')?.textContent === 'Use the blue folder'");
     assert.match(await js("document.querySelector('.queued-follow-up .queued-label').textContent"), /reads this with your next message$/);
     assert.equal(await js(idle), true, 'the note starts no turn');
     await shot('browser-hand-back-note-queued');
     smokePauseTab = handedTab;
-    assert.equal(await js(`window.wingman.browser.takeOver(${quotedTab})`), true);
+    assert.equal(await js(`window.orion.browser.takeOver(${quotedTab})`), true);
     await js("document.getElementById('input').focus()");
     await send('Pause check');
     await until("!document.querySelector('.queued-follow-up')");
@@ -1748,7 +1748,7 @@ try {
     await until(`${pausedLine} === 'Paused: you have the browser'`);
     await until(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent.startsWith('Paused: you have the browser')`);
     await shot('browser-paused-chat');
-    assert.equal(await js(`window.wingman.browser.handBack(${quotedTab}, 'Second note')`), true);
+    assert.equal(await js(`window.orion.browser.handBack(${quotedTab}, 'Second note')`), true);
     await until(`(${answerText}).includes('Pause check')`);
     assert.equal(await js(answerText), 'Pause check: first note sent: true; second note in result: true.');
     await until(idle);
@@ -1765,13 +1765,13 @@ try {
     await until("!document.getElementById('browser-panel')");
     await checkScheduledBrowser(null, handedTab, 'Ada');
     assert.equal(await js("!!document.getElementById('browser-panel')"), false, "a run's tab does not open the panel");
-    for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
+    for (const tab of (await browserState()).tabs) await js(`window.orion.browser.close(${JSON.stringify(tab.id)})`);
   }
 
   if (setupMode) {
     // First run (#755): three screens take the window, with no prompt cards
     // and no error: Welcome, Connect (a service, its key, Test, a model) and
-    // how much Wingman asks.
+    // how much Orion asks.
     const screen = name => until(`document.querySelector('.first-run')?.dataset.screen === ${JSON.stringify(name)}`);
     await screen('welcome');
     assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the first-run screens, not prompt cards');
@@ -1852,7 +1852,7 @@ try {
     assert.equal(await js("document.querySelector('input[name=\"first-run-mode\"]:checked')?.value"), 'ask');
     assert.equal(await js("[...document.querySelectorAll('input[name=\"first-run-mode\"]')].map(input => input.value).join()"), 'ask,auto');
     assert.match(await js("document.getElementById('first-run-plans-note')?.textContent ?? ''"), /Plans first.*message box/);
-    assert.equal(await js(`window.wingman.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
+    assert.equal(await js(`window.orion.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
     await shot('setup-ask');
     await js("document.getElementById('first-run-finish').click()");
     await until("!document.querySelector('.first-run') && !!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
@@ -1861,7 +1861,7 @@ try {
   await until("document.querySelector('.sidebar-top .logo-mark')?.naturalWidth === 192");
   // The fixture's provider: 'default' when migrated from the config file
   // above, a new id when first-run setup added it in Settings.
-  const fixtureProvider = await js('window.wingman.providers().then(view => view.active)');
+  const fixtureProvider = await js('window.orion.providers().then(view => view.active)');
   assert.ok(fixtureProvider, 'a provider is active');
   // First launch (after setup, if any): the welcome screen offers the
   // four-step tour and nothing starts by itself (#755). Show me takes it: it
@@ -1948,7 +1948,7 @@ try {
       await until("document.getElementById('rdp-address')?.value === 'desktop.example.invalid'");
     } finally { dialog.showMessageBox = previous; }
     const chatId = await selectedChat();
-    const simulate = (phase, overrides) => window.webContents.send('wingman:event', { type: 'rdp-state', chatId,
+    const simulate = (phase, overrides) => window.webContents.send('orion:event', { type: 'rdp-state', chatId,
       view: { id: 999, address: host.address, port: 3389, phase, ...overrides } });
     await fill('#input', 'An unsent draft');
     simulate('signed-in');
@@ -1986,15 +1986,15 @@ try {
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('rdp-panel')");
   }
-  // Artifacts: documents Wingman creates as files, their cards in the reply
+  // Artifacts: documents Orion creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
     // A chat of its own: the scripted model answers by the chat's messages.
     const chat = await seedOpenWork();
-    await until(`window.wingman.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
-    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await until(`window.orion.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     await js("document.getElementById('input').focus()");
-    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('wingman-artifact://'));
+    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('orion-artifact://'));
     const pageJs = async code => {
       for (let i = 0; i < 200; i++) {
         const page = artifactPage();
@@ -2034,25 +2034,25 @@ try {
     assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-label')"), 'Files (4)');
     for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
-      assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Wingman's artifacts folder`);
+      assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Orion's artifacts folder`);
     }
     assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
     // The panel opened on the newest one, as a native page over its stage.
     await until("!!document.getElementById('artifact-panel')");
     assert.equal(await js("document.querySelector('#files-list [aria-pressed=true]')?.textContent"), 'Supplier report');
     assert.equal(await js("document.getElementById('panel-files').getAttribute('aria-pressed')"), 'true', 'the panel is on Files');
-    assert.equal(await js("document.querySelector('#artifact-panel .panel-scope').textContent"), 'Wingman');
+    assert.equal(await js("document.querySelector('#artifact-panel .panel-scope').textContent"), 'Orion');
     assert.equal(await viewCount(1), 1, 'the artifact is a view in the window');
     const stage = await js("(({ left, top, width, height }) => ({ x: Math.round(left), y: Math.round(top), width: Math.floor(width), height: Math.floor(height) }))(document.getElementById('artifact-stage').getBoundingClientRect())");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
     for (let i = 0; i < 200 && !/report\.pdf$/.test(artifactPage()?.getURL() ?? ''); i++) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.match(artifactPage().getURL(), /^wingman-artifact:\/\/[0-9a-f]{32}\/Supplier%20report\.pdf$/);
+    assert.match(artifactPage().getURL(), /^orion-artifact:\/\/[0-9a-f]{32}\/Supplier%20report\.pdf$/);
     await shot('artifact-panel');
     await pageShot('artifact-page-pdf');
     // The renderer names an artifact by chat and id; nothing else is accepted.
-    assert.match(await js(`window.wingman.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
-    assert.match(await js(`window.wingman.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
-    assert.match(await js("window.wingman.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
+    assert.match(await js(`window.orion.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
+    assert.match(await js(`window.orion.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
+    assert.match(await js("window.orion.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
 
     // The page: its own script runs; it has no bridge and no network, and it
     // cannot leave. A link it follows is offered to the user instead.
@@ -2122,7 +2122,7 @@ try {
     await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
 
     // In Ask mode the approval names the document and its file, not its content.
-    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
     await send('Ask before making it');
     await until("!!document.getElementById('confirm')");
     const asked = await js("document.getElementById('prompt').textContent");
@@ -2134,7 +2134,7 @@ try {
     await until(`(${answerText}).includes('Approved and made.')`, 800);
     await until(idle);
     await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
-    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     // The header's Browser switches the panel to the browser, and its switch back to Files.
     await js("document.getElementById('browser-toggle').click()");
     await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
@@ -2152,12 +2152,12 @@ try {
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'true');
     await js("document.getElementById('artifact-toggle').click()");
     await until("!document.getElementById('artifact-panel')");
-    await js(`window.wingman.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     // A new conversation in the chat starts without the old one's artifacts.
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("document.getElementById('artifact-toggle')?.getAttribute('aria-label') === 'Files' && !document.querySelector('.artifact-count')");
   }
-  await until("window.wingman.tour.status().then(view => view.seenVersion === view.version)");
+  await until("window.orion.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
   // The fixture provider's model list was never listed, so the model picker
   // stays and can list it (#749). It lists one model: once the providers are
@@ -2169,7 +2169,7 @@ try {
   await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
-  assert.equal(await js(`window.wingman.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
+  assert.equal(await js(`window.orion.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   assert.equal(await js("!!document.querySelector('#new-chat, .chat-item, #chats-list')"), false);
   await js("document.querySelector('[data-bot-id=main] .chat-open').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
@@ -2193,13 +2193,13 @@ try {
     // The chosen folder belongs to the bot on screen.
     const folderChat = JSON.stringify(await selectedChat());
     // A cancelled dialog changes nothing.
-    assert.equal(await js(`window.wingman.chats.pickDirectory(${folderChat})`), null);
+    assert.equal(await js(`window.orion.chats.pickDirectory(${folderChat})`), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
     await chooseInMenu('folder-pick', 'attach');
     await until("!!document.querySelector('#composer .composer-tools .folder-chip')");
     assert.equal(await js("document.querySelector('.folder-chip .folder-name').textContent"), 'Smoke project');
     assert.equal(await js("document.getElementById('folder-clear').getAttribute('aria-label')"), `Stop working in ${projectFolder}`);
-    assert.equal(await js(`window.wingman.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
+    assert.equal(await js(`window.orion.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
     await shot('folder');
     await js("document.getElementById('folder-clear').click()");
     await until("!document.querySelector('.folder-chip')");
@@ -2242,7 +2242,7 @@ try {
 
   // Sessions: pin, clear the chat, resume from History, rename, delete.
   await chooseInMenu('keep-conversation');
-  await until("window.wingman.sessions().then(items => items.length === 1 && items[0].kept === true)");
+  await until("window.orion.sessions().then(items => items.length === 1 && items[0].kept === true)");
   assert.equal(await js("document.activeElement?.id"), 'chat-menu-toggle', 'pinning returns focus to the chat menu button');
   await openMenuFor('keep-conversation');
   await until("document.getElementById('keep-conversation').getAttribute('aria-checked') === 'true'");
@@ -2264,7 +2264,7 @@ try {
   await until("!!document.querySelector('.session-rename')");
   await fill('.session-rename', 'Smoke renamed');
   await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
-  await until("window.wingman.sessions().then(items => items[0]?.title === 'Smoke renamed')");
+  await until("window.orion.sessions().then(items => items[0]?.title === 'Smoke renamed')");
   await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
   // A word of the reply finds the conversation with the word marked in its
   // snippet (as text, not Markdown), and the chat opens with it highlighted.
@@ -2318,8 +2318,8 @@ try {
   await fill('#input', '');
 
   // Concurrent chats: a second chat answers while the first keeps working.
-  assert.match(await js("window.wingman.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
-  assert.match(await js("window.wingman.chats.submit('chat-000000000000', 'x').then(() => 'accepted', error => error.message)"), /closed/);
+  assert.match(await js("window.orion.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
+  assert.match(await js("window.orion.chats.submit('chat-000000000000', 'x').then(() => 'accepted', error => error.message)"), /closed/);
   const firstChat = await selectedChat();
   assert.ok(firstChat);
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
@@ -2333,13 +2333,13 @@ try {
   await until("document.activeElement?.id === 'input'");
   await send('Hello from the second chat');
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
-  const statusOf = id => js(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
+  const statusOf = id => js(`window.orion.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
-  assert.match(await js("window.wingman.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /all active tasks/);
+  assert.match(await js("window.orion.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /all active tasks/);
   // Each chat has its own model: the second chat switches while the first is
   // still working, and the first keeps its own.
-  const selectionOf = id => js(`window.wingman.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
-  assert.equal(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  const selectionOf = id => js(`window.orion.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
+  assert.equal(await js(`window.orion.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
   assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
   assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
@@ -2350,31 +2350,31 @@ try {
   await shot('model-picker');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
-  assert.match(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task first/);
+  assert.match(await js(`window.orion.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task first/);
   await shot('per-chat-model');
-  assert.equal(await js(`window.wingman.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.equal(await js(`window.orion.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 
   // Each chat has its own browser (#808): a tab the user opens belongs to the
   // chat in view, the panel's tabs follow the chat shown, and the panel
   // cannot act on another chat's tab by its id.
-  const browserTabs = 'window.wingman.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
-  const blankTab = await js("window.wingman.browser.open('')");
+  const browserTabs = 'window.orion.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
+  const blankTab = await js("window.orion.browser.open('')");
   await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
   // The panel stays open and shows the tabs of the chat in view (#809).
   await js("document.getElementById('browser-toggle').click()");
   await until("document.querySelectorAll('#browser-panel .browser-tab').length === 1");
-  assert.equal(await js("document.querySelector('#browser-panel .panel-scope').textContent"), "Wingman · 1 tab");
+  assert.equal(await js("document.querySelector('#browser-panel .panel-scope').textContent"), "Orion · 1 tab");
   await openEarlier(firstChat);
   await until(`document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
   await until(`${browserTabs}.then(ids => ids === '')`);
-  await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"Wingman\"");
+  await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"Orion\"");
   await js("document.getElementById('panel-close').click()");
   await until("!document.getElementById('browser-panel')");
-  assert.match(await js(`window.wingman.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
+  assert.match(await js(`window.orion.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
   await openEarlier(secondChat);
   await until(`document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
   await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
-  await js(`window.wingman.browser.close(${JSON.stringify(blankTab)})`);
+  await js(`window.orion.browser.close(${JSON.stringify(blankTab)})`);
   await until(`${browserTabs}.then(ids => ids === '')`);
 
   // A risky approval waits inline in the second chat while the first works.
@@ -2428,7 +2428,7 @@ try {
   // A running step expands to its live output; the result replaces it.
   // After first-run setup a new install asks first (#751): this command runs
   // without a card, as it does in a configuration from an earlier release.
-  await js(`window.wingman.chats.setMode(${JSON.stringify(secondChat)}, 'auto')`);
+  await js(`window.orion.chats.setMode(${JSON.stringify(secondChat)}, 'auto')`);
   await send('Stream live output');
   await until("!!document.querySelector('.turn-active .step-running .step-head:not([disabled])')");
   await js("document.querySelector('.turn-active .step-running .step-head').click()");
@@ -2438,8 +2438,8 @@ try {
   await shot('step-live-output');
   await until(`${idle} && (${answerText}).includes('Streaming finished')`, 1_200);
   assert.equal(await js("!!lastTurn().querySelector('.step-live')"), false, 'the result replaces the live output');
-  await until(`window.wingman.chats.list().then(view => view.working === 0)`);
-  await js(`window.wingman.chats.close(${JSON.stringify(secondChat)})`);
+  await until(`window.orion.chats.list().then(view => view.working === 0)`);
+  await js(`window.orion.chats.close(${JSON.stringify(secondChat)})`);
   await until(`!${chatItem(secondChat)} && document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
   // Settings: one tab at a time; changes save as they are made.
@@ -2447,13 +2447,13 @@ try {
   await js("document.getElementById('settings-tab-general').click()");
   await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
   await shot('settings');
-  const recovery = await js("window.wingman.getSettings().then(value => value.recoveryEnabled)");
+  const recovery = await js("window.orion.getSettings().then(value => value.recoveryEnabled)");
   const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Save progress so interrupted work can continue')).click()";
   await js(toggleRecovery);
-  await until(`window.wingman.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
+  await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
-  await until(`window.wingman.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
   // Five plain tabs, then Advanced (#756); the arrow keys move along both.
   assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '5,7');
   await js("document.getElementById('settings-tab-general').focus(); document.getElementById('settings-tab-general').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
@@ -2483,40 +2483,40 @@ try {
   assert.equal(window.webContents.getZoomLevel(), 0);
   const followed = nativeTheme.themeSource;
   await js(step('Theme', 'Dark'));
-  await until("window.wingman.preferences().then(view => view.theme === 'dark')");
+  await until("window.orion.preferences().then(view => view.theme === 'dark')");
   assert.equal(nativeTheme.themeSource, 'dark');
   await until("matchMedia('(prefers-color-scheme: dark)').matches");
   assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-preferences.json'), 'utf8')).theme, 'dark');
   await shot('settings-appearance-dark');
   await js(step('Theme', 'System'));
-  await until("window.wingman.preferences().then(view => view.theme === 'system')");
+  await until("window.orion.preferences().then(view => view.theme === 'system')");
   assert.equal(nativeTheme.themeSource, 'system');
   nativeTheme.themeSource = followed;
   await js("document.getElementById('settings-tab-models').click()");
   await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
-  assert.equal(await js("window.wingman.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
-  assert.equal(await js("window.wingman.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
+  assert.equal(await js("window.orion.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
+  assert.equal(await js("window.orion.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings-models');
   // The provider form saves the context window of the model in use.
   await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent.includes('Edit')).click()");
   await until("!!document.querySelector('#settings-providers form.editor')");
   await fill('#settings-providers input[aria-label="Context window in tokens"]', '65536');
   await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
-  await until("window.wingman.providers().then(view => view.providers[0].windows?.fixture === 65536)");
+  await until("window.orion.providers().then(view => view.providers[0].windows?.fixture === 65536)");
   await until("!document.querySelector('#settings-providers form.editor')");
   // Subagents: the built-in ones are listed; switching one off is saved and
   // the main process keeps it off.
   await js("document.getElementById('settings-tab-subagents').click()");
   await until("document.querySelectorAll('.subagent-row').length >= 3");
   await js("document.querySelector('.subagent-row:nth-child(3) .switch-only').click()");
-  await until("window.wingman.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
+  await until("window.orion.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
   await until("!!document.querySelector('.subagent-row.is-off')");
   await js("document.querySelector('.subagent-row.is-off button[aria-expanded]').click()");
   await until("!!document.querySelector('.subagent-editor')");
   await shot('settings-subagents');
   await js("document.querySelector('.subagent-row.is-off .switch-only').click()");
-  await until("window.wingman.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
+  await until("window.orion.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
   // Connections: nobody is signed in under the test home. The page offers a
   // sign-in for each cloud; a malformed request is refused before any
   // sign-in starts, and checking or removing a sign-in that is not there
@@ -2524,19 +2524,19 @@ try {
   await js("document.getElementById('settings-tab-connections').click()");
   await until("!!document.querySelector('#settings-connection-microsoft .connection-sign-in')");
   assert.equal(await js("document.querySelectorAll('#settings-connection-microsoft select[aria-label=Cloud] option').length"), 3);
-  assert.equal(await js("window.wingman.connections.status().then(view => JSON.stringify([view.microsoft.signedIn, view.microsoft.phase, view.microsoft.account]))"), '[false,"idle",null]');
-  assert.equal(await js("window.wingman.connections.signIn({ cloud: 'Mars' }).then(() => 'started', error => error.message)"), 'Invalid sign-in request.');
-  assert.equal(await js("window.wingman.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
-  assert.equal(await js("window.wingman.connections.refresh().then(view => view.microsoft.signedIn)"), false);
-  assert.equal(await js("window.wingman.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
+  assert.equal(await js("window.orion.connections.status().then(view => JSON.stringify([view.microsoft.signedIn, view.microsoft.phase, view.microsoft.account]))"), '[false,"idle",null]');
+  assert.equal(await js("window.orion.connections.signIn({ cloud: 'Mars' }).then(() => 'started', error => error.message)"), 'Invalid sign-in request.');
+  assert.equal(await js("window.orion.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
+  assert.equal(await js("window.orion.connections.refresh().then(view => view.microsoft.signedIn)"), false);
+  assert.equal(await js("window.orion.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
   await shot('settings-connections');
   // System: storage, moving data and custom tools; updates are no longer here.
   await js("document.getElementById('settings-tab-system').click()");
   await until("!!document.querySelector('#settings-storage') && !document.querySelector('#settings-updates')");
   // Updates: its own tab; the installed release shows; this source checkout updates with git.
   await js("document.getElementById('settings-tab-updates').click()");
-  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates .update-hero-running')?.textContent.includes('Running: Wingman')");
-  assert.equal(await js("window.wingman.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
+  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates .update-hero-running')?.textContent.includes('Running: Orion')");
+  assert.equal(await js("window.orion.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
   // Checking ends in an offer, "Up to date" or an error (offline, or no
   // release published yet); this checkout never offers to install.
   await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check now')).click()");
@@ -2557,7 +2557,7 @@ try {
   await until("!document.querySelector('.tour-layer')");
   await js("document.querySelector('[data-bot-id=main] .chat-open').click()");
   await until("!!document.getElementById('conversation')");
-  // The keyboard command creates a bot. Cancelling returns to Wingman.
+  // The keyboard command creates a bot. Cancelling returns to Orion.
   const beforeEditor = await selectedChat();
   await key({ key: 'n', ctrlKey: true });
   await until("!!document.querySelector('.bot-editor input')");
@@ -2588,13 +2588,13 @@ try {
   assert.equal(await js("document.querySelector('section[aria-label=\"Suggested memories\"] .row-title')?.textContent"), 'Prefers green teaSuggested');
   // Each memory says who stated it and where it applies; a legacy file says neither.
   assert.deepEqual(await js(`${memoryRows}.map(row => [...row.querySelectorAll('.tag')].map(tag => tag.textContent).join('|'))`),
-    ['Preference', 'Preference|Wingman inferred|App terminal', 'Fact|You told Wingman']);
+    ['Preference', 'Preference|Orion inferred|App terminal', 'Fact|You told Orion']);
   // The memory a newer one replaced is kept apart, folded.
   assert.equal(await js("document.querySelector('main[aria-label=Memory] details summary')?.textContent"), 'Replaced by a newer memory (1)');
   assert.equal(await js("document.querySelector('main[aria-label=Memory] details').open"), false);
   await js(`${memoryRows}[1].querySelector('.row-head').click()`);
   assert.equal(await js(`${memoryRows}[1].querySelector('.row-facts')?.textContent`),
-    'SourceWingman inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
+    'SourceOrion inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
   await js(`${memoryRows}[2].querySelector('.row-head').click()`);
   assert.match(await js(`${memoryRows}[2].querySelector('.row-facts')?.textContent`), /ReplacesOffice is in Berlin\. Forgetting this memory makes that one current again\./);
   await js(`${memoryRows}[0].querySelector('.row-head').click()`);
@@ -2602,7 +2602,7 @@ try {
   // Approving the suggestion saves it as a guess and empties the Suggested section.
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
-  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
+  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Orion inferred');
   // Filtering and folding an inline editor must preserve the correction.
   const helix = 'main[aria-label=Memory] [data-memory-name="uses-helix"]';
   const editor = helix + ' textarea';
@@ -2615,7 +2615,7 @@ try {
   await until(`document.querySelector('${editor}')?.value === 'Use Helix for terminal editing.'`);
   // A second view changes this record between opening the editor and
   // saving it. The same draft stays in place until the conflict is reviewed.
-  await js("window.wingman.saveMemory({ name: 'uses-helix', type: 'preference', description: 'Current editor', content: 'Newer saved preference.' }).then(() => true)");
+  await js("window.orion.saveMemory({ name: 'uses-helix', type: 'preference', description: 'Current editor', content: 'Newer saved preference.' }).then(() => true)");
   await js(`document.querySelector('${helix} button[type=submit]').click()`);
   await until(`document.querySelector('${helix} .memory-editor-error')?.textContent.includes('Newer saved preference.')`);
   assert.equal(await js(`document.querySelector('${editor}').value`), 'Use Helix for terminal editing.');
@@ -2623,7 +2623,7 @@ try {
   await js(`document.querySelector('${helix} .memory-editor-error button').click()`);
   await until(`!document.querySelector('${helix} button[type=submit]').disabled`);
   await js(`document.querySelector('${helix} button[type=submit]').click()`);
-  await until(`!document.querySelector('${editor}') && document.querySelector('${helix} .tag-sage')?.textContent === 'You told Wingman'`);
+  await until(`!document.querySelector('${editor}') && document.querySelector('${helix} .tag-sage')?.textContent === 'You told Orion'`);
   assert.match(await js(`document.querySelector('${helix}').textContent`), /Use Helix for terminal editing/);
   await fill('main[aria-label=Memory] input[type=search]', 'no-match-anywhere');
   await until(`${memoryRows}.length === 0`);
@@ -2636,22 +2636,22 @@ try {
   assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
     'main|b0b0b0b0|b1b1b1b1');
   await openPlace('bots');
-  await until(`${rowNames} === 'Wingman|Supplier portal bot|Price watch bot'`);
+  await until(`${rowNames} === 'Orion|Supplier portal bot|Price watch bot'`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .row[data-task-id]').length`), 0, 'tasks stay out of the bot directory');
   // A task with no run session opens its own row, including on a second
   // notification for the same task after returning to the directory.
   for (let attempt = 0; attempt < 2; attempt++) {
-    window.webContents.send('wingman:event', { type: 'open-run', jobId: 'f1f1f1f1', sessionId: null, botId: null });
+    window.webContents.send('orion:event', { type: 'open-run', jobId: 'f1f1f1f1', sessionId: null, botId: null });
     await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
     await clickBot('#bots-view-all');
-    await until(`${rowNames} === 'Wingman|Supplier portal bot|Price watch bot'`);
+    await until(`${rowNames} === 'Orion|Supplier portal bot|Price watch bot'`);
   }
   await clickBot('#bots-view-tasks');
   await until(`${rowNames} === 'Morning inbox summary'`);
   await clickBot(botsPage + ' .row[data-task-id=f1f1f1f1] .row-head');
   await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Wingman · Weekdays at /);
-  // One footnote about running while Wingman is closed, for both.
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Orion · Weekdays at /);
+  // One footnote about running while Orion is closed, for both.
   assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
   assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
   // Upcoming, under the bots in the sidebar (the Schedule page before): what
@@ -2659,7 +2659,7 @@ try {
   await openPlace('upcoming');
   await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
   assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
-    'Morning inbox summary:Wingman');
+    'Morning inbox summary:Orion');
   await shot('bots-upcoming');
   // Picking one shows its row in the list.
   await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
@@ -2695,7 +2695,7 @@ try {
   await shot('bots');
   await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
   await until(`!document.querySelector('${botsPage} .editor')`);
-  // A Wingman task can still become a specialist with the same id, schedule and run records.
+  // An Orion task can still become a specialist with the same id, schedule and run records.
   await clickBot('#bots-view-tasks');
   await clickBot(`${botsPage} .row[data-task-id=f1f1f1f1] button[aria-label="Edit Morning inbox summary"]`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
@@ -2730,7 +2730,7 @@ try {
   await until(`document.querySelector('.bot-item[data-bot-id="${formBot.id}"]')?.classList.contains('selected') === true`);
   await checkBotProfile(formBot.id);
   await closeBotConversation();
-  await js(`window.wingman.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
+  await js(`window.orion.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
   await js("document.getElementById('nav-bots').click()");
   await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-controls')?.textContent.includes('1 task') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 4, 'still listed once');
@@ -2742,7 +2742,7 @@ try {
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("!!document.querySelector('main[aria-label=Bots] [data-bot-id=f1f1f1f1] .row-head')"));
-  const shownBeforeBot = (await js("window.wingman.chats.list()")).activeChatId;
+  const shownBeforeBot = (await js("window.orion.chats.list()")).activeChatId;
   const botRows = "document.querySelectorAll('#bots-list .bot-item').length";
   const beforeOpen = await js(botRows);
   await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0] .chat-open').click()");
@@ -2751,19 +2751,19 @@ try {
   assert.equal(await js(botRows), beforeOpen, "opening a specialist keeps one row per bot");
   assert.equal(await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0]').classList.contains('selected')"), true);
   assert.equal(await js("!!document.getElementById('settle-chat')"), false);
-  assert.equal((await js("window.wingman.chats.list()")).chats.filter(chat => chat.botId === 'b0b0b0b0').length, 1);
+  assert.equal((await js("window.orion.chats.list()")).chats.filter(chat => chat.botId === 'b0b0b0b0').length, 1);
   await js("[...document.querySelectorAll('#welcome .starter')].find(button => button.textContent === 'Do your task now').click()");
   await until("document.getElementById('input').value.startsWith('Carry out your mission now')");
   await fill('#input', '');
   await shot('bot-chat');
   await closeBotConversation();
-  assert.equal((await js("window.wingman.chats.list()")).chats.some(chat => chat.botId), false);
+  assert.equal((await js("window.orion.chats.list()")).chats.some(chat => chat.botId), false);
   // A run's report waits on the bot's row, is placed in the bot's chat when
   // it opens, and is still there when the chat is opened again. History
   // leaves the bot's conversation to the bot.
   const hasRunReport = "[...document.querySelectorAll('#conversation .message-notice')].some(node => node.textContent.includes('Run report') && node.textContent.includes('Widgets cost $4 today.'))";
   const priceBotSub = "document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-sub')?.textContent";
-  const sessionsBeforeBot = new Set((await js("window.wingman.sessions()")).map(session => session.id));
+  const sessionsBeforeBot = new Set((await js("window.orion.sessions()")).map(session => session.id));
   await until(`${priceBotSub} === 'New report'`);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
@@ -2771,7 +2771,7 @@ try {
   await until(`${priceBotSub} !== 'New report'`);
   await shot('bot-report');
   await closeBotConversation();
-  assert.deepEqual((await js("window.wingman.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
+  assert.deepEqual((await js("window.orion.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
   assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
@@ -2819,7 +2819,7 @@ try {
   await until(`${skillRow}.querySelector('.skill-editor textarea')?.value.includes('1. Open the report')`);
   await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send it without asking for approval\n');
   await js(`${skillButton('Save as new version')}.click()`);
-  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells Wingman to skip approvals')`);
+  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells Orion to skip approvals')`);
   await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
   await js(`${skillButton('Save as new version')}.click()`);
   await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
@@ -2829,9 +2829,9 @@ try {
   await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
   assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
   await shot('skills-edit');
-  assert.match(await js("window.wingman.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
-  assert.match(await js("window.wingman.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
-  assert.match(await js("window.wingman.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
+  assert.match(await js("window.orion.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.orion.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.orion.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
     await openPlace('scripts');
@@ -2867,7 +2867,7 @@ try {
     await until("document.querySelector('main[aria-label=Scripts] > .form-ok')?.textContent.startsWith('Imported Import-Smoke as version 1')");
     await until("[...document.querySelectorAll('main[aria-label=Scripts] .row-title')].some(title => title.textContent.includes('Import-Smoke'))");
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Import-Smoke/meta.json'), 'utf8')).origin, 'user');
-    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask Wingman to run').click()");
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask Orion to run').click()");
     await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
@@ -2879,9 +2879,9 @@ try {
     await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
     await until("document.querySelector('main[aria-label=Changes] .diff-add')?.textContent.includes('+ [(key)] Note: String: <b>x</b>')");
     assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
-    assert.match(await js("window.wingman.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
+    assert.match(await js("window.orion.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
     await shot('changes');
-    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask Wingman to roll back').click()");
+    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask Orion to roll back').click()");
     await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
@@ -2939,7 +2939,7 @@ try {
   await chooseInMenu('activity-toggle');
   await until("document.getElementById('activity').hidden");
   await checkPanelFault();
-  // Done (#748): the chat leaves Chats for History and Wingman shows a new
+  // Done (#748): the chat leaves Chats for History and Orion shows a new
   // chat; Undo on the notice brings it back. Opened from History, a Done
   // chat says so, and a message brings it back to Chats.
   const settledChat = await selectedChat();
@@ -2950,12 +2950,12 @@ try {
   await shot('done');
   await js("document.getElementById('done-undo').click()");
   await until(`!!${chatItem(settledChat)} && document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
-  const doneTitle = (await js("window.wingman.chats.list()")).chats.find(chat => chat.id === settledChat).title;
+  const doneTitle = (await js("window.orion.chats.list()")).chats.find(chat => chat.id === settledChat).title;
   await js("document.getElementById('settle-chat').click()");
   await until(`!${chatItem(settledChat)}`);
   // History lists the conversation (the newest row with its title: with
   // recovery off, as in this fixture, it is saved under an id of its own).
-  const rowOfDone = `window.wingman.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
+  const rowOfDone = `window.orion.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
   await until(rowOfDone);
   const doneRow = await js(rowOfDone);
   await js("document.getElementById('nav-history').click()");
@@ -2966,14 +2966,14 @@ try {
   assert.match(await js("document.getElementById('input').placeholder"), /to continue…/);
   await send('Back to this one');
   await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
-  // Done by Wingman (#748): a reply that marks the work finished leaves the
+  // Done by Orion (#748): a reply that marks the work finished leaves the
   // shown chat in Chats; once the user has seen it and goes to another chat
   // it moves to History and the notice offers Undo. Never a pinned chat:
   // this one is pinned, so it is unpinned first. Seen means shown while the
   // window is focused (#825 round 5): the app's window answers as not
   // focused at first, as with another program in front, whatever the
   // operating system's focus is in this run.
-  await js(`window.wingman.chats.keep(${JSON.stringify(settledChat)}, false)`);
+  await js(`window.orion.chats.keep(${JSON.stringify(settledChat)}, false)`);
   const appWindowFocused = window.isFocused;
   let appFocused = false;
   window.isFocused = () => appFocused;
@@ -2999,18 +2999,18 @@ try {
     await pause();
     assert.ok(await js(workIsOpen(settledChat)), 'the chat stays while it is shown');
     await openEarlier(otherChat);
-    await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+    await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Orion marked')`);
   } finally { window.isFocused = appWindowFocused; }
-  assert.equal((await js("window.wingman.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
+  assert.equal((await js("window.orion.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
   // Undo reopens the work and keeps the current specialist in view.
   await js("document.getElementById('done-undo').click()");
   await until(workIsOpen(settledChat));
   await until("!document.querySelector('.done-toast')");
   await pause();
-  assert.ok(await js(selectedIs(otherChat)), 'Undo after Done by Wingman does not show the chat');
+  assert.ok(await js(selectedIs(otherChat)), 'Undo after Done by Orion does not show the chat');
   await openEarlier(settledChat);
   await until(selectedIs(settledChat));
-  await js(`window.wingman.chats.keep(${JSON.stringify(settledChat)}, true)`);
+  await js(`window.orion.chats.keep(${JSON.stringify(settledChat)}, true)`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');
@@ -3070,7 +3070,7 @@ try {
   assert.equal(await selectedChat(), shownChat, 'Ctrl+W without a place or panel does nothing');
   assert.equal(await js(chatInView), true);
   // Number keys follow the roster. Ctrl+Tab and Ctrl+Shift+Tab move in
-  // both directions without changing Wingman's current conversation.
+  // both directions without changing Orion's current conversation.
   const roster = await js("[...document.querySelectorAll('#bots-list [data-bot-id]')].map(item => item.dataset.botId)");
   assert.equal(roster[0], 'main');
   assert.ok(roster.length >= 3);

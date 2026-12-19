@@ -269,7 +269,7 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.deepEqual(withoutBotSessions(listSessions()).filter((entry) => /BOT RUN/.test(entry.title)), []);
   assert.deepEqual(listSessions().filter((entry) => entry.recovery && /BOT RUN/.test(entry.title)), []);
   assert.equal(bots.recentRuns(bot.id)[0].report, "Widgets cost $4.");
-  assert.deepEqual(notifications, [{ title: "Wingman · Price watch", message: "Widgets cost $4." }]);
+  assert.deepEqual(notifications, [{ title: "Orion · Price watch", message: "Widgets cost $4." }]);
 });
 
 test("desktop bot data validates input and reports bots with their notebook and runs", async () => {
@@ -441,7 +441,7 @@ test("a bot's chat is owed the report of every run it has not been given", async
 test("a run report is written for the user, with a note that tells the model what it is", () => {
   const post = bots.runReportPost({ started: "2026-03-02T08:00:00.000Z", outcome: "Finished", report: "  Two new orders.  " });
   assert.match(post.text, /^\*\*Unattended run: Finished\*\* · .*2026.*\n\nTwo new orders\.$/);
-  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. Wingman placed the report/);
+  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. Orion placed the report/);
   const bare = bots.runReportPost({ outcome: "Crashed", report: "" });
   assert.equal(bare.text, "**Unattended run: Crashed**\n\nThe run left no report.");
   assert.match(bare.note, /^Your unattended run ended: Crashed\./);
@@ -457,7 +457,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(postedLabel({ role: "assistant", content: note }), null);
   assert.deepEqual(historyEntries([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" },
     { role: "user", content: note }, { role: "assistant", content: "Two orders." }]),
-  [{ role: "HISTORY", text: "hi" }, { role: "WINGMAN", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
+  [{ role: "HISTORY", text: "hi" }, { role: "ORION", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
 
   const requests = [];
   const events = [];
@@ -473,11 +473,11 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
   // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
   await agent.submit("Who are they from?");
-  // Wingman's instructions lead as a system message (#791); the conversation follows.
+  // Orion's instructions lead as a system message (#791); the conversation follows.
   const [instructions, ...sent] = requests.at(-1);
   assert.equal(instructions.role, "system");
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
-  assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
+  assert.match(sent[0].content, /MESSAGE PLACED BY ORION, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
   // The note is not something the user typed: it never names the conversation.
   assert.equal(sessions.sessionTitle(agent.conversation), "Who are they from?");
@@ -488,7 +488,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
   events.length = 0;
   await agent.submit(`/resume ${manual.id}`);
-  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "WINGMAN"]);
+  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "ORION"]);
   await agent.quit();
 });
 

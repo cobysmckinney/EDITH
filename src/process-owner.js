@@ -7,7 +7,7 @@
 // when its PID now belongs to someone else. A PID reused within the same boot
 // still reads as alive. That is the conservative direction: a stale lock or
 // recovery record is retained (and reported), never reclaimed while it might
-// belong to a running Wingman.
+// belong to a running Orion.
 import { uptime } from "node:os";
 import { statSync, utimesSync } from "node:fs";
 

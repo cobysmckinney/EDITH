@@ -39,8 +39,8 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
     if (Test-Path (Join-Path $PSHOME ($name + '.dll'))) { $refs += $name }
   }
 }
-Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:WINGMAN_RDP_SOURCE)) -ReferencedAssemblies $refs
-[RemoteDesktop]::Run([long]$env:WINGMAN_RDP_PARENT, $env:WINGMAN_RDP_HOST, [int]$env:WINGMAN_RDP_PORT, $env:WINGMAN_RDP_TEST -eq '1')
+Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:ORION_RDP_SOURCE)) -ReferencedAssemblies $refs
+[RemoteDesktop]::Run([long]$env:ORION_RDP_PARENT, $env:ORION_RDP_HOST, [int]$env:ORION_RDP_PORT, $env:ORION_RDP_TEST -eq '1')
 `;
 
 export function startControl({ address, port }, parent, test = false) {
@@ -48,8 +48,8 @@ export function startControl({ address, port }, parent, test = false) {
   const host = powerShellHost();
   return spawn(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', bootstrap], {
     cwd: dirname(host.path), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
-    env: { ...powerShellChildEnv(host, shellEnvironment()), WINGMAN_RDP_SOURCE: source, WINGMAN_RDP_HOST: address,
-      WINGMAN_RDP_PORT: String(port), WINGMAN_RDP_PARENT: String(parent), WINGMAN_RDP_TEST: test ? '1' : '0' },
+    env: { ...powerShellChildEnv(host, shellEnvironment()), ORION_RDP_SOURCE: source, ORION_RDP_HOST: address,
+      ORION_RDP_PORT: String(port), ORION_RDP_PARENT: String(parent), ORION_RDP_TEST: test ? '1' : '0' },
   });
 }
 

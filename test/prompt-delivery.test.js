@@ -143,23 +143,23 @@ test("a self-contained bridge request (an API gateway) keeps the workflow in its
   const last = textOf(messages.at(-1));
   assert.match(last, /ACTIVE WORKFLOWS \(follow these for the current task\)\n### Skill: data-entry/);
   assert.match(last, /\[Workflow troubleshooting omitted to stay within the workflow budget/);
-  const turnContext = last.slice(last.lastIndexOf("WINGMAN TURN CONTEXT"));
+  const turnContext = last.slice(last.lastIndexOf("ORION TURN CONTEXT"));
   const workflowText = turnContext.split(/\n(?=### Skill: |\[Workflow )/).filter((part) => part.startsWith("### Skill: "))
     .reduce((sum, part) => sum + part.length, 0);
   assert.ok(workflowText <= MAX_WORKFLOW_CHARS);
   // A personal workflow that could never fit is read once from its file.
-  const long = { name: "month-end", content: "# Month end\n\nClose the month.\n\n" + "Step. ".repeat(2_000), path: "/home/u/.wingman/skills/month-end.md" };
+  const long = { name: "month-end", content: "# Month end\n\nClose the month.\n\n" + "Step. ".repeat(2_000), path: "/home/u/.orion/skills/month-end.md" };
   const personal = buildRequestMessages({ history: [{ role: "user", content: "Use month-end now" }], profile: defaultProfile("bridge"),
     skills: [...skills, long], toolDefinitions: TOOL_DEFINITIONS, turnState: {} });
-  assert.match(textOf(personal.at(-1)), /\[Workflow month-end is too long to include in every step; read it once from \/home\/u\/\.wingman\/skills\/month-end\.md with read_file/);
+  assert.match(textOf(personal.at(-1)), /\[Workflow month-end is too long to include in every step; read it once from \/home\/u\/\.orion\/skills\/month-end\.md with read_file/);
 });
 
 test("in the history path, a personal workflow too long to carry is read once from its file", () => {
-  const long = { name: "month-end", content: "# Month end\n\nClose the month.\n\n" + "Step. ".repeat(2_000), path: "/home/u/.wingman/skills/month-end.md" };
+  const long = { name: "month-end", content: "# Month end\n\nClose the month.\n\n" + "Step. ".repeat(2_000), path: "/home/u/.orion/skills/month-end.md" };
   const messages = buildRequestMessages({ history: [{ role: "user", content: "Use month-end now" }], profile: claude,
     skills: [...skills, long], toolDefinitions: TOOL_DEFINITIONS, turnState: {} });
   const all = messages.map(textOf).join("\n");
-  assert.match(all, /\[Workflow month-end is too long to include; read it once from \/home\/u\/\.wingman\/skills\/month-end\.md with read_file/);
+  assert.match(all, /\[Workflow month-end is too long to include; read it once from \/home\/u\/\.orion\/skills\/month-end\.md with read_file/);
   assert.doesNotMatch(all, /Step\. Step\. Step\./);
 });
 
@@ -200,11 +200,11 @@ test("a group a call loaded, or the user's message brought in, is sent after tha
   assert.match(textOf(compacted.find((message) => message.role === "user")), /TOOL GROUP batch/);
 });
 
-test("the native API profiles send Wingman's instructions as a system message, or a developer one for reasoning models (#791)", () => {
+test("the native API profiles send Orion's instructions as a system message, or a developer one for reasoning models (#791)", () => {
   const history = [{ role: "user", content: "Hello" }];
   const system = request(history, { profile: nativeApi });
   assert.equal(system[0].role, "system");
-  assert.match(system[0].content, /^WINGMAN LOCAL CLIENT CONTEXT\nYou are Wingman, a general-purpose AI agent/);
+  assert.match(system[0].content, /^ORION LOCAL CLIENT CONTEXT\nYou are Orion, a general-purpose AI agent/);
   const reasoning = modelProfile({ kind: "api", apiUrl: "https://api.openai.com/v1", model: "o3" }, { toolMode: "native" });
   assert.equal(request(history, { profile: reasoning })[0].role, "developer");
   // A provider that refuses both gets them as user text first, the 6.4 layout.
@@ -212,10 +212,10 @@ test("the native API profiles send Wingman's instructions as a system message, o
   const user = request(history, { profile: refusing });
   assert.equal(user.length, 1);
   assert.equal(user[0].role, "user");
-  assert.match(user[0].content, /^WINGMAN LOCAL CLIENT CONTEXT\nYou are Wingman[\s\S]*Hello/);
+  assert.match(user[0].content, /^ORION LOCAL CLIENT CONTEXT\nYou are Orion[\s\S]*Hello/);
 });
 
 test("a subagent's instructions say whose task it is doing", () => {
   const messages = buildRequestMessages({ history: [{ role: "user", content: "Find the file." }], profile: claude, subagent: true, turnState: {} });
-  assert.match(textOf(messages[0]), /^WINGMAN LOCAL CLIENT CONTEXT\nYou are a Wingman subagent: Wingman, a general-purpose AI agent/);
+  assert.match(textOf(messages[0]), /^ORION LOCAL CLIENT CONTEXT\nYou are an Orion subagent: Orion, a general-purpose AI agent/);
 });

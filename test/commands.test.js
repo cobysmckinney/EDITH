@@ -68,7 +68,7 @@ test("/schedule and the desktop schedule view say when the schedule file was set
     const { agent, ui } = await agentWith(async () => final());
     await agent.submit("/schedule");
     const shown = ui.events.filter(([name]) => name === "notice").map((event) => event[2]).join("\n");
-    assert.match(shown, /could not be read, so Wingman carried on from its last good copy/);
+    assert.match(shown, /could not be read, so Orion carried on from its last good copy/);
     assert.ok(shown.includes(kept()[0]));
     assert.match(shown, /Kept task/);
     assert.match(shown, /scheduler/i);
@@ -85,7 +85,7 @@ test("the command catalog drives /help, the picker list and unknown-command chec
   assert(COMMAND_DETAILS.some(({ command }) => command === "/skills run"));
   const { agent, ui } = await agentWith(async () => final());
   await agent.submit("/help");
-  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Wingman help" && text === HELP_TEXT));
+  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Orion help" && text === HELP_TEXT));
   await agent.submit("/definitely-not-a-command");
   assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Error" && /Unknown command: \/definitely-not-a-command/.test(text)));
   agent.quit();

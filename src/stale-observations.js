@@ -16,7 +16,7 @@
 //     older look's round and recomputes that round's call and the stub,
 //     a few hundred characters, instead of reading the old look back on
 //     every later request;
-//   - where Wingman rewrites the history anyway: when the working set's
+//   - where Orion rewrites the history anyway: when the working set's
 //     boundary moves (src/context.js, every WORKING_SET_ROUNDS rounds,
 //     earlier results are shortened from the first long one on) and when a
 //     task ends (its results are shortened to OLD_RESULT_CHARS), from the

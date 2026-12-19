@@ -7,10 +7,10 @@ import { BotEditor, Computer, EditorDialog, TaskEditor } from './BotEditor.jsx';
 import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
-import { notebookAuthorText, diffCountText, filterEntries, wingman, botChatOf, botPresence,
+import { notebookAuthorText, diffCountText, filterEntries, orion, botChatOf, botPresence,
   upcomingDays, botsPageNotice, botChatAfterSave, taskCountText } from './bots-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // The notebook's kept versions, newest first, each with what changed and Restore.
 function NotebookHistory({ bot, onAction, onClose }) {
@@ -93,7 +93,7 @@ function Upcoming({ entries, onShow }) {
 const VIEWS = [['all', 'Bots'], ['tasks', 'Tasks'], ['upcoming', 'Upcoming']];
 
 function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
-  const primary = bot.id === wingman.id;
+  const primary = bot.id === orion.id;
   const presence = botPresence(bot, chat, whenLabel);
   const count = bot.tasks.length;
   const results = bot.unreadReports;
@@ -122,7 +122,7 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
 
 function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onOpenSession, onEditTask, children }) {
   const [tab, setTab] = useState(section);
-  const primary = bot.id === wingman.id;
+  const primary = bot.id === orion.id;
   const sections = ['Profile', 'Tasks', ...(primary ? [] : ['Notebook']), 'Runs', 'Computer'];
   return <>
     <div className="bot-section-head profile-header">
@@ -188,7 +188,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   const saveTask = async (fields, convert) => {
     const { entry: edited, owner } = draft;
     if (!edited) {
-      tasks.setData(await api.createScheduledTask({ ...fields, botId: owner.id === wingman.id ? null : owner.id }));
+      tasks.setData(await api.createScheduledTask({ ...fields, botId: owner.id === orion.id ? null : owner.id }));
     } else if (edited.type === 'bot') {
       bots.setData(await api.bots.action(edited.id, 'timing', fields.schedule));
     } else {
@@ -229,7 +229,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
   };
   const editor = () => {
     if (!profile && target !== 'new') return <Empty title={bots.data ? 'This bot is no longer available.' : 'Loading…'} />;
-    const main = target === wingman.id;
+    const main = target === orion.id;
     const form = main || section === 'appearance'
       ? <AvatarEditor initial={lookFor(target)} name={profile.name} onSave={look => { saveLook(target, look); onCancel(); }} onCancel={onCancel}>
         {main && section !== 'appearance' && <div className="row-actions">
@@ -258,7 +258,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
         {view !== 'upcoming' && <SearchField value={query} onChange={setQuery} placeholder={view === 'tasks' ? 'Search tasks' : 'Search bots'} label="Search bots and scheduled tasks" />}
         <div className="page-actions">
           {view === 'tasks'
-            ? <Button variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, wingman, true)}> New task</Button>
+            ? <Button variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, orion, true)}> New task</Button>
             : <Button variant="primary" icon="plus" iconSize={16} onClick={onNew}> New bot</Button>}
         </div>
       </div>
@@ -270,7 +270,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
         : view === 'tasks' ? taskList()
         : shown.length ? <div className="rows">
           {shown.map(({ item }) => <ProfileRow key={item.id} bot={item} focused={target === item.id ? nonce : 0}
-            chat={botChatOf(list, item.id)} onChat={item.id === wingman.id ? onMain : onChat} onEdit={onEdit}
+            chat={botChatOf(list, item.id)} onChat={item.id === orion.id ? onMain : onChat} onEdit={onEdit}
             onTeach={onTeach} onAction={quietAct} />)}
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}

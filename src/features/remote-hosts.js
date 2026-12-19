@@ -52,11 +52,11 @@ const definitions = [
       clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os", "endpoint", "shell"] }, maxItems: 7, description: "Fields to reset to their defaults." } }, ["name"]),
   definition("host_remove", "Remove a host from the inventory, and its stored credential when no other host uses it.",
     { name: { type: "string" }, keep_facts: { type: "boolean", description: `Keep ${DATA_DIR_LABEL}/hosts/<name>/facts.json (default true).` } }, ["name"]),
-  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Wingman's commands in.",
+  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Orion's commands in.",
     { name: { type: "string" } }, ["name"]),
   definition("open_remote_desktop", "Request a live RDP panel for a saved Windows host in the active desktop chat. The user confirms the computer and signs in with Windows Security (CAC supported). Never request a PIN or credentials. Only the user sees or controls the desktop. Use run_remote separately for commands.",
     { name: { type: "string", description: "Inventory host name." }, port: { type: "integer", minimum: 1, maximum: 65535, description: "RDP port (default 3389)." } }, ["name"]),
-  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
+  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Orion's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
     { name: { type: "string" } }, ["name"]),
   definition("run_remote",
     `Run a command on inventory hosts and get a per-host result table (ok, exit code, had_errors, duration, output head/tail, error); the complete output of every host is saved at full_output_path. WinRM hosts run in the host's remoting endpoint (PowerShell 7 when it has one, else Windows PowerShell 5.1; each result names the endpoint and edition) through PSSessions cached in this chat's session (reused across calls, recreated when broken); ssh hosts run bash (Linux) or pwsh/powershell (Windows). Write PowerShell valid in both 5.1 and 7. The command is safety-checked like run_shell. Read-only hosts refuse anything not read-only; production hosts and more than ${FANOUT_ASK_THRESHOLD} hosts always ask the user.`,
@@ -149,7 +149,7 @@ function hostList(args = {}) {
 // refused in an unattended run.
 
 const PROTECTIONS = [["read_only", "read-only"], ["production", "production"]];
-// Where Wingman connects and as which account.
+// Where Orion connects and as which account.
 const CONNECTION_FIELDS = ["address", "transport", "port", "use_ssl", "auth", "credential_ref", "user"];
 const addressKey = (address) => String(address ?? "").toLowerCase().replace(/\.$/, "");
 const connectionValue = (host, field) => (field === "address" ? addressKey(host.address) : host[field] ?? null);
@@ -167,7 +167,7 @@ function updateChanges(args = {}) {
 function hostUpdateReasons(before, after) {
   const reasons = missingProtections(after, before).map((label) => `removes the ${label} protection of ${before.name}`);
   const changed = CONNECTION_FIELDS.filter((field) => connectionValue(before, field) !== connectionValue(after, field));
-  if (changed.length) reasons.push(`changes where Wingman connects for ${before.name}, or as which account (${changed.join(", ")})`);
+  if (changed.length) reasons.push(`changes where Orion connects for ${before.name}, or as which account (${changed.join(", ")})`);
   return reasons;
 }
 
@@ -194,7 +194,7 @@ function protectionAssessment(tool, host, reasons, headless) {
   if (!reasons.length) return null;
   if (headless) {
     return { blocked: { error: `Not executed: this ${tool} ${reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one to ask. `
-      + "Do not work around it; tell the user so they can do it in an interactive Wingman chat.", not_executed: true } };
+      + "Do not work around it; tell the user so they can do it in an interactive Orion chat.", not_executed: true } };
   }
   return { findings: [], policy: { reasons },
     targets: { count: 1, hosts: [{ name: host.name, transport: host.transport, production: host.production, read_only: host.read_only }], reasons } };
@@ -291,8 +291,8 @@ async function openRemoteDesktop(args = {}, { ui, signal, headless, subagent, ch
 async function hostCredentialSet(args = {}, { signal, ui, headless, prompt = (show) => show() } = {}) {
   const host = getHost(args.name);
   if (!host) return { error: `No host named ${args.name}. Add it with host_add first.` };
-  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Wingman never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
-  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Wingman session.", not_executed: true };
+  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Orion never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
+  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Orion session.", not_executed: true };
   const ref = host.credential_ref ?? `host-${host.name.replace(/_/g, "-")}`.slice(0, 64);
   // In the chat's prompt queue, with the request's deadline held meanwhile.
   const answer = await prompt(() => ui.requestCredential({ host: host.name, address: host.address, signal }), { signal });

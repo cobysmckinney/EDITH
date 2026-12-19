@@ -7,7 +7,7 @@ import { MAIN_BOT } from './bot-appearance.js';
 import { filterByWords } from './search-view.js';
 import { LogoMark } from './Logo.jsx';
 import { relativeTime, waitingOnUser } from './chat-store.js';
-import { wingman, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
+import { orion, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
 import { Button, SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { BOT_LINKS, navLayout } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
@@ -90,7 +90,7 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = wingman, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
   onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const hide = useRef(null);
   const [query, setQuery] = useState('');

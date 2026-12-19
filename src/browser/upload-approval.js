@@ -26,8 +26,8 @@ export function uploadApprovalText(files, target) {
 
 export function uploadEffect(args, site) {
   const count = args.files.length;
-  return { kind: "share", what: `Send ${fileCount(count)} from this computer to the site`, where: site || "A page in Wingman's browser",
-    count, undo: "Cannot be undone from Wingman: the site receives it", undoable: "no" };
+  return { kind: "share", what: `Send ${fileCount(count)} from this computer to the site`, where: site || "A page in Orion's browser",
+    count, undo: "Cannot be undone from Orion: the site receives it", undoable: "no" };
 }
 
 // A finding makes the card keep the exact request (the paths) in view beside

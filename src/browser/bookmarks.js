@@ -1,4 +1,4 @@
-// Bookmarks of Wingman's browser: pages the user or Wingman saved for later.
+// Bookmarks of Orion's browser: pages the user or Orion saved for later.
 // They are kept in one small file, ~/.edith/bookmarks.json, apart from the
 // browser's profile: "Clear browsing data" leaves them, and the file holds
 // only addresses, titles, notes and folders, never cookies or anything from
@@ -92,7 +92,7 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
   const newBookmark = (number, url, { title, note, folder, by }) => ({ id: `b${number}`, url, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(url),
     note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), folder: folderName(folder), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() });
 
-  // Another Wingman process may have written the file: every change starts
+  // Another Orion process may have written the file: every change starts
   // from what is on disk now.
   const refresh = () => { state = listOf(file.read()); return state; };
   const current = () => state ?? refresh();
@@ -136,7 +136,7 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
         out.value = { bookmark: { ...changed }, updated: true };
         return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
       }
-      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
+      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Orion keeps. Remove one first.`);
       const bookmark = newBookmark(list.nextId, key, { title, note, folder, by });
       out.value = { bookmark: { ...bookmark }, updated: false };
       return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };

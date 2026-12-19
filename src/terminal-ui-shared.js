@@ -111,7 +111,7 @@ export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUna
 //   What   Delete "old" and everything in it
 //   Where  C:\Users\alex
 //   Undo   Cannot be undone: deleted files skip the Recycle Bin
-//   Why    "You asked to clear it out." (Wingman's own explanation)
+//   Why    "You asked to clear it out." (Orion's own explanation)
 // "" without an effect.
 export function effectText(effect, reason) {
   const lines = effectLines(effect, reason);
@@ -217,7 +217,7 @@ function windowsBatchFile(command, env) {
 // which editor opens, and suspend(callback) runs the editor with the
 // terminal released.
 export async function editGuidanceExternally(text, save, { out, info = out, suspend = async (callback) => callback() }) {
-  const tmp = join(tmpdir(), `wingman-agents-${process.pid}-${randomUUID()}.md`);
+  const tmp = join(tmpdir(), `orion-agents-${process.pid}-${randomUUID()}.md`);
   try { writeFileSync(tmp, text, "utf8"); } catch (err) {
     out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
     return null;

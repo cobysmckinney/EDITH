@@ -81,7 +81,7 @@ test("on beta, an expired manifest of one channel leaves the other channel's rel
   // Only expiry and absence are tolerated: a manifest that is not signed by
   // the release key still stops the check.
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
-  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the Wingman release key/);
+  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the Orion release key/);
 });
 
 // A complete release on disk under versions/<commit>.

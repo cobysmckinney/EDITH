@@ -42,7 +42,7 @@ const definitions = [
       description: { type: "string", maxLength: 2000, description: "What the script does; the first line becomes the help synopsis." },
       tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Short lowercase tags, e.g. [\"ad\", \"users\"]." },
       overwrite: { type: "boolean", description: "Save as the next version of an existing script." },
-      origin: { type: "string", enum: SHOWN_SCRIPT_ORIGINS, description: "Who wrote it: user, wingman (default) or learned." },
+      origin: { type: "string", enum: SHOWN_SCRIPT_ORIGINS, description: "Who wrote it: user, orion (default) or learned." },
     }, ["name", "description"]),
   definition("script_list",
     "List saved scripts in the script library, optionally filtered by words or a tag: name, description, tags, version, parameters, "
@@ -103,7 +103,7 @@ function formatScriptApproval(tool, color) {
   }
   if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
   if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
-  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside Wingman after it was saved")));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside Orion after it was saved")));
   return lines.join("\n");
 }
 
@@ -329,7 +329,7 @@ async function handleRun(args = {}, context = {}) {
   } catch { /* the run itself is what matters */ }
   return {
     script: plan.name, version: plan.meta.version, parameters: plan.values, ok, ...rest,
-    ...(plan.modified ? { warning: "script.ps1 was changed outside Wingman after it was saved; save it again with script_save to record the change." } : {}),
+    ...(plan.modified ? { warning: "script.ps1 was changed outside Orion after it was saved; save it again with script_save to record the change." } : {}),
     ...(stats ? { stats } : {}),
   };
 }

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 const warningList = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 
@@ -18,7 +18,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [settingsError, setSettingsError] = useState('');
   const [pendingSettings, setPendingSettings] = useState([]);
   const [settingsTab, setSettingsTab] = useState('general');
-  // Problems in the settings file (#756): from the settings Wingman read
+  // Problems in the settings file (#756): from the settings Orion read
   // last, or from a chat's request that found them. The sidebar marks Settings.
   const [configWarnings, setConfigWarnings] = useState([]);
   const receiveSettings = useCallback(view => { setSettings(view); setConfigWarnings(warningList(view?.configWarnings)); }, []);
@@ -33,7 +33,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   // navigate(place) opens a place in the main area (useWorkspaceLayout).
   // navigate('settings', tab) opens a Settings tab; without one, the last
   // tab shown. Until setup is done Settings opens on Models (providers).
-  // Usage, a page before Wingman 27, is Settings, Usage; Schedule is the
+  // Usage, a page before Orion 27, is Settings, Usage; Schedule is the
   // Bots page's Upcoming view.
   const navigate = useCallback(async (requested, requestedTab) => {
     if (requested === SCHEDULE_PLACE) { showBots(null, 'upcoming'); return; }

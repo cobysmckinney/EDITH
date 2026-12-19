@@ -5,7 +5,7 @@ import { PanelHead } from './PanelHead.jsx';
 import { useStage } from './use-stage.js';
 import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 const SAVED_NOTICE_MS = 5000;
 
 // A card for an artifact in the conversation: opens it in the panel. People
@@ -106,7 +106,7 @@ function FileView({ chatId, artifact, onOpenLink, onError }) {
     {saved && <p className="artifact-note" role="status">{saved}</p>}
     {link && <div className="artifact-link hstack" role="status">
       <span className="artifact-link-text vstack">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url truncate">{link.shown}</span></span>
-      <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Wingman's browser</Button>
+      <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Orion's browser</Button>
       <CloseButton label="Dismiss" onClick={dismissLink} />
     </div>}
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>

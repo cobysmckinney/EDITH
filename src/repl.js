@@ -15,7 +15,7 @@ import {
 
 const ROLE_COLORS = {
   YOU: "bold",
-  WINGMAN: "cyan",
+  ORION: "cyan",
   ERROR: "red",
   CANCELLED: "red",
   SYSTEM: "yellow",
@@ -184,7 +184,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   }
 
   // A line still being typed when a fresh prompt opens is not its answer
-  // either: Enter queues it like any line entered while Wingman works, and
+  // either: Enter queues it like any line entered while Orion works, and
   // only then does the prompt read. Resolves false when that wait is cancelled.
   const hasDraft = () => interactive && Boolean(rl.line || pastedLines.length);
   async function settleDraft(signal) {
@@ -257,7 +257,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // A second Ctrl+C while a stop is still in progress quits: cancellation
     // can hang in a tool or request that ignores it.
     if (busy && phase === "Stopping") {
-      out(color.yellow("  Still stopping; quitting Wingman."));
+      out(color.yellow("  Still stopping; quitting Orion."));
       try { ui.onExit(); } catch {}
       return;
     }
@@ -507,7 +507,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
       const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
-      // What, Where, Undo and Why first, when Wingman can say them; then the request itself.
+      // What, Where, Undo and Why first, when Orion can say them; then the request itself.
       const effect = approval.effect ? `${terminalText(approval.effect)}\n\n` : "";
       out(`\n${heading}\n${effect}${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
       if (approval.always) out(color.dim(`  a = always: ${approval.alwaysText}`));
@@ -542,7 +542,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // an empty line leaves it unanswered. Resolves the answer or null.
     async askUser({ question, options = [], signal } = {}) {
       if (signal?.aborted) return null;
-      out(`\n${color.bold("Wingman asks:")} ${terminalText(question)}`);
+      out(`\n${color.bold("Orion asks:")} ${terminalText(question)}`);
       options.forEach((option, index) => out(`  ${index + 1}. ${terminalText(option)}`));
       if (hasDraft() && !await settleDraft(signal)) return null;
       const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",

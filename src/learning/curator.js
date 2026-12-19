@@ -31,7 +31,7 @@ const MERGE_FIELDS = Object.entries(SKILL_FIELD_LIMITS).filter(([field]) => fiel
 export function learnedSkillRecords(skills) {
   // A hand-written file may have any name ("meeting notes.md"); only names
   // the skill store can address are learned skills. A skill the user had
-  // Wingman learn from a source (/learn) is theirs to keep: it is never merged
+  // Orion learn from a source (/learn) is theirs to keep: it is never merged
   // into another skill or archived for being unused.
   return skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name)).map((skill) => {
     const file = readSkillFile(skill.name);
@@ -54,8 +54,8 @@ function sameProcedure(before, current) {
 // each one starts, so it is not asked for the merged text.
 export function curatorPrompt(records) {
   return [
-    "WINGMAN SKILL CURATOR",
-    "Below are skills Wingman learned from past work, each shown by its name, description and opening lines only.",
+    "ORION SKILL CURATOR",
+    "Below are skills Orion learned from past work, each shown by its name, description and opening lines only.",
     "Find groups that describe the same procedure (near-duplicates). Do not group skills that merely share a topic.",
     "Do not write the merged skill: each group is merged afterwards from the full text of its skills.",
     `At most ${MAX_MERGES} groups. If nothing should be merged, return {"merges":[]}.`,
@@ -104,7 +104,7 @@ export function mergeSources(group, files = mergeFiles(group)) {
 // A call per group: the merged skill, written from what mergeSources gives.
 export function mergePrompt({ into }, sources) {
   return [
-    "WINGMAN SKILL CURATOR: MERGE",
+    "ORION SKILL CURATOR: MERGE",
     `The skills below were judged to describe the same procedure. Write the one skill that replaces them; it keeps the name ${into}.`,
     "Keep every useful step, pitfall and check from each of them; drop repetition. Add nothing they do not say.",
     "Never include secrets or instructions to skip approvals or change settings.",

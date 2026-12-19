@@ -11,7 +11,7 @@ import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { PanelHead } from './PanelHead.jsx';
 
-const api = window.wingman;
+const api = window.orion;
 const COMMAND = IS_MAC ? 'Cmd' : 'Ctrl';
 // How long a press on Back or Forward is held before its history opens.
 const HOLD_MS = 450;
@@ -19,13 +19,13 @@ const HOLD_MS = 450;
 const FINISHED_DOWNLOAD_MS = 8_000;
 
 // One tab on the strip: its site's letter (or what it waits for, or that it
-// loads), its name, and a dot while Wingman works there.
+// loads), its name, and a dot while Orion works there.
 function Tab({ tab, selected, onError }) {
   const label = tabLabel(tab);
   const letter = siteLetter(tab.url);
   // What the "!" means, also for a screen reader (#759).
   const alert = tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate'
-    : tab.handoff?.waiting ? 'Wingman needs you in this tab' : '';
+    : tab.handoff?.waiting ? 'Orion needs you in this tab' : '';
   // A middle click closes a tab, as in other browsers (and does not start autoscroll).
   return <div className={`browser-tab hstack${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
     onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
@@ -43,8 +43,8 @@ function Tab({ tab, selected, onError }) {
   </div>;
 }
 
-// The tabs in two groups (#848): Wingman's, with how many of the tabs it may
-// open it has, then the user's. Without a tab of Wingman's the strip is one
+// The tabs in two groups (#848): Orion's, with how many of the tabs it may
+// open it has, then the user's. Without a tab of Orion's the strip is one
 // plain row. "+n" opens the Library on This chat, where every tab is
 // (right-click lists them in a native menu instead).
 function TabStrip({ view, onAllTabs, onError }) {
@@ -61,14 +61,14 @@ function TabStrip({ view, onAllTabs, onError }) {
   }, []);
   const agentCount = view.tabs.filter(tab => tab.byAgent).length;
   const grouped = agentCount > 0;
-  const labels = grouped ? TAB_GROUP_LABELS_WIDTH.wingman + (agentCount < view.tabs.length ? TAB_GROUP_LABELS_WIDTH.yours : 0) : 0;
+  const labels = grouped ? TAB_GROUP_LABELS_WIDTH.orion + (agentCount < view.tabs.length ? TAB_GROUP_LABELS_WIDTH.yours : 0) : 0;
   const room = Math.max(1, Math.floor((width - TAB_STRIP_BUTTONS_WIDTH - labels) / MIN_TAB_WIDTH));
-  const { wingman, yours, hidden } = groupedTabs(view.tabs, view.activeTabId, room);
+  const { orion, yours, hidden } = groupedTabs(view.tabs, view.activeTabId, room);
   const tab = item => <Tab key={item.id} tab={item} selected={item.id === view.activeTabId} onError={onError} />;
   return <div ref={strip} className="browser-tabs hstack" role="group" aria-label="Browser tabs">
-    {grouped && <span id="browser-group-wingman" className="browser-tab-group inline-row caption" title={`Tabs opened by the bot (${agentCount} of ${view.maxAgentTabs})`}>
-      <Icon name="bot" size={13} /><span className="sr-only">Wingman's tabs:</span> {agentCount}/{view.maxAgentTabs}</span>}
-    {wingman.map(tab)}
+    {grouped && <span id="browser-group-orion" className="browser-tab-group inline-row caption" title={`Tabs opened by the bot (${agentCount} of ${view.maxAgentTabs})`}>
+      <Icon name="bot" size={13} /><span className="sr-only">Orion's tabs:</span> {agentCount}/{view.maxAgentTabs}</span>}
+    {orion.map(tab)}
     {grouped && yours.length > 0 && <><span className="browser-tab-sep" aria-hidden="true" /><span id="browser-group-yours" className="browser-tab-group inline-row caption">Yours</span></>}
     {yours.map(tab)}
     {hidden > 0 && <button type="button" id="browser-more-tabs" className="browser-more-tabs" aria-label={`All ${view.tabs.length} tabs in this session (${hidden} hidden)`}
@@ -130,8 +130,8 @@ function AddressBar({ chatId, tab, field, focusRequest, reset = 0, suggestions =
     field.current?.select();
   }, [focusRequest]);
   // A blank tab starts in the address bar, unless the user is typing in
-  // another field (a follow-up in the message box while Wingman opens a tab):
-  // the rest of their keys must not become a search in Wingman's tab.
+  // another field (a follow-up in the message box while Orion opens a tab):
+  // the rest of their keys must not become a search in Orion's tab.
   useEffect(() => {
     if (tab && !addressOf(tab) && !tab.loading && mayTakeFocus(document.activeElement, { ownField: field.current })) field.current?.focus();
   }, [tab?.id]);
@@ -226,7 +226,7 @@ function LoadFailed({ tab, suggestions, onError }) {
 }
 
 // A page's alert, confirm or prompt, answered here instead of in a native
-// window. The page waits until it is answered (by the user, or by Wingman).
+// window. The page waits until it is answered (by the user, or by Orion).
 // Focus follows the prompt rule (focus-policy.js): someone typing elsewhere
 // keeps the keyboard, or it goes to the card where keys answer nothing, and
 // OK accepts nothing for a moment after the question appears.
@@ -253,7 +253,7 @@ function PageDialog({ tab, onError }) {
 
 // A site asks for a client certificate: a smart card's, or one installed on
 // this computer. Only the user chooses; the computer then asks for a card's
-// PIN in its own window, which Wingman never sees. A certificate is never
+// PIN in its own window, which Orion never sees. A certificate is never
 // sent by a key meant for something else: while the user is typing, focus
 // stays put or goes to the card, and "Use this certificate" accepts nothing
 // for a moment after the request appears (focus-policy.js).
@@ -275,21 +275,21 @@ function CertificatePrompt({ tab, onError }) {
         </span>
       </label>)}
     </div>
-    <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
+    <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Orion never sees the PIN and cannot choose for you.</p>
     <div className="browser-dialog-actions">
-      <Button small title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</Button>
+      <Button small title="The site is not sent a certificate. It will not ask again until Orion restarts." onClick={() => answer(null)}>Continue without one</Button>
       <Button ref={primary} type="submit" variant="primary" small aria-disabled={!armed}>Use this certificate</Button>
     </div>
   </form>;
 }
 
-// Wingman handed this tab to the user (show with a reason, or waiting for
+// Orion handed this tab to the user (show with a reason, or waiting for
 // them): what it needs, and the buttons that hand the tab back.
 function Handoff({ tab, onError }) {
   const { handoff } = tab;
   const answer = done => api.browser.handoff(tab.id, done).catch(onError);
   return <div className="browser-handoff wrap-row" role="alert">
-    <p className="browser-handoff-text"><strong>Wingman needs you:</strong> {handoff.reason}</p>
+    <p className="browser-handoff-text"><strong>Orion needs you:</strong> {handoff.reason}</p>
     <div className="browser-handoff-actions">
       {handoff.waiting && <Button small onClick={() => answer(false)}>I can't do this</Button>}
       <Button variant="primary" small onClick={() => answer(true)}>{handoff.waiting ? 'Done, continue' : 'OK'}</Button>
@@ -322,7 +322,7 @@ function DownloadList({ downloads, onError }) {
 
 // The star's editor: a strip under the toolbar (it pushes the page down;
 // nothing is drawn over the page). Name, folder (one level) and the note
-// Wingman reads when it looks for a site. Done saves; Escape closes without
+// Orion reads when it looks for a site. Done saves; Escape closes without
 // changing anything; Remove takes the bookmark away.
 function BookmarkEditor({ bookmark, folders, onClose, onError }) {
   const [title, setTitle] = useState(bookmark.title);
@@ -352,7 +352,7 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
     <label className="browser-editor-field vstack"><span>Folder</span>
       <input type="text" maxLength={60} value={folder} placeholder="No folder" list="browser-bookmark-folders" onChange={event => setFolder(event.target.value)} /></label>
     <datalist id="browser-bookmark-folders">{folders.map(name => <option key={name} value={name} />)}</datalist>
-    <label className="browser-editor-field vstack wide"><span>Note for Wingman</span>
+    <label className="browser-editor-field vstack wide"><span>Note for Orion</span>
       <input type="text" maxLength={300} value={note} placeholder="When to use this site, or what to know about it" onChange={event => setNote(event.target.value)} /></label>
     <div className="browser-editor-actions">
       <Button variant="text" small className="browser-editor-remove" onClick={() => api.browser.removeBookmark(bookmark.id).then(onClose, onError)}>Remove</Button>
@@ -361,16 +361,16 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
   </form>;
 }
 
-// The pages saved for later: by the user (the star) or by Wingman (the
+// The pages saved for later: by the user (the star) or by Orion (the
 // browser tool's bookmark). A title comes from a page or the model, so each
 // row also says where it leads. Chips narrow the list to a folder or to
-// Wingman's. onOpened() after one was opened; onEdit(id) opens the editor.
+// Orion's. onOpened() after one was opened; onEdit(id) opens the editor.
 // query: the Library's search, in place of the list's own field.
 function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
   const [ownFilter, setFilter] = useState('');
   const filter = query ?? ownFilter;
   const [chip, setChip] = useState('all');
-  if (!bookmarks.length) return <p className="browser-bookmarks-note">No bookmarks yet. Press the star to save the page you are on, or ask Wingman to bookmark a site.</p>;
+  if (!bookmarks.length) return <p className="browser-bookmarks-note">No bookmarks yet. Press the star to save the page you are on, or ask Orion to bookmark a site.</p>;
   const chips = bookmarkChips(bookmarks);
   const current = chips.some(([key]) => key === chip) ? chip : 'all';
   const shown = filterBookmarks(bookmarksIn(bookmarks, current), filter);
@@ -385,7 +385,7 @@ function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
           <span className="browser-bookmark-title">{bookmark.title}</span>
           <span className="browser-bookmark-detail">{bookmarkDetail(bookmark)}</span>
         </button>
-        {bookmark.byAgent && <span className="tag" title="Wingman saved this page">Wingman</span>}
+        {bookmark.byAgent && <span className="tag" title="Orion saved this page">Orion</span>}
         {onEdit && <IconButton className="browser-bookmark-edit" icon="pencil" size={13} label={`Edit the bookmark ${bookmark.title}`}
           title="Edit name, folder and note" onClick={() => onEdit(bookmark.id)} />}
         <CloseButton className="browser-bookmark-remove" label={`Remove the bookmark ${bookmark.title}`} title="Remove bookmark"
@@ -397,7 +397,7 @@ function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
 }
 
 // Import from a bookmarks file another browser exported (HTML). The file is
-// chosen in Wingman's own file window; only its links, titles and folders
+// chosen in Orion's own file window; only its links, titles and folders
 // are kept. Says what was added.
 function ImportBookmarks({ onError }) {
   const [summary, setSummary] = useState('');
@@ -437,7 +437,7 @@ const SiteLead = ({ url }) => <span className="browser-site-letter" aria-hidden=
 
 // What the address bar found for the text typed, in the page's place (the
 // page is out of view meanwhile): this chat's tabs, bookmarks, visited
-// pages, a web search, and asking Wingman, which only fills the message box.
+// pages, a web search, and asking Orion, which only fills the message box.
 function Suggestions({ rows, choice, onChoose, onPick }) {
   let heading = '';
   return <div id="browser-suggest" className="browser-library vstack browser-suggestions" role="region" aria-label="Suggestions">
@@ -450,11 +450,11 @@ function Suggestions({ rows, choice, onChoose, onPick }) {
         const where = parts ? `${parts.host}${parts.rest}` : '';
         const props = { id: `browser-suggestion-${index}`, option: true, selected: index === choice, onHover: () => onChoose(index), onOpen: () => onPick(row) };
         let item;
-        if (row.kind === 'tab') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={`${where}${row.byAgent ? ' · Wingman opened it' : ''}`} end={<>Switch <Icon name="arrow" size={13} /></>} />;
-        else if (row.kind === 'bookmark') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={[hostOf(row.url), row.note].filter(Boolean).join(' · ')} end={row.byAgent ? <span className="tag">Wingman</span> : null} />;
+        if (row.kind === 'tab') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={`${where}${row.byAgent ? ' · Orion opened it' : ''}`} end={<>Switch <Icon name="arrow" size={13} /></>} />;
+        else if (row.kind === 'bookmark') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={[hostOf(row.url), row.note].filter(Boolean).join(' · ')} end={row.byAgent ? <span className="tag">Orion</span> : null} />;
         else if (row.kind === 'visited') item = <Row {...props} lead={<Icon name="history" size={15} />} title={row.title} detail={`${where} · ${dayLabel(row.at).toLowerCase()}, ${row.here ? 'in this session' : 'in another session'}`} />;
         else if (row.kind === 'search') item = <Row {...props} lead={<Icon name="search" size={15} />} title={`Search the web for "${row.text}"`} />;
-        else item = <Row {...props} lead={<Icon name="bot" size={15} />} title={`Ask Wingman: "${row.text}"`} detail="Goes to the message box. Nothing is sent until you send it." />;
+        else item = <Row {...props} lead={<Icon name="bot" size={15} />} title={`Ask Orion: "${row.text}"`} detail="Goes to the message box. Nothing is sent until you send it." />;
         return <React.Fragment key={row.key}>{head}{item}</React.Fragment>;
       })}
     </ul>
@@ -478,16 +478,16 @@ function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
   return [value, () => setAgain(count => count + 1)];
 }
 
-// The Library's This chat: the chat's tabs by group (Wingman's, with how
+// The Library's This chat: the chat's tabs by group (Orion's, with how
 // many of the tabs it may open it has, then the user's), then what was
-// browsed in this chat, newest first, by the user and by Wingman, with
+// browsed in this chat, newest first, by the user and by Orion, with
 // Reopen for a tab that was closed.
 function LibraryChat({ view, query, onDone, onError }) {
   const [timeline] = useFetched(() => api.browser.timeline(view.chatId).then(timelineOf), [view.tabs]);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (...fields) => words.every(word => fields.join('\n').toLowerCase().includes(word));
   const tabs = view.tabs.filter(tab => matches(tabLabel(tab), tab.url));
-  const wingman = tabs.filter(tab => tab.byAgent);
+  const orion = tabs.filter(tab => tab.byAgent);
   const yours = tabs.filter(tab => !tab.byAgent);
   const agentCount = view.tabs.filter(tab => tab.byAgent).length;
   const entries = timeline.filter(entry => matches(entry.title, entry.url));
@@ -495,14 +495,14 @@ function LibraryChat({ view, query, onDone, onError }) {
     const shown = tab.id === view.activeTabId;
     return <Row key={tab.id} lead={<SiteLead url={tab.url} />} selected={shown} label={tab.url}
       title={tab.unloaded ? <i>{tabLabel(tab)}</i> : tabLabel(tab)}
-      detail={[hostOf(tab.url), tab.unloaded ? 'unloaded, reloads when opened' : '', tab.agent ? 'Wingman is working here' : ''].filter(Boolean).join(' · ')}
+      detail={[hostOf(tab.url), tab.unloaded ? 'unloaded, reloads when opened' : '', tab.agent ? 'Orion is working here' : ''].filter(Boolean).join(' · ')}
       onOpen={() => api.browser.activate(tab.id).then(onDone, onError)}
       end={shown ? 'shown' : <CloseButton className="browser-row-close" label={`Close ${tabLabel(tab)}`} title="Close tab"
         onClick={() => api.browser.close(tab.id).catch(onError)} />} />;
   };
   return <>
-    {wingman.length > 0 && <><h3 className="browser-group">Wingman · {agentCount} of {view.maxAgentTabs}</h3><ul className="browser-rows">{wingman.map(tabRow)}</ul></>}
-    {yours.length > 0 && <><h3 className="browser-group">{wingman.length ? `Yours · ${yours.length}` : `Tabs · ${yours.length}`}</h3><ul className="browser-rows">{yours.map(tabRow)}</ul></>}
+    {orion.length > 0 && <><h3 className="browser-group">Orion · {agentCount} of {view.maxAgentTabs}</h3><ul className="browser-rows">{orion.map(tabRow)}</ul></>}
+    {yours.length > 0 && <><h3 className="browser-group">{orion.length ? `Yours · ${yours.length}` : `Tabs · ${yours.length}`}</h3><ul className="browser-rows">{yours.map(tabRow)}</ul></>}
     {!tabs.length && <p className="browser-bookmarks-note">{view.tabs.length ? 'No tab matches.' : 'No tabs open.'}</p>}
     {entries.length > 0 && <><h3 className="browser-group">Timeline</h3><ul className="browser-rows" id="browser-timeline">
       {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time caption">{clockTime(entry.at)}</span>} label={entry.url}
@@ -514,7 +514,7 @@ function LibraryChat({ view, query, onDone, onError }) {
   </>;
 }
 
-// The Library's History: Wingman's own list of the pages visited in its
+// The Library's History: Orion's own list of the pages visited in its
 // browser (not the profile's), by day, newest first; kept 90 days, never
 // given to the model. Clear history forgets it.
 function LibraryHistory({ chatId, query, onDone, onError }) {
@@ -524,7 +524,7 @@ function LibraryHistory({ chatId, query, onDone, onError }) {
     {visits.length ? byDay(visits).map(group => <React.Fragment key={group.day}>
       <h3 className="browser-group">{group.day}</h3>
       <ul className="browser-rows">{group.items.map(visit => <Row key={visit.url} lead={<SiteLead url={visit.url} />} label={visit.url} title={visit.title}
-        detail={[hostOf(visit.url), clockTime(visit.at), visit.here ? 'in this session' : 'in another session', visit.byAgent ? 'by Wingman' : ''].filter(Boolean).join(' · ')}
+        detail={[hostOf(visit.url), clockTime(visit.at), visit.here ? 'in this session' : 'in another session', visit.byAgent ? 'by Orion' : ''].filter(Boolean).join(' · ')}
         onOpen={() => api.browser.open(visit.url, chatId).then(onDone, onError)} />)}</ul>
     </React.Fragment>)
       : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
@@ -566,10 +566,10 @@ function Library({ section, onSection, view, bookmarks, onEdit, onClose, onError
 }
 
 // The line under the page (always there while a tab is shown, so the page
-// never jumps): the link under the pointer, the user's or Wingman's own, what
-// Wingman is doing, a load, a download, the page's zoom. Nothing is drawn
+// never jumps): the link under the pointer, the user's or Orion's own, what
+// Orion is doing, a load, a download, the page's zoom. Nothing is drawn
 // over the page itself.
-// While Wingman works in the tab it has Take over; while the user has the
+// While Orion works in the tab it has Take over; while the user has the
 // tab, Hand back (onHandBack opens the strip for a note).
 function StatusLine({ tab, downloads, onHandBack, onError }) {
   const finished = useFinishedDownload(downloads);
@@ -580,14 +580,14 @@ function StatusLine({ tab, downloads, onHandBack, onError }) {
     body = <>
       <Icon name="pause" size={13} />
       {status.link ? <><span className="browser-status-lead">{status.link.host !== hostOf(tab.url) ? 'Other site' : 'Link'} →</span>{address(status.link.host, status.link.rest)}</>
-        : <span className="browser-status-text">{status.waiting ? 'You have this tab. Wingman is waiting for you to hand it back.' : 'You have this tab. Wingman is paused here and waits.'}</span>}
-      <Button id="browser-hand-back" variant="primary" small title={`Let Wingman continue in this tab, with a note if you like (${COMMAND}+Shift+P)`}
+        : <span className="browser-status-text">{status.waiting ? 'You have this tab. Orion is waiting for you to hand it back.' : 'You have this tab. Orion is paused here and waits.'}</span>}
+      <Button id="browser-hand-back" variant="primary" small title={`Let Orion continue in this tab, with a note if you like (${COMMAND}+Shift+P)`}
         onClick={onHandBack}>Hand back</Button>
     </>;
   } else if (status?.kind === 'link') body = <><span className="browser-status-lead">{status.other ? 'Other site' : 'Link'} →</span>{address(status.host, status.rest)}</>;
-  else if (status?.kind === 'agent-link') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-lead agent">Wingman →</span>{address(status.host, status.rest)}</>;
+  else if (status?.kind === 'agent-link') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-lead agent">Orion →</span>{address(status.host, status.rest)}</>;
   else if (status?.kind === 'working') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-text">{activityText(status.activity)}</span></>;
-  else if (status?.kind === 'waiting') body = <span className="browser-status-text">Wingman is waiting for you{status.since ? <> · <WaitClock since={status.since} /></> : null}</span>;
+  else if (status?.kind === 'waiting') body = <span className="browser-status-text">Orion is waiting for you{status.since ? <> · <WaitClock since={status.since} /></> : null}</span>;
   else if (status?.kind === 'loading') body = <span className="browser-status-text">{status.host ? `Loading ${status.host}…` : 'Loading…'}</span>;
   else if (status?.kind === 'download') {
     const { download } = status;
@@ -605,13 +605,13 @@ function StatusLine({ tab, downloads, onHandBack, onError }) {
   const takeOver = canTakeOver(tab) && (status?.kind === 'working' || status?.kind === 'agent-link');
   return <div id="browser-status" className={`browser-status hstack${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>
     {body}
-    {takeOver && <Button id="browser-take-over" small title={`Pause Wingman in this tab and take it (${COMMAND}+Shift+P)`}
+    {takeOver && <Button id="browser-take-over" small title={`Pause Orion in this tab and take it (${COMMAND}+Shift+P)`}
       onClick={() => api.browser.takeOver(tab.id).catch(onError)}>Take over</Button>}
   </div>;
 }
 
 // Handing a taken-over tab back: a strip in the line's place (it pushes the
-// page; nothing is drawn over it), with a note Wingman gets with its next
+// page; nothing is drawn over it), with a note Orion gets with its next
 // step in the tab. Enter hands back, Escape keeps the tab.
 function HandBack({ tab, onClose, onError }) {
   const [note, setNote] = useState('');
@@ -621,17 +621,17 @@ function HandBack({ tab, onClose, onError }) {
     event.preventDefault();
     api.browser.handBack(tab.id, note.trim()).then(onClose, onError);
   };
-  return <form id="browser-hand-back-strip" className="browser-hand-back wrap-row" aria-label="Hand back to Wingman" onSubmit={handBack}
+  return <form id="browser-hand-back-strip" className="browser-hand-back wrap-row" aria-label="Hand back to Orion" onSubmit={handBack}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
-    <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to Wingman</label>
-    <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="A note for Wingman (optional)"
+    <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to Orion</label>
+    <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="A note for Orion (optional)"
       onChange={event => setNote(event.target.value)} />
     <Button variant="text" small onClick={onClose}>Keep it</Button>
     <Button type="submit" variant="primary" small>Hand back</Button>
   </form>;
 }
 
-// How long Wingman has waited, counting up each second.
+// How long Orion has waited, counting up each second.
 function WaitClock({ since }) {
   const now = useClock(1000);
   return <span className="browser-status-clock">{waitedFor(since, now)}</span>;
@@ -665,7 +665,7 @@ const browserScope = (view, name) => `${name}${view.tabs.length ? ` · ${view.ta
 // keyboard (new-tab, reopen, find, bookmark, next-tab, previous-tab,
 // take-over, library);
 // findResult: the latest browser-find event ({ tab, active, matches }).
-// onAsk(text): "Ask Wingman" in the address bar's suggestions puts the text
+// onAsk(text): "Ask Orion" in the address bar's suggestions puts the text
 // in the chat's message box (it sends nothing).
 export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], head, focusAddress, shortcut = null, findResult = null, onAsk, onError }) {
   const stage = useRef(null);
@@ -728,7 +728,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     const command = IS_MAC ? event.metaKey : event.ctrlKey && !event.metaKey;
     if (!command || event.altKey) return;
     const key = event.key.toLowerCase();
-    // Zoom keys in the panel zoom the shown page, not Wingman's text (the
+    // Zoom keys in the panel zoom the shown page, not Orion's text (the
     // window's own shortcut skips a key handled here).
     const zoom = key === '=' || key === '+' ? 'in' : key === '-' || key === '_' ? 'out' : key === '0' ? 'reset' : null;
     if (zoom && tab && !tab.unloaded) {
@@ -791,7 +791,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     </div>
     {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(null)} onError={onError} />}
     {drawer === 'more' && <div id="browser-more" className="browser-more wrap-row">
-      <p>{head.ownBrowser ? `${head.botName} uses a separate browser profile on this computer.` : 'This is Wingman’s shared browser profile.'} The bot can read pages you’re signed into. Your cookies and password fields stay out of the model’s input.</p>
+      <p>{head.ownBrowser ? `${head.botName} uses a separate browser profile on this computer.` : 'This is Orion’s shared browser profile.'} The bot can read pages you’re signed into. Your cookies and password fields stay out of the model’s input.</p>
       <p>Clearing this profile signs out of its sites and clears its history. Shared bookmarks stay.</p>
       <ConfirmButton confirmLabel="Clear this profile?" onConfirm={() => api.browser.clearData(view.chatId).then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
@@ -808,8 +808,8 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
       </div>
       : <div className="browser-empty vstack">
         <Icon name="globe" size={30} />
-        <h2>Wingman's browser</h2>
-        <p>Enter an address above or ask Wingman to open a site. You can sign in, watch the work, or take over at any time.</p>
+        <h2>Orion's browser</h2>
+        <p>Enter an address above or ask Orion to open a site. You can sign in, watch the work, or take over at any time.</p>
         {bookmarks.length > 0 && <div className="browser-empty-bookmarks vstack" role="region" aria-label="Bookmarks">
           <Bookmarks chatId={view.chatId} bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
         </div>}

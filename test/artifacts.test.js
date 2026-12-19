@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { EventEmitter } from "node:events";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-artifacts-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-artifacts-"));
 const originalEnv = { ...process.env };
 process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {
@@ -199,7 +199,7 @@ test("a deck is written as a clean package, and its preview reads back what was 
   const zip = zipParts(written.bytes, () => {});
   assert.equal(zip.names.some((name) => name.endsWith("/")), false);
   assert.equal(Object.values((await JSZip.loadAsync(written.bytes)).files).some((entry) => entry.dir), false);
-  assert.match(zip.read("docProps/core.xml"), /<dc:creator>Wingman<\/dc:creator>/);
+  assert.match(zip.read("docProps/core.xml"), /<dc:creator>Orion<\/dc:creator>/);
 
   const preview = parsePresentation(written.bytes);
   assert.equal(preview.slides.length, 8);
@@ -615,7 +615,7 @@ test("a request is checked completely and names its type's fields", () => {
   assert.deepEqual(CREATABLE_TYPES, ["html", "pdf", "pptx"]);
 });
 
-test("files go to Wingman's artifacts folder unless a path is given, and never over a file unasked", () => {
+test("files go to Orion's artifacts folder unless a path is given, and never over a file unasked", () => {
   const request = (fields) => checkCreateRequest({ type: "html", title: "Trip: plan / v2?", html: "<p>x</p>", ...fields });
   assert.equal(fileNameFor("Trip: plan / v2?", ".html"), "Trip plan v2.html");
   assert.equal(fileNameFor("CON", ".pdf"), "CON file.pdf");
@@ -641,7 +641,7 @@ test("files go to Wingman's artifacts folder unless a path is given, and never o
   writeFileSync(join(folder, "linked.html"), "x");
   linkSync(join(folder, "linked.html"), join(folder, "second-name.html"));
   assert.throws(() => resolveTarget(request({ path: join(folder, "linked.html"), overwrite: true })), /several hard links/);
-  // The rest of Wingman's own folders stays off limits.
+  // The rest of Orion's own folders stays off limits.
   assert.throws(() => resolveTarget(request({ path: join(fixture, ".edith", "config.html") })), /user-managed/);
   assert.throws(() => resolveTarget(request({ path: join(fixture, ".edith", "skills", "x.html") })), /user-managed/);
   assert.deepEqual(externalReferences("<link rel=stylesheet href=\"https://cdn.example.com/a.css\"><script src='//cdn.example.com/b.js'></script>" +
@@ -1008,7 +1008,7 @@ test("printing through the desktop runtime reports why it could not, and cleans 
   await assert.rejects(printPdfWithRuntime("<p>x</p>", options, { resolveExecutable: async () => "electron", start: child(1, "noise\nEDITH-PDF: The page took too long to print.\n") }),
     /The PDF could not be created: The page took too long to print\./);
   await assert.rejects(printPdfWithRuntime("<p>x</p>", options, { resolveExecutable: async () => "electron", start: child(7) }), /exited with code 7/);
-  await assert.rejects(printPdfWithRuntime("<p>x</p>", options, { resolveExecutable: async () => { throw new Error("Creating a PDF needs Wingman's desktop runtime, which is not available here: none."); } }),
+  await assert.rejects(printPdfWithRuntime("<p>x</p>", options, { resolveExecutable: async () => { throw new Error("Creating a PDF needs Orion's desktop runtime, which is not available here: none."); } }),
     /desktop runtime, which is not available here/);
   const stopped = new AbortController();
   stopped.abort(new Error("Stopped."));

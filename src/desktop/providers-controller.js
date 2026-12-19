@@ -65,7 +65,7 @@ export function settingsGuards(chats) {
     },
     settingsChat() {
       const chat = chats.settingsChat();
-      if (!chat) throw new Error("Wingman is still starting.");
+      if (!chat) throw new Error("Orion is still starting.");
       return chat;
     },
   };

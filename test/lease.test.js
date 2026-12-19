@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-lease-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-lease-"));
 const lease = await import("../src/core/lease.js");
 const leaseModule = pathToFileURL(fileURLToPath(new URL("../src/core/lease.js", import.meta.url))).href;
 after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }));

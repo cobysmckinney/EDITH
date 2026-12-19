@@ -401,7 +401,7 @@ test("a chat hidden behind the browser that waits on the user is named, the show
   assert.equal(awaitingUserNotice([], null), null);
 });
 
-test("Wingman does not take keyboard focus from someone who is typing", async () => {
+test("Orion does not take keyboard focus from someone who is typing", async () => {
   const policy = await import("../src/desktop/renderer/focus-policy.js");
   const field = (tagName, extra = {}) => ({ tagName, type: "", ...extra });
   const NOW = 1_000_000;
@@ -546,7 +546,7 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   assert.doesNotMatch(cards, /function usePromptFocus/);
 
   const panel = await rendererSource("BrowserPanel.jsx");
-  // A new blank tab (one Wingman opens while the user types a follow-up)
+  // A new blank tab (one Orion opens while the user types a follow-up)
   // takes focus only by the typing rule.
   const address = componentBody(panel, "AddressBar");
   assert.match(address, /!tab\.loading && mayTakeFocus\(document\.activeElement, \{ ownField: field\.current \}\)\) field\.current\?\.focus\(\);/);
@@ -832,10 +832,10 @@ test("the Skills page lists the skill files that were skipped, as text, and noth
   assert.match(yours, /^<h2 className="section-title">Yours<\/h2>\n\s*<SkippedFiles files=\{skippedSkillFiles\(learning\)\} \/>/);
 });
 
-test("an import names the Wingman it came from as people read versions (#997)", async () => {
+test("an import names the Orion it came from as people read versions (#997)", async () => {
   const transfer = await rendererSource("DataTransferSettings.jsx");
   assert.match(transfer, /import \{ displayVersion \} from '\.\.\/\.\.\/update\/version-scheme\.js';/);
-  assert.match(transfer, /\{preview\.edith && ` from Wingman \$\{displayVersion\(preview\.edith\)\}`\}/);
+  assert.match(transfer, /\{preview\.edith && ` from Orion \$\{displayVersion\(preview\.edith\)\}`\}/);
   const { displayVersion } = await import("../src/update/version-scheme.js");
   assert.equal(displayVersion("27.1.0-beta.20261212"), "27.1 beta (Dec 12)");
 });

@@ -1,6 +1,6 @@
 // Take over and hand back (#848): the user takes a tab over in the Browser
-// panel, Wingman's operations in that tab wait until they hand it back, and
-// the note they hand back with reaches Wingman in the browser tool's result
+// panel, Orion's operations in that tab wait until they hand it back, and
+// the note they hand back with reaches Orion in the browser tool's result
 // (or, when nothing waited, the tab's chat: onHandBackNote), never
 // diagnostics. The manager runs on a stand-in for Electron
 // (test/helpers/browser-stand-in.js).
@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-browser-take-over-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-browser-take-over-"));
 const originalEnv = { ...process.env };
 process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {
@@ -45,7 +45,7 @@ async function settled(promise) {
 }
 const NOTE = "Book the afternoon instead, the morning is taken";
 
-test("Wingman's operations in a tab the user took over wait, and the hand-back note reaches the waiting one", { skip }, async () => {
+test("Orion's operations in a tab the user took over wait, and the hand-back note reaches the waiting one", { skip }, async () => {
   const browser = manager("take-over");
   try {
     const opened = await browser.run("open", { url: "https://facilities.example/rooms" }, chat);
@@ -58,7 +58,7 @@ test("Wingman's operations in a tab the user took over wait, and the hand-back n
     const reading = browser.run("snapshot", { tab: opened.tab }, chat);
     assert.equal(await settled(scrolling), false, "the operation waits");
     assert.equal(await settled(reading), false, "and the one after it");
-    assert.equal(tabOf(browser, opened.tab).takenOver.waiting, true, "the panel says Wingman waits");
+    assert.equal(tabOf(browser, opened.tab).takenOver.waiting, true, "the panel says Orion waits");
     // Other tabs and the chat's other operations go on meanwhile.
     assert.equal((await browser.run("tabs", {}, chat)).ok, true);
 
@@ -137,7 +137,7 @@ test("the browser's state names the chats with a tab the user has taken over, un
     browser.user.takeOver(first.tab);
     browser.user.takeOver(second.tab);
     assert.deepEqual(browser.view().paused, ["chat-a"], "each chat once, and only the one whose tab it is");
-    // Done by Wingman holds a taken-over chat as waiting on the user (src/desktop/main.js browserWaiting).
+    // Done by Orion holds a taken-over chat as waiting on the user (src/desktop/main.js browserWaiting).
     assert.deepEqual(browser.pausedChats(), ["chat-a"]);
     browser.showChat("chat-b");
     assert.deepEqual(browser.view().paused, ["chat-a"], "whichever chat is in view");
@@ -230,7 +230,7 @@ test("closing a tab and showing it wait too; a tab handed to the user cannot be 
     const shown = await browser.run("open", { url: "https://b.example/" }, chat);
     const handOff = browser.run("show", { tab: shown.tab, reason: "Sign in", wait: true }, chat);
     await stand.settle();
-    assert.equal(browser.user.takeOver(shown.tab), false, "Wingman already handed it to the user");
+    assert.equal(browser.user.takeOver(shown.tab), false, "Orion already handed it to the user");
     browser.user.handoff(shown.tab, true);
     await handOff;
 
@@ -241,7 +241,7 @@ test("closing a tab and showing it wait too; a tab handed to the user cannot be 
   } finally { browser.dispose(); }
 });
 
-test("the line under the page: Take over while Wingman works, Hand back while the user has the tab", () => {
+test("the line under the page: Take over while Orion works, Hand back while the user has the tab", () => {
   const view = browserViewOf({ tabs: [
     { id: "t1", url: "https://a.example/", agent: true },
     { id: "t2", url: "https://a.example/", agent: true, takenOver: { since: 1_700_000_000_000, waiting: true }, link: { url: "https://a.example/next", agent: false } },

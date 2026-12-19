@@ -5,7 +5,7 @@
 // classifyCommand(command, { shell, cwd, workspace }) returns
 //   { risky: boolean, findings: [{ category, label, reason }] }
 // shell is "powershell" (default on Windows), "bash" (default elsewhere) or
-// "cmd". cwd is the command's working directory and workspace the Wingman
+// "cmd". cwd is the command's working directory and workspace the Orion
 // workspace; both default to the agent's working directory (src/workspace.js).
 //
 // How it works: a light shell-aware scanner splits the command into simple
@@ -31,7 +31,7 @@
 //   distinctive API or tool names (SendKeys, keybd_event, mimikatz...), which
 //   are flagged even inside strings.
 // - Deleting one file inside the workspace without -Recurse/-Force is NOT
-//   flagged (Wingman's own delete tool exists and normal approvals apply).
+//   flagged (Orion's own delete tool exists and normal approvals apply).
 //   Recursive or forced deletes, and deletes outside the workspace or of
 //   drive roots, profile or system folders, are.
 // - A delete that takes its targets from the pipeline (gci x | Remove-Item,
@@ -924,7 +924,7 @@ const SEGMENT_RULES = [
   { category: "destructive", commands: DELETE, label: "Deletes a drive root, profile or system folder",
     test: (a, ctx) => deleteTargets(a, ctx) === "system" && "the target is a drive root, user profile or system location" },
   { category: "destructive", commands: DELETE, label: "Deletes outside the workspace",
-    test: (a, ctx) => deleteTargets(a, ctx) === "outside" && "the target is outside the Wingman workspace" },
+    test: (a, ctx) => deleteTargets(a, ctx) === "outside" && "the target is outside the Orion workspace" },
   { category: "destructive", commands: DELETE, label: "Deletes files recursively",
     test: (_a, ctx) => ctx.piped?.recursive && "deletes every file that a recursive listing finds" },
   { category: "destructive", commands: DELETE, label: PIPED_DELETE_LABEL,
@@ -1287,7 +1287,7 @@ const TEXT_RULES = [
     reason: "opens an app, document or URL in your session, which can take focus" },
   { category: "desktop_takeover", label: SCREEN_LABEL,
     pattern: /copyfromscreen|graphics\]::fromhwnd|\bprintwindow\b|\bbitblt\b|\bgetdc\s*\(|windows\.graphics\.capture|windows\.media\.ocr|savescreenshot|\bscreen\]::primaryscreen[\s\S]*(bitmap|graphics)/,
-    reason: "takes a screenshot or reads the screen, which Wingman does not do" },
+    reason: "takes a screenshot or reads the screen, which Orion does not do" },
   { category: "destructive", label: "Deletes files recursively",
     pattern: /io\.directory\]::delete\s*\([^)]*,\s*\$?true|filesystem\]::deletedirectory\s*\(|deletedirectory\s*\(/, reason: "deletes a folder tree through .NET" },
   { category: "destructive", label: "Clears event logs",
@@ -1309,13 +1309,13 @@ const TEXT_RULES = [
   { category: "credentials", label: "Accesses saved credentials or secrets",
     pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
     reason: "exports a credential in readable form" },
-  // Every Wingman folder but the ones the model is told to use: tools are
+  // Every Orion folder but the ones the model is told to use: tools are
   // imported and skills read into the prompt on the next round. The data
-  // folder is known by every name it has had or will have (.edith, .wingman)
+  // folder is known by every name it has had or will have (.edith, .orion)
   // and by its own (src/data-dir.js), so a move never leaves it unguarded.
-  { category: "credentials", label: "Accesses Wingman's private config or secrets",
+  { category: "credentials", label: "Accesses Orion's private config or secrets",
     pattern: new RegExp(String.raw`(?:${dataFolderNamePattern(undefined, { lowerCase: true })})\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))`),
-    reason: "Wingman's folder holds API keys and saved sign-ins, the approvals file that controls what runs without asking, and the tools and skills it loads" },
+    reason: "Orion's folder holds API keys and saved sign-ins, the approvals file that controls what runs without asking, and the tools and skills it loads" },
 ];
 
 // ---------------------------------------------------------------------------

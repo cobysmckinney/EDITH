@@ -1,7 +1,7 @@
 {
-  "name": "wingman",
+  "name": "orion",
   "version": "27.2.0-beta",
-  "description": "Wingman: a general-purpose personal and workflow agent",
+  "description": "Orion: a general-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
     "start": "node src/main.js",

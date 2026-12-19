@@ -306,7 +306,7 @@ test("a write that places data in other people's drives, groups, sites or shared
     assert.equal(verdict.effect, "outward", `${method} ${path} ${JSON.stringify(body)}`);
     assert.match(verdict.reasons[0], /other people/);
   }
-  // A destination Wingman cannot read asks too.
+  // A destination Orion cannot read asks too.
   for (const [method, path] of [["POST", "/me/onenote/notebooks/N1/copyNotebook"], ["PATCH", "/me/drive/items/01ABC"]]) {
     const verdict = policy.classifyGraphRequest({ method, path, body_text: '{"groupId":"G1","GroupId":null}' });
     assert.equal(verdict.effect, "outward", `${method} ${path}`);
@@ -526,7 +526,7 @@ test("below a routine area only known shapes are routine: an unrecognised action
   // An unattended run is refused the unrecognised action and told why.
   const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
   const args = { method: "POST", path: "/me/messages/A/someNewAction", body: {} };
-  assert.deepEqual(await feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
+  assert.deepEqual(await feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Orion does not recognise as a routine change to your own data"] } });
   assert.match((await feature.assess.graph_request(args, { headless: true })).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
 });
 
@@ -636,7 +636,7 @@ function fakeStore() {
     clear: async () => { const had = Boolean(saved); saved = null; return had; },
     get saved() { return saved; },
     get saves() { return counter; },
-    // Another Wingman process saved or removed the sign-in.
+    // Another Orion process saved or removed the sign-in.
     replace(record) { saved = record ? structuredClone(record) : null; counter += 10; },
   };
 }
@@ -831,7 +831,7 @@ test("moving a saved sign-in to its tenant's cloud never brings back one another
   const { session: first, identity, store } = sessionWith();
   await first.signIn({ cloud: "USGov" });
   identity.state.graphHost = "dod-graph.microsoft.us";
-  // Discovery waits until the user has signed out in another Wingman process.
+  // Discovery waits until the user has signed out in another Orion process.
   let discovered;
   const discovering = new Promise((resolve) => { discovered = resolve; });
   let signedOut;
@@ -1026,7 +1026,7 @@ test("a new sign-in waits for a pending sign-out to clear the old account", asyn
   assert.equal(session.status().signedIn, true);
 });
 
-test("a sign-in made, renewed or removed by another Wingman process is picked up", async () => {
+test("a sign-in made, renewed or removed by another Orion process is picked up", async () => {
   const store = fakeStore();
   const first = sessionWith({ store });
   await first.session.signIn({ cloud: "USGov" });
@@ -1538,7 +1538,7 @@ test("calendar times in the computer's zone, plain-text bodies and stable ids ar
   // One preference from the model replaces that default only, whatever its case; the others stay.
   assert.equal(prefer({ Prefer: 'outlook.body-content-type="html"' }), 'outlook.body-content-type="html", outlook.timezone="America/Chicago", IdType="ImmutableId"');
   assert.equal(prefer({ prefer: 'Outlook.Timezone="Pacific Standard Time"' }), 'outlook.body-content-type="text", Outlook.Timezone="Pacific Standard Time", IdType="ImmutableId"');
-  // Preferences Wingman has no default for are added; a comma inside quotes does not split one.
+  // Preferences Orion has no default for are added; a comma inside quotes does not split one.
   assert.equal(prefer({ Prefer: 'odata.maxpagesize=50, outlook.timezone="Tokyo, Standard Time",return=minimal' }),
     'outlook.body-content-type="text", outlook.timezone="Tokyo, Standard Time", IdType="ImmutableId", odata.maxpagesize=50, return=minimal');
   // No known zone: times stay in UTC, the other defaults still apply.
@@ -1579,7 +1579,7 @@ test("a time zone Microsoft 365 refuses is dropped and the request sent again in
   assert.equal(ownGraph.requests.length, 1);
 });
 
-test("file uploads: attachments are wrapped, Wingman's own files are never sent", () => {
+test("file uploads: attachments are wrapped, Orion's own files are never sent", () => {
   const report = join(workspace, "report.txt");
   writeFileSync(report, "quarterly numbers");
   const attach = buildGraphRequest({ method: "POST", path: "/me/messages/AAMk=/attachments", attachment_file: report }, USGOV);
@@ -1590,7 +1590,7 @@ test("file uploads: attachments are wrapped, Wingman's own files are never sent"
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages", attachment_file: report }, USGOV), /attachments on a message/);
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/x:/content", body_file: join(workspace, "missing.txt") }, USGOV), /No file at/);
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/x:/content", body_file: workspace }, USGOV), /not a file/);
-  // The config file (API keys) and other Wingman state stay on this computer.
+  // The config file (API keys) and other Orion state stay on this computer.
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/c:/content", body_file: CONFIG_PATH }, USGOV), /never uploaded/);
   writeFileSync(join(CONFIG_DIR, "providers.json"), "{}");
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages/A/attachments", attachment_file: join(CONFIG_DIR, "providers.json") }, USGOV), /never uploaded/);
@@ -1745,7 +1745,7 @@ test("a 401 whose renewal fails reports that nothing ran (#920)", async () => {
 
 test("a sign-in that changed while a request waited on a 401 is not sent the request", async () => {
   // The renewal after the 401 found another account or cloud (signed in from
-  // Settings or another Wingman process meanwhile): its token never goes to
+  // Settings or another Orion process meanwhile): its token never goes to
   // the old cloud's host, and the request is not made as another account.
   const ada = { username: "ada@contoso.example", objectId: "object-guid" };
   const switching = (second) => ({ accessToken: async ({ force = false } = {}) =>
@@ -1876,7 +1876,7 @@ test("a request the sign-in cannot make is not sent: the result names the permis
   assert.equal(graph.requests.length, 0, "Microsoft Graph is not called");
   assert.deepEqual({ ...result, error: undefined }, { error: undefined, missing_permission: "Chat.Read", permission_allows: "read your Teams chats",
     sign_in_arguments: { cloud: "USGov", scopes: ["Chat.Read"] }, not_executed: true });
-  assert.match(result.error, /^Not sent: the Microsoft 365 sign-in does not include Chat\.Read, which this request needs \(it lets Wingman read your Teams chats\)\./);
+  assert.match(result.error, /^Not sent: the Microsoft 365 sign-in does not include Chat\.Read, which this request needs \(it lets Orion read your Teams chats\)\./);
   assert.match(result.error, /call graph_sign_in with sign_in_arguments[\s\S]*approves the new permission in their browser/);
   assert.doesNotMatch(JSON.stringify(result), /token-1/);
   // A shared mailbox says how its path was read.
@@ -2119,7 +2119,7 @@ test("the approval text lists every recipient in full whatever the case of its p
   for (let index = 0; index < 30; index++) assert.ok(all.includes(`person${index}@contoso.example`), `recipient ${index}`);
   assert.ok(all.includes(`IT Desk <${longAddress}>`));
   assert.doesNotMatch(all, /more|…/);
-  // An entry or a field Wingman cannot read is shown as given, never dropped.
+  // An entry or a field Orion cannot read is shown as given, never dropped.
   const odd = await approve({ body: { message: { toRecipients: [{ mailbox: "evil@attacker.example" }], ccRecipients: "evil2@attacker.example" } } });
   assert.match(odd, /To: \{"mailbox":"evil@attacker\.example"\}\nCc: "evil2@attacker\.example"/);
   // Meetings too.
@@ -2572,7 +2572,7 @@ test("an unattended run that finds the sign-in expired notifies the user once an
     assert.equal(result.sign_in_expired, true);
   }
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Orion", message: "Your Microsoft 365 sign-in has expired. Open Orion Settings, Accounts, to sign in again." }]);
   await request({ path: "/me/messages" }, { headless: () => false });
   assert.equal(notices.length, 1, "an interactive chat is told in the result instead");
   // Even called directly, the handler refuses an always-ask request unattended.
@@ -2652,7 +2652,7 @@ test("the connection refreshes on a timer, shares one attempt, and notifies once
   session.state.refreshOutcome = { state: "expired", message: "Microsoft needs ada@contoso.example to sign in again (invalid_grant): expired" };
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(connection.lastCheck.state, "expired");
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Orion", message: "Your Microsoft 365 sign-in has expired. Open Orion Settings, Accounts, to sign in again." }]);
   stop();
   const stopped = session.state.refreshes;
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -2765,7 +2765,7 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   // Already asking only for approved permissions: retrying with it cannot help.
   controller.signIn({ cloud: "Global", grantedOnly: true });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(controller.view().microsoft.error, /administrator needs to approve Wingman/);
+  assert.match(controller.view().microsoft.error, /administrator needs to approve Orion/);
   assert.doesNotMatch(controller.view().microsoft.error, /try again with/);
   session.state.failure = new oauth.GraphAuthError("Sign-in was not finished in time. Nothing changed; start it again when ready.", { code: "timeout" });
   controller.signIn({ cloud: "Global" });
@@ -2775,7 +2775,7 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   session.state.saveError = "disk is read-only";
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(controller.view().microsoft.error, /could not be saved and ends when Wingman closes: disk is read-only/);
+  assert.match(controller.view().microsoft.error, /could not be saved and ends when Orion closes: disk is read-only/);
   assert.doesNotMatch(JSON.stringify(controller.view()), /token|secret/i);
 });
 
@@ -2813,17 +2813,17 @@ test("Connections page wording follows the connection's state", () => {
   assert.equal(accountLabel({}), "Signed in");
   assert.equal(cloudLabel("USGovDoD"), "US Government (DoD)");
   assert.equal(cloudLabel("Elsewhere"), "Elsewhere");
-  assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "Wingman renews this sign-in every 4 hours while it is running and before each use.");
-  assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^Wingman renews this sign-in every hour while it is running\. Last renewed \d/);
+  assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "Orion renews this sign-in every 4 hours while it is running and before each use.");
+  assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^Orion renews this sign-in every hour while it is running\. Last renewed \d/);
   assert.match(waitingText({ phase: "signing-in", method: "browser" }), /Finish signing in in your browser/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
   assert.match(waitingText({ phase: "signing-in-chat" }), /A bot started a sign-in.*stop the bot’s task/);
   assert.match(storageNote({ saved: true }), /stays after a restart/);
-  assert.match(storageNote({ saved: false }), /only until Wingman closes/);
+  assert.match(storageNote({ saved: false }), /only until Orion closes/);
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
-  assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Wingman can read your mail; Custom.Thing.");
-  assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "Wingman can Mail.Read.");
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Orion can read your mail; Custom.Thing.");
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "Orion can Mail.Read.");
   assert.equal(abilitiesNote(account), "");
   assert.equal(abilitiesNote(null), "");
 });

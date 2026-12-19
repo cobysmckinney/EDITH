@@ -1,4 +1,4 @@
-// Wingman's list of visited pages (#848, src/browser/visits.js) and each
+// Orion's list of visited pages (#848, src/browser/visits.js) and each
 // chat's timeline in the Library: what the list keeps (addresses without
 // credentials or fragments, titles, when, by whom), for how long, that a
 // run's browsing is not on it, that "Clear browsing data" and Clear history
@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-browser-visits-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-browser-visits-"));
 const originalEnv = { ...process.env };
 process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {
@@ -33,7 +33,7 @@ const DAY = 24 * 60 * 60 * 1000;
 let fileCount = 0;
 const freshPath = () => join(fixture, `visits-${++fileCount}.json`);
 
-test("the list lives beside the bookmarks, in Wingman's data folder", () => {
+test("the list lives beside the bookmarks, in Orion's data folder", () => {
   assert.equal(VISITS_PATH.endsWith("browser-visits.json"), true);
   assert.equal(VISITS_PATH.startsWith(fixture), true, `under the data folder (${DATA_DIR_LABEL})`);
 });
@@ -94,7 +94,7 @@ test(`visits older than ${VISIT_DAYS} days are dropped, and a damaged entry is s
   await visits.flush();
   const saved = JSON.parse(readFileSync(path, "utf8"));
   assert.deepEqual(saved.visits.map((visit) => visit.url), ["https://new.example/", "https://recent.example/"], "the old one is gone from the file too");
-  assert.equal(saved.futureField, "kept", "a field a newer Wingman wrote is kept");
+  assert.equal(saved.futureField, "kept", "a field a newer Orion wrote is kept");
 });
 
 test("Clear history removes the file and what waits to be written; no copy of the list is kept", async () => {
@@ -150,7 +150,7 @@ test("a chat's pages are recorded by who browsed there; a run's are not; the tim
     browser.user.close(typeof mine === "string" ? mine : mine?.id ?? browser.view().activeTabId);
     await browser.run("close_tab", { tab: opened.tab }, { chat: "chat-a" });
     const timeline = timelineOf(browser.user.timeline());
-    assert.deepEqual(timeline.map(timelineText), ["Wingman closed Orders", "You closed Page at g2.example", "You opened g2.example", "Wingman opened Orders"]);
+    assert.deepEqual(timeline.map(timelineText), ["Orion closed Orders", "You closed Page at g2.example", "You opened g2.example", "Orion opened Orders"]);
     assert.equal(timeline.every((entry) => entry.open === false), true, "both tabs are closed");
 
     // Another chat has a timeline of its own.
@@ -245,7 +245,7 @@ test("the panel takes only web visits and timeline entries, and words them", () 
   const entries = timelineOf([{ at: 5, kind: "closed", by: "agent", tab: "t1", url: "https://crm.example/login", title: "Login", open: false },
     { at: 4, kind: "opened-something", by: "user" }, { at: "x", kind: "visited" }]);
   assert.equal(entries.length, 1);
-  assert.equal(timelineText(entries[0]), "Wingman closed Login");
+  assert.equal(timelineText(entries[0]), "Orion closed Login");
   assert.equal(timelineText({ kind: "visited", byAgent: false, title: "", url: "" }), "You opened a page");
 });
 
@@ -258,7 +258,7 @@ test("History groups visits by day", () => {
   assert.equal(dayLabel(items[3].at, now), groups[2].day);
 });
 
-test("suggestions: this chat's tabs, bookmarks, visited pages not already there, the web, then asking Wingman", () => {
+test("suggestions: this chat's tabs, bookmarks, visited pages not already there, the web, then asking Orion", () => {
   const tabs = [{ id: "t1", url: "https://fabrikam.example/pricing", title: "Fabrikam CRM pricing", byAgent: true }, { id: "t2", url: "about:blank", title: "" }];
   const bookmarks = [{ id: "b1", url: "https://fabrikam.example/security", title: "Fabrikam CRM security", folder: "", note: "SOC 2 report is behind a form", byAgent: true }];
   const visits = [{ url: "https://fabrikam.example/pricing", title: "Fabrikam CRM pricing", at: "2026-12-10T10:00:00Z" },

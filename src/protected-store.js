@@ -1,4 +1,4 @@
-// What Wingman's DPAPI-protected stores share: a PowerShell child (PowerShell 7
+// What Orion's DPAPI-protected stores share: a PowerShell child (PowerShell 7
 // when installed, else Windows PowerShell 5.1; src/windows-system.js) that is
 // handed its secret on stdin (never on a command line or in the environment)
 // and the ACL that restricts a file or folder to the current Windows user.

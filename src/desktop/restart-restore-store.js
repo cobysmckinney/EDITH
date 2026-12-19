@@ -6,7 +6,7 @@
 // by a process finishing chats, so it is not relied on (the renderer keeps
 // writing it too, for a release before this one; renderer/restart-restore.js).
 //
-// ~/.wingman/desktop-restart.json { chatId, text, at }: a file of its own,
+// ~/.orion/desktop-restart.json { chatId, text, at }: a file of its own,
 // which no older release reads.
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
@@ -21,7 +21,7 @@ export const RESTORE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 // The longest message-box text kept (as the renderer's restart-restore.js).
 export { MAX_RESTORE_TEXT };
 
-// { chatId, text } when value is a restore Wingman can bring back, else null.
+// { chatId, text } when value is a restore Orion can bring back, else null.
 export function restartRestoreOf(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   if (typeof value.chatId !== "string" || !CHAT_ID_PATTERN.test(value.chatId)) return null;

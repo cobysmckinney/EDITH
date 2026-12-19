@@ -1,4 +1,4 @@
-// Wingman's browser for scheduled and bot runs. A run is a process of its own
+// Orion's browser for scheduled and bot runs. A run is a process of its own
 // (`node src/main.js run-job <id>`, src/scheduler.js); the browser lives in
 // the desktop app (src/desktop/browser-view.js). When the desktop app started
 // the run, the run's browser tool reaches that browser over the IPC channel
@@ -29,7 +29,7 @@ import { notExecuted, outcomeUnknown } from "../tool-results.js";
 // from every other run's environment), as EDITH_BROWSER_CHANNEL too: the run
 // may be another release (src/env-names.js). The message types below stay as
 // they are for the same reason.
-export const BROWSER_CHANNEL_ENV = "WINGMAN_BROWSER_CHANNEL";
+export const BROWSER_CHANNEL_ENV = "ORION_BROWSER_CHANNEL";
 const CALL = "edith-browser-call";
 const CANCEL = "edith-browser-cancel";
 const RESULT = "edith-browser-result";
@@ -40,7 +40,7 @@ export const MAX_PENDING_CALLS = 4;
 // taken to be stuck.
 export const CALL_LIMIT_MS = 3 * 60 * 1000;
 
-export const NO_DESKTOP = "Wingman's browser is in the desktop app, and this run was not started by it (the desktop app was not running " +
+export const NO_DESKTOP = "Orion's browser is in the desktop app, and this run was not started by it (the desktop app was not running " +
   "when the run began). Nothing was done. Report that this step needs the desktop app open, or use web_fetch for public pages.";
 const DESKTOP_GONE = "The desktop app closed while this run was using its browser";
 
@@ -140,7 +140,7 @@ export function serveRunBrowser(child, { browser, runId, computer = null }) {
     if (!isRecord(message) || !validId(message.id)) return;
     if (message.type === CANCEL) { calls.get(message.id)?.abort(); return; }
     if (message.type !== CALL) return;
-    if (!browser()) { reply(message.id, notExecuted("Wingman's browser is closed. Nothing was done.")); return; }
+    if (!browser()) { reply(message.id, notExecuted("Orion's browser is closed. Nothing was done.")); return; }
     onCall(message).catch(() => reply(message.id, { error: "The browser could not run this operation." }));
   }
 

@@ -6,7 +6,7 @@ import { Button, useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } 
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.
@@ -89,10 +89,10 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
   const chip = (id, label, count) => <button type="button" className="chip inline-row" aria-pressed={filter === id} onClick={() => setFilter(id)}>
     {label}{count > 0 && <span className="chip-count inline-row">{count}</span>}
   </button>;
-  return <section className="drawer-section" aria-label="What Wingman did">
-    <h3>What Wingman did<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
+  return <section className="drawer-section" aria-label="What Orion did">
+    <h3>What Orion did<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
     {view.lines.length ? <ol id="activity-log" className="log-list">{view.lines.map(entry => <LogLine key={entry.id} entry={entry} />)}</ol>
-      : <p className="drawer-note">{filter === 'problems' ? 'No warnings or errors.' : 'Retries, warnings and changes appear here while Wingman works.'}</p>}
+      : <p className="drawer-note">{filter === 'problems' ? 'No warnings or errors.' : 'Retries, warnings and changes appear here while Orion works.'}</p>}
     {view.details.length > 0 && <details className="log-fold">
       <summary>Details<span>startup, tool calls and raw usage · {view.details.length}</span></summary>
       <ol className="log-list">{view.details.map(entry => <LogLine key={entry.id} entry={entry} />)}</ol>
@@ -137,7 +137,7 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
       {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
-        onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. Wingman saves one on its own whenever something goes wrong.</p>}
+        onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. Orion saves one on its own whenever something goes wrong.</p>}
       {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
     </div>}
     <div className="drawer-foot-bar hstack">
@@ -189,7 +189,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClo
     </div>
     {open && <>
       <div className="drawer-body">
-        {/* What Wingman did first; the context and usage figures last (#749). */}
+        {/* What Orion did first; the context and usage figures last (#749). */}
         <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
         <ContextSection chatId={chatId} refresh={refresh} />
         <UsageSection chatId={chatId} refresh={refresh} onOpenUsage={onOpenUsage} />

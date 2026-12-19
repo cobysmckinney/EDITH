@@ -16,7 +16,7 @@ const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*)["']([^"']+)["']/g;
 
 // { path: content } of the installer and every file it imports. Throws when
 // one of them imports anything but a Node.js built-in or another of
-// Wingman's files: a release has no node_modules when its installer runs.
+// Orion's files: a release has no node_modules when its installer runs.
 export function installerSources(entry = INSTALLER_ENTRY) {
   const files = {};
   const visit = (path) => {

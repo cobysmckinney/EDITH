@@ -7,7 +7,7 @@ import { cleanDictation } from './dictation-text.js';
 import { PAUSE_CHOICES, chooseMicrophone, listMicrophones, readDictationPrefs, writeDictationPrefs } from './dictation-prefs.js';
 import { byteLabel } from './text-format.js';
 
-const api = window.wingman;
+const api = window.orion;
 const POLL_MS = 500;
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
@@ -110,7 +110,7 @@ function DictationWave({ levels }) {
   </span>;
 }
 
-const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so Wingman is listening with the system default microphone.`);
+const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so Orion is listening with the system default microphone.`);
 
 function cancelSession(active) {
   active.opening.abort();

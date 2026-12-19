@@ -31,7 +31,7 @@ export function useAppShortcuts(run) {
       if (perform(shortcut.id, shortcut.index)) event.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);
-    const unsubscribe = window.wingman.chats.onEvent(event => {
+    const unsubscribe = window.orion.chats.onEvent(event => {
       if (event?.type !== 'app-shortcut' || typeof event.action !== 'string') return;
       perform(event.action, Number.isSafeInteger(event.index) && event.index >= 0 && event.index < 9 ? event.index : undefined);
     });

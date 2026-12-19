@@ -49,7 +49,7 @@ function attribute(attributes, name) {
 
 // The entries of an exported bookmarks file, in its order: { url, title,
 // folder }. folder is the user's folders around the link, joined with " / "
-// (Wingman keeps one level), "" for none. Addresses are as the file has
+// (Orion keeps one level), "" for none. Addresses are as the file has
 // them; the store decides which it keeps.
 export function parseBookmarksHtml(html) {
   const text = String(html ?? "");

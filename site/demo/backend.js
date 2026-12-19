@@ -1,4 +1,4 @@
-// The website demo's stand-in for the desktop main process: a window.wingman
+// The website demo's stand-in for the desktop main process: a window.orion
 // that the real renderer (src/desktop/renderer) talks to, speaking the same
 // protocol (src/desktop/PROTOCOL.md). Chat turns replay events recorded from
 // the real app by site/demo/record.js; pages show the data recorded with
@@ -11,11 +11,11 @@ const ISO_DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/
 // capped so nothing stalls.
 const PACE = 1.7;
 const MAX_GAP_MS = 1400;
-const READ_ONLY = 'This is a demo with recorded data, so it cannot change that. Install Wingman to use it for real.';
+const READ_ONLY = 'This is a demo with recorded data, so it cannot change that. Install Orion to use it for real.';
 // What a side question (/btw) is answered with: the real panel, a fixed text.
-export const SIDE_ANSWER = 'In Wingman, a side question is answered here from the conversation so far, while the task keeps running, ' +
+export const SIDE_ANSWER = 'In Orion, a side question is answered here from the conversation so far, while the task keeps running, ' +
   'and the answer never joins the conversation.\n\nThis demo replays recorded tasks, so it has no model to ask. ' +
-  'Install Wingman and connect your own model to try it.';
+  'Install Orion and connect your own model to try it.';
 
 // The Help page's topics in the demo: a short stand-in for the manual the
 // app reads from its own docs folder. Searched like the app's (title, headings, text).
@@ -23,10 +23,10 @@ export const DEMO_HELP = [
   { id: 'commands', title: 'Commands', markdown: [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
-    '### /btw <question>', 'Ask a side question while Wingman works.', '',
-    '### /schedule', 'Opens Upcoming on the Bots page. Ask Wingman in plain words to schedule a task.'].join('\n') },
+    '### /btw <question>', 'Ask a side question while Orion works.', '',
+    '### /schedule', 'Opens Upcoming on the Bots page. Ask Orion in plain words to schedule a task.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
-    'This page replays tasks recorded from the real app. In Wingman, Help holds the whole manual: ' +
+    'This page replays tasks recorded from the real app. In Orion, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
     '### Scheduled tasks', 'The Bots page lists scheduled tasks with the bots, and Upcoming shows what runs next.'].join('\n') },
 ];
@@ -67,7 +67,7 @@ function maxId(events) {
 
 // "Compare the three CRM vendors on our shortlist: price per..." like the app.
 export function titleFor(text) {
-  const line = String(text).split('\n').find(part => part.trim())?.trim().replace(/\s+/g, ' ') ?? 'Wingman';
+  const line = String(text).split('\n').find(part => part.trim())?.trim().replace(/\s+/g, ' ') ?? 'Orion';
   return line.length > 60 ? `${line.slice(0, 57).trimEnd()}...` : line;
 }
 
@@ -76,14 +76,14 @@ export function titleFor(text) {
 export function genericTurn(text) {
   const reply = 'This demo replays a few recorded tasks, so it can\'t answer that one. Try one of these:\n\n' +
     SCENARIOS.map(item => `- ${item.request}`).join('\n') +
-    '\n\nInstall Wingman and connect your own model to ask anything.';
+    '\n\nInstall Orion and connect your own model to ask anything.';
   const events = [
     { at: 0, event: { type: 'run-start' } },
     { at: 0, event: { type: 'state', phase: 'Thinking', busy: true } },
     { at: 2, event: { type: 'message', entry: { id: 1, role: 'YOU', text } } },
     { at: 4, event: { type: 'state', phase: 'Waiting for response', busy: true } },
     { at: 420, event: { type: 'state', phase: 'Streaming', busy: true } },
-    { at: 422, event: { type: 'message', entry: { id: 2, role: 'WINGMAN', text: '' } } },
+    { at: 422, event: { type: 'message', entry: { id: 2, role: 'ORION', text: '' } } },
   ];
   let at = 422;
   for (const piece of reply.match(/[\s\S]{1,14}/g)) events.push({ at: at += 18, event: { type: 'append', id: 2, text: piece } });
@@ -337,9 +337,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       }),
       close: guarded(close),
       rename: guarded((chatId, title) => { const chat = find(chatId); chat.customTitle = String(title).slice(0, 80); chat.title = chat.customTitle; emitStatus(); return summary(chat); }),
-      // Whether the chat view is showing (Done by Wingman): nothing to do here.
+      // Whether the chat view is showing (Done by Orion): nothing to do here.
       inView: guarded(() => true),
-      // Done leaves Wingman ready for another request.
+      // Done leaves Orion ready for another request.
       settle: guarded((chatId, settled = true) => {
         const chat = find(chatId);
         if (chat.play) throw new Error('Wait for the task to finish first.');
@@ -425,11 +425,11 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // The demo never closed unexpectedly.
     uncleanExit: { notice: value(() => null), dismiss: value(() => true) },
     // No custom tools in the demo's recorded runs.
-    customTools: value(() => ({ tools: [], folder: '~/.wingman/tools' })),
+    customTools: value(() => ({ tools: [], folder: '~/.orion/tools' })),
     // The demo has no data folder to export or import into.
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
-    // Wingman's browser is part of the desktop app: the demo's panel stays empty.
+    // Orion's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), bookmarks: value(() => []), setBounds: value(() => true),
       history: value(() => []), timeline: value(() => []), clearHistory: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
@@ -455,7 +455,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
 // Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
 // and what needs the desktop app (its browser, artifacts, folders, dictation,
-// the Windows script library). Every method of window.wingman is either
+// the Windows script library). Every method of window.orion is either
 // answered above or listed here: test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([

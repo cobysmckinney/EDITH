@@ -16,7 +16,7 @@ import { withSearchKeyOwner } from "../search-key.js";
 const SCOPE_NOTES = {
   request: "Applies from the next request.",
   window: "The desktop window uses it the next time it needs it.",
-  app: "Wingman uses it the next time it needs it.",
+  app: "Orion uses it the next time it needs it.",
   provider: "Set with /model, /models or Settings, AI model.",
 };
 
@@ -71,7 +71,7 @@ function explain(entry, config, env) {
 
 function unknownKey(key) {
   const suggestion = nearestSettingKey(key);
-  return `${key} is not a Wingman setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
+  return `${key} is not an Orion setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
 }
 
 // Saves one setting; returns what /config says. busy: this chat is working.

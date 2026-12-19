@@ -95,7 +95,7 @@ export function readSkillFile(name) {
   return { name, path, raw, ...parseLearnedSkill(raw) };
 }
 
-// A skill the user had Wingman learn from a source (/learn) follows that
+// A skill the user had Orion learn from a source (/learn) follows that
 // source: the learning loop and the curator never merge or archive it. Read
 // from the file as it is now, since /learn may have given it a source after
 // a merge or an archive was proposed.
@@ -186,7 +186,7 @@ export function undoSkillChange(name, version) {
 
 function undoVersion(name, version, current) {
   if (!current) throw new Error(`No skill named ${name}.`);
-  if (!current.meta) throw new Error(`Wingman has not changed ${name}. There is nothing to undo.`);
+  if (!current.meta) throw new Error(`Orion has not changed ${name}. There is nothing to undo.`);
   const currentVersion = current.meta.version;
   if (Number.isInteger(version) && version !== currentVersion) throw new Error(`${name} changed since then (now version ${currentVersion}). Use its history instead.`);
   const previousVersion = replacedVersion(current.meta, currentVersion);

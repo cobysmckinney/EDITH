@@ -1,4 +1,4 @@
-// The operating system's own stores for secrets, as Wingman uses them for
+// The operating system's own stores for secrets, as Orion uses them for
 // saved API keys (src/key-store.js) and, outside Windows, for the Microsoft
 // 365 sign-in (src/graph/token-store.js). Each backend keeps named secrets:
 //
@@ -28,7 +28,7 @@ export const SECRET_NAME = /^[a-z]{1,16}:[A-Za-z0-9_-]{1,64}$/;
 // The Keychain and Secret Service entries carry this service name; their
 // account is the secret's name. People see it in Keychain Access and Seahorse.
 export const SERVICE = "Wingman";
-const LABEL = "Wingman saved key"; // the Secret Service entry's label
+const LABEL = "Orion saved key"; // the Secret Service entry's label
 const ENTROPY = "Wingman saved key v1";
 const DATA_MARKER = "edith-key:";
 const STORED_MARKER = "edith-stored";

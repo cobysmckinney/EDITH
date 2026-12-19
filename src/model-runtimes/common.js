@@ -1,5 +1,5 @@
-// Vendor runtimes own credentials. Wingman only passes conversation input and
-// accepts a complete reply; host operations still use Wingman's bridge parser.
+// Vendor runtimes own credentials. Orion only passes conversation input and
+// accepts a complete reply; host operations still use Orion's bridge parser.
 export const RUNTIME_KINDS = ['api', 'codex', 'claude'];
 export function runtimeKind(value = 'api') {
   if (!RUNTIME_KINDS.includes(value)) throw new Error('Choose API, Codex, or Claude Code.');
@@ -21,7 +21,7 @@ export function runtimeEnvironment(kind, env = process.env) {
 // context), as the request builder marks it for a sign-in runtime
 // (turnTail "part", src/model-profiles.js). Everything before it is history
 // the next request repeats unchanged.
-export const TURN_TAIL = 'wingman_turn_tail';
+export const TURN_TAIL = 'orion_turn_tail';
 
 // A message's parts as text; attached images become numbered references,
 // collected in `images`.
@@ -90,9 +90,9 @@ export function runtimeInput(messages) {
     ...(index === tailAt - 1 ? { cache: true } : {}),
   }));
   return {
-    instructions: instructions.join('\n\n') + '\n\nThe conversation below is Wingman conversation history, one section per message, ' +
-      `each headed by a ### user or ### assistant line${tailAt >= 0 ? "; Wingman's turn context for the next step comes last" : ''}. Continue it as the ` +
-      'assistant: write only your next message, without a heading. Use only the Wingman host request protocol for operations. ' +
+    instructions: instructions.join('\n\n') + '\n\nThe conversation below is Orion conversation history, one section per message, ' +
+      `each headed by a ### user or ### assistant line${tailAt >= 0 ? "; Orion's turn context for the next step comes last" : ''}. Continue it as the ` +
+      'assistant: write only your next message, without a heading. Use only the Orion host request protocol for operations. ' +
       'Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
     blocks, text: blocks.map(block => block.text).join(''), images,
   };

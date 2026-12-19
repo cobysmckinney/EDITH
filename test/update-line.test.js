@@ -20,10 +20,10 @@ const view = (changes = {}) => ({ phase: "idle", available: false, blocker: "", 
 const readyView = (daysAgo) => view({ latest, ready: { version: "27.2.0", commit: latest.commit, since: new Date(NOW - daysAgo * DAY).toISOString() } });
 const draw = (value, props = {}) => markup(UpdateLine, { view: value, now: NOW, snooze: null, onStatus() {}, onError() {}, ...props });
 
-test("ready: Wingman 27.2 is ready, Restart, and working chats keep going", () => {
+test("ready: Orion 27.2 is ready, Restart, and working chats keep going", () => {
   const html = draw(readyView(0));
   assert.match(html, /^<div id="update-line" class="update-line" role="status" data-state="ready" data-level="0">/);
-  assert.match(html, /Wingman 27\.2 is ready<small>Running tasks continue\.<\/small>/);
+  assert.match(html, /Orion 27\.2 is ready<small>Running tasks continue\.<\/small>/);
   assert.match(html, /<button type="button" class="primary-button small-button">Restart<\/button>/);
   assert.match(html, /aria-label="Remind me in 3 days"/);
   assert.doesNotMatch(html, /Install…/);
@@ -32,7 +32,7 @@ test("ready: Wingman 27.2 is ready, Restart, and working chats keep going", () =
 test("needs an administrator: Install…", () => {
   const html = draw(view({ latest, available: true, needsAdmin: "install-folder" }));
   assert.match(html, /data-state="needs-admin"/);
-  assert.match(html, /Wingman 27\.2 is available<small>An administrator needs to install it\.<\/small>/);
+  assert.match(html, /Orion 27\.2 is available<small>An administrator needs to install it\.<\/small>/);
   assert.match(html, /<button type="button" class="outline-button small-button">Install…<\/button>/);
   assert.doesNotMatch(html, />Restart</);
 });
@@ -41,7 +41,7 @@ test("in progress: Updating… 40%, with a meter and no buttons", () => {
   const html = draw(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder",
     progress: { phase: "installing", step: "Desktop runtime", percent: 40 } }));
   assert.match(html, /class="update-line working"[^>]*data-state="installing"/);
-  assert.match(html, /Updating to Wingman 27\.2…<small>Desktop runtime · 40%<\/small>/);
+  assert.match(html, /Updating to Orion 27\.2…<small>Desktop runtime · 40%<\/small>/);
   assert.match(html, /<span class="update-line-meter" aria-hidden="true"><span style="width:40%"><\/span><\/span>/);
   assert.doesNotMatch(html, /<button/);
 });
@@ -130,7 +130,7 @@ test("App saves the restore before Restart and brings the chat and draft back", 
   assert.ok(line.indexOf("onBeforeRestart?.()") < line.indexOf("api.updates.restart(restore)"), "saved before the restart, and handed to it");
 });
 
-const NOTES = `# Wingman 27.2
+const NOTES = `# Orion 27.2
 
 ## New
 
@@ -157,7 +157,7 @@ test("What's new: up to four plain lines from the notes the release carries", ()
   assert.deepEqual(whatsNewLines(null), []);
   const long = whatsNewLines(`- ${"word ".repeat(80)}`)[0];
   assert.ok(long.length <= 160 && long.endsWith("…"));
-  assert.equal(whatsNewTitle("27.2.0"), "What's new in Wingman 27.2");
+  assert.equal(whatsNewTitle("27.2.0"), "What's new in Orion 27.2");
 });
 
 test("What's new shows once per release: the tour's offer first, then a card after an update, then nothing", () => {
@@ -165,7 +165,7 @@ test("What's new shows once per release: the tour's offer first, then a card aft
   assert.deepEqual(startupNotice({ version: "27.2.0", seenVersion: null, notes: NOTES }), { kind: "offer" }, "the very first launch");
   const card = startupNotice({ version: "27.2.0", seenVersion: "27.1.0", notes: NOTES });
   assert.equal(card.kind, "card");
-  assert.equal(card.card.title, "What's new in Wingman 27.2");
+  assert.equal(card.card.title, "What's new in Orion 27.2");
   assert.equal(card.card.lines.length, 4);
   // Dismissed (markSeen records 27.2.0): it stays dismissed.
   assert.equal(startupNotice({ version: "27.2.0", seenVersion: "27.2.0", notes: NOTES }), null);
@@ -195,9 +195,9 @@ test("no launch starts a tour by itself: the card and the offer replace it (#736
 });
 
 test("the What's new card: the lines as text, All release notes, and ×", () => {
-  const card = { version: "27.2.0", title: "What's new in Wingman 27.2", lines: ["<b>One</b>", "Two"], tour: null };
+  const card = { version: "27.2.0", title: "What's new in Orion 27.2", lines: ["<b>One</b>", "Two"], tour: null };
   const html = markup(WhatsNewCard, { card, onDismiss() {}, onTour() {}, onNotes() {} });
-  assert.match(html, /<section id="whats-new" class="whats-new" aria-labelledby="whats-new-title"><h2 id="whats-new-title">What&#x27;s new in Wingman 27\.2<\/h2>/);
+  assert.match(html, /<section id="whats-new" class="whats-new" aria-labelledby="whats-new-title"><h2 id="whats-new-title">What&#x27;s new in Orion 27\.2<\/h2>/);
   assert.match(html, /<li>&lt;b&gt;One&lt;\/b&gt;<\/li><li>Two<\/li>/);
   assert.match(html, />All release notes</);
   assert.match(html, /aria-label="Dismiss What&#x27;s new"/);

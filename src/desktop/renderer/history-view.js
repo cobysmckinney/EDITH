@@ -8,7 +8,7 @@ import { formatDate } from './date-format.js';
 import { chatsWithoutBots } from './bots-view.js';
 import { chatStatusView } from './chat-store.js';
 
-// Group live Wingman work with its existing History entry. A running
+// Group live Orion work with its existing History entry. A running
 // request or unsent draft may have no saved session yet. Such entries
 // only open their live work, never a file action on a made-up session id.
 export function historyRows(sessions, list, bots, savedDraft) {
@@ -27,13 +27,13 @@ export function historyRows(sessions, list, bots, savedDraft) {
     const label = live ? status.detail || status.label || (preview && 'Draft') : '';
     const group = !live ? '' : status.tone === 'attention' || status.tone === 'error' ? 'Needs you'
       : status.tone === 'working' ? 'In progress' : status.tone === 'done' ? 'New results' : preview ? 'Drafts' : '';
-    // Unsaved idle messages in the foreground are already reachable on Wingman.
+    // Unsaved idle messages in the foreground are already reachable on Orion.
     if (!item && !group && !(live && !chat.active && (chat.sessionId || chat.customTitle))) return null;
     return { ...item, id: item?.id ?? chat.id, temporary: !item, workId: live ? chat.id : null, group, label,
       problem: status.tone === 'error',
-      title: item?.title || ((chat.customTitle || chat.sessionId) && chat.title) || preview.slice(0, 90) || 'Wingman',
+      title: item?.title || ((chat.customTitle || chat.sessionId) && chat.title) || preview.slice(0, 90) || 'Orion',
       savedAt: item?.savedAt ?? chat.lastActivity, kept: item?.kept ?? chat.kept,
-      place: rowPlace({ done: !live, auto: chat.settledAuto, byWingman: chat.settledByModel }) };
+      place: rowPlace({ done: !live, auto: chat.settledAuto, byOrion: chat.settledByModel }) };
   };
   const rows = sessions.map(item => decorate(item, byConversation.get(item.conversationId || item.id) ??
     bySession.get(item.ids?.find(id => bySession.has(id)) ?? item.id)));
@@ -100,7 +100,7 @@ export function rowPlace(chat) {
   if (!chat) return '';
   if (!chat.done) return 'Open';
   if (chat.auto) return 'Done automatically after idle days';
-  return chat.byWingman ? 'Done by Wingman' : '';
+  return chat.byOrion ? 'Done by Orion' : '';
 }
 
 // The line under the search field about the search inside conversations for

@@ -1,4 +1,4 @@
-// What Wingman's requests cost (#783): the terminal and desktop surfaces in
+// What Orion's requests cost (#783): the terminal and desktop surfaces in
 // native, bridge and the Claude Code and Codex runtimes, measured from real
 // requests of a scripted scenario and compared with the committed snapshot
 // test/fixtures/request-budget.json. Any change in size fails, so a prompt
@@ -17,7 +17,7 @@ const UPDATE = process.env.UPDATE_REQUEST_BUDGET === "1";
 const family = familyOf();
 const fixture = readFixture();
 // Each request as sent, for the check of what the model reads below.
-const dump = process.env.REQUEST_BUDGET_DUMP || mkdtempSync(join(tmpdir(), "wingman-budget-dump-"));
+const dump = process.env.REQUEST_BUDGET_DUMP || mkdtempSync(join(tmpdir(), "orion-budget-dump-"));
 if (!process.env.REQUEST_BUDGET_DUMP) after(() => rmSync(dump, { recursive: true, force: true }));
 const measured = UPDATE ? (await updateFixture())[family] : await measureFamily(family, dump);
 
@@ -38,16 +38,16 @@ test("no request or section is over its budget", () => {
   assert.deepEqual(over, []);
 });
 
-// What the model reads never says EDITH (#764): prompts, tool descriptions,
+// What the model reads never uses old product names (#764): prompts, tool descriptions,
 // host-request framing and tool results, on every surface, mode and model
 // runtime. The one exception is the data folder's path (~/.edith/skills, a
 // tool's path in its result) until #765 moves it (src/legacy-names.js).
-test("no request says EDITH, except the data folder's path", { skip: UPDATE && "the snapshot was just rewritten" }, () => {
+test("no request uses an old product name, except the data folder's path", { skip: UPDATE && "the snapshot was just rewritten" }, () => {
   const files = readdirSync(dump).filter((name) => name.endsWith(".txt"));
   assert.ok(files.length >= 16, `only ${files.length} requests were written`);
   const found = files.flatMap((name) => {
-    const text = readFileSync(join(dump, name), "utf8").replace(/(?:~|\\\\|\\|\/)\.edith(?=\\|\/|\b)/g, "<data folder>");
-    return [...text.matchAll(/.{0,40}edith.{0,40}/gi)].map((match) => `${name}: ${match[0]}`);
+    const text = readFileSync(join(dump, name), "utf8").replace(/(?:~|\\\\|\\|\/)\.(?:edith|wingman)(?=\\|\/|\b)/g, "<data folder>");
+    return [...text.matchAll(/.{0,40}(?:edith|wingman).{0,40}/gi)].map((match) => `${name}: ${match[0]}`);
   });
   assert.deepEqual(found, []);
 });

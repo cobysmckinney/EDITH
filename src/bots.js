@@ -319,7 +319,7 @@ export const NOTEBOOK_VERSIONS_KEPT = 30;
 // change, Restore of an earlier version (with its number), or "earlier".
 const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
 const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
-// Written as edith-notebook; a later release writes wingman-notebook, read alike.
+// Written as edith-notebook; a later release writes orion-notebook, read alike.
 const VERSION_HEADER = /^<!-- (?:orion|wingman|edith)-notebook (\{.*\}) -->\n/;
 
 function checkAuthor(author) {
@@ -642,7 +642,7 @@ export function runReportPost(run = {}) {
   const footer = (refused ? `\n\n_${refused}_` : "") + (Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
     ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "");
   return {
-    note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Wingman placed the report it left in this chat, ` +
+    note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Orion placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
     text: `**Unattended run: ${outcome}**${task}${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${footer}`,
   };
@@ -764,7 +764,7 @@ export function botRunPrompt(bot, now = new Date(), task = bot) {
   const firstRun = !notebook && !(task.runs > 0);
   const scheduledTask = task.id !== bot.id;
   return [
-    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(task.runs ?? 0) + 1}, started by Wingman's scheduler at ${now.toLocaleString()}.`,
+    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(task.runs ?? 0) + 1}, started by Orion's scheduler at ${now.toLocaleString()}.`,
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied.",
     "",
     ...(scheduledTask ? [
@@ -831,7 +831,7 @@ function chatRunLines(id) {
   }).join("\n");
 }
 
-// What a turn in the bot's chat is told (WINGMAN TURN CONTEXT).
+// What a turn in the bot's chat is told (ORION TURN CONTEXT).
 export function botChatBrief(bot) {
   const tasks = tasksOf(bot.id);
   return [
@@ -851,11 +851,11 @@ export function botChatBrief(bot) {
     chatRunLines(bot.id),
     "",
     "IN THIS CHAT",
-    "- Wingman places the report of each unattended run in this chat as a message of yours headed \"Unattended run\". The user may reply to one; it is your own report.",
+    "- Orion places the report of each unattended run in this chat as a message of yours headed \"Unattended run\". The user may reply to one; it is your own report.",
     "- Asked what you did or found: answer from the run reports and the notebook (bot_get has older runs). When no run covers it, say so; never invent a result.",
     `- Your unattended runs start from the mission and the notebook, not from this conversation. When the user corrects you, states a preference or ` +
       `teaches you something that should hold for future runs, save it before you reply: bot_notebook with id "${bot.id}" and the complete ` +
-      "updated notebook (keep what is still true). Wingman also reviews this chat into the notebook later, but saving it yourself is what makes it " +
+      "updated notebook (keep what is still true). Orion also reviews this chat into the notebook later, but saving it yourself is what makes it " +
       "certain. Change the mission or its schedule with bot_update only when the user asks for that.",
     "- Use schedule_task for a separate task of yours. Use update_scheduled_task to change one, keeping its history.",
     "- Asked to do the task now: do the mission here, with the user watching. Unlike an unattended run you may ask questions and request " +

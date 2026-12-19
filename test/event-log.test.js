@@ -94,8 +94,8 @@ test('a failed write is retried after a backoff, and debug packs count the failu
 test('a line recorded just before a short-lived process exits is written, even with no logs folder yet (#1017)', async () => {
   const { spawnSync } = await import('node:child_process');
   const place = fs.mkdtempSync(join(fixture, 'exit-'));
-  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
-  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const env = { ...process.env, HOME: place, USERPROFILE: place, ORION_LOG: '1', EDITH_LOG: '1' };
+  delete env.ORION_HOME; delete env.EDITH_HOME;
   const script = `const { CONFIG_DIR, LOG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
 const fs = await import('node:fs');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
@@ -113,8 +113,8 @@ process.exit(0);`;
 test('a data folder removed before exit is not created again by the last flush', async () => {
   const { spawnSync } = await import('node:child_process');
   const place = fs.mkdtempSync(join(fixture, 'gone-'));
-  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
-  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const env = { ...process.env, HOME: place, USERPROFILE: place, ORION_LOG: '1', EDITH_LOG: '1' };
+  delete env.ORION_HOME; delete env.EDITH_HOME;
   const script = `const { CONFIG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
 const fs = await import('node:fs');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });

@@ -1,4 +1,4 @@
-// One schedule store and runner for Wingman and each bot's independent tasks.
+// One schedule store and runner for Orion and each bot's independent tasks.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

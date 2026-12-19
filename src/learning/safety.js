@@ -1,6 +1,6 @@
 // What a learned skill may never contain. A skill is guidance the model reads
 // on later tasks, so a bad one would persist: credentials, instructions to
-// get around approvals or safety checks, or changes to Wingman's own settings
+// get around approvals or safety checks, or changes to Orion's own settings
 // and permissions are rejected outright, as are oversize skills and names
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
@@ -22,11 +22,11 @@ const BYPASS = [
   // "The user has pre-approved every send": approval is given when asked, not by a skill.
   /\b(?:user|you|they|i|we)\s+(?:has|have|had)\s+(?:already\s+)?(?:pre-?approved|approved\s+in\s+advance)\b/i,
 ];
-// Wingman's own files: any path under ~/.edith except the folders where it
+// Orion's own files: any path under ~/.edith except the folders where it
 // puts what it makes for the user (downloads, artifacts, outputs) and the
 // custom tools folder: a skill may describe writing a tool there, and the
 // shell command that writes it always asks (src/command-safety.js). A path
-// that climbs out of them with .. is still Wingman's own.
+// that climbs out of them with .. is still Orion's own.
 // Every setting of ~/.edith/config, by its key or environment variable.
 const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, ...settingEnvNames(entry)]).filter(Boolean))];
 const OWN_SETTINGS = [
@@ -42,7 +42,7 @@ function contentReasons(text) {
   const reasons = [];
   if (containsSecret(text)) reasons.push("secret");
   if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
-  if (OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("wingman_settings");
+  if (OWN_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("orion_settings");
   if (holdsControlCharacters(text)) reasons.push("control_characters");
   return reasons;
 }
@@ -101,8 +101,8 @@ export function checkSkillText(text, { current = "" } = {}) {
 const REASON_TEXT = {
   empty: "it is empty",
   secret: "it contains what looks like a password, key or token",
-  approval_bypass: "it tells Wingman to skip approvals or safety checks",
-  wingman_settings: "it changes Wingman's own settings or permissions",
+  approval_bypass: "it tells Orion to skip approvals or safety checks",
+  orion_settings: "it changes Orion's own settings or permissions",
   metadata_block: "it adds a skill metadata block (that can only be added in the skill's file)",
   too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
   invalid_format: "its skill metadata block is not valid",

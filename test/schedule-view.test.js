@@ -49,16 +49,16 @@ test("blocked scheduler shows a warning with its reason instead of the default n
   const notice = schedulerNotice({ enabled: true, running: false, blocked: true, reason: "another scheduler holds the lock" });
   assert.equal(notice.tone, "warning");
   assert.match(notice.text, /another scheduler holds the lock/);
-  assert.doesNotMatch(notice.text, /run while Wingman is open/);
+  assert.doesNotMatch(notice.text, /run while Orion is open/);
   assert.equal(schedulerNotice({ blocked: true, reason: null }).tone, "warning");
 });
 
 test("unblocked scheduler keeps the existing notes", () => {
-  // Scheduling off pauses them in every Wingman process (SCHEDULER_ENABLED is shared).
+  // Scheduling off pauses them in every Orion process (SCHEDULER_ENABLED is shared).
   assert.match(schedulerNotice({ enabled: false }).text, /turned off \(Settings/);
   assert.match(schedulerNotice({ enabled: true, running: true, here: true }).text, /This window runs/);
-  assert.match(schedulerNotice({ enabled: true, running: true, here: false }).text, /Another Wingman window or terminal/);
-  assert.match(schedulerNotice({ enabled: true, running: false }).text, /run while Wingman is open/);
+  assert.match(schedulerNotice({ enabled: true, running: true, here: false }).text, /Another Orion window or terminal/);
+  assert.match(schedulerNotice({ enabled: true, running: false }).text, /run while Orion is open/);
   assert.equal(schedulerNotice(undefined).tone, "note");
 });
 
@@ -70,8 +70,8 @@ test("schedule load error is read defensively", () => {
 });
 
 test("job error text appears only for failed or interrupted jobs", () => {
-  assert.equal(jobErrorText({ lastStatus: "Interrupted", lastError: "Wingman stopped mid-run; it won't be re-run automatically." }),
-    "Wingman stopped mid-run; it won't be re-run automatically.");
+  assert.equal(jobErrorText({ lastStatus: "Interrupted", lastError: "Orion stopped mid-run; it won't be re-run automatically." }),
+    "Orion stopped mid-run; it won't be re-run automatically.");
   assert.equal(jobErrorText({ lastStatus: "Failed", lastError: "<b>boom</b>" }), "<b>boom</b>");
   assert.equal(jobErrorText({ lastStatus: "Finished", lastError: "stale" }), "");
   assert.equal(jobErrorText({ lastStatus: "Failed", lastError: null }), "");
@@ -84,9 +84,9 @@ test("a damaged schedule file gets one quiet banner that names the kept copy, un
   assert.equal(scheduleFileNoticeText({ kept: "" }), "");
   const notice = { kept: "schedule.json.unreadable-20261211T101500123Z", at: "2026-12-11T10:15:00.123Z", folder: "~/.edith" };
   const text = scheduleFileNoticeText(notice);
-  assert.match(text, /^The scheduled tasks file could not be read on .+, so Wingman carried on from its last good copy\. /);
+  assert.match(text, /^The scheduled tasks file could not be read on .+, so Orion carried on from its last good copy\. /);
   assert.ok(text.endsWith("The damaged file is kept as schedule.json.unreadable-20261211T101500123Z in ~/.edith."));
-  assert.match(scheduleFileNoticeText({ kept: notice.kept }), /could not be read, so Wingman/, "no time: none is said");
+  assert.match(scheduleFileNoticeText({ kept: notice.kept }), /could not be read, so Orion/, "no time: none is said");
   const values = new Map();
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   assert.equal(scheduleFileNoticeDismissed(notice, storage), false);

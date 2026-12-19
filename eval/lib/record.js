@@ -66,13 +66,13 @@ export function countsFromEvents(events) {
 const words = (text) => (String(text).toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length > 3);
 
 // Tool-call and tool-result text in a reply (#964). A tool runs only when the
-// provider returns it as a call, or in bridge mode as a request line Wingman
+// provider returns it as a call, or in bridge mode as a request line Orion
 // takes out before the reply is final; a call or result still in the final
 // reply ran nothing. A model that writes a whole tool session as text
 // (calls, then results it made up, then an answer) has done none of it.
 // Counted: tags of tool-use markup (function_calls, invoke, parameter,
 // function_results, tool_use, tool_result, tool_call, tool_response; opening
-// or closing, with a namespace or without), and lines that open a Wingman
+// or closing, with a namespace or without), and lines that open a Orion
 // host request or host result.
 const TOOL_MARKUP = /<\/?(?:[a-z][a-z0-9_-]*:)?(?:function_calls|function_results|invoke|parameter|tool_use|tool_result|tool_call|tool_response)\b[^<>\n]*>/gi;
 

@@ -1,7 +1,7 @@
-// Feature module: Wingman's own browser. The desktop app embeds a browser the
+// Feature module: Orion's own browser. The desktop app embeds a browser the
 // user can open in the Browser panel, sign in to sites in, and watch; the
-// `browser` tool lets Wingman work in the same tabs directly (page outline with
-// refs, clicks, typing, reading); Wingman never steers the user's own browser.
+// `browser` tool lets Orion work in the same tabs directly (page outline with
+// refs, clicks, typing, reading); Orion never steers the user's own browser.
 //
 // The browser itself lives in the desktop app (src/desktop/browser-view.js)
 // and registers as the browser host (src/browser/host.js). The terminal and
@@ -18,19 +18,19 @@ import {
 import { uploadEffect, UPLOAD_RISK } from "../browser/upload-approval.js";
 
 export const BROWSER_TOOL_NAME = "browser";
-const UNAVAILABLE = "Wingman's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
+const UNAVAILABLE = "Orion's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
 
 const definition = {
   type: "function",
   // Looking (snapshot, read, screenshot, wait_for, ...) changes nothing; every other operation can.
   effect: (args) => browserOperationEffect(args?.operation),
-  // Saving a bookmark is a note in Wingman's own list, like saving a memory:
+  // Saving a bookmark is a note in Orion's own list, like saving a memory:
   // it never asks. Removing one follows the approval mode, like any change.
   approval: (args) => (args?.operation === "bookmark" ? "never" : undefined),
   function: {
     name: BROWSER_TOOL_NAME,
     description:
-      "Work in Wingman's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
+      "Work in Orion's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
       "Each chat has its own tabs; the sign-ins and bookmarks are shared by every chat, so signing out of a site here signs the other chats out too. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
@@ -152,9 +152,9 @@ export function formEffect(operation, args, site) {
   if (!sends && operation !== "fill") return null;
   const count = operation === "fill" ? args.fields.length : 1;
   const fields = `${count} field${count === 1 ? "" : "s"}`;
-  const where = site() || "A page in Wingman's browser";
+  const where = site() || "A page in Orion's browser";
   return sends
-    ? { kind: "submit_form", what: `Fill in ${fields} and send the form`, where, count, undo: "Cannot be undone from Wingman: the site receives it", undoable: "no" }
+    ? { kind: "submit_form", what: `Fill in ${fields} and send the form`, where, count, undo: "Cannot be undone from Orion: the site receives it", undoable: "no" }
     : { kind: "fill_form", what: `Fill in ${fields} without sending`, where, count, undo: "Can be undone: change the fields back", undoable: "yes" };
 }
 definition.approvalDetail = approvalDetail;
@@ -218,7 +218,7 @@ export default {
   // Websites that need a sign-in or interaction go here, never to the user's
   // own browser; a message about website work has the tools loaded from its
   // first request.
-  webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (Wingman's own browser)", group: "browser" },
+  webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (Orion's own browser)", group: "browser" },
   requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
   resultImage: { [BROWSER_TOOL_NAME]: (args, result) => (args.operation === "screenshot" && result?.ok ? result.image?.path ?? null : null) },
@@ -226,12 +226,12 @@ export default {
   observation: { [BROWSER_TOOL_NAME]: browserObservation },
   group: {
     id: "browser",
-    title: "Wingman's browser",
-    summary: "Wingman's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
+    title: "Orion's browser",
+    summary: "Orion's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
       "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing.",
   },
   guidance:
-    "Browser: work on websites with the browser tool (Wingman's own browser), not the user's browser. Snapshot before acting and act on its refs; " +
+    "Browser: work on websites with the browser tool (Orion's own browser), not the user's browser. Snapshot before acting and act on its refs; " +
     "an action's result says where the page is now, so snapshot again only for new refs (or pass snapshot: true). Enter a form's fields with one fill, not field by field; " +
     "choose in any dropdown with select, the site's own ones too. Wait for a spinner with wait_for text_gone instead of snapshotting again and again. When a site needs a sign-in, a CAPTCHA or a " +
     "verification code, call show for that tab with a reason and wait: true, then continue from its result; never type a password or code the user did not " +

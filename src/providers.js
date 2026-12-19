@@ -1,7 +1,7 @@
 // Saved model providers: API endpoints and local sign-in runtimes, with tool mode,
 // recently used models and, when the person chose one, a model profile
 // (`profile`, src/model-profiles.js; absent: detected from the address). The active provider is also written to the
-// config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Wingman
+// config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Orion
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
 import { randomUUID } from "node:crypto";
@@ -104,7 +104,7 @@ function chosenProfile(profile, kind) {
   return isProfileId(profile) && profileChoices(kind).length > 1 && profileChoices(kind).includes(profile) ? { profile } : {};
 }
 
-// How a provider takes Wingman's instructions (#791): "user" when it refuses
+// How a provider takes Orion's instructions (#791): "user" when it refuses
 // system and developer messages (found by the connection check), else
 // nothing. Releases up to 6.4 ignore the field (#826).
 function instructionRoleField(role) {
@@ -291,7 +291,7 @@ function storedProviders(state, stored) {
 }
 
 // Every change reads the file and writes it back while holding the store's
-// lock, so two Wingman processes (the desktop, a terminal session, a scheduled
+// lock, so two Orion processes (the desktop, a terminal session, a scheduled
 // run) cannot undo each other's change. `change` gets the saved state and
 // returns the state to save, or null to leave the file as it is. Returns the
 // state saved, or null.
@@ -395,7 +395,7 @@ export function providersView(state = readProviders(), currentModel = process.en
 }
 
 // Whether the user's own Claude Code is installed (#811), for Settings,
-// Models: Wingman does not bundle it.
+// Models: Orion does not bundle it.
 function claudeCodeView(status = claudeCodeStatus()) {
   return { installed: status.installed, path: status.path, problem: status.problem, setupUrl: CLAUDE_CODE_SETUP_URL };
 }

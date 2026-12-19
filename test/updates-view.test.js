@@ -11,7 +11,7 @@ const view = (changes = {}) => ({ phase: "idle", available: false, blocker: "", 
 test("before any check, the installed release and when the check comes", () => {
   const status = updateStatus(view());
   assert.equal(status.state, "unchecked");
-  assert.equal(status.title, "Wingman 6.1.1");
+  assert.equal(status.title, "Orion 6.1.1");
   assert.equal(updateStatus(view({ blocker: "Update this copy with git." })).detail, "Update this copy with git.");
 });
 
@@ -27,11 +27,11 @@ test("checked with nothing newer: up to date on the chosen channel", () => {
 test("a newer release: downloading, then ready with its notes", () => {
   const downloading = updateStatus(view({ phase: "downloading", latest, available: true }));
   assert.equal(downloading.state, "downloading");
-  assert.equal(downloading.title, "Downloading Wingman 6.2.0");
+  assert.equal(downloading.title, "Downloading Orion 6.2.0");
   assert.deepEqual(downloading.notes, { version: "6.2.0", text: "Faster updates." });
   const ready = updateStatus(view({ latest, ready: { version: "6.2.0", commit: latest.commit } }));
   assert.equal(ready.state, "ready");
-  assert.equal(ready.title, "Wingman 6.2.0 is ready");
+  assert.equal(ready.title, "Orion 6.2.0 is ready");
   assert.ok(ready.notes);
   // Notes of a different release than the one ready are not shown with it.
   assert.equal(updateStatus(view({ latest, ready: { version: "6.1.9", commit: "ccccccc3" } })).notes, null);
@@ -67,12 +67,12 @@ test("download progress: a percentage when the size is known", () => {
 test("a release that needs an administrator waits for Install update, then installs", () => {
   const waiting = updateStatus(view({ latest, available: true, needsAdmin: "install-folder" }));
   assert.equal(waiting.state, "needs-admin");
-  assert.equal(waiting.title, "Wingman 6.2.0 is available");
+  assert.equal(waiting.title, "Orion 6.2.0 is available");
   assert.match(waiting.detail, /installed under Program Files.*Windows asks first/);
   assert.equal(waiting.notes.version, "6.2.0");
   const installing = updateStatus(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder" }));
   assert.equal(installing.state, "installing");
-  assert.equal(installing.title, "Installing Wingman 6.2.0");
+  assert.equal(installing.title, "Installing Orion 6.2.0");
   assert.match(installing.detail, /administrator prompt/);
   assert.equal(progressText({ phase: "installing" }), "Installing as an administrator…");
 });
@@ -80,9 +80,9 @@ test("a release that needs an administrator waits for Install update, then insta
 test("a release that did not start: this one runs instead, and it can be tried again", () => {
   const fellBack = view({ fallback: { from: { version: "6.2.0", commit: "bbbbbbb2" }, notice: true }, latest: { ...latest, version: "6.2.0" } });
   const status = updateStatus(fellBack);
-  assert.deepEqual([status.state, status.tone, status.title], ["fallback", "attention", "Wingman 6.2.0 did not start, so you are on Wingman 6.1.1"]);
+  assert.deepEqual([status.state, status.tone, status.title], ["fallback", "attention", "Orion 6.2.0 did not start, so you are on Orion 6.1.1"]);
   assert.match(status.detail, /newer release is installed/);
-  assert.equal(fallbackHeadline(view({ fallback: { from: { version: null, commit: "bbbbbbb2" }, notice: false } })), "Wingman did not start, so you are on Wingman 6.1.1");
+  assert.equal(fallbackHeadline(view({ fallback: { from: { version: null, commit: "bbbbbbb2" }, notice: false } })), "Orion did not start, so you are on Orion 6.1.1");
   assert.equal(updateStatus(view({ ...fellBack, phase: "downloading" })).state, "downloading", "a newer release on its way comes first");
 });
 
@@ -96,7 +96,7 @@ const line = (value, options = {}) => updateLine(value, { now: NOW, ...options }
 
 test("update line, ready: Restart, and working chats keep going", () => {
   assert.deepEqual(line(readyView(0)), { state: "ready", key: latest.commit, level: 0, dismissible: true,
-    title: "Wingman 6.2.0 is ready", detail: "Running tasks continue." });
+    title: "Orion 6.2.0 is ready", detail: "Running tasks continue." });
   // A release staged before 27.1 recorded no time: quiet, never amber.
   assert.equal(line(view({ latest, ready: { version: "6.2.0", commit: latest.commit } })).level, 0);
   assert.equal(settingsDot(readyView(0)), false);
@@ -105,7 +105,7 @@ test("update line, ready: Restart, and working chats keep going", () => {
 test("update line, needs an administrator: Install…, and the Settings dot", () => {
   const waiting = view({ latest, available: true, needsAdmin: "install-folder", checkedAt: "2026-11-30T10:00:00Z" });
   assert.deepEqual(line(waiting), { state: "needs-admin", key: `needs-admin:${latest.commit}`, level: 0, dismissible: true,
-    title: "Wingman 6.2.0 is available", detail: "An administrator needs to install it." });
+    title: "Orion 6.2.0 is available", detail: "An administrator needs to install it." });
   assert.equal(settingsDot(waiting), true);
   // A failed install says why and still offers Install….
   const refused = line({ ...waiting, phase: "error", error: "No administrator approved it, so nothing was installed." });
@@ -122,7 +122,7 @@ test("update line, needs an administrator: Install…, and the Settings dot", ()
 test("update line, in progress: Updating… with the step and percent the update wrote, and no ×", () => {
   const installing = (progress) => line(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder", progress }));
   assert.deepEqual(installing({ phase: "installing" }), { state: "installing", key: `installing:${latest.commit}`, percent: null, level: 0,
-    dismissible: false, title: "Updating to Wingman 6.2.0…", detail: "Approve the Windows administrator prompt." });
+    dismissible: false, title: "Updating to Orion 6.2.0…", detail: "Approve the Windows administrator prompt." });
   assert.equal(installing({ phase: "installing", step: "Dependencies", percent: null }).detail, "Dependencies");
   const running = installing({ phase: "installing", step: "Desktop runtime", percent: 40 });
   assert.equal(running.detail, "Desktop runtime · 40%");
@@ -172,27 +172,27 @@ test("the sidebar marks Settings for a problem in the settings file, then for an
   assert.equal(settingsMark(undefined, view()), "");
 });
 
-// The Wingman Update task (#729, #739): no prompt, its progress, and the
+// The Orion Update task (#729, #739): no prompt, its progress, and the
 // one-time Turn on automatic updates where it is missing.
 test("the update task installing a release: Updating, the downloads for it, then its steps", () => {
   const updating = (progress) => view({ phase: "updating", latest, available: true, needsAdmin: null, automatic: "on", progress });
   const status = updateStatus(updating({ phase: "downloading", received: 1, total: 4 }));
-  assert.deepEqual([status.state, status.tone, status.title], ["updating", "working", "Updating to Wingman 6.2.0"]);
-  assert.match(status.detail, /Wingman Update task, with no administrator prompt/);
+  assert.deepEqual([status.state, status.tone, status.title], ["updating", "working", "Updating to Orion 6.2.0"]);
+  assert.match(status.detail, /Orion Update task, with no administrator prompt/);
   assert.equal(status.notes.version, "6.2.0");
   assert.deepEqual(line(updating({ phase: "downloading", received: 1, total: 4 })), { state: "installing", key: `installing:${latest.commit}`, percent: 25, level: 0, dismissible: false,
-    title: "Updating to Wingman 6.2.0…", detail: "Downloading changed files… 25% of 4 B" });
-  assert.equal(line(updating({ phase: "updating", step: null, percent: null })).detail, "Starting the Wingman Update task…");
+    title: "Updating to Orion 6.2.0…", detail: "Downloading changed files… 25% of 4 B" });
+  assert.equal(line(updating({ phase: "updating", step: null, percent: null })).detail, "Starting the Orion Update task…");
   assert.equal(line(updating({ phase: "updating", step: "Dependencies", percent: 60 })).detail, "Dependencies · 60%");
   assert.equal(progressText({ phase: "updating", step: "Dependencies", percent: 60 }), "Installing: Dependencies… 60%");
   assert.equal(settingsDot(updating(null)), false);
 });
 
 test("automatic updates: on, turned off by an administrator, or offered once where they are missing", () => {
-  assert.equal(automaticUpdates(view()), null, "where Wingman updates itself");
+  assert.equal(automaticUpdates(view()), null, "where Orion updates itself");
   assert.equal(automaticUpdates(view({ automatic: "missing", blocker: "A git checkout." })), null);
   assert.equal(automaticUpdates(view({ automatic: "on" })).state, "on");
-  assert.match(automaticUpdates(view({ automatic: "off" })).detail, /administrator turned off the Wingman Update task/);
+  assert.match(automaticUpdates(view({ automatic: "off" })).detail, /administrator turned off the Orion Update task/);
   assert.match(automaticUpdates(view({ automatic: "missing" })).detail, /Turn on automatic updates once/);
   const waiting = updateStatus(view({ latest, available: true, needsAdmin: "install-folder", automatic: "missing" }));
   assert.match(waiting.detail, /With automatic updates on, Windows installs updates without asking\.$/);

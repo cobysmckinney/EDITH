@@ -76,7 +76,7 @@ export function declareCommandTools(definitions = []) {
 
 // What a call that asks will do, in plain words (src/approval-effect.js):
 // { kind, title, what, where, undo, undoable, count? }, or null for a tool
-// Wingman cannot describe, which keeps its usual approval text. detail: the
+// Orion cannot describe, which keeps its usual approval text. detail: the
 // tool's approval detail; risk, workspace, location: as for decideApproval.
 export function approvalEffect(tool, { detail, risk, shell, workspace, location } = {}) {
   return buildApprovalEffect(tool, { detail, risk, shell, workspace, location, shellTool: (name) => SHELL_COMMAND_TOOLS.has(name) });

@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { announcement, chatChange } = await import("../src/desktop/renderer/announce-view.js");
-const { botRowLabel, botPresence, wingman } = await import("../src/desktop/renderer/bots-view.js");
+const { botRowLabel, botPresence, orion } = await import("../src/desktop/renderer/bots-view.js");
 
 const chat = (id, status, extra = {}) => ({ id, title: `Chat ${id}`, status, outcome: null, ...extra });
 // Plays lists one after another; returns what was said after each.
@@ -81,7 +81,7 @@ test("a bot's name includes the status, step, time, draft and pin even in the co
   assert.equal(label(chat("a", "idle")), "Scout, Compare quotes");
   assert.equal(label(null, "3d", { text: "Send email" }), "Scout, 3d, Draft, Send email");
   const main = chat("b", "awaiting_approval", { promptKind: "choice", kept: true });
-  assert.equal(botRowLabel(wingman, main, botPresence(wingman, main), "1h"), "Wingman, Main bot, 1h, Needs your answer, Pinned");
+  assert.equal(botRowLabel(orion, main, botPresence(orion, main), "1h"), "Orion, Main bot, 1h, Needs your answer, Pinned");
 });
 
 test("the arrow keys move through a menu's items, wrapping", async () => {

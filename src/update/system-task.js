@@ -1,10 +1,10 @@
-// The Wingman Update scheduled task (#729, #739): where Wingman is installed
+// The Orion Update scheduled task (#729, #739): where Orion is installed
 // under Program Files, Windows runs the install folder's `src/main.js update`
 // as SYSTEM, every day and when someone signs in, and any signed-in user may
 // start it (Settings, Updates does). A standard user's copy then updates
 // with no administrator prompt.
 //
-// What the task runs is only ever under Program Files\Wingman: the pinned,
+// What the task runs is only ever under Program Files\Orion: the pinned,
 // signed electron.exe (#827) as Node, and the install folder's launcher,
 // with `update --runtime-dir <Program Files\Wingman\electron>`, the options
 // every release since 6.x accepts. Its environment is SYSTEM's, which no
@@ -86,9 +86,9 @@ export function insideFolder(path, folder) {
 function checkedMachinePath(path, what, { folders = null, exists = true, realpath = realpathSync.native } = {}) {
   const resolved = win32.resolve(String(path ?? ""));
   if (!path || UNSAFE_PATH.test(resolved)) throw new Error(`The ${what} path has characters the update task cannot run: ${resolved}`);
-  const wingman = machineFolder(folders);
-  if (!insideFolder(resolved, wingman) || lower(resolved) === lower(wingman)) {
-    throw new Error(`The ${what} is not under ${wingman}, so the update task would not run it.`);
+  const orion = machineFolder(folders);
+  if (!insideFolder(resolved, orion) || lower(resolved) === lower(orion)) {
+    throw new Error(`The ${what} is not under ${orion}, so the update task would not run it.`);
   }
   if (exists) {
     let real;
@@ -128,7 +128,7 @@ export function updateTaskAction({ runtime, launcher, runtimeDirectory }) {
 const xmlText = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export const updateTaskDescription = () =>
-  `Keeps Wingman under Program Files up to date: installs releases signed by the Wingman release key (format ${UPDATE_TASK_FORMAT}).`;
+  `Keeps Orion under Program Files up to date: installs releases signed by the Orion release key (format ${UPDATE_TASK_FORMAT}).`;
 
 // The task's definition, for schtasks /create /xml. paths: machineTaskPaths.
 // Daily at 03:00 within four hours, and 15 minutes after anyone signs in;
@@ -140,7 +140,7 @@ export function updateTaskXml(paths) {
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
     "  <RegistrationInfo>",
-    "    <Author>Wingman</Author>",
+    "    <Author>Orion</Author>",
     `    <Description>${xmlText(updateTaskDescription())}</Description>`,
     `    <URI>${xmlText(UPDATE_TASK_NAME)}</URI>`,
     `    <SecurityDescriptor>${UPDATE_TASK_SECURITY}</SecurityDescriptor>`,

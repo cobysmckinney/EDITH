@@ -18,7 +18,7 @@ export function installLifecycle(ctx) {
     ctx.cancelSideQuestion();
     ctx.releaseCheckpoint();
     ctx.closed = true;
-    ctx.operation?.controller.abort(new DOMException("Wingman is closing.", "AbortError"));
+    ctx.operation?.controller.abort(new DOMException("Orion is closing.", "AbortError"));
     runtimeSessions.close();
     quitPromise = Promise.allSettled([disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
     ui.close();

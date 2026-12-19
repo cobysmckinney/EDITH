@@ -74,7 +74,7 @@ test('desktop launcher uses a local Electron executable without importing the do
       env: { EDITH_ELECTRON_PATH: executable } }), executable);
     rmSync(executable);
     await assert.rejects(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} }),
-      /Wingman did not attempt a download/);
+      /Orion did not attempt a download/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -207,7 +207,7 @@ test('the progress reporter writes a few lines when output is not a terminal', (
   const followed = createProgressReporter({ isTTY: false, write: text => fine.push(text) }, { everyPercent: true });
   for (let received = 0; received <= 100; received += 5) followed.progress({ received: received * 1_000_000, total: 100_000_000 });
   assert.equal(fine.length, 21);
-  assert.ok(fine.every(line => /^Wingman: downloading the desktop runtime \d+% \(\d+ of 100 MB\)\n$/.test(line)), 'one whole line each');
+  assert.ok(fine.every(line => /^Orion: downloading the desktop runtime \d+% \(\d+ of 100 MB\)\n$/.test(line)), 'one whole line each');
 });
 
 test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t => {
@@ -257,12 +257,12 @@ test('the launcher prefers a runtime an administrator unpacked under Program Fil
   const { env, programFiles, options } = runtimeFixture(t);
   const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
   assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Wingman', 'electron') });
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Orion', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
-  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Wingman', 'electron'));
+  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Orion', 'electron'));
   // %ProgramFiles% is not where it looks (#945).
   assert.notEqual(await resolveElectronExecutable({ ...options, programFiles: undefined, env: { ...env, ProgramFiles: programFiles, ProgramW6432: programFiles } }), machine);
-  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Wingman', 'electron'));
+  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Orion', 'electron'));
   // scripts/install-wingman.ps1 unpacks it in the same folder.
   assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$ProgramFilesFolder 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
@@ -327,7 +327,7 @@ test('desktop streams the agent response without exposing bridge tool requests',
   // Tokens are batched into one IPC message per entry and flush.
   assert.deepEqual(events.map(e => e.type), ['message', 'append']);
   assert.equal(events[1].text, 'Hello there');
-  assert.equal(events[0].entry.role, 'WINGMAN');
+  assert.equal(events[0].entry.role, 'ORION');
 });
 
 test('bridge replies stream a leading note and hide the requests, fenced or not', () => {

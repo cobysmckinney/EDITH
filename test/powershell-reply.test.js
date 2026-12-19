@@ -5,7 +5,7 @@ import { REPLY_MARK, psReplyStatement, readReply, hasReply } from "../src/powers
 import { powerShellHost } from "../src/windows-system.js";
 import { spawnPowerShellSync } from "./powershells.js";
 
-// The PowerShell Wingman starts here (CI's fallback step runs this file with
+// The PowerShell Orion starts here (CI's fallback step runs this file with
 // PowerShell 7 hidden, so Windows PowerShell 5.1 is covered too).
 const host = powerShellHost();
 const unavailable = process.platform !== "win32" ? "Windows only" : !host.installed && `no ${host.label}`;

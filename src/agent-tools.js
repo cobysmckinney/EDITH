@@ -18,7 +18,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     subagents: false,
     function: {
       name: "update_plan",
-      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. WINGMAN TURN CONTEXT repeats it.",
+      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. ORION TURN CONTEXT repeats it.",
       parameters: {
         type: "object",
         properties: {
@@ -76,7 +76,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     subagents: false,
     function: {
       name: "task_notes",
-      description: "Keep notes for this chat: findings and decisions with their sources. WINGMAN TURN CONTEXT shows them on every step " +
+      description: "Keep notes for this chat: findings and decisions with their sources. ORION TURN CONTEXT shows them on every step " +
         "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
       parameters: {
         type: "object",
@@ -116,7 +116,7 @@ export function planSummary(plan) {
 // Reads and validates the image once; the bytes are reused for the message.
 function readImageFile(pathText) {
   const path = resolveAbsPath(pathText);
-  if (isPrivateConfigFile(path)) throw new Error("Wingman private configuration is not exposed to the model.");
+  if (isPrivateConfigFile(path)) throw new Error("Orion private configuration is not exposed to the model.");
   const stats = statSync(path);
   if (!stats.isFile()) throw new Error("Path is not a file.");
   if (stats.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
@@ -172,7 +172,7 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
       activateSkill(skill.name);
       // The request builder adds the instructions where this conversation
       // gets them (src/protocol.js, deliveries): after this result, or in
-      // WINGMAN TURN CONTEXT for a provider that may not see history.
+      // ORION TURN CONTEXT for a provider that may not see history.
       return { action: "skill_loaded", name: skill.name, note: "Follow its instructions for the current task." };
     },
     view_image(args = {}) {

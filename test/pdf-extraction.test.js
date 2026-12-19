@@ -8,7 +8,7 @@ import { pdfFixture } from './fixtures/pdf-package.js';
 import { temporaryFolder } from './helpers/fixture-home.js';
 import { runPdfWorker } from '../src/pdf-extraction.js';
 
-const root = temporaryFolder('wingman-pdf-');
+const root = temporaryFolder('orion-pdf-');
 const source = (name, bytes) => { const path = join(root, name); writeFileSync(path, bytes); return path; };
 
 test('PDF text pages retain physical page, SHA-256 and bounded excerpt without invented cells', async () => {

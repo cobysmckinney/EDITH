@@ -1,14 +1,14 @@
 // The scripted model behind `npm run eval -- --dry-run`: a local
 // OpenAI-compatible server (chat completions with streaming, and /models)
 // that plays a task's dryRun rounds, like site/demo/record.js does for the
-// website. Wingman reaches it through its own openai SDK client; the server
+// website. Orion reaches it through its own openai SDK client; the server
 // counts requests that did not, so the harness can prove it added no second
 // HTTP client (eval/run.js fails the run when any did).
 //
 // Usage it reports is derived from the request: prompt tokens are the
 // request body's length / 4, and each round "reads" the previous round's
 // prompt from the cache and "writes" the rest. So a dry run's token counts
-// move when the prompt Wingman builds grows or shrinks, without a provider.
+// move when the prompt Orion builds grows or shrinks, without a provider.
 import { createServer } from "node:http";
 
 export const SCRIPTED_MODEL = "scripted-eval-model";

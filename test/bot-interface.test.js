@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT } from "../src/desktop/renderer/bot-appearance.js";
 import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
-import { botForShortcut, botPresence, botRoster, mainConversation, wingman, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
+import { botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -15,7 +15,7 @@ const regular = { id: "chat-a", lastActivity: 100, status: "idle", createdAt: 1 
 const newer = { ...regular, id: "chat-b", lastActivity: 110, createdAt: 2 };
 const specialist = { ...regular, id: "chat-c", botId: scout.id, lastActivity: 200 };
 
-test("Wingman keeps the last general conversation while a specialist is selected", () => {
+test("Orion keeps the last general conversation while a specialist is selected", () => {
   const list = [newer, regular, specialist];
   assert.equal(mainConversation(list, bots, regular.id), regular);
   assert.equal(mainConversation(list, bots, specialist.id, regular), regular);
@@ -25,8 +25,8 @@ test("Wingman keeps the last general conversation while a specialist is selected
   assert.equal(mainConversation([finished, newer], bots, specialist.id, finished), finished, "explicitly opened in History");
   assert.equal(mainConversation([specialist], null, specialist.id), null, "waits for the bot directory");
   assert.equal(mainConversation([specialist], [], specialist.id), specialist, "a deleted bot leaves a usable conversation");
-  assert.equal(wingman.id, MAIN_BOT);
-  assert.equal(wingman.schedule, undefined);
+  assert.equal(orion.id, MAIN_BOT);
+  assert.equal(orion.schedule, undefined);
 });
 
 test("the roster, task search, runs and Upcoming agree on ownership during a refresh", () => {
@@ -85,7 +85,7 @@ test("a compact roster gives up only its own width for Browser, Remote Desktop o
 test("live prompts, browser handoffs and unattended reports take priority over drafts", () => {
   const draft = { text: "  Check the quote  " };
   const presence = (over, bot = scout) => botPresence(bot, { ...specialist, ...over }, undefined, draft);
-  for (const profile of [wingman, scout]) {
+  for (const profile of [orion, scout]) {
     for (const [state, detail] of [
       [{ status: "awaiting_approval" }, "Needs approval"],
       [{ status: "awaiting_approval", promptKind: "question" }, "Needs your answer"],

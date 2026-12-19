@@ -35,7 +35,7 @@ function TargetHosts({ targets }) {
   </div>;
 }
 
-// What, Where, Undo and Why: written by Wingman's code from the call, except
+// What, Where, Undo and Why: written by Orion's code from the call, except
 // Why, the model's own reason, quoted and labelled as such. Plain text only.
 function EffectLines({ lines, undoable }) {
   return <dl id="approval-effect" className="approval-effect" aria-label="What will happen">
@@ -128,7 +128,7 @@ function ApprovalCard({ prompt, onAnswer }) {
         {view.elevated && <p className="admin-badge">Runs as Administrator</p>}
         <h2 id="prompt-title">{view.title}</h2>
         {view.agent && <p className="agent-badge">Requested by the {view.agent} subagent</p>}
-        {!plain && <p id="prompt-description">{view.description || view.tool || 'Wingman wants to take an action.'}</p>}
+        {!plain && <p id="prompt-description">{view.description || view.tool || 'Orion wants to take an action.'}</p>}
       </div>
       {!plain && view.tool && <code className="prompt-tool">{view.tool}</code>}
     </header>
@@ -189,9 +189,9 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
   </section>;
 }
 
-// A question from Wingman in the middle of a task (ask_user): its choices, if
+// A question from Orion in the middle of a task (ask_user): its choices, if
 // any, and a line for an answer in the user's own words. Dismissing it tells
-// Wingman the question was not answered; the task goes on either way.
+// Orion the question was not answered; the task goes on either way.
 function AskCard({ prompt, onAnswer }) {
   const [value, setValue] = useState('');
   const cardRef = useRef(null);
@@ -206,7 +206,7 @@ function AskCard({ prompt, onAnswer }) {
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
         <span className="prompt-icon" aria-hidden="true">?</span>
-        <div><h2 id="prompt-title">{prompt.title || 'Wingman asks'}</h2>
+        <div><h2 id="prompt-title">{prompt.title || 'Orion asks'}</h2>
           <p id="prompt-label" className="ask-question">{typeof prompt.label === 'string' ? prompt.label : ''}</p></div>
         <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
       </header>
@@ -236,7 +236,7 @@ function QuestionCard({ prompt, onAnswer }) {
   return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card" data-kind={prompt.kind} aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
-        <div><h2 id="prompt-title">{prompt.title || 'Wingman needs an answer'}</h2>
+        <div><h2 id="prompt-title">{prompt.title || 'Orion needs an answer'}</h2>
           {prompt.label && <p id="prompt-label">{prompt.label}</p>}</div>
         <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
       </header>
@@ -265,11 +265,11 @@ function PlanCard({ prompt, onAnswer }) {
     aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">?</span>
-      <div><h2 id="prompt-title">Wingman's plan</h2>
+      <div><h2 id="prompt-title">Orion's plan</h2>
         <p>Read-only so far. Nothing has changed.</p></div>
     </header>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
-    <p id="prompt-description" className="always-scope subtext">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Wingman will carry out the plan now.</p>
+    <p id="prompt-description" className="always-scope subtext">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Orion will carry out the plan now.</p>
     <div className="prompt-actions">
       <Button id="cancel" onClick={() => onAnswer(null)}>Change the plan</Button>
       <Button id="confirm" ref={approveRef} variant="primary" aria-disabled={!armed} aria-describedby="prompt-description"

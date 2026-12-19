@@ -26,11 +26,11 @@ import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive
 import { readEnv } from "../env-names.js";
 import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
-// The format-2 release tree on the Wingman website (channels/, source/,
+// The format-2 release tree on the Orion website (channels/, source/,
 // objects/, modules/, models/). Releases are read first from the format-3
 // envelopes beside it, with their files on GitHub Releases, and from this
 // tree when there is none (updateSources, src/update/release-envelope.js).
-// WINGMAN_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://),
+// ORION_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://),
 // and every other address with it.
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
@@ -47,7 +47,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!readEnv(env, "NODE")) return "Start Wingman from its shortcut to install updates.";
+  if (!readEnv(env, "NODE")) return "Start Orion from its shortcut to install updates.";
   return null;
 }
 
@@ -149,13 +149,13 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
   // looked for under the Program Files Windows names (#945).
   const host = elevatedPowerShellHost(exists);
   const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force"],
-  { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
+    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:ORION_ZIP -DestinationPath $env:ORION_DEST -Force"],
+  { ...options, env: powerShellChildEnv(host, { ...env, ORION_ZIP: archive, ORION_DEST: destination }) });
   if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
   return "Expand-Archive";
 }
 
-// The lockfile's dependencies, without Wingman's own version, so a version
+// The lockfile's dependencies, without Orion's own version, so a version
 // bump alone does not change which node_modules a release uses.
 export function lockFingerprint(path) {
   if (!existsSync(path)) return null;
@@ -222,7 +222,7 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal, ret
     const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
     if (verifyRelease(bytes, signature.toString("utf8"), publicKeys)) return bytes;
     if (attempt >= 2) {
-      throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
+      throw new Error("The release on the update server is not signed by the Orion release key, so it was not used. Ask whoever publishes Orion to republish it.");
     }
     await pause(retryMs, signal);
   }
@@ -261,7 +261,7 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
     }
   }
   if (isExpired(manifest, now)) {
-    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes Wingman to republish it.`), { expired: true });
+    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes Orion to republish it.`), { expired: true });
   }
   return manifest;
 }
@@ -276,7 +276,7 @@ const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 // other: a channel nothing was published to for a while does not stop the
 // other channel's releases. An expired manifest is never the answer itself.
 export async function latestForChannel(channel, options = {}) {
-  const unpublished = () => new Error(`No Wingman release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
+  const unpublished = () => new Error(`No Orion release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
   if (channel !== "beta") {
     const stable = await channelManifest("stable", options);
     if (!stable) throw unpublished();
@@ -316,7 +316,7 @@ export function channelRoot(root, channel, active = readActive(root)) {
 
 // { latest, installed, available, held } for a channel of the install at
 // root. held: why a newer release is not staged, else null (available is
-// then false): it needs a newer Node.js than the one that starts Wingman
+// then false): it needs a newer Node.js than the one that starts Orion
 // here (#833). options.nodeVersion: that Node.js (default
 // launcherNodeVersion; null when not known, which holds nothing).
 export async function checkChannel(root, channel, options = {}) {

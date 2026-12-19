@@ -15,7 +15,7 @@ import { runPowerShellScript } from "./powershell-run.js";
 import { refuseLiveRemoteUnderTests } from "./test-remote-guard.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 
-// ConvertFrom-EdithJson: reads JSON that Wingman wrote, keeping every string
+// ConvertFrom-EdithJson: reads JSON that Orion wrote, keeping every string
 // a string on every PowerShell edition. ConvertFrom-Json in PowerShell 7
 // turns strings that look like ISO-8601 dates ("2024-05-01T10:00:00Z", a
 // registry value, a script parameter) into [datetime], which then prints as
@@ -118,7 +118,7 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
     PS_PLAIN_TEXT,
     PS_JSON_READER,
     "$params = ConvertFrom-EdithJson $__edithParams",
-    "$EdithDir = Join-Path ([System.IO.Path]::GetTempPath()) ('wingman-' + [guid]::NewGuid().ToString('N'))",
+    "$EdithDir = Join-Path ([System.IO.Path]::GetTempPath()) ('orion-' + [guid]::NewGuid().ToString('N'))",
     "New-Item -ItemType Directory -Path $EdithDir -Force | Out-Null",
     "$__resultPath = Join-Path $EdithDir 'result.json'",
     "function Write-EdithResult($value) {",
@@ -172,7 +172,7 @@ export async function runPowerShellJson(body, { params = {}, timeoutMs = 60_000,
     try { refuseLiveRemoteUnderTests("remote PowerShell"); }
     catch (error) { return { error: error.message, not_executed: true }; }
   }
-  const directory = mkdtempSync(join(tmpdir(), "wingman-ps-"));
+  const directory = mkdtempSync(join(tmpdir(), "orion-ps-"));
   try {
     // The script goes in a file (an -EncodedCommand line is limited to 32K
     // characters); the command line only loads and runs it.

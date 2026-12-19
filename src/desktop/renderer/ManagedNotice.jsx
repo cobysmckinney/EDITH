@@ -3,7 +3,7 @@ import React from 'react';
 export function ManagedNotice({ policy }) {
   if (!policy?.managed) return null;
   if (policy.invalid) return <div className="managed-notice" role="alert">
-    Wingman couldn’t read the administrator policy. Tools, scheduled runs and Remote Desktop are paused. Contact your administrator.
+    Orion couldn’t read the administrator policy. Tools, scheduled runs and Remote Desktop are paused. Contact your administrator.
   </div>;
   const off = [
     policy.disableRemoteDesktop && 'Remote Desktop',

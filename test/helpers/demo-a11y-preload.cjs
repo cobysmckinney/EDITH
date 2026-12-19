@@ -35,7 +35,7 @@ function wrap(value) {
   return value;
 }
 
-Object.defineProperty(window, 'wingman', {
+Object.defineProperty(window, 'orion', {
   configurable: true,
   get: () => api,
   set: (value) => { api = wrap(value); },

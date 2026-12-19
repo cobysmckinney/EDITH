@@ -70,7 +70,7 @@ function readList(store, state) {
 const savedTime = (value) => (Number.isFinite(value) && value > 0 ? value : null);
 
 // Persists the open-chat list (ids, titles, session ids, times, working folders) so a restarted
-// Wingman shows the same chats. Conversation content stays in the sessions.
+// Orion shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
   const state = { blocked: false };
   const store = listStore(path);
@@ -90,7 +90,7 @@ export function createChatListStore(path) {
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
           // Made Done by itself after days idle (#748); a field 6.4 ignores.
           settledAuto: entry.settled === true && entry.settledAuto === true,
-          // Made Done by Wingman once the user had seen it (#748); 6.4 ignores it too.
+          // Made Done by Orion once the user had seen it (#748); 6.4 ignores it too.
           settledByModel: entry.settled === true && entry.settledAuto !== true && entry.settledByModel === true,
           createdAt: savedTime(entry.createdAt), lastActivity: savedTime(entry.lastActivity),
           // The folder the chat works in, or null (the default workspace).

@@ -339,7 +339,7 @@ test("a request built for a runtime reaches the API provider in its place withou
   const state = runtimeOff();
   const bodies = [];
   globalThis.fetch = async (url, init) => { bodies.push({ host: new URL(url).host, body: JSON.parse(init.body) }); return sse("From OpenRouter"); };
-  const messages = [{ role: "system", content: "Wingman instructions" },
+  const messages = [{ role: "system", content: "Orion instructions" },
     { role: "user", content: [{ type: "text", text: "Read notes.txt" }, { type: "text", text: "TURN CONTEXT", [TURN_TAIL]: true }] }];
   const reply = await balancedLlmCall(messages, () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, balancer: createBalancer(), affinity: {} },
     { env: runtimeEnv, read: () => state, record: () => null });

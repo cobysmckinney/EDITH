@@ -1,4 +1,4 @@
-// Writing the small JSON stores in ~/.edith that several Wingman processes
+// Writing the small JSON stores in ~/.edith that several Orion processes
 // change (the desktop, a terminal session and the scheduler run at once):
 //   replaceStoreFile    a whole file replaced in one step, nothing left behind;
 //   withStoreLock       a read-change-write that one process does at a time;
@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
 
 const BUSY_RETRY_MS = [50, 100, 150, 200];
-// What Windows reports while antivirus, an indexer or another Wingman process
+// What Windows reports while antivirus, an indexer or another Orion process
 // briefly holds a file open.
 const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 
@@ -43,7 +43,7 @@ export function renameWithRetry(from, to) {
 // cannot leave a cut file where the old one was. It is removed when the write
 // or the rename fails, so a failed save leaves no copy of the content (API
 // keys, for providers.json) behind. This is the one writer for every file
-// Wingman keeps in ~/.edith; `mode` is the new file's mode and
+// Orion keeps in ~/.edith; `mode` is the new file's mode and
 // `directoryMode` that of folders created for it.
 export function replaceStoreFile(path, text, { mode = 0o600, directoryMode = 0o700 } = {}) {
   mkdirSync(dirname(path), { recursive: true, mode: directoryMode });
@@ -162,7 +162,7 @@ function tryLock(lockPath, path, waitMs, waiter) {
     if (clearAbandonedLock(lockPath, refused, waiter) && !createLockFile(lockPath, waiter.text)) return true;
   }
   if (time - waiter.began >= waitMs) {
-    throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });
+    throw Object.assign(new Error(`${path} is being changed by another Orion process. Try again in a moment.`), { code: "ELOCKED" });
   }
   return false;
 }

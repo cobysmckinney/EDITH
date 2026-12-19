@@ -1,11 +1,11 @@
-// What Wingman is doing in a tab, for the activity line under the page in
+// What Orion is doing in a tab, for the activity line under the page in
 // the Browser panel (direction C, #848). Independent of Electron: the
 // desktop's browser (src/desktop/browser-view.js) keeps one per tab while the
 // browser tool works there, and the panel words it
 // (src/desktop/renderer/browser-panel-view.js).
 //
 // An activity says which operation runs and on what, in a form the panel
-// can check: never text Wingman types, a form's values or a page's content
+// can check: never text Orion types, a form's values or a page's content
 // beyond the name of the control it acts on, which the user sees on the page.
 import { isWebUrl } from "./operations.js";
 

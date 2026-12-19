@@ -1,4 +1,4 @@
-// window.wingman.chats: the open chats, addressed by id (PROTOCOL.md,
+// window.orion.chats: the open chats, addressed by id (PROTOCOL.md,
 // Methods). Every chat id is checked before the call leaves the window.
 import { arg, chat, events, method, v } from './declare.js';
 
@@ -11,7 +11,7 @@ export default [
     doc: {
       table: 'chats',
       returns: '`ChatSummary`',
-      notes: 'Starts the agent once Wingman is configured. Up to 24 general sessions can be open, plus one for each specialist.',
+      notes: 'Starts the agent once Orion is configured. Up to 24 general sessions can be open, plus one for each specialist.',
       signature: 'create({ title?, activate? = true })',
     },
   }),
@@ -35,18 +35,18 @@ export default [
     doc: {
       table: 'chats',
       returns: '`{ settled, activeChatId }`',
-      notes: 'Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Wingman. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Wingman needs room for more work, the oldest finished session closes if it is idle and off screen.',
+      notes: 'Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen.',
     },
   }),
   // Whether the chat on screen is in view (false while a page such as Settings or History covers
-  // it): leaving it may let Wingman mark it Done.
+  // it): leaving it may let Orion mark it Done.
   method('chats.inView', 'chats:in-view', {
     params: [arg('showing', v.boolean())],
     invalid: 'Invalid view state.',
     doc: {
       table: 'chats',
       returns: '`showing`',
-      notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Wingman mark it Done (see Done by Wingman).',
+      notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion).',
     },
   }),
   // Delete in the chat's menu, once the user has confirmed: closes the chat and deletes its
@@ -130,7 +130,7 @@ export default [
     doc: {
       table: 'chats',
       returns: '`string | null`',
-      notes: 'Back to the bot’s working folder, or the default workspace if it uses Wingman’s folder. Same rules as `pickDirectory`.',
+      notes: 'Back to the bot’s working folder, or the default workspace if it uses Orion’s folder. Same rules as `pickDirectory`.',
     },
   }),
   // Opens the chat's folder (or the default workspace) in the file manager.

@@ -312,7 +312,7 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
   return value.trim();
 }
 
-// A job Wingman carries out with a model (a scheduled task or a bot) may
+// A job Orion carries out with a model (a scheduled task or a bot) may
 // carry approval_mode, the mode its unattended runs work in: "auto" (Works on
 // its own) or "ask" (Asks first: what would ask is refused, nobody being
 // there). A job without it, one saved before the field existed, works on its
@@ -526,7 +526,7 @@ function convertJobPlan(id, maxBots) {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
       if (job.ownerBotId) throw new Error("This task already belongs to a bot.");
-      if (job.kind !== undefined) throw new Error("Only a task Wingman carries out with a model can become a bot; this one runs checks directly.");
+      if (job.kind !== undefined) throw new Error("Only a task Orion carries out with a model can become a bot; this one runs checks directly.");
       if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
       found.job = { ...job, kind: "bot" };
       return found.job;
@@ -631,7 +631,7 @@ export function scheduleTaskTool(args = {}, context = {}) {
       approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
       ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}),
-      note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
+      note: "Runs while Orion is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Orion is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
 }
 
@@ -728,7 +728,7 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_scheduled_tasks",
-      description: "List this bot’s scheduled tasks with their schedules, next and last runs. Wingman can see all tasks.",
+      description: "List this bot’s scheduled tasks with their schedules, next and last runs. Orion can see all tasks.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },

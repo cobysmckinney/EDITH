@@ -1,4 +1,4 @@
-Wingman rechecks approved deletions and overwrites. It retries file saves,
+Orion rechecks approved deletions and overwrites. It retries file saves,
 folder copies and cross-drive folder moves during brief Windows locks.
 A failed or cancelled copy leaves other files at the destination alone.
 Cross-drive moves keep both copies if the source changes. Failed saves

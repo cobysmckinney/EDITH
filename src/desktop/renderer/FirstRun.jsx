@@ -10,9 +10,9 @@ import {
   NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
 } from './first-run-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
-// First run in three screens (#755, board M5): what Wingman is, connecting a
+// First run in three screens (#755, board M5): what Orion is, connecting a
 // model, and how much it asks. It takes the whole window until setup is
 // done; "Set up in Settings instead" leaves it for the full provider form
 // (Settings, Models), the path earlier releases had. Microsoft 365 and
@@ -28,12 +28,12 @@ function Heading({ children }) {
 
 function WelcomeScreen({ onNext }) {
   return <>
-    <Heading>Welcome to Wingman</Heading>
+    <Heading>Welcome to Orion</Heading>
     <p className="first-run-lead">Research a question, prepare a document or handle a task on the web.</p>
     <ul className="first-run-list">
       <li><Icon name="folder" />Attach files or choose a folder to work in.</li>
-      <li><Icon name="globe" />Watch Wingman browse and take over at any time.</li>
-      <li><Icon name="shield" />Wingman asks before making changes unless you choose otherwise.</li>
+      <li><Icon name="globe" />Watch Orion browse and take over at any time.</li>
+      <li><Icon name="shield" />Orion asks before making changes unless you choose otherwise.</li>
     </ul>
     <div className="first-run-actions">
       <Button id="first-run-start" variant="primary" onClick={onNext}>Get started</Button>
@@ -100,7 +100,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
         {FIRST_RUN_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
       </select>
     </Field>
-    {service.kind === 'codex' && <p className="first-run-hint">Install Codex and run codex login on this computer. Wingman uses that sign-in. Test lists the available models.</p>}
+    {service.kind === 'codex' && <p className="first-run-hint">Install Codex and run codex login on this computer. Orion uses that sign-in. Test lists the available models.</p>}
     {service.kind === 'claude' && <div className="first-run-hint"><ClaudeCodeNote status={claudeCode} /></div>}
     <div className="first-run-fields">
       {hasResource(preset) && <Field label="Resource name" hint={`The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
@@ -125,7 +125,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       <input id="first-run-model" {...connection('model')}
         placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
       {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
+      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Orion then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
     </div>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
@@ -141,7 +141,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
 function NoKeyScreen({ onBack }) {
   return <>
     <Heading>Ask for access</Heading>
-    <p className="first-run-lead">Wingman needs an AI model service. If someone runs one for you, send them this:</p>
+    <p className="first-run-lead">Orion needs an AI model service. If someone runs one for you, send them this:</p>
     <pre id="first-run-request" className="first-run-copy">{NO_KEY_REQUEST}</pre>
     <p className="first-run-hint">When you have the address and the key, go back and choose your service, or Other server.</p>
     <div className="first-run-actions">
@@ -151,7 +151,7 @@ function NoKeyScreen({ onBack }) {
   </>;
 }
 
-// How much Wingman asks: Asks first is chosen for you (#751).
+// How much Orion asks: Asks first is chosen for you (#751).
 function AskScreen({ onFinish }) {
   const [mode, setMode] = useState(DEFAULT_FIRST_RUN_MODE);
   const [finishing, setFinishing] = useState(false);
@@ -161,10 +161,10 @@ function AskScreen({ onFinish }) {
     try { await onFinish(mode); } catch (problem) { setError(problem.message); setFinishing(false); }
   };
   return <>
-    <Heading>How much should Wingman ask?</Heading>
+    <Heading>How much should Orion ask?</Heading>
     <p className="first-run-lead">You can change this below the message box whenever you need to.</p>
     <fieldset className="first-run-modes">
-      <legend className="sr-only">How much Wingman asks</legend>
+      <legend className="sr-only">How much Orion asks</legend>
       {FIRST_RUN_MODES.map(entry => <label key={entry.id} className={`first-run-mode${entry.id === mode ? ' selected' : ''}`}>
         <input type="radio" name="first-run-mode" value={entry.id} checked={entry.id === mode} onChange={() => setMode(entry.id)} />
         <span><strong>{entry.label}</strong><small>{entry.description}</small></span>
@@ -173,7 +173,7 @@ function AskScreen({ onFinish }) {
     <p id="first-run-plans-note" className="first-run-hint">{PLANS_FIRST_NOTE}</p>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
-      <Button id="first-run-finish" variant="primary" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Wingman'}</Button>
+      <Button id="first-run-finish" variant="primary" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Orion'}</Button>
     </div>
   </>;
 }

@@ -238,7 +238,7 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     ...(validOpenTask(openTask, evidence?.taskId) ? { openTask: validOpenTask(openTask, evidence.taskId) } : {}),
     toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),
     // The folder the chat chose to work in (src/workspace.js); absent when it
-    // worked in `workspace`, the directory Wingman was started from.
+    // worked in `workspace`, the directory Orion was started from.
     ...(normalizeDirectory(directory) ? { directory: normalizeDirectory(directory) } : {}),
     taskNotes: normalizeTaskNotes(taskNotes), messages: safeMessages,
   };
@@ -439,7 +439,7 @@ function sessionFileNames() {
 // count: History's budget (pruneToBudget) removes the oldest conversations
 // that are not kept, and never one the user kept.
 // options.scheduledJob marks a scheduled run's session, pruned per job by
-// pruneScheduledSessions. options.automatic marks a save Wingman made by itself
+// pruneScheduledSessions. options.automatic marks a save Orion made by itself
 // (a chat closing with recovery turned off): unlike a save the user asked
 // for, it is replaced by a later record that holds the same conversation
 // (removeRedundantCopies).
@@ -580,7 +580,7 @@ export function sessionExists(id) {
 const metadataCache = new Map();
 
 // The cache outlives the process (session-listing-store.js), so a listing
-// reads only the files that changed since any Wingman process last listed
+// reads only the files that changed since any Orion process last listed
 // them. Kept there: the records nobody is writing. A record a chat is still
 // working in is rewritten at every checkpoint and would rewrite the stored
 // listing as often; it is stored once the chat lets go of it. Files that
@@ -684,7 +684,7 @@ function ownerAlive(owner) {
 export function assertRecoveryAvailable(session, ownerToken) {
   const own = typeof ownerToken === "string" && session.owner?.token === ownerToken && session.owner?.pid === process.pid;
   if (session.recovery && !own && ownerAlive(session.owner)) {
-    throw new Error("Recovery belongs to a running Wingman process or has unknown ownership. Close that conversation/process or inspect the record before resuming or deleting it.");
+    throw new Error("Recovery belongs to a running Orion process or has unknown ownership. Close that conversation/process or inspect the record before resuming or deleting it.");
   }
 }
 
@@ -714,7 +714,7 @@ function withoutKeptRecords(entries) {
 
 // The recovery records the desktop's open chats reopen from, read from the
 // saved chat list: that list is a chat's only link to its conversation. Any
-// Wingman process may prune (the desktop quitting, a scheduled run, the
+// Orion process may prune (the desktop quitting, a scheduled run, the
 // terminal), so the list on disk is what all of them consult. Returns null
 // when the list exists but cannot be read; nothing is pruned then.
 function openChatRecords(path = OPEN_CHATS_PATH) {
@@ -733,7 +733,7 @@ function openChatRecords(path = OPEN_CHATS_PATH) {
 // automatic save is a new file. Each restart of the desktop app would so
 // leave one more full copy of every open chat's conversation behind.
 //
-// A record Wingman wrote by itself is removed once nothing reopens from it and
+// A record Orion wrote by itself is removed once nothing reopens from it and
 // the newest record of the same conversation holds every message it holds,
 // in the same order. A save the user asked for, a record a process may still
 // be writing, the record an open chat reopens from, a feature's kept record
@@ -791,7 +791,7 @@ function removeRedundantCopies(openChats) {
 // files. Past either, the oldest conversations that may go are removed, whole,
 // until both hold again. One may go when it is not kept (Keep, or a save made
 // before Keep existed), does not belong to an existing job (pruned per job), and
-// none of its records is held by a running Wingman, reopened by an open desktop
+// none of its records is held by a running Orion, reopened by an open desktop
 // chat or kept by a feature (a bot's chat conversation).
 
 // What History holds and what the budget allows (Settings, Tools and folders). Scheduled
@@ -856,7 +856,7 @@ function pruneToBudget(openChats, limits) {
 // Housekeeping at startup and whenever a chat lets go of its record: removes
 // temporary files of writers that died, copies made redundant (above) and,
 // past History's budget, the oldest conversations that may go. It runs in any
-// Wingman process, the desktop app or not. The name is from when only the
+// Orion process, the desktop app or not. The name is from when only the
 // newest ten closed conversations survived it. limits: for tests.
 export function pruneRecoverySessions({ openChats = openChatRecords(), limits = { conversations: HISTORY_MAX_CONVERSATIONS, bytes: HISTORY_MAX_BYTES } } = {}) {
   pruneAbandonedTemps();
@@ -868,7 +868,7 @@ export function pruneRecoverySessions({ openChats = openChatRecords(), limits = 
 
 // Names a saved conversation or keeps it (History): changes { title } (a
 // name the user gave it) or { kept }. Each of the records `ids` that no
-// running Wingman holds is rewritten with the change; its date and contents
+// running Orion holds is rewritten with the change; its date and contents
 // stay as they were. A record a running chat holds is that chat's to write:
 // the desktop gives the change to the chat. Returns { updated, held }: how
 // many records were rewritten and how many were left to the process holding them.
@@ -899,7 +899,7 @@ function assertRecoveryWritable(id, ownerToken) {
   const existing = loadSession(id);
   if (!existing.recovery) throw new Error("Refusing to replace a manual save with recovery data.");
   if (existing.owner?.pid !== process.pid || existing.owner?.token !== ownerToken) {
-    throw new Error("Recovery belongs to another instance (possibly a running Wingman process). Use a fresh checkpoint ID; old files are never reclaimed.");
+    throw new Error("Recovery belongs to another instance (possibly a running Orion process). Use a fresh checkpoint ID; old files are never reclaimed.");
   }
 }
 

@@ -2,7 +2,7 @@
 // changes), kept apart from data.js so the desktop loads src/change-records.js only
 // where the pack is available (main.js imports this file on demand). It only
 // reads: the page never applies, verifies or rolls back a change itself. Its
-// "Ask Wingman to ..." buttons put a change_verify / change_rollback request in
+// "Ask Orion to ..." buttons put a change_verify / change_rollback request in
 // the composer, and those calls go through the chat's approval as usual.
 import { changesListView, changeDetailView, isChangeId, loadRecord, changesDir } from '../change-records.js';
 import { join } from 'node:path';

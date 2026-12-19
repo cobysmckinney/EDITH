@@ -1,6 +1,6 @@
 // What a resumed conversation shows. The saved history holds everything the
 // model needs (host results, client notes, bridge requests); the reader gets
-// what they said, what Wingman answered, and one short line about the resume.
+// what they said, what Orion answered, and one short line about the resume.
 import { HOST_RESULT_PREFIX, isRealUserMessage, RECOVERY_BOUNDARY, SUMMARY_PREFIX, startsWithMarker } from "../context.js";
 import { createResponseView } from "../ui-helpers.js";
 import { postedLabel } from "./host-posts.js";
@@ -27,7 +27,7 @@ const isSummary = (message) => message.role === "user" && typeof message.content
 const postedAfter = (note, next) => (postedLabel(note) && next?.role === "assistant" && !next.tool_calls ? next : null);
 
 // The entries to show for a restored history, oldest first: { role, text }.
-// HISTORY is the user's own message and Wingman a reply; TOOL HISTORY (results,
+// HISTORY is the user's own message and Orion a reply; TOOL HISTORY (results,
 // client notes, the compaction summary) is diagnostic detail. A message the
 // host placed appears under its label, without its note.
 export function historyEntries(conversation, { bridge = false } = {}) {
@@ -45,7 +45,7 @@ export function historyEntries(conversation, { bridge = false } = {}) {
       if (content.trim()) entries.push({ role: "HISTORY", text: content });
     } else if (message.role === "assistant") {
       const text = replyProse(content, bridge);
-      if (text) entries.push({ role: "WINGMAN", text });
+      if (text) entries.push({ role: "ORION", text });
     } else if (content.trim()) {
       entries.push({ role: "TOOL HISTORY", text: content });
     }
@@ -66,7 +66,7 @@ function savedResult(message, callNames) {
 }
 
 // The operations the last turn still had running when its process ended
-// (Wingman killed, a crash, a power cut): their saved result is the
+// (Orion killed, a crash, a power cut): their saved result is the
 // recovery boundary, so whether they ran is unknown. Tool names only, in
 // order, each once; never their arguments.
 export function interruptedOperations(conversation) {
@@ -92,7 +92,7 @@ export function resumeSummary({ savedModel, currentModel, savedWorkspace, foreig
   const lines = ["Conversation resumed. Nothing from it was run again."];
   if (interrupted.length) {
     const several = interrupted.length > 1;
-    lines.push(`Outcome unknown: ${listed(interrupted)} ${several ? "were" : "was"} still running when Wingman closed. Check before trying again; Wingman does not repeat ${several ? "them" : "it"}.`);
+    lines.push(`Outcome unknown: ${listed(interrupted)} ${several ? "were" : "was"} still running when Orion closed. Check before trying again; Orion does not repeat ${several ? "them" : "it"}.`);
   }
   if (savedModel && savedModel !== currentModel) lines.push(`It was saved with ${savedModel}; this chat keeps using ${currentModel}.`);
   if (foreignWorkspace) lines.push(`It was saved in ${savedWorkspace || "an unknown folder"}, so its file paths and results may not apply here.`);

@@ -1,4 +1,4 @@
-// Moving Wingman's data to another computer: node src/main.js export <folder>
+// Moving Orion's data to another computer: node src/main.js export <folder>
 // and import <folder> (also Settings, Tools and folders).
 //
 // The export is a plain folder (no archive format): edith-export.json, which
@@ -8,7 +8,7 @@
 // cookies and site data), connections.json (never read), API keys unless
 // asked for, and what is derived, bulky or this process's own state.
 //
-// Import copies those entries into ~/.edith. It refuses while Wingman runs and,
+// Import copies those entries into ~/.edith. It refuses while Orion runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted. A file kept by
 // a store that has its own export (`portable`) is checked as that store
@@ -39,7 +39,7 @@ export const MANIFEST_NAME = "edith-export.json";
 export const DATA_FOLDER = "edith-data";
 const FORMAT = "edith-export";
 // The names a later release writes. An export is read under either name, so
-// one written by another copy of Wingman, older or newer, still imports.
+// one written by another copy of Orion, older or newer, still imports.
 const EXPORT_FOLDERS = new Map([
   ["orion-export.json", "orion-data"],
   ["wingman-export.json", "wingman-data"],
@@ -136,9 +136,9 @@ export const CATEGORIES = Object.freeze([
 // Said with every export and import: what is not in an export, and why.
 export const NOT_MOVED = Object.freeze([
   "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Accounts",
-  "Wingman's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
+  "Orion's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
   "remote host credentials (encrypted for this account): store them again with host_credential_set",
-  "connections.json, the retired connector's tokens, which Wingman never reads",
+  "connections.json, the retired connector's tokens, which Orion never reads",
   "the event log, debug packs, crash dumps, the search index, downloads, attachments, generated files, update downloads and the dictation model",
   "health baselines and change records, which describe this computer",
   "locks, background-process records, the open-chat list and the tour state",
@@ -200,7 +200,7 @@ function transferTree(source, destination = null, copied = null) {
 }
 
 // The data folder itself, never a link to it: after the move (#765)
-// ~/.edith is a junction to ~/.wingman, and an export, import or --replace
+// ~/.edith is a junction to ~/.orion, and an export, import or --replace
 // acts on the real folder, whichever name led to it.
 function edithFolder(home) {
   const folder = dataDir({ home });
@@ -232,8 +232,8 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
   const target = resolve(folder);
   const source = edithFolder(home);
-  if (!existsSync(source)) throw new Error(`There is no Wingman data to export (${source} does not exist).`);
-  if (isWithin(source, target)) throw new Error("Export to a folder outside your Wingman data folder.");
+  if (!existsSync(source)) throw new Error(`There is no Orion data to export (${source} does not exist).`);
+  if (isWithin(source, target)) throw new Error("Export to a folder outside your Orion data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
   mkdirSync(target, { recursive: true, mode: 0o700 });
   // Only this export owns the new data folder. A failed export may
@@ -317,11 +317,11 @@ export function readExport(folder) {
     if (!entry(manifestName)?.isFile()) throw new Error("Not a file.");
     manifest = JSON.parse(readText(join(source, manifestName)));
   }
-  catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
-  if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
+  catch { throw new Error(`${source} is not an Orion export (it has no readable ${MANIFEST_NAME}).`); }
+  if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Orion cannot read.`);
   const folders = [EXPORT_FOLDERS.get(manifestName), ...EXPORT_FOLDERS.values()];
   const contentFolder = folders.find(entry) ?? folders[0];
-  if (!entry(contentFolder)?.isDirectory()) throw new Error(`The data folder in ${source} is missing or is a link. Choose a complete Wingman export.`);
+  if (!entry(contentFolder)?.isDirectory()) throw new Error(`The data folder in ${source} is missing or is a link. Choose a complete Orion export.`);
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
   const categories = CATEGORIES.filter((category) => ids.has(category.id));
   const release = [manifest.orion, manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
@@ -397,7 +397,7 @@ function redoList(imported, keysIncluded, home, unusable = []) {
   const redo = [...unusable];
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, AI model (the export did not include them).");
   redo.push("Sign in to Microsoft 365 again in Settings, Accounts, if you used it.");
-  redo.push("Sign in again to the websites you used in Wingman's browser.");
+  redo.push("Sign in again to the websites you used in Orion's browser.");
   if (ids.has("hosts")) redo.push("Store remote host credentials again (host_credential_set); they never leave the computer they were saved on.");
   for (const job of missingJobFolders(home)) redo.push(`Scheduled task ${job}: that folder does not exist here; edit or recreate the task.`);
   redo.push("Download the dictation model again in Settings if you used dictation.");
@@ -479,7 +479,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = categories.filter((category) => category.conflict);
   if (conflicts.length && !replace) {
-    throw Object.assign(new Error(`Wingman already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
+    throw Object.assign(new Error(`Orion already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
       "Run the import again with --replace to replace it (what it replaces is moved aside, not deleted)."), { conflicts });
   }
   const target = edithFolder(home);
@@ -505,7 +505,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   return { imported: categories, backup, redo: redoList(categories, preview.keysIncluded, home, unusable) };
 }
 
-// Wingman processes that would race an import: [{ pid, what }].
+// Orion processes that would race an import: [{ pid, what }].
 function runningEdith(home) {
   const root = installRoot(fileURLToPath(new URL("../", import.meta.url)));
   const selfPids = new Set([process.pid, process.ppid]);
@@ -513,18 +513,18 @@ function runningEdith(home) {
     ...scannedEdithProcesses(listProcesses(), { root, runtimeDirectory: runtimeCacheDirectory(), selfPids })];
 }
 
-// `wingman` (and `edith`) is the command the installers create; a Windows install has no
+// `orion` (and `edith`) is the command the installers create; a Windows install has no
 // Node.js to run src/main.js with (#565).
 export const TRANSFER_USAGE = [
-  "Usage: wingman export <folder> [--with-keys]    (or: node src/main.js export ...)",
-  "       wingman import <folder> [--replace]      (or: node src/main.js import ...)",
+  "Usage: orion export <folder> [--with-keys]    (or: node src/main.js export ...)",
+  "       orion import <folder> [--replace]      (or: node src/main.js import ...)",
   "",
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory, browser bookmarks and history, and settings",
   "into a new or empty folder.",
   "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
-  `import copies an export into ${DATA_DIR_LABEL} on this computer. Close Wingman first.`,
-  `  --replace    replace data Wingman already has here (it is moved aside into ${DATA_DIR_LABEL}/import-backup-*)`,
+  `import copies an export into ${DATA_DIR_LABEL} on this computer. Close Orion first.`,
+  `  --replace    replace data Orion already has here (it is moved aside into ${DATA_DIR_LABEL}/import-backup-*)`,
 ].join("\n");
 
 const formatSize = (bytes) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -549,7 +549,7 @@ export function runTransfer(mode, args = [], options = {}) {
     }
     const running = options.running ?? runningEdith(home);
     if (running.length) {
-      write(`Wingman is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
+      write(`Orion is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
       return 1;
     }
     const { imported, backup, redo } = importData(folder, { home, replace: args.includes("--replace") });
@@ -566,10 +566,10 @@ export function runTransfer(mode, args = [], options = {}) {
 // Settings, Tools and folders. The folders come from dialogs in the main
 // process; these return plain views.
 
-// Exports into a new folder inside parent ("Wingman export 2026-11-27").
+// Exports into a new folder inside parent ("Orion export 2026-11-27").
 export function exportForDesktop(parent, withKeys, { home = homedir(), now = new Date() } = {}) {
   if (typeof parent !== "string" || typeof withKeys !== "boolean") throw new Error("Invalid export.");
-  const stem = join(parent, `Wingman export ${now.toISOString().slice(0, 10)}`);
+  const stem = join(parent, `Orion export ${now.toISOString().slice(0, 10)}`);
   let folder = stem;
   for (let index = 2; existsSync(folder); index++) folder = `${stem} (${index})`;
   const { manifest, removedKeys } = exportData(folder, { home, withKeys, now });
@@ -595,8 +595,8 @@ function launcherCommand(main, args, { platform, program }) {
 }
 
 // What importing a chosen export would do, and the command that does it
-// once Wingman is closed (import refuses while Wingman runs). program: what
-// runs the launcher here (WINGMAN_NODE, src/launcher-executable.js).
+// once Orion is closed (import refuses while Orion runs). program: what
+// runs the launcher here (ORION_NODE, src/launcher-executable.js).
 export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform, program = readEnv(process.env, "NODE") } = {}) {
   const preview = previewImport(folder, { home });
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");

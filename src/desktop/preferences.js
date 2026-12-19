@@ -7,7 +7,7 @@
 //                 (0: never). Never a chat at work, waiting on the user, with
 //                 a result not yet seen, pinned, a bot's or waiting in its browser
 //                 (chats.js autoDone).
-//   modelDone     Wingman may mark a chat whose work it finished Done, once
+//   modelDone     Orion may mark a chat whose work it finished Done, once
 //                 the user has seen the reply and left the chat (on unless
 //                 turned off; chats/model-done.js).
 //   showUsage     tokens and cost under each reply and in the chat's menu.
@@ -54,7 +54,7 @@ export function restorePreferences(value, path = PREFERENCES_PATH) {
   preferencesStore(path).replace(value);
 }
 
-// Whether Wingman was used here before this file existed: a setting, a
+// Whether Orion was used here before this file existed: a setting, a
 // provider, a usage ledger or a saved conversation. A first launch has none.
 export function existingInstall({ config = CONFIG_PATH, providers = PROVIDERS_PATH, usage = USAGE_PATH, sessions = SESSION_DIR } = {}) {
   if ([config, providers, usage].some((path) => existsSync(path))) return true;

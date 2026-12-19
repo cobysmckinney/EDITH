@@ -4,16 +4,16 @@ import { Button, useMinute } from './ui.jsx';
 import { readSnooze, snoozeFor, updateLine } from './updates-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
-const api = window.wingman;
+const api = window.orion;
 
-export const UPDATE_SNOOZE_KEY = 'wingman.updateSnooze';
+export const UPDATE_SNOOZE_KEY = 'orion.updateSnooze';
 
 // One update line at the foot of the sidebar (#736, board M7), in place of
 // the bar above the conversation: a release ready to start (Restart), one
 // an administrator needs to install (Install…), or that install under way.
 // It never takes the keyboard: nothing here calls focus() or autoFocus, and
 // it is a polite status. × hides it for three days; after two days it turns
-// amber, after seven it keeps no ×. With a window open Wingman restarts
+// amber, after seven it keeps no ×. With a window open Orion restarts
 // only on a click (decision D4).
 // view: the update view; onStatus(view) takes a view a request returned;
 // onBeforeRestart() saves what the next window brings back and returns it

@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-hand-back-chat-"));
+const fixture = mkdtempSync(join(tmpdir(), "orion-hand-back-chat-"));
 const originalCwd = process.cwd();
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
@@ -50,7 +50,7 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 // The user messages of a request, as the model is sent them: what was
 // typed, without the client context and the line that says when before it
 // or the turn context after it.
-const typed = (content) => content.split(/\[User message[^\]]*\]\n/).at(-1).split("\n\nWINGMAN TURN CONTEXT")[0];
+const typed = (content) => content.split(/\[User message[^\]]*\]\n/).at(-1).split("\n\nORION TURN CONTEXT")[0];
 const usersIn = (messages) => messages.filter((message) => message.role === "user" && typeof message.content === "string").map((message) => typed(message.content));
 
 async function managerWith(reply, tools = []) {

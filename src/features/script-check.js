@@ -15,7 +15,7 @@ const CHECK_SCRIPT_DEFINITION = {
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path of a .ps1/.psm1 file to check (relative to Wingman's working directory or absolute). Give path or text, not both." },
+        path: { type: "string", description: "Path of a .ps1/.psm1 file to check (relative to Orion's working directory or absolute). Give path or text, not both." },
         text: { type: "string", description: "Script text to check. Give path or text, not both." },
         target_version: { type: "string", enum: ["5.1", "7"], description: "PowerShell version the script must run on. Default: the one run_shell uses on this computer (7 when PowerShell 7 is installed, else 5.1). Pass 5.1 for a script meant for machines that still run Windows PowerShell 5.1." },
       },

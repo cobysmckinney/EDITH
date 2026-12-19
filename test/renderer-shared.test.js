@@ -38,29 +38,30 @@ test("a Settings pointer names a tab by its id", () => {
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {
   const saved = new Map();
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("wingman.x", true, storage), true, "nothing saved: the fallback");
-  writeStoredFlag("wingman.x", false, storage);
-  assert.equal(saved.get("wingman.x"), "0");
-  assert.equal(readStoredFlag("wingman.x", true, storage), false);
-  writeStoredFlag("wingman.x", "yes", storage);
-  assert.equal(readStoredFlag("wingman.x", false, storage), true);
-  assert.equal(readStoredFlag("wingman.x", null, undefined), null);
+  assert.equal(readStoredFlag("orion.x", true, storage), true, "nothing saved: the fallback");
+  writeStoredFlag("orion.x", false, storage);
+  assert.equal(saved.get("orion.x"), "0");
+  assert.equal(readStoredFlag("orion.x", true, storage), false);
+  writeStoredFlag("orion.x", "yes", storage);
+  assert.equal(readStoredFlag("orion.x", false, storage), true);
+  assert.equal(readStoredFlag("orion.x", null, undefined), null);
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
-  assert.equal(readStoredFlag("wingman.x", false, broken), false);
-  assert.doesNotThrow(() => writeStoredFlag("wingman.x", true, broken));
+  assert.equal(readStoredFlag("orion.x", false, broken), false);
+  assert.doesNotThrow(() => writeStoredFlag("orion.x", true, broken));
 });
 
-test("a wingman.* key falls back to the edith.* key releases before 27.1 saved, and writes only the new one", () => {
+test("Orion preferences fall back through prior names and write only the new key", () => {
   const saved = new Map([["edith.sidebarCollapsed", "1"], ["edith.panel", "old"]]);
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("wingman.sidebarCollapsed", false, storage), true, "the old value is read");
-  writeStoredFlag("wingman.sidebarCollapsed", false, storage);
-  assert.equal(readStoredFlag("wingman.sidebarCollapsed", true, storage), false, "the new value wins");
+  assert.equal(readStoredFlag("orion.sidebarCollapsed", false, storage), true, "the old value is read");
+  writeStoredFlag("orion.sidebarCollapsed", false, storage);
+  assert.equal(readStoredFlag("orion.sidebarCollapsed", true, storage), false, "the new value wins");
   assert.equal(saved.get("edith.sidebarCollapsed"), "1", "the old key is left as it was");
-  assert.equal(readStoredText("wingman.panel", null, storage), "old");
-  assert.equal(readStoredText("wingman.missing", "fallback", storage), "fallback");
-  // Only wingman.* keys have an older name.
+  assert.equal(readStoredText("orion.panel", null, storage), "old");
+  assert.equal(readStoredText("orion.missing", "fallback", storage), "fallback");
+  // An unprefixed setting has no earlier name.
   assert.equal(readStoredText("panel", "fallback", storage), "fallback");
+  assert.equal(legacyStorageKey("orion.tabs"), "wingman.tabs");
   assert.equal(legacyStorageKey("wingman.tabs"), "edith.tabs");
   assert.equal(legacyStorageKey("other.tabs"), null);
 });

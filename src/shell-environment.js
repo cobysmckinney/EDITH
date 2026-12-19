@@ -1,5 +1,5 @@
-// The environment given to the shells and scripts Wingman runs for the model.
-// Wingman keeps its configuration in process.env (src/config.js), and that
+// The environment given to the shells and scripts Orion runs for the model.
+// Orion keeps its configuration in process.env (src/config.js), and that
 // includes the provider's API key. A command must not be able to print it,
 // so every process that runs model-written commands starts without it.
 import { SETTINGS, settingEnvNames } from "./settings-registry.js";
@@ -9,8 +9,8 @@ import { SETTINGS, settingEnvNames } from "./settings-registry.js";
 const CREDENTIAL_NAMES = new Set(SETTINGS.filter((entry) => entry.type === "secret").flatMap((entry) => [entry.key, ...settingEnvNames(entry)]));
 
 // PowerShell 7 reads these when it starts: no telemetry sent, and no check
-// for (or notice of) a newer release in the output Wingman reads. Windows
-// PowerShell 5.1 and bash ignore them. Every PowerShell Wingman starts gets
+// for (or notice of) a newer release in the output Orion reads. Windows
+// PowerShell 5.1 and bash ignore them. Every PowerShell Orion starts gets
 // its environment from here.
 export const POWERSHELL_QUIET_ENV = Object.freeze({ POWERSHELL_TELEMETRY_OPTOUT: "1", POWERSHELL_UPDATECHECK: "Off" });
 

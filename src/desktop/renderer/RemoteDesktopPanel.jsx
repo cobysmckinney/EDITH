@@ -5,7 +5,7 @@ import { Icon } from './Icons.jsx';
 import { disconnectNotice, matchingHosts } from './remote-desktop-view.js';
 import { useStage } from './use-stage.js';
 
-const api = window.wingman;
+const api = window.orion;
 const phases = {
   confirming: 'Waiting for confirmation',
   starting: 'Starting Remote Desktop…',
@@ -100,7 +100,7 @@ function Connect({ chatId, hosts, view }) {
         </select>
         {(selected?.production || selected?.read_only) && <small className="rdp-policy">
           {selected.production && <strong>Production</strong>}
-          {selected.read_only && <span>Wingman commands are read-only.</span>}
+          {selected.read_only && <span>Orion commands are read-only.</span>}
         </small>}
       </label>}
       <div className="rdp-target">
@@ -122,7 +122,7 @@ function RemoteTask({ hosts, address, onAsk }) {
   if (matches.length > 1) return <div className="rdp-work"><span>Several hosts use this address. Include the inventory host name in your request.</span></div>;
   const [host] = matches;
   if (!host) return <div className="rdp-work">
-    <span>To run commands separately, set up this computer in Wingman’s inventory.</span>
+    <span>To run commands separately, set up this computer in Orion’s inventory.</span>
     <Button small
       onClick={() => onAsk(`Help me set up ${address} in the Windows host inventory. Ask me about the name, transport and permissions before adding it.`)}>Draft setup</Button>
   </div>;

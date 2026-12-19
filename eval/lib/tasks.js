@@ -22,9 +22,9 @@
 //                 characters by each provider's measured ratio)
 //   skills        optional: personal skills the run's data folder starts
 //                 with, by name: eval/skills/<name>.md
-//   site          true: a local website for Wingman's browser, served from
+//   site          true: a local website for Orion's browser, served from
 //                 eval/sites/<id>/ on 127.0.0.1 (eval/lib/fixture-site.js)
-//   needs         "desktop": the task uses Wingman's own browser, so it runs
+//   needs         "desktop": the task uses Orion's own browser, so it runs
 //                 only where the desktop runtime and a display are
 //                 (eval/lib/desktop.js) and is skipped elsewhere
 //   lint          { tables: false } when a Markdown table in the reply is wrong

@@ -35,9 +35,9 @@ export function botScheduleText(bot, describe = spec => spec) {
 }
 
 // Build the sidebar, profile tabs and timetable together. A missing
-// specialist during a refresh never reassigns its tasks to Wingman.
+// specialist during a refresh never reassigns its tasks to Orion.
 export function botRoster(data, jobs) {
-  const mainBot = { ...wingman, workspace: data?.workspace, tasks: [] };
+  const mainBot = { ...orion, workspace: data?.workspace, tasks: [] };
   const bots = data && (Array.isArray(data.bots) ? data.bots : []).map(bot => ({ ...bot, tasks: [] }));
   const profiles = [mainBot, ...(bots ?? [])];
   const byId = new Map(profiles.map(bot => [bot.id, bot]));
@@ -140,7 +140,7 @@ export function upcomingDays(entries, now = Date.now()) {
 
 // The scheduler line and the background offer (schedule-view.js) as the
 // Bots page shows them, under bots and tasks alike: "Scheduled tasks run
-// while Wingman is open" names both. The Settings group's name ("Settings,
+// while Orion is open" names both. The Settings group's name ("Settings,
 // General, Scheduled tasks") stays as it is.
 export function botsPageNotice(text) {
   return String(text ?? '').replace(/Scheduled tasks(?!\))/g, 'Bots and scheduled tasks')
@@ -183,9 +183,9 @@ export function chatsWithoutBots(list, bots) {
   return (Array.isArray(list) ? list : []).filter(summary => !summary.botId || (bots !== null && bots !== undefined && !isBot(bots, summary.botId)));
 }
 
-// Wingman is the existing general assistant. Only specialists need a job
+// Orion is the existing general assistant. Only specialists need a job
 // record. Return to the same conversation even when another one finishes.
-export const wingman = { id: MAIN_BOT, name: BRAND, enabled: true };
+export const orion = { id: MAIN_BOT, name: BRAND, enabled: true };
 
 export function mainConversation(list, bots, selected, previous) {
   const regular = chatsWithoutBots(list, bots);

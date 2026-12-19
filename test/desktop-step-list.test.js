@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Nothing here may touch the real data folder: the desktop UI module records diagnostics.
-const home = mkdtempSync(join(tmpdir(), "wingman-step-list-"));
+const home = mkdtempSync(join(tmpdir(), "orion-step-list-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const { markup } = await import("./fixtures/renderer-components.js");

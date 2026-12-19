@@ -33,7 +33,7 @@ let failing = false;
 let retryDelay = 0;
 let retryAt = 0;
 
-// The test runner sets NODE_TEST_CONTEXT; tests opt in with WINGMAN_LOG=1 (or
+// The test runner sets NODE_TEST_CONTEXT; tests opt in with ORION_LOG=1 (or
 // EDITH_LOG=1) so a
 // test run never writes into the developer's real ~/.edith.
 export function eventLogEnabled(env = process.env) {
