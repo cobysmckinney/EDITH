@@ -316,7 +316,7 @@ function Permissions({ onError }) {
     {ordered.length > 0 && <p className="rule-section-head">Allow and ask: checked from the top, the first match decides</p>}
     {ordered.map((entry, position) => row(entry, position, ordered))}
     {others.map((entry, position) => row(entry, position, others))}
-    {data && !rules.length && !adding && <p className="settings-empty">No saved rules. Orion works on its own and asks before sensitive actions.</p>}
+    {data && !rules.length && !data.warnings.length && !adding && <p className="settings-empty">No saved rules. Orion works on its own and asks before sensitive actions.</p>}
     {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
   </SettingsGroup>;
 }
