@@ -492,14 +492,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     // Resolves true (once), "always" (and remember a rule) or false.
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
-    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+    async confirmTool(tool, options = {}) {
+      const { signal } = options;
       // readLine is the single gatekeeper: piped input is honored even
       // after EOF, and null (closed, drained) denies. At a keyboard only
       // what is typed after the request is shown can answer it.
       if (signal?.aborted) return false;
       // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
       // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
-      const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const approval = approvalText(tool, options);
       const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
       // What, Where, Undo and Why first, when Orion can say them; then the request itself.
       const effect = approval.effect ? `${terminalText(approval.effect)}\n\n` : "";
@@ -509,9 +510,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (hasDraft() && !await settleDraft(signal)) return false;
       for (;;) {
         const shownAt = now();
-        const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
+        const answer = await readLine(approval.always ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
         const choice = answer?.trim().toLowerCase();
-        const approves = choice === "y" || (allowAlways && choice === "a");
+        const approves = choice === "y" || (approval.always && choice === "a");
         if (approves && typed && now() - shownAt < APPROVAL_ARM_DELAY_MS) {
           out(color.yellow(`  ${TOO_SOON_TEXT}`));
           continue;

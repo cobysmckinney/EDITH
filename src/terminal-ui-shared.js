@@ -100,14 +100,14 @@ export function showToolOutput({ error, lines }, { run, ui, out, color }) {
 // it is not offered. With an effect (src/approval-wording.js) the heading is
 // its title, and effect holds the What, Where, Undo and Why lines as the
 // desktop card shows them; without one, the request's own text says it all.
-export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUnavailable, elevated: admin } = {}) {
   const risky = Boolean(tool?.risk?.findings?.length);
-  const elevated = tool?.elevated === true;
+  const elevated = admin === true || tool?.elevated === true;
   const view = effectView(tool?.effect);
   const heading = view ? `${elevated ? "[ADMIN] " : ""}${view.title}${elevated ? " as Administrator" : ""}${risky ? " (RISKY)" : ""}`
     : elevated ? `[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`
       : risky ? "Approve RISKY local operation?" : "Approve local operation?";
-  const always = Boolean(allowAlways && typeof alwaysScope === "string" && alwaysScope);
+  const always = !elevated && tool?.reviewRequired !== true && allowAlways === true && typeof alwaysScope === "string" && Boolean(alwaysScope.trim());
   return {
     risky, elevated, heading, always, effect: effectText(tool?.effect, tool?.reason),
     privileges: elevated ? "Runs as Administrator (elevated, UAC); not a sandbox." : "Runs with your privileges; not a sandbox.",

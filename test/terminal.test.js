@@ -58,12 +58,13 @@ const READ_TIME_MS = 1_000;
 
 // --- #119: what may answer an approval ------------------------------------
 
+const scoped = { allowAlways: true, alwaysScope: "writes in the current folder" };
 const APPROVALS = {
   "a tool approval": [{ name: "write_file", args: { path: "a.txt" } }, {}],
   "a risky command": [{ name: "run_shell", args: { command: "rm -rf build" },
     risk: { findings: [{ kind: "delete", label: "Deletes files", detail: "rm -rf build" }] } }, {}],
   "a plan": [{ name: "propose_plan", args: { steps: 2 }, approval_text: "1. Delete the old build\n2. Rebuild", plan: true }, { plan: true }],
-  "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, { allowAlways: true }],
+  "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, scoped],
 };
 
 for (const [kind, [tool, options]] of Object.entries(APPROVALS)) {
@@ -93,7 +94,7 @@ test("an approval is answered by y or a typed after it appeared", async () => {
     t.clock.time += READ_TIME_MS;
     t.stdin.write("y\r");
     assert.equal(await once, true);
-    const always = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    const always = t.ui.confirmTool({ name: "write_file", args: {} }, scoped);
     await turn();
     t.clock.time += READ_TIME_MS;
     t.stdin.write("a\r");
@@ -143,7 +144,7 @@ test("a lone y typed ahead without Enter cannot approve when Enter follows the p
 test("y in the first moment after an approval appears is asked again; n denies at once", async () => {
   const t = terminal();
   try {
-    const approval = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    const approval = t.ui.confirmTool({ name: "write_file", args: {} }, scoped);
     await turn();
     t.clock.time += 599;
     t.stdin.write("y\r");
@@ -159,6 +160,19 @@ test("y in the first moment after an approval appears is asked again; n denies a
     await turn();
     t.stdin.write("n\r");
     assert.equal(await denied, false);
+  } finally { t.ui.close(); }
+});
+
+test("the A key cannot save an unstated rule or make a one-time approval permanent", async () => {
+  const t = terminal();
+  try {
+    for (const [tool, options] of [[{}, { allowAlways: true }], [{ reviewRequired: true }, scoped], [{ elevated: true }, scoped]]) {
+      const approval = t.ui.confirmTool({ name: "write_file", args: {}, ...tool }, options);
+      t.clock.time += READ_TIME_MS;
+      t.stdin.write("a\r");
+      assert.equal(await approval, false);
+    }
+    assert.doesNotMatch(t.text(), /a=always/);
   } finally { t.ui.close(); }
 });
 

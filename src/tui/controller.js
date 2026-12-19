@@ -744,9 +744,10 @@ export function createTuiController({ now = Date.now } = {}) {
 
     // Resolves true (once), "always" (and remember a rule) or false.
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
-    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+    async confirmTool(tool, options = {}) {
+      const { signal } = options;
       if (signal?.aborted) return false;
-      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText, effect } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText, effect } = approvalText(tool, options);
       const note = always ? `Always ${alwaysText}` : unavailableText;
       const label = describeTool(tool);
       // The live area must fit the screen: long details (a diff, a script)
