@@ -109,7 +109,7 @@ export function createRunBrowserHost({ channel = process, env = process.env, lim
 // while there is none:
 // { run(operation, args, { signal, run, unattended }), endRun(runId) }.
 // runId: the owner of the run's tabs. Returns a function that stops serving.
-export function serveRunBrowser(child, { browser, runId }) {
+export function serveRunBrowser(child, { browser, runId, computer = null }) {
   const calls = new Map();
   let ended = false;
 
@@ -130,7 +130,7 @@ export function serveRunBrowser(child, { browser, runId }) {
     const controller = new AbortController();
     calls.set(id, controller);
     let result;
-    try { result = await browser().run(call.operation, call.args, { signal: controller.signal, run: runId, unattended: true }); }
+    try { result = await browser().run(call.operation, call.args, { signal: controller.signal, run: runId, unattended: true, ...(computer ? { computer } : {}) }); }
     catch (error) { result = controller.signal.aborted ? null : { error: error.message }; }
     finally { calls.delete(id); }
     if (result) reply(id, result);
@@ -162,6 +162,6 @@ export function serveRunBrowser(child, { browser, runId }) {
 
 // The scheduler's serve option (spawnJobProcess) for the desktop app: each
 // run gets an owner id of its own for the tabs it opens.
-export function browserRunServer(browser) {
-  return (child) => serveRunBrowser(child, { browser, runId: `run-${randomUUID()}` });
+export function browserRunServer(browser, computer = null) {
+  return (child) => serveRunBrowser(child, { browser, computer, runId: `run-${randomUUID()}` });
 }

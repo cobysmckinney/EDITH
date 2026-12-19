@@ -39,7 +39,7 @@ export function isTextEntry(element) {
 export function mayTakeFocus(active, { ownField = null } = {}) {
   if (!active || active === ownField) return true;
   if (isTextEntry(active)) return false;
-  return !active.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]');
+  return !active.closest?.('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]');
 }
 
 // Where Tab goes while a dialog keeps the keyboard: round its own controls,

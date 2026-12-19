@@ -530,8 +530,8 @@ function LibraryHistory({ query, onDone, onError }) {
     </React.Fragment>)
       : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
     <div className="browser-bookmarks-foot">
-      <span className="browser-bookmarks-note">Wingman's own list of the pages visited here, kept 90 days. It is never given to the model.</span>
-      <ConfirmButton confirmLabel="Forget every visited page?" onConfirm={clear}>Clear history</ConfirmButton>
+      <span className="browser-bookmarks-note">Pages visited with this profile stay here for 90 days. The list is never given to the model.</span>
+      <ConfirmButton confirmLabel="Clear this profile’s history?" onConfirm={clear}>Clear history</ConfirmButton>
     </div>
   </>;
 }
@@ -791,8 +791,9 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     </div>
     {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(null)} onError={onError} />}
     {drawer === 'more' && <div id="browser-more" className="browser-more">
-      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks and forgets the pages visited (History).</p>
-      <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
+      <p>{head.ownBrowser ? `${head.botName} uses a separate browser profile on this computer.` : 'This is Wingman’s shared browser profile.'} The bot can read pages you’re signed into. Your cookies and password fields stay out of the model’s input.</p>
+      <p>Clearing this profile signs out of its sites and clears its history. Shared bookmarks stay.</p>
+      <ConfirmButton confirmLabel="Clear this profile?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.id}`} tab={tab} onError={onError} />}

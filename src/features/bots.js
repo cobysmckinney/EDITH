@@ -127,7 +127,8 @@ const handlers = {
   // The bot works in the mode of the chat that created it (jobModeFromChat):
   // the model has no say in it, and only the Bots page changes it.
   bot_create: guarded((args, context) => {
-    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, approvalMode: jobModeFromChat(context.approvalMode?.()) });
+    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule,
+      computer: { ownFolder: true, ownBrowser: true }, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "bot_created", ...botSummary(bot),
       note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),

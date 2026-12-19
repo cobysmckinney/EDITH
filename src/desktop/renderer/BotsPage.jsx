@@ -4,7 +4,7 @@ import { Markdown } from './Markdown.jsx';
 import { ConfirmButton, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
-import { BotEditor, TaskEditor } from './BotEditor.jsx';
+import { BotEditor, Computer, EditorDialog, TaskEditor } from './BotEditor.jsx';
 import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
@@ -106,7 +106,7 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
       {results > 0 && <span className="tag tag-sage">{results} new</span>}</>}
     sub={<div className="row-sub">{primary ? 'Your everyday assistant' : bot.mission}</div>}
     controls={<div className="row-controls">
-      <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`Tasks for ${bot.name}`}>
+      <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`${taskCountText(bot, 'Tasks')} for ${bot.name}`}>
         <Icon name="clock" size={14} />{taskCountText(bot, 'Tasks')}</button>
       <button type="button" className="outline-button small-button" onClick={() => onEdit(bot.id, 'profile')}>
         <Icon name="pencil" size={14} /> Edit</button>
@@ -125,16 +125,16 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
   </ExpandableRow>;
 }
 
-function BotDetails({ bot, section, profile, notebook, onAction, onOpenSession, onEditTask, children }) {
+function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onOpenSession, onEditTask, children }) {
   const [tab, setTab] = useState(section);
   const primary = bot.id === wingman.id;
-  const sections = primary ? ['Profile', 'Tasks'] : ['Profile', 'Tasks', 'Notebook', 'Runs'];
+  const sections = primary ? ['Profile', 'Tasks', 'Computer'] : ['Profile', 'Tasks', 'Notebook', 'Runs', 'Computer'];
   return <>
     <div className="bot-section-head profile-header">
       <h2><BotAvatar id={bot.id} size={40} />{bot.name}</h2>
       {tab === 'tasks'
         ? <button type="button" id="new-task" className="primary-button" onClick={() => onEditTask(null, bot)}><Icon name="plus" size={16} /> New task</button>
-        : !primary && <div className="row-controls"><RunControls item={bot} onAction={onAction} /></div>}
+        : !primary && tab === 'profile' && <div className="row-controls"><RunControls item={bot} onAction={onAction} /></div>}
     </div>
     <div className="segmented bot-sections" role="group" aria-label="Manage bot">
       {sections.map(label => <button key={label} type="button" aria-pressed={tab === label.toLowerCase()}
@@ -142,6 +142,7 @@ function BotDetails({ bot, section, profile, notebook, onAction, onOpenSession, 
     </div>
     <div hidden={tab !== 'profile'}>{profile}</div>
     <div hidden={tab !== 'notebook'}>{notebook}</div>
+    {tab === 'computer' && <Computer bot={bot} onSave={onComputer} />}
     {tab === 'runs' && <ScheduleReports bot={bot} onOpenSession={onOpenSession} />}
     {tab === 'tasks' && <>
       {children}
@@ -160,13 +161,12 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   const [query, setQuery] = useState('');
   const { target, section, nonce } = focus ?? {};
   const [draft, setDraft] = useState(null);
+  const editorNumber = useRef(0);
   const [jump, setJump] = useState(null);
-  const dialog = useRef(null);
-  const closeTask = () => dialog.current?.close();
+  const closeTask = () => setDraft(null);
   const editTask = (entry, owner, chooseOwner = false) => {
     if (!owner) { onError(new Error('This bot is no longer available.')); return; }
-    setDraft({ entry, owner, chooseOwner });
-    dialog.current.showModal();
+    setDraft({ entry, owner, chooseOwner, number: ++editorNumber.current });
   };
   useEffect(() => { bots.reload(); tasks.reload(); }, []);
   const current = useRef(null);
@@ -178,7 +178,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   const data = bots.data ?? tasks.data;
   const error = bots.error || tasks.error || scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
   const jobs = tasks.data?.jobs ?? [];
-  const profiles = [wingman, ...(bots.data?.bots ?? [])].map(bot => withTasks(bot, jobs));
+  const profiles = [{ ...wingman, workspace: bots.data?.workspace }, ...(bots.data?.bots ?? [])].map(bot => withTasks(bot, jobs));
   const entries = botListEntries(profiles.slice(1), jobs);
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
@@ -186,10 +186,10 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
     if (!section && entry?.type === 'task') onView('tasks');
   }, [target, section, entry?.type]);
   const ownerOf = row => profiles.find(bot => bot.id === (row.type === 'bot' ? row.id : row.item.botId ?? wingman.id));
-  const save = async ({ name, instructions, approvalMode, look }) => {
+  const save = async ({ name, instructions, approvalMode, look, computer }) => {
     const fields = { name, mission: instructions, approvalMode };
     const creating = target === 'new' || section === 'duplicate';
-    const next = creating ? await api.bots.create({ ...fields, schedule: null }) : await api.bots.action(target, 'profile', fields);
+    const next = creating ? await api.bots.create({ ...fields, schedule: null, computer }) : await api.bots.action(target, 'profile', fields);
     bots.setData(next);
     const id = creating ? botChatAfterSave('new', next) : null;
     if (id || !creating) saveLook(id || target, look);
@@ -213,12 +213,13 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
         if (current.current === focus) onChat(botChatAfterSave(edited, next));
       }
     }
-    closeTask();
+    setDraft(active => active?.number === draft.number ? null : active);
   };
   const act = async (id, action, payload) => {
     try {
       bots.setData(await api.bots.action(id, action, payload));
-      if (action === 'remove') { saveLook(id, null); await tasks.reload(); }
+      if (action === 'remove') saveLook(id, null);
+      if (action === 'remove' || action === 'computer') await tasks.reload();
     } catch (problem) { onError(problem); throw problem; }
   };
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
@@ -252,7 +253,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
       : <BotEditor entry={entry} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
           onDuplicate={() => onEdit(target, 'duplicate')} />;
     if (target === 'new' || ['duplicate', 'appearance'].includes(section)) return form;
-    return <BotDetails bot={profile} section={section} profile={form} onEditTask={editTask} onAction={quietAct}
+    return <BotDetails bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask} onAction={quietAct}
       onOpenSession={onOpenSession} notebook={!main && <Notebook bot={profile} limits={limits} onAction={act} />}>
       {taskList(profile)}
     </BotDetails>;
@@ -283,9 +284,8 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
         </div> : <Empty title="Nothing matches">Try other words.</Empty>}
       {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}
     </>}
-    <dialog ref={dialog} className="task-dialog" aria-label={draft?.entry ? 'Edit task' : 'New task'} onClose={() => setDraft(null)}>
-      {draft && <TaskEditor {...draft} onSave={saveTask} onCancel={closeTask}
-        choices={draft.chooseOwner && profiles} onOwner={owner => setDraft({ ...draft, owner })} />}
-    </dialog>
+    {draft && <EditorDialog key={draft.number} className="task-dialog" label={draft.entry ? 'Edit task' : 'New task'} onCancel={closeTask}>
+      <TaskEditor {...draft} onSave={saveTask} onCancel={closeTask} choices={draft.chooseOwner && profiles} onOwner={owner => setDraft({ ...draft, owner })} />
+    </EditorDialog>}
   </main>;
 });

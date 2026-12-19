@@ -51,7 +51,7 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
-| `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory Wingman was started from). Same rules as `pickDirectory`. |
+| `clearDirectory(chatId)` | `string | null` | Back to the bot’s working folder, or the default workspace if it uses Wingman’s folder. Same rules as `pickDirectory`. |
 | `openDirectory(chatId)` | `true` | Opens the chat's folder (`meta.directory`), or the default workspace without one, in the file manager. The folder is the chat's own; the renderer sends none. Rejects when it no longer exists. |
 | `revealFile(chatId, fileId)` | `true` | "Show in folder" for a file a reply wrote: selects it in the file manager (`shell.showItemInFolder`), never opens it. `fileId` is an id from that chat's `turn-files` events; main looks the path up in the chat's own record. Rejects any id the chat did not record (`That file is not one this chat recorded.`) and a file that is gone. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
@@ -82,7 +82,16 @@ run mode. A `timing` action changes only the original mission's schedule
 (text, or null to stop scheduling it). Removing a profile stops and removes
 its own tasks, leaving saved conversations in History.
 
-Each bot has one chat: the conversation the user has with that bot.
+A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
+`bots.create` can supply those two switches. The `computer` action accepts
+the same switches when the bot and its tasks are idle. The main process
+chooses the paths and browser session. `bots.openFolder(botId)` opens the
+saved working folder, with null for Wingman's workspace. Changing the
+settings closes this bot's tabs and stops its browser downloads. Each
+scheduled run has fresh tabs in its bot's browser profile. Sign-ins and
+visit history stay with the profile. Bookmarks are shared.
+
+Each bot has one chat, the conversation the user has with that bot.
 `wingman.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
 it the active chat: the chat already open for the bot, else a new chat that
 restores the bot's last conversation. It rejects for an unknown bot. The chat's
@@ -327,9 +336,9 @@ and cannot call any of this.
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
 | `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
-| `clearData()` | `true` | Clears the browser's cookies, site data and cache, and Wingman's list of visited pages and the chats' timelines, then reloads the tabs. |
-| `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
-| `clearHistory()` | `true` | Forgets the visited pages and the chats' timelines, nothing else. |
+| `clearData()` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
+| `history(query = '', limit = 50)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
+| `clearHistory()` | `true` | Forgets visited pages and timelines for the active profile, keeping site sign-ins. |
 | `timeline()` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
@@ -342,7 +351,8 @@ and cannot call any of this.
 <!-- END GENERATED ipc -->
 
 ```
-BrowserView = { tabs: Tab[], activeTabId,
+BrowserView = { chatId, // selected conversation, null before selection. Ignore stale views after switching bots.
+                tabs: Tab[], activeTabId,
                 maxAgentTabs, // how many tabs Wingman may have open in a chat (8); the user's do not count
                 downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
                               host,       // the site it came from, or ''
@@ -1103,6 +1113,7 @@ in main.
 | `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |
 | `bots.view()` | `bots` | none | |
 | `bots.create(fields)` | `bot-create` | none | |
+| `bots.openFolder(id)` | `bot-folder` | `id`: `null` or a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
 | `bots.action(id, action, payload = null)` | `bot-action` | `id`: text; `action`: text | Invalid bot action. |
 | `bots.notebookHistory(id)` | `bot-notebook-history` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
 | `bots.chat(id)` | `bot-chat` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |

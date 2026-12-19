@@ -285,6 +285,8 @@ test("closing a chat or ending a run stops only its unfinished downloads, includ
     assert.equal(first.cancels, 0, "Done chats can reopen");
     browser.endChat("a");
     assert.deepEqual([first.cancels, second.cancels, finished.cancels], [1, 0, 0]);
+    assert.deepEqual((await browser.run("downloads", {}, { chat: "a" })).downloads, [], "a new profile starts with an empty list");
+    assert.equal(downloadFrom(undefined, "unowned.pdf").prevented, true);
     browser.endChat("b");
     assert.equal(second.cancels, 1);
   } finally { browser.dispose(); }

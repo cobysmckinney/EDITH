@@ -19,6 +19,7 @@ import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
+import { withComputer } from "./bot-computer.js";
 import { BOTS_DIR } from "./constants.js";
 import { readJobs, updateJobs, updateJobsAsync, addJob, addJobAsync, findJob, queueJobRun, queueJobRunAsync, parseSchedule, isOnDemand, isBotJob, isRunNow, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, convertJobToBotAsync, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
@@ -129,9 +130,9 @@ export async function createBotAsync(fields) {
   return addJobAsync(newBotJob(fields));
 }
 
-function newBotJob({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode }) {
+function newBotJob({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode, computer }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
-  return { kind: "bot", name, schedule, prompt: mission, workspace, approvalMode };
+  return { kind: "bot", name, schedule, prompt: mission, workspace, approvalMode, computer };
 }
 
 // A scheduled task becomes a bot ("Make this a bot"): the same job, so its
@@ -203,6 +204,24 @@ function botEdit(id, changes, now) {
     return next;
   });
   return { change, updated: () => updated };
+}
+
+// Computer settings belong to the host, never to bot_update. Change the
+// working folder of every owned task under the same lock as its profile.
+export async function changeBotComputer(id, settings, checkIdle) {
+  checkId(id);
+  let profile;
+  await updateJobsAsync(jobs => {
+    const bot = jobs.find(item => item.id === id && isBotJob(item));
+    if (!bot) throw new Error("This bot is no longer available.");
+    if ([bot, ...tasksOf(id, jobs)].some(job => job.last_status === "running")) {
+      throw new Error("Wait for this bot's scheduled work to finish first.");
+    }
+    checkIdle?.();
+    profile = withComputer(bot, settings);
+    return jobs.map(job => job === bot ? profile : job.ownerBotId === id ? { ...job, workspace: profile.workspace } : job);
+  });
+  return profile;
 }
 
 // Queues a run: the scheduler starts it on its next check (within a minute).
@@ -497,8 +516,8 @@ const runsOf = (id) => (isBotId(id) ? id : null);
 
 // One run as the Bots and Schedule pages show it (src/run-records.js reads
 // the record), or null when it cannot be read.
-function readRun(id, stem) {
-  const run = readRunRecord(runsOf(id), stem);
+export function readRunSummary(id, stem) {
+  const run = readRunRecord(id, stem);
   if (!run) return null;
   return { started: run.started, finished: run.finished, outcome: run.outcome, session: run.session,
     report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors };
@@ -508,19 +527,22 @@ function readRun(id, stem) {
 // jobs so an individual task still has its own history and retention limit.
 function runNames(id, jobs) {
   const names = listRunStems(runsOf(id)).map(stem => ({ stem }));
-  for (const job of tasksOf(id, jobs)) {
+  const tasks = tasksOf(id, jobs);
+  if (!tasks.length) return names;
+  for (const job of tasks) {
     for (const stem of listRunStems(job.id)) names.push({ stem, taskId: job.id, taskName: job.name });
   }
   return names.sort((a, b) => b.stem.localeCompare(a.stem));
 }
 
 function runFor(id, { stem, taskId, taskName }, written, forReport = false) {
-  const run = readRun(taskId ?? id, stem);
+  const run = readRunSummary(taskId ?? id, stem);
   if (!run && !forReport) return null;
   const result = run ?? { outcome: "Unknown", report: "", errors: [] };
   if (forReport) result.started = runStartedOf(stem);
   if (taskId) Object.assign(result, { taskId, taskName });
-  return withNotebookVersion(result, written);
+  result.notebookVersion = written[result.started] ?? null;
+  return result;
 }
 
 export function recentRuns(id, limit = 10, jobs) {
@@ -532,12 +554,6 @@ export function recentRuns(id, limit = 10, jobs) {
     if (owner) written = notebookVersionsByRun(owner);
   } catch { /* runs without it */ }
   return runNames(id, jobs ?? []).slice(0, limit).map(name => runFor(id, name, written)).filter(Boolean);
-}
-
-function withNotebookVersion(run, written) {
-  if (!run) return run;
-  const version = run.started ? written[run.started] : undefined;
-  return { ...run, notebookVersion: version ?? null };
 }
 
 function recentRunLines(id) {

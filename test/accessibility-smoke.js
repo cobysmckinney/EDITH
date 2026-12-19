@@ -469,7 +469,7 @@ async function checkBotProfiles() {
   await click('#place-back');
   await click('.bots-page .row[data-bot-id]:not([data-bot-id=main]) .row-controls button:last-child');
   await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
-  for (const index of [1, 2, 3, 4]) {
+  for (const index of [1, 2, 3, 4, 5]) {
     const selector = '.bot-sections button:nth-child(' + index + ')';
     await click(selector);
     await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');

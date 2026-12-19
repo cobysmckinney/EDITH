@@ -3,16 +3,32 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBotAsync, updateBotAsync, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
+  listBots, findBot, createBotAsync, updateBotAsync, changeBotComputer, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
 import { readJobs } from '../schedule.js';
 import { ownerOf } from '../bot-tasks.js';
+import { botComputer, checkBotFolder, computerSettings } from '../bot-computer.js';
 import { listSessions } from '../sessions.js';
 import { schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
 
 export const validBotId = isBotId;
+export const computerFor = id => id == null ? null : botComputer(findBot(id));
+
+function defaultFolder(bot) {
+  const { folder } = botComputer(bot);
+  if (folder) return checkBotFolder(folder);
+  // An older bot's workspace was only for unattended runs. Its messages
+  // still use the folder the user selected, or Wingman's default.
+  return bot.computer && bot.workspace !== process.cwd() ? bot.workspace : null;
+}
+
+export function botFolder(id) {
+  if (id === null) return process.cwd();
+  const bot = findBot(id);
+  return defaultFolder(bot) ?? bot.workspace;
+}
 
 // The saved conversation a bot's chat reopens: the newest session recorded
 // from that chat (features/bots.js saves the bot's id with it), or null.
@@ -30,6 +46,7 @@ export const botChatDirectory = Object.freeze({
     try { const bot = findBot(id); return bot ? { id: bot.id, name: bot.name } : null; }
     catch { return null; }
   },
+  defaultFolder: id => defaultFolder(findBot(id)),
   session: botChatSession,
   reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
   post: runReportPost,
@@ -60,7 +77,7 @@ function botView(bot, jobs) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    ...jobTimingView(bot),
+    ...jobTimingView(bot), computer: computerSettings(bot),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
@@ -80,7 +97,7 @@ export function botsView() {
     bots = { bots: listBots(jobs).map(bot => botView(bot, jobs)) };
   }
   catch (error) { bots = { bots: [], error: error.message }; }
-  return { scheduler: schedulerView(), ...bots, limits };
+  return { scheduler: schedulerView(), ...bots, limits, workspace: process.cwd() };
 }
 
 function checkFields(fields) {
@@ -94,7 +111,7 @@ function checkFields(fields) {
 // lock (a run, the scheduler) never holds up the window (#915).
 export async function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, computer: fields.computer, approvalMode: editorApprovalMode(fields.approvalMode) });
   return { ...botsView(), created: bot.id };
 }
 
@@ -102,13 +119,16 @@ export async function createBotFromDesktop(fields, workspace) {
 // notebook (payload: text) | restore-notebook (payload: null, or the version
 // of the notebook a chat notice was about, when its Undo asks) |
 // restore-notebook-version (payload: a version number from the history)
-export async function botActionFromDesktop(id, action, payload) {
+export async function botActionFromDesktop(id, action, payload, { checkIdle, computerChanged } = {}) {
   if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
   if (action === 'run') await queueBotRunAsync(id);
   else if (action === 'pause') await updateBotAsync(id, { enabled: false });
   else if (action === 'resume') await updateBotAsync(id, { enabled: true });
   else if (action === 'remove') await deleteBotAsync(id);
-  else if (action === 'timing') {
+  else if (action === 'computer') {
+    const updated = await changeBotComputer(id, payload, checkIdle);
+    computerChanged?.(defaultFolder(updated));
+  } else if (action === 'timing') {
     if (payload !== null && !shortText(payload, 200)) throw new Error('Invalid schedule.');
     await updateBotAsync(id, { schedule: payload });
   } else if (action === 'profile') {

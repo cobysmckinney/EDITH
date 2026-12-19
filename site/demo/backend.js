@@ -403,7 +403,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     memories: value(() => data.memories),
     schedule: value(() => ({ ...data.schedule, background })),
     autostart: { status: value(() => background), set: refuse },
-    bots: { view: value(() => ({ ...data.bots, background })), create: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
+    bots: { view: value(() => ({ ...data.bots, background })), create: refuse, openFolder: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),

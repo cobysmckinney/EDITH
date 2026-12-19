@@ -478,7 +478,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
           onStop={() => actions.stop(chat.id)} onError={report} draft={draft} attachRequest={attachRequest} inputRef={input}
           mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
           recipient={bot?.name} done={settled}
-          folder={{ directory: chat.meta?.directory, ready: Boolean(chat.meta), onPick: () => actions.pickDirectory(chat.id),
+          folder={{ directory: chat.meta?.directory, isDefault: chat.meta?.directory === bot?.workspace, ready: Boolean(chat.meta), onPick: () => actions.pickDirectory(chat.id),
             onClear: () => actions.clearDirectory(chat.id), onOpen: () => actions.openDirectory(chat.id) }}
           model={<ComposerModel summary={summary} providers={providers} busy={busy} unknownWindow={chat.unknownWindow} onUse={actions.useModel} onError={report}
             onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />

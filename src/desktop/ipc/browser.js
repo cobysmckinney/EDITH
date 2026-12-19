@@ -178,13 +178,12 @@ export default [
       notes: 'Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result\'s `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user\'s message in the tab\'s own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user\'s next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over.',
     },
   }),
-  // Signs out of every site: clears the browser's cookies, site data and cache, and the visited
-  // pages.
+  // Signs out of every site in the active profile.
   method('browser.clearData', 'browser:clear-data', {
     doc: {
       table: 'browser',
       returns: '`true`',
-      notes: 'Clears the browser\'s cookies, site data and cache, and Wingman\'s list of visited pages and the chats\' timelines, then reloads the tabs.',
+      notes: 'Clears the selected browser profile\'s site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected.',
     },
   }),
   // Wingman's list of visited pages, newest first: [{ url, title, at, by, here }] (#848).
@@ -194,7 +193,7 @@ export default [
     doc: {
       table: 'browser',
       returns: '`Visit[]`',
-      notes: 'Wingman\'s own list of the pages visited in its browser (#848, `src/browser/visits.js`, `{dataDir}/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats\' tabs (not a run\'s), never from the profile\'s stored site data; kept 90 days. For the Library and the address bar\'s suggestions only: the browser tool cannot read it and diagnostics never get it.',
+      notes: 'Pages visited in the active browser profile (#848, `src/browser/visits.js`, `{dataDir}/browser-visits.json` for the shared profile or `visits.json` beside a bot\'s profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats\' tabs (not a run\'s), never from the profile\'s stored site data; kept 90 days. For the Library and the address bar\'s suggestions only: the browser tool cannot read it and diagnostics never get it.',
     },
   }),
   // Forgets the visited pages.
@@ -202,7 +201,7 @@ export default [
     doc: {
       table: 'browser',
       returns: '`true`',
-      notes: 'Forgets the visited pages and the chats\' timelines, nothing else.',
+      notes: 'Forgets visited pages and timelines for the active profile, keeping site sign-ins.',
     },
   }),
   // The chat in view's browsing, newest first: [{ at, kind, by, tab, url, title, open }].

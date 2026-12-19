@@ -20,7 +20,7 @@ export const DEFAULT_MISSION = 'Help with requests I send here. Ask what I need 
 // conversation and notebook. It never inherits a schedule or permissions.
 export function editorForm(entry, lookFor, duplicate = false) {
   const item = entry?.item;
-  const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto' };
+  const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto', computer: { ownFolder: true, ownBrowser: true } };
   if (!item) return { ...base, ...BOT_STARTERS[0] };
   const look = lookFor(item.id);
   if (duplicate) return { ...base, look, name: item.name.slice(0, 75) + ' copy', instructions: item.mission, approvalMode: 'ask' };

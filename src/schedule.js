@@ -7,6 +7,7 @@
 //   "at 2026-09-26 09:00"  once
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
+import { withComputer } from "./bot-computer.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { defineStore, formatJson } from "./core/store.js";
@@ -388,6 +389,7 @@ function addJobPlan(fields) {
     change: (jobs) => {
       if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
       if (jobs.some(item => item.id === job.id)) throw new Error("Could not assign a unique task id. Try again.");
+      if (isBotJob(job) && fields.computer !== undefined) Object.assign(job, withComputer(job, fields.computer));
       if (fields.botId != null) {
         const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);
         if (!owner || !isBotId(owner.id) || job.kind !== undefined) throw new Error("Choose an existing bot for this task.");

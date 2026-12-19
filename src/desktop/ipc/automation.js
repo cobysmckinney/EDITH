@@ -12,6 +12,10 @@ export default [
   }),
   method('bots.view', 'bots'),
   method('bots.create', 'bot-create', { params: [arg('fields')] }),
+  // Only the host knows the folder. Null refers to Wingman's workspace.
+  method('bots.openFolder', 'bot-folder', {
+    params: [arg('id', v.nullOr(v.string({ pattern: 'BOT_ID' })))], invalid: 'Invalid bot.',
+  }),
   method('bots.action', 'bot-action', {
     params: [arg('id', v.string()), arg('action', v.string()), arg('payload', null, { default: null })],
     invalid: 'Invalid bot action.',

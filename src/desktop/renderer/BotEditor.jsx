@@ -1,12 +1,28 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, Toggle } from './ui.jsx';
+import { Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
+import { MAIN_BOT } from './bot-appearance.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { BOT_STARTERS, DEFAULT_MISSION, editorForm } from './bot-editor.js';
+
+// Each draft owns a dialog. A late native close event from the previous
+// editor must never discard a draft that just opened.
+export function EditorDialog({ label, className, onCancel, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} aria-label={label} className={className} onCancel={event => {
+    event.preventDefault();
+    if (!ref.current.querySelector('form[aria-busy=true]')) onCancel();
+  }}>{children}</dialog>;
+}
 
 function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   return <Field label="Approval mode for unattended runs" hint={UNATTENDED_MODE_NOTES[value]}>
@@ -32,10 +48,9 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
   const { lookFor } = useBotProfiles();
   const [form, setForm] = useState(() => editorForm(entry, lookFor, duplicate));
   const [expanded, setExpanded] = useState(false);
-  const preview = useRef(null);
   const creating = !entry || duplicate;
   const change = fields => setForm(previous => ({ ...previous, ...fields }));
-  const closePreview = () => preview.current.close();
+  const closePreview = () => setExpanded(false);
   return <>
     <EditorForm onSubmit={() => onSave({ ...form, name: form.name.trim(), instructions: form.instructions.trim() || DEFAULT_MISSION })}
       onCancel={onCancel} submitLabel={creating ? 'Create bot' : 'Save changes'} onDuplicate={!creating && onDuplicate}>
@@ -55,15 +70,18 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
             <ApprovalMode value={form.approvalMode} onChange={approvalMode => change({ approvalMode })} />
             <p className="page-note">Applies when you run the bot’s instructions in the background. Each scheduled task has its own approval mode.</p>
           </details>
+          {creating && <details>
+            <summary>Local computer · {form.computer.ownFolder && form.computer.ownBrowser ? 'Separate folder and browser' : 'Customize'}</summary>
+            <ComputerOptions settings={form.computer} onChange={computer => change({ computer })} />
+          </details>}
         </div>
         <AvatarPicker name={form.name} look={form.look} onChange={look => change({ look })}
-          onExpand={() => { setExpanded(true); preview.current.showModal(); }} />
+          onExpand={() => setExpanded(true)} />
       </div>
     </EditorForm>
-    <dialog ref={preview} aria-label="Bot appearance" className="avatar-dialog" onClose={() => setExpanded(false)}>
-      {expanded && <AvatarEditor name={form.name} initial={form.look} onCancel={closePreview}
-        onSave={look => { change({ look }); closePreview(); }} />}
-    </dialog>
+    {expanded && <EditorDialog className="avatar-dialog" label="Bot appearance" onCancel={closePreview}>
+      <AvatarEditor name={form.name} initial={form.look} onCancel={closePreview} onSave={look => { change({ look }); closePreview(); }} />
+    </EditorDialog>}
   </>;
 }
 
@@ -78,7 +96,7 @@ function EditorForm({ children, onSubmit, onCancel, submitLabel, onDuplicate }) 
     catch (problem) { setError(problem.message); }
     finally { setSaving(false); }
   };
-  return <form className="editor bot-editor" onSubmit={submit}>
+  return <form className="editor bot-editor" onSubmit={submit} aria-busy={saving}>
     {children}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
@@ -87,6 +105,55 @@ function EditorForm({ children, onSubmit, onCancel, submitLabel, onDuplicate }) 
       <button type="submit" className="primary-button" disabled={saving}>{submitLabel}</button>
     </div>
   </form>;
+}
+
+function ComputerOptions({ settings, onChange, disabled }) {
+  return <>
+    <Toggle id="bot-own-folder" label="Separate working folder" disabled={disabled} checked={settings.ownFolder}
+      onChange={ownFolder => onChange({ ...settings, ownFolder })}
+      description={settings.ownFolder ? 'Start work here and keep this bot’s downloads together.' : 'Use the original workspace and your usual Downloads folder.'} />
+    <Toggle id="bot-own-browser" label="Separate browser profile" disabled={disabled} checked={settings.ownBrowser}
+      onChange={ownBrowser => onChange({ ...settings, ownBrowser })}
+      description={settings.ownBrowser ? 'Keep website sign-ins and browsing history separate. Sign in yourself in Browser.'
+        : 'This bot and its tasks can use Wingman’s shared website sign-ins and history.'} />
+  </>;
+}
+
+export function Computer({ bot, onSave }) {
+  const primary = bot.id === MAIN_BOT;
+  const current = bot.computer ?? { ownFolder: false, ownBrowser: false };
+  const [settings, setSettings] = useState(current);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const changed = current.ownFolder !== settings.ownFolder || current.ownBrowser !== settings.ownBrowser;
+  const apply = async () => {
+    setSaving(true);
+    setError('');
+    try { await onSave(bot.id, 'computer', settings); setSaved(true); }
+    catch (problem) { setError(problem.message); }
+    finally { setSaving(false); }
+  };
+  const open = () => window.wingman.bots.openFolder(primary ? null : bot.id).catch(problem => setError(problem.message));
+  return <SettingsGroup id="bot-computer" title="On this computer"
+    description="Runs locally with your user account’s permissions. A separate folder organizes files and does not restrict which files the bot can access.">
+    <SettingRow label="Working folder" description={bot.workspace}>
+      <button type="button" className="outline-button small-button" onClick={open}><Icon name="folder" size={15} /> Open folder</button>
+    </SettingRow>
+    {primary
+      ? <SettingRow label="Wingman’s browser" description="Specialists with a shared browser profile also use these sign-ins and browsing history." />
+      : <ComputerOptions settings={settings} onChange={next => { setSettings(next); setSaved(false); setError(''); }} disabled={saving} />}
+    <p className="page-note">Scheduled tasks use the same computer as their bot. Bookmarks are shared across bots.</p>
+    {changed && <div>
+      <p className="page-note">Saving closes this bot’s tabs and stops its downloads. Existing files stay where they are.</p>
+      <div className="row-actions">
+        <button type="button" className="text-button" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</button>
+        <button type="button" className="primary-button" disabled={saving} onClick={apply}>Save computer settings</button>
+      </div>
+    </div>}
+    {saved && !changed && <p role="status" className="page-note">Computer settings saved.</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </SettingsGroup>;
 }
 
 // An existing bot's original mission can still run on a schedule. Only

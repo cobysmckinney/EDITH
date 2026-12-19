@@ -96,7 +96,8 @@ export function browserViewOf(view) {
   }));
   const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
   const maxAgentTabs = Number.isSafeInteger(view.maxAgentTabs) && view.maxAgentTabs > 0 ? view.maxAgentTabs : 8;
-  return { tabs, activeTabId, downloads, maxAgentTabs, waiting: waitingChatsOf(view.waiting), paused: pausedChatsOf(view.paused) };
+  const owner = typeof view.chatId === 'string' && WAITING_CHAT_ID.test(view.chatId) ? { chatId: view.chatId } : {};
+  return { ...owner, tabs, activeTabId, downloads, maxAgentTabs, waiting: waitingChatsOf(view.waiting), paused: pausedChatsOf(view.paused) };
 }
 
 // The chats with a tab the user has taken over (browser-view.js pausedChats): [chatId], checked.

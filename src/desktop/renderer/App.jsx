@@ -54,10 +54,11 @@ function useBrowserPanel(onShow) {
   const [findResult, setFindResult] = useState(null);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   useEffect(() => {
-    api.browser.state().then(state => setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW)).catch(() => { /* the panel stays empty */ });
+    let received = false;
+    api.browser.state().then(state => { if (!received) setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW); }).catch(() => { /* the panel stays empty */ });
     api.browser.bookmarks().then(list => setBookmarks(bookmarksOf(list))).catch(() => { /* none are listed */ });
     const unsubscribe = api.chats.onEvent(event => {
-      if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) setView(next); }
+      if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) { received = true; setView(next); } }
       else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') onShow(event.requested === true);
       else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
@@ -326,8 +327,9 @@ export function App() {
   // The panel's head: one object per change, so the memoized panels keep still.
   const rdpShown = panelShown && layout.panel.kind === 'rdp';
   const botName = shownBot?.name ?? wingman.name;
-  const panelHead = useMemo(() => ({ rdp, rdpActive, botName, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
-    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, botName, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
+  const ownBrowser = shownBot?.computer?.ownBrowser === true;
+  const panelHead = useMemo(() => ({ rdp, rdpActive, botName, ownBrowser, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
+    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, botName, ownBrowser, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
   const askWingman = useStableCallback(text => {
@@ -397,7 +399,7 @@ export function App() {
             textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
           </ErrorBoundary>
         </div>
-        {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
+        {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId && browser.view.chatId !== selectedId ? EMPTY_BROWSER_VIEW : browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askWingman} onError={report} /></ErrorBoundary>}
         {rdpShown && <ErrorBoundary key={selectedId} area="remote-desktop"><RemoteDesktopPanel head={panelHead} chatId={selectedId}
           view={rdpView} onAsk={askWingman} onError={report} refresh={refresh} /></ErrorBoundary>}

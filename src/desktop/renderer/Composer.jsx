@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon, CloseButton, IconButton } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { useMenu, onMenuKeys, MenuItem } from './ui.jsx';
+import { mayTakeFocus } from './focus-policy.js';
 import { finishDictation, insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { acceptsAttachments } from '../../message-input.js';
@@ -88,7 +89,7 @@ function AttachMenu({ folder, locked, onAttach }) {
 // The folder the chat works in, as a chip beside the mode; × goes back to
 // the default workspace.
 function FolderChip({ folder, locked }) {
-  if (!folder?.ready || !folder.directory) return null;
+  if (!folder?.ready || !folder.directory || folder.isDefault) return null;
   return <span className="folder-chip" title={`Wingman works in ${folder.directory}`}>
     <Icon name="folder" size={14} /><span className="folder-name">{folderName(folder.directory)}</span>
     <CloseButton id="folder-clear" label={`Stop working in ${folder.directory}`}
@@ -135,7 +136,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     if (base && !base.text.trim() && value.trim()) base.fallback ??= value;
     setText(current => (current.trim() ? current : value));
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draft) return;
     if (draft.attachments?.length) setAttachments(current => mergeAttachments(current, draft.attachments));
     if (draft.ifEmpty) { restoreIfEmpty(draft.text); return; }
@@ -145,10 +146,13 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     dictationBase.current = null;
     recording?.discard();
     setText(draft.text);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(draft.text.length, draft.text.length);
-    });
+    // Focus while applying the starter. A later frame can steal focus
+    // from a menu or another bot the user has just opened.
+    const field = input.current;
+    if (field && mayTakeFocus(document.activeElement, { ownField: field })) {
+      field.focus();
+      field.setSelectionRange(draft.text.length, draft.text.length);
+    }
   }, [draft]);
   // Only a request made while this composer is shown opens the picker, not
   // one left over from an earlier showing of the chat.
@@ -215,7 +219,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       if (words?.trim()) setText(result.text);
       const field = input.current;
       requestAnimationFrame(() => {
-        if (!field || field !== input.current || dictationBase.current) return;
+        if (!field || field !== input.current || dictationBase.current || !mayTakeFocus(document.activeElement, { ownField: field })) return;
         field.focus();
         field.setSelectionRange(result.start, result.end);
       });

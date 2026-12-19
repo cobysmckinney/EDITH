@@ -78,12 +78,14 @@ async function waitUntil(condition, ms, interval = 25) {
 //   backgroundPollMs               how often background records are read
 //   bots                           the user's bots (src/bots.js, src/desktop/bots-data.js):
 //                                  find(id) -> { id, name } | null
+//                                  defaultFolder(id) -> the bot's working folder | null
 //                                  session(id) -> the session id of the bot chat's last conversation | null
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
 //   onChatEnd(chatId, { closed })  a chat was made Done (settled) or closed: what it
 //                                  kept open for itself (its browser tabs) closes
+//   resetBrowser(chatId)           a bot changed browser settings or its download folder
 //   modelDone()                    whether Wingman may mark finished chats Done
 //                                  (Settings, General; ./chats/model-done.js)
 //   onScreen()                     whether the window is in front of the user
@@ -104,7 +106,7 @@ export function createChatManager(options) {
     onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
-    onChatEnd = () => {}, modelDone = () => true, onScreen = () => true, browserWaiting = () => [],
+    onChatEnd = () => {}, resetBrowser = () => {}, modelDone = () => true, onScreen = () => true, browserWaiting = () => [],
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
@@ -384,7 +386,7 @@ export function createChatManager(options) {
   // The open-chat list is saved on every change, so its folder is the chat's
   // latest choice: it wins over the one its last checkpoint recorded.
   function applySavedDirectory(chat) {
-    const saved = chat.savedDirectory;
+    const saved = chat.savedDirectory === undefined ? (chat.agent.directory || chat.botFolder) : (chat.savedDirectory ?? chat.botFolder ?? null);
     chat.savedDirectory = undefined;
     if (saved === undefined || saved === (chat.agent.directory ?? null)) return;
     try { chat.agent.setDirectory?.(saved); }
@@ -399,6 +401,10 @@ export function createChatManager(options) {
     chat.ui.initialize();
     emitStatus();
     chat.startPromise = (async () => {
+      if (chat.botId && bots?.defaultFolder) {
+        chat.botFolder = bots.defaultFolder(chat.botId) ?? undefined;
+        if (chat.botFolder) chat.agent.setDirectory(chat.botFolder);
+      }
       await chat.agent.start();
       if (!chat.agent.ready) throw new Error("Setup incomplete.");
       configured = true;
@@ -943,7 +949,7 @@ export function createChatManager(options) {
     if (chat.background) throw new Error(BACKGROUND_BUSY);
     if (!configured || !chat.agent.ready || chat.starting) throw new Error("This chat is still starting.");
     if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
-    const applied = chat.agent.setDirectory(directory);
+    const applied = chat.agent.setDirectory(directory ?? chat.botFolder ?? null);
     chat.savedDirectory = undefined;
     recordChat(applied ? "set_directory" : "clear_directory");
     persistList();
@@ -1204,6 +1210,28 @@ export function createChatManager(options) {
     return summary(chat);
   }
 
+  // A computer change leaves the conversation, unsent draft and notebook
+  // in place. End the old tabs before the next request can use a new profile.
+  function computerChange(botId) {
+    return {
+      checkIdle() {
+        const chat = botChat(botId);
+        if (chat && busy(chat.id)) throw new Error("Finish or stop this bot's current work first.");
+      },
+      computerChanged(folder) {
+        const chat = botChat(botId);
+        if (!chat) return;
+        resetBrowser(chat.id);
+        if (folder !== (chat.botFolder ?? null)) {
+          chat.botFolder = folder ?? undefined;
+          if (chat.agent.ready) setDirectory(chat.id, folder);
+          else { chat.savedDirectory = folder; persistList(); }
+        }
+        emitStatus(true);
+      },
+    };
+  }
+
   // Closes a bot's chat, if it is open (the bot is being deleted).
   function closeBot(botId) {
     const chat = botChat(botId);
@@ -1213,7 +1241,11 @@ export function createChatManager(options) {
   // Chats whose bot was deleted become ordinary chats with their conversation.
   function forgetMissingBots() {
     const orphaned = [...chats.values()].filter((chat) => chat.botId && !chat.closing && !bots?.find(chat.botId));
-    for (const chat of orphaned) bindBot(chat, null);
+    for (const chat of orphaned) {
+      endChat(chat, true);
+      chat.botFolder = undefined;
+      bindBot(chat, null);
+    }
     if (orphaned.length) { persistList(); emitStatus(true); }
     return orphaned.length;
   }
@@ -1330,7 +1362,7 @@ export function createChatManager(options) {
     get(chatId) { return get(chatId); },
     pickAttachments, submitDraft,
     list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
-    openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
+    openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, computerChange, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,
     get draining() { return handoffs.draining; },

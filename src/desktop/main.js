@@ -431,6 +431,7 @@ function createChats() {
     onStatus: view => { attention.status(view); remoteDesktop.showChat(view.activeChatId); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: (chatId, options) => { remoteDesktop.endChat(chatId); browser?.endChat(chatId, options); },
+    resetBrowser: chatId => browser?.endChat(chatId),
     // Done by Wingman (./chats/model-done.js): the setting, whether the
     // window is on screen (visible, not minimized, and focused), and the
     // chats whose browser waits on the user:
@@ -491,6 +492,13 @@ function restoreAfterRestart() {
 
 // Chat lifecycle, input, approvals and per-chat views. Every handler takes
 // the chat id first; the manager validates it (format and existence).
+async function openWorkingFolder(folder) {
+  if (!isExistingDirectory(folder)) throw new Error('That folder is no longer there.');
+  const problem = await shell.openPath(folder);
+  if (problem) throw new Error(problem);
+  return true;
+}
+
 function installChatHandlers() {
   handle('ready', () => {
     markLaunch('renderer_ready');
@@ -561,7 +569,7 @@ function installChatHandlers() {
   handle('chats:pick-directory', async chatId => {
     const current = chats.get(chatId).agent.directory;
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      title: 'Choose a folder for this chat', buttonLabel: 'Work in this folder',
+      title: 'Choose a folder for this bot', buttonLabel: 'Work in this folder',
       defaultPath: current ?? undefined, properties: ['openDirectory', 'createDirectory'],
     });
     if (canceled || !filePaths[0]) return chats.get(chatId).agent.directory;
@@ -571,13 +579,7 @@ function installChatHandlers() {
   handle('chats:clear-directory', async chatId => { await chats.whenStarted(chatId); return chats.setDirectory(chatId, null); });
   // The folder bar's Open folder: the chat's folder (or the default workspace)
   // in the file manager. The folder is the chat's own, never one from the renderer.
-  handle('chats:open-directory', async chatId => {
-    const folder = chats.get(chatId).agent.directory || process.cwd();
-    if (!isExistingDirectory(folder)) throw new Error('That folder is no longer there.');
-    const problem = await shell.openPath(folder);
-    if (problem) throw new Error(problem);
-    return true;
-  });
+  handle('chats:open-directory', chatId => openWorkingFolder(chats.get(chatId).agent.directory || process.cwd()));
   // "Show in folder" under a reply: selects a file that reply wrote. The
   // renderer names it by the id from the reply's 'turn-files' event; the path
   // comes from the chat's own record, and it is shown, never opened.
@@ -911,6 +913,7 @@ function installDictationHandlers() {
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
+    computerForChat: chatId => bots.computerFor(chats.get(chatId).botId),
     onHandoff: ({ chatId, kind }) => attention.browser({ chatId, kind, title: chats.get(chatId).title }),
     // A chat at work keeps its tabs loaded (#810).
     chatWorking: chatId => chats.busy(chatId),
@@ -1087,10 +1090,11 @@ function installDataHandlers() {
   });
   handle('bot-create', async fields => withBackground(await bots.createBotFromDesktop(fields, process.cwd())));
   handle('bot-notebook-history', id => bots.notebookHistoryView(id));
+  handle('bot-folder', id => openWorkingFolder(bots.botFolder(id)));
   handle('bot-action', async (id, action, payload) => {
     // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
-    const view = await bots.botActionFromDesktop(id, action, payload);
+    const view = await bots.botActionFromDesktop(id, action, payload, action === 'computer' ? chats.computerChange(id) : undefined);
     if (action === 'remove') sendSessions();
     return withBackground(view);
   });
@@ -1480,7 +1484,7 @@ app.whenReady().then(async () => {
   chats = createChats();
   if (uncleanExit) uncleanNotice = reportUncleanExit(uncleanExit, { restored: hadOpenChats });
   // A run this app starts may use its browser (src/browser/run-channel.js).
-  const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
+  const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost, bots.computerFor(ownerOf(job))) });
   // A run that needs the model waits for the network after sleep (#777).
   const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);

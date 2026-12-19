@@ -477,6 +477,71 @@ try {
     await js(`${node}.click()`);
   };
 
+  const browserState = () => js('window.wingman.browser.state()');
+  const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
+
+  // Compare the actual Electron sessions without reading a site's data.
+  // Changing the computer must retire the old tabs, keep the draft and
+  // restore the same folder and browser when switching back.
+  async function checkBotComputer(id, saved, bot) {
+    const row = `#bots-list [data-bot-id="${id}"] .chat-open`;
+    const directory = "window.wingman.chats.list().then(view => window.wingman.chats.snapshot(view.activeChatId)).then(view => view.events.findLast(event => event.type === 'meta')?.meta.directory)";
+    const history = "window.wingman.browser.history('', 200).then(items => items.map(item => item.url))";
+    const visit = async (name, path = '/site/orders?bot=') => {
+      const url = new URL(path + name, endpoint).href;
+      const tab = await js(`window.wingman.browser.open(${JSON.stringify(url)})`);
+      await until(`${history}.then(urls => urls.includes(${JSON.stringify(url)}))`);
+      return { tab, url, session: tabContents(url).session };
+    };
+    const computer = async () => {
+      await clickBot('.chat-header .manage-bot');
+      await clickBot('.bot-sections button:last-child');
+      await until("!!document.querySelector('#bot-computer #bot-own-browser')");
+    };
+    const switchBoth = async () => {
+      await clickBot('#bot-own-browser');
+      await clickBot('#bot-own-folder');
+      await clickBot('#bot-computer .primary-button');
+      await until("!!document.querySelector('#bot-computer [role=status]') && !document.querySelector('#bot-computer .primary-button')");
+      await clickBot('#place-back');
+      await until("document.getElementById('input')?.value === 'Keep this draft with this bot'");
+      assert.deepEqual((await browserState()).tabs, []);
+    };
+
+    assert.deepEqual(bot.computer, { ownFolder: true, ownBrowser: true });
+    assert.equal(await js(directory), bot.workspace);
+    assert.ok(bot.workspace.startsWith(join(fixture, 'Wingman', 'Bots')));
+    const separate = await visit('specialist');
+    await clickBot('#bots-list [data-bot-id=main] .chat-open');
+    await until("document.getElementById('input')?.value !== 'Keep this draft with this bot'");
+    const main = await visit('wingman');
+    assert.notEqual(main.session, separate.session);
+    assert.equal((await js(history)).includes(separate.url), false);
+    await js(`window.wingman.browser.close(${JSON.stringify(main.tab)})`);
+    await clickBot(row);
+    await until("document.getElementById('input')?.value === 'Keep this draft with this bot'");
+    assert.equal((await browserState()).activeTabId, separate.tab);
+    assert.equal((await js(history)).includes(main.url), false);
+    await computer();
+    await shot('bot-computer');
+    await switchBoth();
+    assert.equal(await js(directory), null);
+    assert.equal((await js(saved)).computer.ownBrowser, false);
+    assert.ok((await js(history)).includes(main.url));
+    assert.equal((await visit('shared')).session, main.session);
+    await computer();
+    await switchBoth();
+    assert.equal(await js(directory), bot.workspace);
+    assert.ok((await js(history)).includes(separate.url));
+    const specialist = await visit('Scout', '/site/login?user=');
+    assert.equal(specialist.session, separate.session);
+    const before = await js(history);
+    await checkScheduledBrowser(id, specialist.tab, 'Scout');
+    assert.deepEqual(await js(history), before, 'an unattended task does not add to the user’s history');
+    await js('window.wingman.browser.clearHistory()');
+    assert.deepEqual(await js(history), []);
+  }
+
   async function checkBotProfile(id) {
     const row = `#bots-list [data-bot-id="${id}"]`;
     const profile = `JSON.parse(localStorage.getItem('wingman.botLooks'))[${JSON.stringify(id)}]`;
@@ -534,7 +599,11 @@ try {
     await fill(task + ' input', 'Research brief');
     await clickBot(task + ' [type=submit]');
     await until(`document.querySelector('${first} .row-title')?.textContent.includes('Research brief')`);
-    await clickBot('.schedule-instructions');
+    // Dismiss and open another editor in one frame. A stale native
+    // close event used to clear the second draft, leaving an empty dialog.
+    await clickBot('#new-task');
+    await until("!!document.querySelector('.task-dialog[open] .editor-actions .text-button')");
+    await js("document.querySelector('.task-dialog .editor-actions .text-button').click(); document.querySelector('.schedule-instructions').click()");
     await until("document.querySelector('.task-dialog[open] .when-fields select')?.value === 'manual'");
     await fill(task + ' .when-fields select', 'weekdays');
     await clickBot(task + ' [type=submit]');
@@ -547,6 +616,7 @@ try {
     const saved = `window.wingman.bots.view().then(view => view.bots.find(bot => bot.id === ${JSON.stringify(id)}))`;
     const bot = await js(saved);
     assert.deepEqual([bot.name, bot.schedule, bot.approvalMode, bot.notebook], ['Updated form bot', '0 8 * * 1-5', 'ask', 'A preference for this bot only.']);
+    await checkBotComputer(id, saved, bot);
     await clickBot('.chat-header .manage-bot');
     await clickBot('.profile-header [title="Pause schedule"]');
     await until("!!document.querySelector('.profile-header [title=\"Resume schedule\"]')");
@@ -887,12 +957,28 @@ try {
     assert.equal(window.webContents.getZoomLevel(), 0, 'no single key acts');
   }
 
-  // Wingman's browser: the panel beside the chat, the user's own browsing in
-  // it, and the browser tool working in the same tabs, shown or not.
+  // A task uses the profile that started it, with fresh tabs for each run.
+  async function checkScheduledBrowser(botId, otherTab, expected) {
+    const { browserHost } = await import('../src/browser/host.js');
+    const { spawnJobProcess } = await import('../src/scheduler.js');
+    const { browserRunServer } = await import('../src/browser/run-channel.js');
+    const { addJob, removeJob } = await import('../src/schedule.js');
+    const { computerFor } = await import('../src/desktop/bots-data.js');
+    const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
+    smokeOtherTab = otherTab;
+    const job = addJob({ botId, name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.',
+      workspace: fixture, approvalMode: 'auto' });
+    try {
+      const serve = browserRunServer(browserHost, computerFor(job.ownerBotId));
+      const run = await spawnJobProcess(job, { serve, timeoutMs: 90_000 });
+      assert.equal(run.reply, `Run report: Signed in as ${expected}; tabs 1; other tab hidden; show refused.`, JSON.stringify(run));
+      assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, 'only the task’s tab closed');
+    } finally { removeJob(job.id); }
+  }
+
+  // The panel and the browser tool work in the same tabs, shown or not.
   async function checkBrowser() {
     const site = endpoint.replace(/\/v1$/, '');
-    const browserState = () => js('window.wingman.browser.state()');
-    const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
     // Approves whatever Wingman asks until the run ends; returns what it asked.
     const approveUntilIdle = async () => {
       const asked = [];
@@ -912,7 +998,8 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
+    assert.deepEqual(await browserState(), { chatId: (await js('window.wingman.chats.list()')).activeChatId,
+      tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
     assert.match(await js("window.wingman.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.wingman.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -1042,9 +1129,12 @@ try {
     await until("[...document.querySelectorAll('#browser-library .browser-row-title')].some(node => node.textContent === 'Smoke portal')");
     assert.match(await js("[...document.querySelectorAll('#browser-library .browser-row')].find(row => row.querySelector('.browser-row-title').textContent === 'Smoke portal').querySelector('small').textContent"),
       new RegExp(`^${new URL(site).host.replace(/[.]/g, '[.]')} · .* · in this session$`));
-    for (let i = 0; i < 160 && !existsSync(join(fixture, '.edith', 'browser-visits.json')); i++) await pause();
-    const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
-    assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
+    // A previous visit may already be on disk. Wait for this batch to flush.
+    const visitsFile = join(fixture, '.edith', 'browser-visits.json');
+    const visitSaved = () => existsSync(visitsFile) && JSON.parse(readFileSync(visitsFile, 'utf8')).visits
+      .some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal');
+    for (let i = 0; i < 160 && !visitSaved(); i++) await pause();
+    assert.ok(visitSaved(), 'the visit is in its own file');
     await shotAcross('browser-library-history');
     // The data export (Settings, Move to another computer) carries the
     // history, the bookmarks and the desktop preferences, never the browser
@@ -1652,20 +1742,7 @@ try {
     // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel')");
-    const { spawnJobProcess } = await import('../src/scheduler.js');
-    const { browserRunServer } = await import('../src/browser/run-channel.js');
-    const { addJob, removeJob } = await import('../src/schedule.js');
-    const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
-    smokeOtherTab = handedTab;
-    // The task works on its own (its own approval mode): after first-run
-    // setup a new install asks first (#751), which the job's mode replaces
-    // for its runs, so the run does not refuse what would ask.
-    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
-      approvalMode: 'auto' });
-    const portalRun = await spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 });
-    removeJob(portalJob.id);
-    assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
-    assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
+    await checkScheduledBrowser(null, handedTab, 'Ada');
     assert.equal(await js("!!document.getElementById('browser-panel')"), false, "a run's tab does not open the panel");
     for (const tab of (await browserState()).tabs) await js(`window.wingman.browser.close(${JSON.stringify(tab.id)})`);
   }

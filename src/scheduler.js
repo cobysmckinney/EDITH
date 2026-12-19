@@ -14,6 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
 import { ownerOf } from "./bot-tasks.js";
+import { checkBotFolder, isManagedFolder } from "./bot-computer.js";
 import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
@@ -337,7 +338,13 @@ function parseJobResult(stdout) {
 // deleted, or on a drive that is not connected).
 function workspaceMissing(job) {
   if (!job.workspace) return false;
-  try { return !statSync(job.workspace).isDirectory(); } catch { return true; }
+  try {
+    if (ownerOf(job) && isManagedFolder(job.workspace)) {
+      checkBotFolder(job.workspace);
+      return false;
+    }
+    return !statSync(job.workspace).isDirectory();
+  } catch { return true; }
 }
 
 // A timeout report need not mean the child exited. Keep its actual handle

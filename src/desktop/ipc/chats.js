@@ -129,8 +129,8 @@ export default [
     params: [chat()],
     doc: {
       table: 'chats',
-      returns: '`null`',
-      notes: 'Back to the default workspace (the directory Wingman was started from). Same rules as `pickDirectory`.',
+      returns: '`string | null`',
+      notes: 'Back to the bot’s working folder, or the default workspace if it uses Wingman’s folder. Same rules as `pickDirectory`.',
     },
   }),
   // Opens the chat's folder (or the default workspace) in the file manager.

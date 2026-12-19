@@ -9,8 +9,8 @@ import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMOR
 import { ownerOf, isBotId } from '../bot-tasks.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
-import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
-import { recentRuns, botFromScheduledTaskAsync } from '../bots.js';
+import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
+import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { skillDisplay } from '../skill-display.js';
@@ -100,11 +100,6 @@ export async function deleteMemoryFromDesktop(name, sessions, revision) {
   return memoriesView(sessions);
 }
 
-// The report of the newest run of a job.
-function lastReport(id) {
-  return (lastRun(id)?.report ?? '').slice(0, 1_500);
-}
-
 // --- New results of scheduled tasks ------------------------------------------
 // <runs>/<id>/.seen holds the start time of the newest run the user has looked
 // at (expanding the task's row); later runs are new. A task never looked at
@@ -113,19 +108,14 @@ function lastReport(id) {
 const STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const seenPath = id => join(SCHEDULE_RUNS_DIR, id, '.seen');
 
-// The start times of a job's runs, oldest first (src/run-records.js).
-function runStarts(id) {
-  return listRunStems(id).map(runStartedOf).filter(Boolean).reverse();
-}
-
 function seenThrough(id) {
   try { const value = readFileSync(seenPath(id), 'utf8').trim(); return STARTED.test(value) ? value : null; }
   catch { return null; }
 }
 
 // How many runs of the task the user has not looked at yet.
-export function newResultCount(id) {
-  const starts = runStarts(id);
+export function newResultCount(id, names = listRunStems(id)) {
+  const starts = names.map(runStartedOf).filter(Boolean);
   const through = seenThrough(id);
   if (!through) return starts.length ? 1 : 0;
   return starts.filter(started => started > through).length;
@@ -133,14 +123,10 @@ export function newResultCount(id) {
 
 // The user looked at the task's runs: every run so far is seen.
 function markResultsSeen(id) {
-  const newest = runStarts(id).at(-1);
+  const newest = listRunStems(id).map(runStartedOf).find(Boolean);
   if (!newest) return;
   const path = seenPath(id);
   writeWholeFile(path, `${newest}\n`);
-}
-
-function taskRuns(id) {
-  try { return recentRuns(id, 8).map(({ notebookVersion: _none, ...run }) => run); } catch { return []; }
 }
 
 // The approval mode a job's unattended runs work in, for the Bots page
@@ -170,12 +156,16 @@ export function jobTimingView(job, policy = machinePolicy()) {
 }
 
 function jobView(job) {
+  // One listing per task covers its latest report, history and unread count.
+  const names = listRunStems(job.id);
+  const runs = names.slice(0, 8).map(stem => readRunSummary(job.id, stem));
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
     ...(job.ownerBotId ? { botId: job.ownerBotId } : {}),
     ...jobTimingView(job),
-    lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
-    recentRuns: taskRuns(job.id), newResults: job.ownerBotId ? 0 : newResultCount(job.id), createdAt: job.created_at ?? null,
+    lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0,
+    lastReport: (runs[0]?.report ?? '').slice(0, 1_500), recentRuns: runs.filter(Boolean),
+    newResults: job.ownerBotId ? 0 : newResultCount(job.id, names), createdAt: job.created_at ?? null,
     ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
   };
 }

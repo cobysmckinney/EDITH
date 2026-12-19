@@ -218,7 +218,8 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.deepEqual([...roster.matchAll(/data-(bot|task)-id="(\w+)"/g)].map(match => match[2]), ["main", "b1"]);
   assert.match(roster, /<nav class="bots-group" aria-label="Bots">/);
   assert.match(roster, /data-bot-id="b1"[^]*?face-working[^]*?Reading messages/);
-  assert.match(roster, /aria-label="Inbox bot, Reading messages, Working"/);
+  assert.match(roster, /title="Inbox bot, Reading messages, Working"/);
+  assert.match(roster, /Inbox bot<\/span>[^]*?<span class="chat-sub">Reading messages<\/span><span class="sr-only"> Working<\/span>/);
   assert.match(roster, /aria-label="Manage bots \(New task results\)"/);
   const row = markup(ScheduleRow, { entry: { type: "task", item: task }, onAction: NOOP, onEdit: NOOP });
   assert.match(row, /data-task-id="t1"/);

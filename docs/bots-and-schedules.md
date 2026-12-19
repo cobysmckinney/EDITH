@@ -7,9 +7,19 @@
 1. Choose **New bot** (Ctrl+N). Start with Travel, Writing, Research or Inbox, or choose Custom.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
 3. Pick a shape and color. Expand the preview to try the expressions. Turn off **Animate bot avatars** in Settings, General, Appearance if you prefer still faces.
-4. Choose **Create bot** to start messaging. A bot can work entirely on demand.
+4. Check **Local computer** if you want to share Wingman's folder or browser. Choose **Create bot** to start messaging. A bot can work entirely on demand.
 
-Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook and run history. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
+Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook, run history and computer settings. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
+
+## Local computers
+
+New specialists start with a separate working folder and browser profile. Older bots keep their previous settings. Open **Manage → Computer** to change either setting. The bot and its scheduled tasks use the same computer.
+
+- **Working folder** is where the bot starts work. **Open folder** shows its files. Browser downloads go in a Downloads subfolder. If you pick a different folder for your current session, that choice takes precedence for messages. Clear it to use the bot's folder again. Scheduled tasks keep their usual working folder.
+- **Browser profile** keeps website sign-ins and browsing history together. Open **Browser** while messaging the bot to sign in yourself. Sharing Wingman's profile gives this bot and its tasks access to the same signed-in sites as Wingman and any other bots using that profile. Bookmarks are shared by everyone. Each task gets fresh tabs and closes them when it finishes.
+- **Permissions** come from the user account running Wingman. These settings organize files and website sessions. All bots still run on your device and can access files allowed by your account and Wingman's tools. They share system resources, connections and installed skills.
+
+Finish any work in progress before switching. Saving closes the bot's tabs and stops its active browser downloads. Switching back restores its previous folder and browser profile. Renaming or deleting the bot leaves its files in place. To sign out of sites before deleting a specialist, clear its browser data while its separate profile is selected. Clearing data in a shared profile signs out everyone using it.
 
 ## Scheduled tasks
 
@@ -88,4 +98,4 @@ The review is told to keep only what should change future runs (corrections, pre
 
 ### How bots run
 
-Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, no clipboard, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.wingman/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.wingman/schedule.json` as jobs of kind "bot"; Each bot's additional tasks are stored under its profile. An older release can still use the original job. It skips those extra tasks until you return to a version that supports them.
+Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, no clipboard, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.wingman/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.wingman/schedule.json` as jobs of kind "bot". Each bot's additional tasks are stored under its profile. An older release can still use the original job. It skips those extra tasks until you return to a version that supports them.

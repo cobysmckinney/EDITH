@@ -437,6 +437,7 @@ test("Wingman does not take keyboard focus from someone who is typing", async ()
   assert.equal(policy.mayTakeFocus(field("INPUT", { type: "text" })), false, "a chat being renamed, the address bar");
   assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: (selector) => (selector.includes("dialog") ? {} : null) }), false, "the tour card");
   assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: (selector) => (selector.includes("menu") ? {} : null) }), false, "an open chat menu");
+  assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: selector => selector.includes("dialog[open]") ? {} : null }), false, "a bot editor dialog");
   assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: () => null }), true);
 
   // Only keys that type something count as typing.

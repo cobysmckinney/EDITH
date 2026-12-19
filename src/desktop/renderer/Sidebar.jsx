@@ -45,13 +45,15 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun,
   const label = botRowLabel(bot, chat, presence, age);
   return <li className={`bot-item bot-${tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id} data-chat-id={chat?.id}>
     <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined}
-      onClick={() => onOpen(bot.id)} aria-label={label} title={label}>
+      onClick={() => onOpen(bot.id)} title={label}>
       <BotAvatar id={bot.id} state={state} />
       <span className="chat-text">
         <span className="roster-name"><span className="chat-title">{bot.name}</span>{' '}
-          {main && <span className="main-label">Main<span className="sr-only"> bot</span></span>}{' '}
+          {main && <span className="main-label">Main</span>}{' '}
           {age && <span className="chat-time">{age}</span>}</span>{' '}
         <span className="chat-sub">{unsent && <b>Draft · </b>}{sub}</span>
+        {tone === 'working' && sub !== 'Working' && sub !== 'Running' && <span className="sr-only"> Working</span>}
+        {chat?.kept && <span className="sr-only"> Pinned</span>}
       </span>
     </button>
     <span className="chat-actions">
