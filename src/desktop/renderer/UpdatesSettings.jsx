@@ -24,7 +24,7 @@ function ProgressMeter({ progress }) {
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
       <span style={percent === null ? undefined : { width: `${percent}%` }} />
     </div>
-    <small className="update-progress">{progressText(progress)}</small>
+    <small className="update-progress inline-row subtext">{progressText(progress)}</small>
   </div>;
 }
 
@@ -40,15 +40,15 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       </span>
       <div className="update-hero-copy">
         <h3 id="settings-updates-title">{status.title}</h3>
-        <p className="update-hero-running"><span>Running: {releaseName(current)}</span>
+        <p className="update-hero-running wrap-row subtext"><span>Running: {releaseName(current)}</span>
           {releaseDetails(current, view.channel) && <code className="update-hero-details">{releaseDetails(current, view.channel)}</code>}
           {current.releasedAt && <span>Released {day(current.releasedAt)}</span>}
           {current.checkout && <span className="tag">git checkout</span>}
         </p>
-        {status.detail && <p className={status.state === 'error' ? 'form-error update-hero-detail' : 'update-hero-detail'}
+        {status.detail && <p className={status.state === 'error' ? 'form-error update-hero-detail subtext' : 'update-hero-detail subtext'}
           role={status.state === 'error' ? 'alert' : undefined}>{status.detail}</p>}
       </div>
-      <div className="update-hero-action">
+      <div className="update-hero-action vstack">
         {status.state === 'ready'
           ? <Button variant="primary" icon="reload" onClick={onRestart} disabled={restarting}> {restarting ? 'Restarting…' : 'Restart to update'}</Button>
           : status.state === 'fallback'
@@ -63,9 +63,9 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
     {['downloading', 'installing', 'updating'].includes(status.state) && <ProgressMeter progress={view.progress} />}
     {notes && <div className="update-notes-block">
       <strong>What's new in Wingman {notes.version}</strong>
-      <p className="update-notes">{notes.text}</p>
+      <p className="update-notes subtext">{notes.text}</p>
     </div>}
-    {status.state === 'ready' && <small className="update-hero-foot">Running tasks continue. Their results appear in the new window.</small>}
+    {status.state === 'ready' && <small className="update-hero-foot caption">Running tasks continue. Their results appear in the new window.</small>}
   </section>;
 }
 
@@ -120,7 +120,7 @@ function RunningNotes({ version }) {
   const notes = typeof data?.notes === 'string' ? data.notes.trim() : '';
   if (!notes) return null;
   return <SettingsGroup id="settings-release-notes" title={whatsNewTitle(version)}>
-    <p className="update-notes update-notes-running">{notes}</p>
+    <p className="update-notes subtext update-notes-running">{notes}</p>
   </SettingsGroup>;
 }
 

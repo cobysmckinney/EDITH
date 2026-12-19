@@ -35,7 +35,7 @@ export function DataTransferSettings({ onError }) {
       <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${displayVersion(preview.edith)}`}</p>
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
       <p className="settings-empty">Close Wingman and let background tasks finish. Then run this in {preview.terminal ?? 'a terminal'}:</p>
-      <div className="transfer-command"><code>{preview.command}</code>
+      <div className="transfer-command hstack"><code>{preview.command}</code>
         <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
       {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to {preview.dataFolder ?? 'your Wingman data folder'}/import-backup-…, not deleted.</p>}
       <p className="settings-empty">Afterwards: {preview.keysIncluded ? '' : <>enter your API keys again in <SettingsLink tab="models" />; </>}sign in to Microsoft 365 and to websites in Wingman's browser again. Not in an export: {preview.notMoved.join('; ')}.</p>

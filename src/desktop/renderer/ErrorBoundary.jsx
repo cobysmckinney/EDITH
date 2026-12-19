@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.failed) {
-      return <div className={`view-error${this.props.overlay ? ' view-error-overlay' : ''}`} role="alert" data-area={this.props.area}>
+      return <div className={`view-error wrap-row${this.props.overlay ? ' view-error-overlay' : ''}`} role="alert" data-area={this.props.area}>
         <p>This part of Wingman hit an error.</p>
         <Button small onClick={this.reload}>Reload view</Button>
       </div>;

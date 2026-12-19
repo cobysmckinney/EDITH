@@ -16,7 +16,7 @@ export function CustomToolsSettings({ onError }) {
       <Button variant="text" small onClick={() => reload()}>Refresh</Button>
       <Button small icon="folder" onClick={open}> Open folder</Button>
     </span>}>
-    {tools.length ? tools.map(tool => <div className="rule-row custom-tool-row" key={tool.file}>
+    {tools.length ? tools.map(tool => <div className="rule-row hstack custom-tool-row" key={tool.file}>
       <div className="row-main">
         <span className={`tag ${tool.error ? 'tag-rose' : ''}`}>{tool.error ? 'Did not load' : tool.effect === 'read-only' ? 'Read-only' : 'Can change things'}</span>
         {tool.name && <strong>{tool.name}</strong>}

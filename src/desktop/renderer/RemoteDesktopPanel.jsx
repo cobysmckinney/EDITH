@@ -24,7 +24,7 @@ function Disconnect({ chatId, view, onError }) {
 }
 
 export function HiddenDesktop({ chatId, view, onShow, onError }) {
-  return <section className="rdp-hidden" aria-label="Hidden Remote Desktop">
+  return <section className="rdp-hidden hstack" aria-label="Hidden Remote Desktop">
     <Icon name="monitor" size={16} />
     <div role="status">
       <strong>{view.address} · {view.port}</strong>
@@ -47,7 +47,7 @@ function Display({ chatId, view }) {
   return <>
     <div className="browser-stage rdp-stage">
       <div ref={stage} className="rdp-screen">
-        <p className="browser-stage-note">{covered ? 'Desktop hidden while a menu or dialog is open.' : phases[view.phase]}</p>
+        <p className="browser-stage-note caption">{covered ? 'Desktop hidden while a menu or dialog is open.' : phases[view.phase]}</p>
       </div>
     </div>
     <p className="rdp-foot">{small && !covered ? 'Enlarge the window or expand the panel to show the desktop.' :
@@ -141,7 +141,7 @@ export function RemoteDesktopPanel({ head, chatId, view, onAsk, onError, refresh
     return () => { disposed = true; };
   }, [chatId, refresh]);
   const open = isSessionOpen(view);
-  return <section id="rdp-panel" className="browser-panel rdp-panel" aria-label="Remote Desktop">
+  return <section id="rdp-panel" className="browser-panel vstack rdp-panel" aria-label="Remote Desktop">
     <PanelHead head={head} scope={open ? view.address : 'Remote Desktop'} />
     {open ? <Desktop key={view.id} chatId={chatId} view={view} onError={onError} /> : <Connect chatId={chatId} hosts={hosts ?? []} view={view} />}
     {view?.phase === 'signed-in' && hosts && <RemoteTask hosts={hosts} address={view.address} onAsk={onAsk} />}

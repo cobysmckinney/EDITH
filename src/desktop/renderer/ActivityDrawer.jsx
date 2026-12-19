@@ -25,7 +25,7 @@ function ContextSection({ chatId, refresh }) {
       <div className="context-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={request.percent} aria-label="Context used">
         {segments.map(segment => <span key={segment.id} className={`context-${segment.id}`} style={{ width: `${segment.width}%` }} />)}
       </div>
-      <ul className="context-legend">
+      <ul className="context-legend subtext">
         {segments.map(segment => <li key={segment.id}>
           <span className={`context-dot context-${segment.id}`} aria-hidden="true" />
           <span>{segment.label}</span>
@@ -48,7 +48,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
   const { session } = data;
   const cached = cachedPercent(session);
   return <section className="drawer-section" aria-label="Usage">
-    <h3>Usage<button type="button" className="drawer-link" onClick={onOpenUsage}>Full report <Icon name="arrow" size={12} /></button></h3>
+    <h3>Usage<button type="button" className="drawer-link inline-row caption" onClick={onOpenUsage}>Full report <Icon name="arrow" size={12} /></button></h3>
     <div className="stat-tiles">
       <StatTile value={formatTokens(session.input + session.output)} label="session tokens" />
       <StatTile value={cached === null ? '–' : `${cached}%`} label="cached" />
@@ -86,8 +86,8 @@ const LogLine = memo(function LogLine({ entry }) {
 function LogSection({ entries, reasoning, onReasoningChange }) {
   const [filter, setFilter] = useState('all');
   const view = logView(entries, filter);
-  const chip = (id, label, count) => <button type="button" className="chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>
-    {label}{count > 0 && <span className="chip-count">{count}</span>}
+  const chip = (id, label, count) => <button type="button" className="chip inline-row" aria-pressed={filter === id} onClick={() => setFilter(id)}>
+    {label}{count > 0 && <span className="chip-count inline-row">{count}</span>}
   </button>;
   return <section className="drawer-section" aria-label="What Wingman did">
     <h3>What Wingman did<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
@@ -97,14 +97,14 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
       <summary>Details<span>startup, tool calls and raw usage · {view.details.length}</span></summary>
       <ol className="log-list">{view.details.map(entry => <LogLine key={entry.id} entry={entry} />)}</ol>
     </details>}
-    <label className="activity-tools"><input id="reasoning" type="checkbox" checked={reasoning} onChange={event => onReasoningChange(event.target.checked)} /> Show reasoning in replies</label>
+    <label className="activity-tools hstack subtext"><input id="reasoning" type="checkbox" checked={reasoning} onChange={event => onReasoningChange(event.target.checked)} /> Show reasoning in replies</label>
   </section>;
 }
 
 // One saved pack: what it is, when, and its Copy and View contents actions.
 // Both read the pack by its listed name; the text is shown as plain text.
 function PackRow({ pack, viewing, onView, onError }) {
-  return <div className="pack-row">
+  return <div className="pack-row hstack">
     <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
     <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
     <span>{whenLabel(pack.modified)}</span>
@@ -140,7 +140,7 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
         onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. Wingman saves one on its own whenever something goes wrong.</p>}
       {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
     </div>}
-    <div className="drawer-foot-bar">
+    <div className="drawer-foot-bar hstack">
       <Button variant="text" small aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>
         Debug packs<span className="tag">{packs.length}</span>
       </Button>
@@ -182,8 +182,8 @@ export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClo
   const drawer = useRef(null);
   const closeButton = useRef(null);
   useDrawerKeys(open, drawer, closeButton, onClose);
-  return <aside ref={drawer} id="activity" className="drawer" hidden={!open} tabIndex={-1} aria-label="Activity" onKeyDown={event => trapOverlayTab(event, drawer.current)}>
-    <div className="drawer-head">
+  return <aside ref={drawer} id="activity" className="drawer vstack" hidden={!open} tabIndex={-1} aria-label="Activity" onKeyDown={event => trapOverlayTab(event, drawer.current)}>
+    <div className="drawer-head spread">
       <h2>Activity</h2>
       <CloseButton ref={closeButton} label="Close activity" onClick={onClose} />
     </div>

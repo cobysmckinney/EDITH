@@ -18,7 +18,7 @@ export function FallbackBar({ view, onError, onBeforeRestart }) {
     api.updates.retry(restore).catch(error => { setRestarting(false); onError(error); });
   };
   const dismiss = () => { api.updates.dismissFallback().catch(onError); };
-  return <div className="update-ready-bar is-fallback" role="status">
+  return <div className="update-ready-bar wrap-row is-fallback" role="status">
     <span><strong>{fallbackHeadline(view)}.</strong> It starts again when a newer release is installed.</span>
     <Button variant="primary" small onClick={retry} disabled={restarting}>{restarting ? 'Restarting…' : 'Try again'}</Button>
     <CloseButton onClick={dismiss} />

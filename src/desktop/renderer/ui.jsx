@@ -211,7 +211,7 @@ export function useFocusAfterRender(ref) {
 }
 
 export function PageHeader({ description, children }) {
-  return <header className="page-header">
+  return <header className="page-header wrap-row">
     <p>{description}</p>
     {children && <div className="page-actions">{children}</div>}
   </header>;
@@ -223,7 +223,7 @@ function SettingText({ label, description }) {
 
 // A row that already names its switch can hide the visible label.
 export function Toggle({ label, description, checked, onChange, id, disabled = false, setting, hideLabel = false, title }) {
-  return <label className={hideLabel ? 'setting-toggle switch-only' : 'setting-toggle'} htmlFor={id} data-setting={setting} title={title}>
+  return <label className={hideLabel ? 'setting-toggle spread switch-only' : 'setting-toggle spread'} htmlFor={id} data-setting={setting} title={title}>
     {!hideLabel && <SettingText label={label} description={description} />}
     <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} aria-label={hideLabel ? label : undefined} />
     <span className="toggle-track" aria-hidden="true" />
@@ -234,7 +234,7 @@ export function Toggle({ label, description, checked, onChange, id, disabled = f
 export function SettingsGroup({ id, title, description, action, children }) {
   const titleId = `${id ?? `group-${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}-title`;
   return <section id={id} className="settings-group" aria-labelledby={titleId}>
-    <div className="settings-group-head">
+    <div className="settings-group-head spread">
       <div><h3 id={titleId}>{title}</h3>{description && <p>{description}</p>}</div>
       {action}
     </div>
@@ -245,7 +245,7 @@ export function SettingsGroup({ id, title, description, action, children }) {
 // One setting: what it is on the left, its control on the right. setting:
 // the config key it shows, when it shows one (data-setting).
 export function SettingRow({ label, description, children, setting, id }) {
-  return <div className="setting-row" id={id} data-setting={setting}>
+  return <div className="setting-row spread" id={id} data-setting={setting}>
     <SettingText label={label} description={description} />
     <div className="setting-control">{children}</div>
   </div>;
@@ -265,7 +265,7 @@ export function Field({ label, hint, children }) {
 }
 
 export function Empty({ title, children }) {
-  return <div className="empty"><strong>{title}</strong>{children}</div>;
+  return <div className="empty subtext"><strong>{title}</strong>{children}</div>;
 }
 
 // What a copy button shows after a click ('Copied', 'Copy failed'), or null:
@@ -328,7 +328,7 @@ export function ConfirmButton({ children, confirmLabel, onConfirm, className = '
 
 // A search box with its magnifier. inputRef: to focus it (Ctrl+K).
 export function SearchField({ value, onChange, label, inputRef, ...input }) {
-  return <label className="search-field"><Icon name="search" size={15} />
+  return <label className="search-field hstack"><Icon name="search" size={15} />
     <input {...input} ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} aria-label={label} />
   </label>;
 }
@@ -382,8 +382,8 @@ export function ExpandableRow({ title, sub, meta, icon, controls, onSelect, deta
   const body = open && children;
   const heading = <button type="button" className="row-head" aria-expanded={onSelect ? undefined : open} onClick={onSelect ?? toggle}>
     {icon}
-    <div className="row-main"><div className="row-title">{title}</div>{sub}</div>
-    {meta !== undefined && <div className="row-meta">{meta}</div>}
+    <div className="row-main"><div className="row-title hstack">{title}</div>{sub}</div>
+    {meta !== undefined && <div className="row-meta caption">{meta}</div>}
     {!onSelect && <Icon name="chevron" size={16} />}
   </button>;
   return <div className="row" ref={row} {...rest}>

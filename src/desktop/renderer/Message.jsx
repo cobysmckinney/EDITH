@@ -12,7 +12,7 @@ export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown
 }
 
 export function Author({ label, error = false, state, children }) {
-  return <div className="message-author">
+  return <div className="message-author wrap-row subtext">
     <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <BotAvatar size={30} state={state} />}</span>
     <span className="author-name">{label}</span>
     {children}
@@ -28,8 +28,8 @@ const ROLE_LABELS = { EDITH: BRAND, WINGMAN: BRAND, ERROR: 'Problem', SYSTEM: 'N
 // with anything the user should know about the resume under it.
 function SessionNote({ text }) {
   const [first = '', ...rest] = String(text).split('\n').filter(line => line.trim());
-  return <div className="session-note" role="note">
-    <p className="session-note-line"><span>{first}</span></p>
+  return <div className="session-note caption" role="note">
+    <p className="session-note-line hstack"><span>{first}</span></p>
     {rest.map((line, index) => <p className="session-note-detail" key={index}>{line}</p>)}
   </div>;
 }

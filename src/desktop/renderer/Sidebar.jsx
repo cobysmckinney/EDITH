@@ -47,8 +47,8 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun,
     <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined}
       onClick={() => onOpen(bot.id)} title={label}>
       <BotAvatar id={bot.id} state={state} />
-      <span className="chat-text">
-        <span className="roster-name"><span className="chat-title">{bot.name}</span>{' '}
+      <span className="chat-text vstack">
+        <span className="roster-name hstack"><span className="chat-title">{bot.name}</span>{' '}
           {main && <span className="main-label">Main</span>}{' '}
           {age && <span className="chat-time">{age}</span>}</span>{' '}
         <span className="chat-sub">{unsent && <b>Draft · </b>}{sub}</span>
@@ -126,25 +126,25 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
     }
   };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}${rail ? ' compact' : ''}`} aria-label="Bots and places" onKeyDown={overlay ? overlayKey : undefined}>
-    <div className="sidebar-top">
-      {!rail && <span className="brand"><LogoMark size={26} small={false} />Bots</span>}
+    <div className="sidebar-top hstack">
+      {!rail && <span className="brand inline-row"><LogoMark size={26} small={false} />Bots</span>}
       {!overlay && <IconButton icon="panel" size={18} label={rail ? 'Expand bot list' : 'Compact bot list'} onClick={() => { clear(); onCompact(!compact); }} />}
       {!rail && <IconButton ref={hide} icon="back" size={17} label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')} onClick={onToggle} />}
     </div>
-    <div className="bot-tools">
+    <div className="bot-tools hstack">
       {!rail && <SearchField id="sidebar-search" value={query} placeholder="Find a bot" label="Find a bot" onChange={setQuery} onKeyDown={searchKeys} />}
       <Button id="new-bot" variant="primary" icon="plus" iconSize={17} aria-label="New bot" title={tip('New bot', 'new-chat')}
         onClick={() => { clear(); onNewBot(); }}>{!rail && 'New bot'}</Button>
     </div>
     <div className="sidebar-scroll">
       <nav className="bots-group" aria-label="Bots" onClick={clear}>
-        <ul id="bots-list" className="side-list">{entries.map(bot => {
+        <ul id="bots-list" className="side-list vstack">{entries.map(bot => {
           const chat = bot.id === MAIN_BOT ? primary : botChatOf(list, bot.id);
           const selected = page === 'chat' && chat?.id === selectedChatId && Boolean(chat);
           return <BotRow key={bot.id} bot={bot} chat={chat} selected={selected}
             draft={chat && !selected ? savedDraft?.(chat.id) : null} onManage={onManageBot} onOpen={onOpenBot} onRun={onRunBot} />;
         })}</ul>
-        {!entries.length && <button type="button" className="side-empty" onClick={clear}>No matches · Clear search</button>}
+        {!entries.length && <button type="button" className="side-empty subtext" onClick={clear}>No matches · Clear search</button>}
       </nav>
     </div>
     <nav id="places" className="places" aria-label="Places">

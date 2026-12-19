@@ -16,12 +16,12 @@ function AttachmentChips({ attachments, note, onRemove }) {
   if (!attachments.length) return null;
   return <>
     <ul className="attachment-chips" aria-label="Attachments">
-      {attachments.map(item => <li className="attachment-chip" key={item.id}>
-        <Icon name="clip" size={13} /><span className="attachment-name">{item.name}</span>
+      {attachments.map(item => <li className="attachment-chip inline-row" key={item.id}>
+        <Icon name="clip" size={13} /><span className="attachment-name truncate">{item.name}</span>
         <CloseButton label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} />
       </li>)}
     </ul>
-    {note && <p className="attachment-note">{note}</p>}
+    {note && <p className="attachment-note caption">{note}</p>}
   </>;
 }
 
@@ -49,7 +49,7 @@ function ModeChip({ mode, onMode }) {
       aria-label={`How much Wingman asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
       <Icon name="shield" size={16} />{current.label}<Icon name="chevron" size={14} /></button>
     {open && <div className="tool-menu mode-menu" role="menu" aria-label="How often the bot asks before acting" onKeyDown={onMenuKeys}>
-      <p className="tool-menu-head">This session</p>
+      <p className="tool-menu-head caption">This session</p>
       {MODES.map(item => <MenuItem key={item.id} role="menuitemradio" aria-checked={item.id === current.id} autoFocus={item.id === current.id}
         className={`header-menu-item mode-option mode-${item.id}`} onClick={act(() => { if (item.id !== current.id) onMode(item.id); })}>
         <span>{item.label}<small>{item.description}</small></span>{item.id === current.id && <Icon name="check" size={16} />}

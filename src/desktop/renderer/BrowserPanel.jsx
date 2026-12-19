@@ -27,15 +27,15 @@ function Tab({ tab, selected, onError }) {
   const alert = tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate'
     : tab.handoff?.waiting ? 'Wingman needs you in this tab' : '';
   // A middle click closes a tab, as in other browsers (and does not start autoscroll).
-  return <div className={`browser-tab${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
+  return <div className={`browser-tab hstack${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
     onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
     onAuxClick={event => { if (event.button === 1) { event.preventDefault(); api.browser.close(tab.id).catch(onError); } }}>
     {/* A tab is a button marked current, not an ARIA tab: a tab list may hold only tabs, and each tab has its close button (#759). */}
-    <button type="button" aria-current={selected ? 'true' : undefined} className="browser-tab-open" title={tabTooltip(tab, label)}
+    <button type="button" aria-current={selected ? 'true' : undefined} className="browser-tab-open hstack" title={tabTooltip(tab, label)}
       onClick={() => api.browser.activate(tab.id).catch(onError)}>
       {alert ? <span className="browser-tab-alert" title={alert} aria-hidden="true">!</span>
         : tab.loading && !tab.unloaded ? <span className="spinner" aria-hidden="true" /> : letter ? <span className="browser-site-letter" aria-hidden="true">{letter}</span> : null}
-      <span className="browser-tab-title">{label}</span>
+      <span className="browser-tab-title truncate">{label}</span>
       {alert && <span className="sr-only">, {alert.charAt(0).toLowerCase() + alert.slice(1)}</span>}
       {tab.agent && <span className="browser-agent-dot" aria-hidden="true" />}
     </button>
@@ -65,11 +65,11 @@ function TabStrip({ view, onAllTabs, onError }) {
   const room = Math.max(1, Math.floor((width - TAB_STRIP_BUTTONS_WIDTH - labels) / MIN_TAB_WIDTH));
   const { wingman, yours, hidden } = groupedTabs(view.tabs, view.activeTabId, room);
   const tab = item => <Tab key={item.id} tab={item} selected={item.id === view.activeTabId} onError={onError} />;
-  return <div ref={strip} className="browser-tabs" role="group" aria-label="Browser tabs">
-    {grouped && <span id="browser-group-wingman" className="browser-tab-group" title={`Tabs opened by the bot (${agentCount} of ${view.maxAgentTabs})`}>
+  return <div ref={strip} className="browser-tabs hstack" role="group" aria-label="Browser tabs">
+    {grouped && <span id="browser-group-wingman" className="browser-tab-group inline-row caption" title={`Tabs opened by the bot (${agentCount} of ${view.maxAgentTabs})`}>
       <Icon name="bot" size={13} /><span className="sr-only">Wingman's tabs:</span> {agentCount}/{view.maxAgentTabs}</span>}
     {wingman.map(tab)}
-    {grouped && yours.length > 0 && <><span className="browser-tab-sep" aria-hidden="true" /><span id="browser-group-yours" className="browser-tab-group">Yours</span></>}
+    {grouped && yours.length > 0 && <><span className="browser-tab-sep" aria-hidden="true" /><span id="browser-group-yours" className="browser-tab-group inline-row caption">Yours</span></>}
     {yours.map(tab)}
     {hidden > 0 && <button type="button" id="browser-more-tabs" className="browser-more-tabs" aria-label={`All ${view.tabs.length} tabs in this session (${hidden} hidden)`}
       title={`See all tabs in the Library (${hidden} more)`} onClick={onAllTabs}
@@ -154,7 +154,7 @@ function AddressBar({ chatId, tab, field, focusRequest, reset = 0, suggestions =
   };
   const security = securityOf(url);
   const rest = !editing && !tab?.failed ? addressAtRest(url) : null;
-  return <form className={`browser-address${tab && tab.zoom !== 100 && !editing ? ' zoomed' : ''}${rest ? ' at-rest' : ''}`} onSubmit={go} role="search">
+  return <form className={`browser-address hstack${tab && tab.zoom !== 100 && !editing ? ' zoomed' : ''}${rest ? ' at-rest' : ''}`} onSubmit={go} role="search">
     {security !== 'none' && <span className={`browser-security ${security}`} title={security === 'secure' ? 'Secure connection (HTTPS)' : 'Not secure: this page is not encrypted'}>
       <Icon name={security === 'secure' ? 'lock' : 'globe'} size={13} />{security === 'secure' ? <span className="sr-only">Secure connection</span> : <span className="browser-security-label">Not secure</span>}
     </span>}
@@ -166,7 +166,7 @@ function AddressBar({ chatId, tab, field, focusRequest, reset = 0, suggestions =
       onFocus={event => { setEditing(true); event.target.select(); }}
       onBlur={() => { setEditing(false); onTyped(null); }}
       onKeyDown={onKeyDown} />
-    {rest && <span className="browser-address-rest" aria-hidden="true"><span className="browser-address-host">{rest.host}</span>{rest.rest}</span>}
+    {rest && <span className="browser-address-rest hstack" aria-hidden="true"><span className="browser-address-host">{rest.host}</span>{rest.rest}</span>}
     {tab && tab.zoom !== 100 && !editing && <button type="button" id="browser-zoom" className="browser-zoom-chip"
       aria-label={`Zoom ${tab.zoom} percent. Reset to 100 percent`} title={`Zoom for this site. Press to reset (${COMMAND}+0)`}
       onClick={() => api.browser.zoom(tab.id, 'reset').catch(onError)}>{tab.zoom} %</button>}
@@ -185,7 +185,7 @@ function FindBar({ tab, result, request, onClose, onError }) {
   const search = (value, next, forward = true) => (value
     ? api.browser.find(tab.id, value, forward, next) : api.browser.stopFind(tab.id)).catch(onError);
   const status = findStatus(result, tab.id, text);
-  return <div className="browser-find" role="search">
+  return <div className="browser-find hstack" role="search">
     <input ref={field} type="text" aria-label="Find in page" placeholder="Find in page" maxLength={200} value={text} spellCheck={false}
       onChange={event => { setText(event.target.value); search(event.target.value, false); }}
       onKeyDown={event => {
@@ -210,7 +210,7 @@ function LoadFailed({ tab, suggestions, onError }) {
   const kind = failureKind(tab.failed);
   const host = hostOf(tab.failed.url);
   const meant = kind === 'not-found' ? didYouMean(tab.failed.url, suggestions) : '';
-  return <div className={`browser-failed${kind === 'insecure' || kind === 'blocked' ? ' danger' : ''}`} role="alert">
+  return <div className={`browser-failed vstack${kind === 'insecure' || kind === 'blocked' ? ' danger' : ''}`} role="alert">
     <Icon name={kind === 'insecure' ? 'shield' : kind === 'blocked' ? 'stop' : 'globe'} size={28} />
     <h2>{title}</h2>
     {host && <p className="browser-failed-host">{host}</p>}
@@ -239,9 +239,9 @@ function PageDialog({ tab, onError }) {
   // Keyed on the dialog's id: the same question asked again is a new card, unarmed (#997).
   const armed = usePromptFocus(`${tab.id}:${dialog.id}`, card, dialog.type === 'prompt' ? field : primary);
   const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
-  return <form ref={card} tabIndex={-1} className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); if (armed) answer(true); }}
+  return <form ref={card} tabIndex={-1} className="browser-dialog vstack" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); if (armed) answer(true); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
-    <p className="browser-dialog-origin">{hostOf(tab.url) || 'This page'} says</p>
+    <p className="browser-dialog-origin caption">{hostOf(tab.url) || 'This page'} says</p>
     <p className="browser-dialog-message">{dialog.message || '(no message)'}</p>
     {dialog.type === 'prompt' && <input ref={field} type="text" aria-label="Your answer" maxLength={2000} value={text} onChange={event => setText(event.target.value)} />}
     <div className="browser-dialog-actions">
@@ -264,12 +264,12 @@ function CertificatePrompt({ tab, onError }) {
   const primary = useRef(null);
   const armed = usePromptFocus(`${tab.id}:${certificate.id}`, card, primary);
   const answer = index => api.browser.chooseCertificate(tab.id, certificate.id, index).catch(onError);
-  return <form ref={card} tabIndex={-1} className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); if (armed) answer(selected); }}>
-    <p className="browser-dialog-origin">{certificate.site || 'This site'} asks for a certificate to identify you</p>
-    <div className="browser-certificate-list" role="radiogroup" aria-label="Your certificates">
+  return <form ref={card} tabIndex={-1} className="browser-dialog vstack browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); if (armed) answer(selected); }}>
+    <p className="browser-dialog-origin caption">{certificate.site || 'This site'} asks for a certificate to identify you</p>
+    <div className="browser-certificate-list vstack" role="radiogroup" aria-label="Your certificates">
       {certificate.choices.map((choice, index) => <label key={index} className={`browser-certificate-choice${choice.expired ? ' expired' : ''}`}>
         <input type="radio" name={`certificate-${certificate.id}`} checked={selected === index} onChange={() => setSelected(index)} />
-        <span className="browser-certificate-text">
+        <span className="browser-certificate-text vstack">
           <span className="browser-certificate-name">{choice.name}</span>
           <span className="browser-certificate-detail">{certificateDetail(choice)}</span>
         </span>
@@ -288,7 +288,7 @@ function CertificatePrompt({ tab, onError }) {
 function Handoff({ tab, onError }) {
   const { handoff } = tab;
   const answer = done => api.browser.handoff(tab.id, done).catch(onError);
-  return <div className="browser-handoff" role="alert">
+  return <div className="browser-handoff wrap-row" role="alert">
     <p className="browser-handoff-text"><strong>Wingman needs you:</strong> {handoff.reason}</p>
     <div className="browser-handoff-actions">
       {handoff.waiting && <Button small onClick={() => answer(false)}>I can't do this</Button>}
@@ -304,9 +304,9 @@ function DownloadList({ downloads, onError }) {
   return <ul className="browser-download-list">
     {downloads.map(download => {
       const percent = download.state === 'progressing' ? downloadPercent(download) : null;
-      return <li key={download.id} className={`browser-download ${download.state}`} data-download-id={download.id}>
+      return <li key={download.id} className={`browser-download hstack ${download.state}`} data-download-id={download.id}>
         <Icon name="download" size={16} />
-        <span className="browser-download-text">
+        <span className="browser-download-text vstack">
           <span className="browser-download-name">{download.name}</span>
           <span className="browser-download-detail">{downloadDetail(download)}</span>
           {download.state === 'progressing' && <span className="browser-download-meter" role="progressbar" aria-label={`Downloading ${download.name}`}
@@ -346,13 +346,13 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
   };
   return <form id="browser-bookmark-editor" className="browser-bookmark-editor" aria-label="Edit bookmark" onSubmit={save}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
-    <p className="browser-editor-head"><Icon name="star" size={14} /> Bookmark saved <span>{hostOf(bookmark.url)} · shared with all your bots</span></p>
-    <label className="browser-editor-field"><span>Name</span>
+    <p className="browser-editor-head hstack"><Icon name="star" size={14} /> Bookmark saved <span>{hostOf(bookmark.url)} · shared with all your bots</span></p>
+    <label className="browser-editor-field vstack"><span>Name</span>
       <input ref={first} type="text" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
-    <label className="browser-editor-field"><span>Folder</span>
+    <label className="browser-editor-field vstack"><span>Folder</span>
       <input type="text" maxLength={60} value={folder} placeholder="No folder" list="browser-bookmark-folders" onChange={event => setFolder(event.target.value)} /></label>
     <datalist id="browser-bookmark-folders">{folders.map(name => <option key={name} value={name} />)}</datalist>
-    <label className="browser-editor-field wide"><span>Note for Wingman</span>
+    <label className="browser-editor-field vstack wide"><span>Note for Wingman</span>
       <input type="text" maxLength={300} value={note} placeholder="When to use this site, or what to know about it" onChange={event => setNote(event.target.value)} /></label>
     <div className="browser-editor-actions">
       <Button variant="text" small className="browser-editor-remove" onClick={() => api.browser.removeBookmark(bookmark.id).then(onClose, onError)}>Remove</Button>
@@ -377,11 +377,11 @@ function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
   return <>
     {query === undefined && bookmarks.length >= BOOKMARK_FILTER_FROM && <SearchField value={filter} onChange={setFilter} label="Find a bookmark" placeholder="Find a bookmark" maxLength={200} />}
     {chips.length > 1 && <div className="browser-bookmark-chips" role="group" aria-label="Folders">
-      {chips.map(([key, label]) => <button key={key} type="button" className="chip" aria-pressed={key === current} onClick={() => setChip(key)}>{label}</button>)}
+      {chips.map(([key, label]) => <button key={key} type="button" className="chip inline-row" aria-pressed={key === current} onClick={() => setChip(key)}>{label}</button>)}
     </div>}
     <ul className="browser-bookmark-list">
-      {shown.map(bookmark => <li key={bookmark.id} className="browser-bookmark" data-bookmark-id={bookmark.id}>
-        <button type="button" className="browser-bookmark-open" title={bookmark.url} onClick={() => api.browser.openBookmark(bookmark.id, chatId).then(onOpened, onError)}>
+      {shown.map(bookmark => <li key={bookmark.id} className="browser-bookmark hstack" data-bookmark-id={bookmark.id}>
+        <button type="button" className="browser-bookmark-open vstack" title={bookmark.url} onClick={() => api.browser.openBookmark(bookmark.id, chatId).then(onOpened, onError)}>
           <span className="browser-bookmark-title">{bookmark.title}</span>
           <span className="browser-bookmark-detail">{bookmarkDetail(bookmark)}</span>
         </button>
@@ -406,7 +406,7 @@ function ImportBookmarks({ onError }) {
     setBusy(true);
     api.browser.importBookmarks().then(counts => { if (counts) setSummary(importSummary(counts)); }, onError).finally(() => setBusy(false));
   };
-  return <div className="browser-bookmarks-foot">
+  return <div className="browser-bookmarks-foot wrap-row">
     <Button id="browser-bookmarks-import" variant="text" small disabled={busy} onClick={run}
       title="Export your bookmarks as an HTML file from Chrome, Edge, Firefox or Safari, then choose that file">Import from a file…</Button>
     {summary && <span className="browser-bookmarks-note" role="status">{summary}</span>}
@@ -419,17 +419,17 @@ function ImportBookmarks({ onError }) {
 function Row({ id, lead, title, detail, end, selected, option, onOpen, onHover, label }) {
   const body = <>
     {lead}
-    <span className="browser-row-text"><span className="browser-row-title">{title}</span>{detail && <small>{detail}</small>}</span>
+    <span className="browser-row-text vstack"><span className="browser-row-title">{title}</span>{detail && <small>{detail}</small>}</span>
   </>;
   if (option) {
     // An address bar suggestion: the field keeps the keyboard (mousedown
     // does not take it), the click picks.
-    return <li id={id} role="option" aria-selected={selected} className={`browser-row${selected ? ' selected' : ''}`}
-      onMouseDown={event => event.preventDefault()} onMouseEnter={onHover} onClick={onOpen}>{body}{end && <span className="browser-row-end">{end}</span>}</li>;
+    return <li id={id} role="option" aria-selected={selected} className={`browser-row hstack${selected ? ' selected' : ''}`}
+      onMouseDown={event => event.preventDefault()} onMouseEnter={onHover} onClick={onOpen}>{body}{end && <span className="browser-row-end inline-row caption">{end}</span>}</li>;
   }
-  return <li className={`browser-row${selected ? ' selected' : ''}`}>
-    <button type="button" className="browser-row-open" title={label} onClick={onOpen}>{body}</button>
-    {end && <span className="browser-row-end">{end}</span>}
+  return <li className={`browser-row hstack${selected ? ' selected' : ''}`}>
+    <button type="button" className="browser-row-open hstack" title={label} onClick={onOpen}>{body}</button>
+    {end && <span className="browser-row-end inline-row caption">{end}</span>}
   </li>;
 }
 
@@ -440,7 +440,7 @@ const SiteLead = ({ url }) => <span className="browser-site-letter" aria-hidden=
 // pages, a web search, and asking Wingman, which only fills the message box.
 function Suggestions({ rows, choice, onChoose, onPick }) {
   let heading = '';
-  return <div id="browser-suggest" className="browser-library browser-suggestions" role="region" aria-label="Suggestions">
+  return <div id="browser-suggest" className="browser-library vstack browser-suggestions" role="region" aria-label="Suggestions">
     <ul id="browser-suggestions" className="browser-lib-body" role="listbox" aria-label="Suggestions">
       {rows.map((row, index) => {
         const group = SUGGESTION_GROUPS[row.kind];
@@ -458,7 +458,7 @@ function Suggestions({ rows, choice, onChoose, onPick }) {
         return <React.Fragment key={row.key}>{head}{item}</React.Fragment>;
       })}
     </ul>
-    <p className="browser-lib-foot">↑ ↓ choose · Enter opens · Esc returns to the page</p>
+    <p className="browser-lib-foot caption">↑ ↓ choose · Enter opens · Esc returns to the page</p>
   </div>;
 }
 
@@ -505,7 +505,7 @@ function LibraryChat({ view, query, onDone, onError }) {
     {yours.length > 0 && <><h3 className="browser-group">{wingman.length ? `Yours · ${yours.length}` : `Tabs · ${yours.length}`}</h3><ul className="browser-rows">{yours.map(tabRow)}</ul></>}
     {!tabs.length && <p className="browser-bookmarks-note">{view.tabs.length ? 'No tab matches.' : 'No tabs open.'}</p>}
     {entries.length > 0 && <><h3 className="browser-group">Timeline</h3><ul className="browser-rows" id="browser-timeline">
-      {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time">{clockTime(entry.at)}</span>} label={entry.url}
+      {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time caption">{clockTime(entry.at)}</span>} label={entry.url}
         title={timelineText(entry)} detail={hostOf(entry.url)}
         onOpen={entry.url ? () => api.browser.open(entry.url, view.chatId).then(onDone, onError) : undefined}
         end={entry.kind === 'closed' && entry.url && !entry.open ? <Button variant="text" small className="browser-reopen"
@@ -528,7 +528,7 @@ function LibraryHistory({ chatId, query, onDone, onError }) {
         onOpen={() => api.browser.open(visit.url, chatId).then(onDone, onError)} />)}</ul>
     </React.Fragment>)
       : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
-    <div className="browser-bookmarks-foot">
+    <div className="browser-bookmarks-foot wrap-row">
       <span className="browser-bookmarks-note">Pages visited with this profile stay here for 90 days. The list is never given to the model.</span>
       <ConfirmButton confirmLabel="Clear this profile’s history?" onConfirm={clear}>Clear history</ConfirmButton>
     </div>
@@ -542,9 +542,9 @@ function Library({ section, onSection, view, bookmarks, onEdit, onClose, onError
   const [query, setQuery] = useState('');
   const counts = { chat: view.tabs.length, bookmarks: bookmarks.length, history: 0, downloads: view.downloads.length };
   const placeholder = { chat: "Find a tab or page", bookmarks: 'Find a bookmark', history: 'Search the history', downloads: '' }[section];
-  return <div id="browser-library" className="browser-library" role="region" aria-label="Library"
+  return <div id="browser-library" className="browser-library vstack" role="region" aria-label="Library"
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
-    <div className="browser-lib-head">
+    <div className="browser-lib-head hstack">
       {section !== 'downloads' ? <SearchField autoFocus value={query} onChange={setQuery} label={placeholder} placeholder={placeholder} maxLength={200} />
         : <h3>Downloads in this session</h3>}
       <Button id="browser-library-page" variant="text" small icon="back" title="Back to the page (Escape)" onClick={onClose}> Page</Button>
@@ -603,7 +603,7 @@ function StatusLine({ tab, downloads, onHandBack, onError }) {
     </>;
   }
   const takeOver = canTakeOver(tab) && (status?.kind === 'working' || status?.kind === 'agent-link');
-  return <div id="browser-status" className={`browser-status${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>
+  return <div id="browser-status" className={`browser-status hstack${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>
     {body}
     {takeOver && <Button id="browser-take-over" small title={`Pause Wingman in this tab and take it (${COMMAND}+Shift+P)`}
       onClick={() => api.browser.takeOver(tab.id).catch(onError)}>Take over</Button>}
@@ -621,7 +621,7 @@ function HandBack({ tab, onClose, onError }) {
     event.preventDefault();
     api.browser.handBack(tab.id, note.trim()).then(onClose, onError);
   };
-  return <form id="browser-hand-back-strip" className="browser-hand-back" aria-label="Hand back to Wingman" onSubmit={handBack}
+  return <form id="browser-hand-back-strip" className="browser-hand-back wrap-row" aria-label="Hand back to Wingman" onSubmit={handBack}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
     <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to Wingman</label>
     <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="A note for Wingman (optional)"
@@ -767,12 +767,12 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   const downloading = view.downloads.some(download => download.state === 'progressing');
   // Where "Did you mean" looks: this chat's tabs and the bookmarks.
   const suggestions = [...view.tabs.map(item => item.url), ...bookmarks.map(bookmark => bookmark.url)];
-  return <section id="browser-panel" className="browser-panel" aria-label={`Browser for ${head.botName}`} onKeyDown={onPanelKey}>
+  return <section id="browser-panel" className="browser-panel vstack" aria-label={`Browser for ${head.botName}`} onKeyDown={onPanelKey}>
     <PanelHead head={head} scope={browserScope(view, head.botName)} />
-    <header className="browser-head">
+    <header className="browser-head hstack">
       <TabStrip view={view} onAllTabs={() => setLibrary('chat')} onError={onError} />
     </header>
-    <div className="browser-toolbar">
+    <div className="browser-toolbar hstack">
       <HistoryButton tab={tab} direction="back" onError={onError} />
       <HistoryButton tab={tab} direction="forward" onError={onError} />
       <IconButton icon={tab?.loading ? 'stop' : 'reload'} label={tab?.loading ? 'Stop loading' : 'Reload'}
@@ -790,7 +790,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
       {tab?.loading && tab.loadStage && !tab.failed && <span className="browser-progress" aria-hidden="true"><span style={{ width: `${LOAD_STAGE_WIDTH[tab.loadStage]}%` }} /></span>}
     </div>
     {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(null)} onError={onError} />}
-    {drawer === 'more' && <div id="browser-more" className="browser-more">
+    {drawer === 'more' && <div id="browser-more" className="browser-more wrap-row">
       <p>{head.ownBrowser ? `${head.botName} uses a separate browser profile on this computer.` : 'This is Wingman’s shared browser profile.'} The bot can read pages you’re signed into. Your cookies and password fields stay out of the model’s input.</p>
       <p>Clearing this profile signs out of its sites and clears its history. Shared bookmarks stay.</p>
       <ConfirmButton confirmLabel="Clear this profile?" onConfirm={() => api.browser.clearData(view.chatId).then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
@@ -804,13 +804,13 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
       : tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">
         {tab.failed ? <LoadFailed tab={tab} suggestions={suggestions} onError={onError} />
-          : <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>}
+          : <p className="browser-stage-note caption">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>}
       </div>
-      : <div className="browser-empty">
+      : <div className="browser-empty vstack">
         <Icon name="globe" size={30} />
         <h2>Wingman's browser</h2>
         <p>Enter an address above or ask Wingman to open a site. You can sign in, watch the work, or take over at any time.</p>
-        {bookmarks.length > 0 && <div className="browser-empty-bookmarks" role="region" aria-label="Bookmarks">
+        {bookmarks.length > 0 && <div className="browser-empty-bookmarks vstack" role="region" aria-label="Bookmarks">
           <Bookmarks chatId={view.chatId} bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
         </div>}
       </div>}

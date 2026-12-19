@@ -46,7 +46,7 @@ function StuckStop({ phase, busy, onForceQuit }) {
     return () => clearTimeout(timer);
   }, [stopping]);
   if (!stuck) return null;
-  return <div className="force-quit" role="alert">
+  return <div className="force-quit wrap-row subtext" role="alert">
     <span>Stopping is taking longer than expected.</span>
     <Button variant="danger" small onClick={onForceQuit}>Force quit Wingman</Button>
   </div>;
@@ -61,11 +61,11 @@ function PlanPanel({ plan, busy }) {
   const done = plan.filter(item => item.status === 'done').length;
   if (!busy && done === plan.length) return null;
   return <section id="plan" aria-label="Plan">
-    <button type="button" className="plan-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    <button type="button" className="plan-head hstack" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Icon name="chevron" size={14} /> Plan <span>{done} of {plan.length} done</span>
     </button>
     {open && <ol className="plan-items">
-      {plan.map((item, index) => <li key={index} className={`plan-item plan-${item.status}`}>
+      {plan.map((item, index) => <li key={index} className={`plan-item subtext plan-${item.status}`}>
         <span className="plan-mark" aria-label={String(item.status).replace('_', ' ')}>{PLAN_MARKS[item.status] ?? '•'}</span>{item.text}
       </li>)}
     </ol>}
@@ -122,8 +122,8 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
   return <div className="queued-follow-up">
     <article className="message message-user message-queued" aria-label="Queued follow-up">
       {followUp.next
-        ? <p className="queued-label" role="status">Queued · {reader} reads this with your next message</p>
-        : <p className="queued-label" role="status"><Spinner />Queued · {reader} reads this before its next step</p>}
+        ? <p className="queued-label hstack" role="status">Queued · {reader} reads this with your next message</p>
+        : <p className="queued-label hstack" role="status"><Spinner />Queued · {reader} reads this before its next step</p>}
       {followUp.next ? <div className="message-content queued-note">{followUp.text}</div> : <Markdown text={followUp.text} />}
     </article>
   </div>;
@@ -133,7 +133,7 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
 // a way to start a new task instead (/task new).
 function ContinuingChip({ continuation, onNewTask }) {
   if (!continuation) return null;
-  return <div className="continuing-chip" role="status">
+  return <div className="continuing-chip hstack" role="status">
     <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
     <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
   </div>;
@@ -256,9 +256,9 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
-  return <header className="chat-header">
+  return <header className="chat-header hstack">
     <SidebarOpener />
-    <div className="chat-heading">
+    <div className="chat-heading hstack">
       <button type="button" className="bot-identity" onClick={() => actions.manageBot(profile.id, 'appearance')}
         title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
@@ -267,13 +267,13 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
           {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
       {settled && <span className="status-pill tone-settled" title="Saved in History. Send a message to continue.">Done</span>}
-      {summary?.admin === true && <span id="admin-session" className="admin-pill" title="PowerShell is running as administrator. Commands still ask before they run.">
+      {summary?.admin === true && <span id="admin-session" className="admin-pill inline-row" title="PowerShell is running as administrator. Commands still ask before they run.">
         Admin session
         <button type="button" className="admin-close" onClick={onCloseAdmin} aria-label="Close admin session" title="Close admin session">×</button>
       </span>}
     </div>
-    <div className="chat-tools">
-      {!bot && !settled && canSettle(summary) && <Button id="settle-chat" small className="settle-button" icon="check" onClick={() => onSettle(true)}
+    <div className="chat-tools hstack">
+      {!bot && !settled && canSettle(summary) && <Button id="settle-chat" small className="settle-button inline-row" icon="check" onClick={() => onSettle(true)}
         title="Finish this task and save it in History">Done</Button>}
       <button type="button" className="header-button header-new-bot" aria-label="New bot" title="New bot" onClick={actions.newBot}>
         <Icon name="plus" size={16} /><span>New bot</span></button>
@@ -289,7 +289,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
       <BotBar bot={profile} onManage={section => actions.manageBot(profile.id, section)} />
       <ChatMenu bot={bot} summary={summary} busy={busy} usage={usage} showUsage={showUsage} activityOpen={activityOpen} conversation={conversation}
         onKeep={onKeep} onRename={() => setRenaming(true)} onToggleActivity={onToggleActivity} onOpenUsage={onOpenUsage} onDelete={onDelete} onError={onError} />
-      <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
+      <button id="stop" type="button" className="stop-button inline-row" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
     </div>
   </header>;
 }
@@ -433,18 +433,18 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
     <div className={empty ? 'chat-body landing' : 'chat-body'}>
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Messages">
       <div className="conversation-inner">
-        {bot?.folderUnavailable && <div className="background-banner" role="alert">
+        {bot?.folderUnavailable && <div className="background-banner hstack" role="alert">
           <span>{bot.name} can’t open its working folder.</span>
           <Button small onClick={() => actions.manageBot(bot.id, 'computer')}>Check folder</Button>
         </div>}
-        {summary?.background && <div className="background-banner" role="status">
+        {summary?.background && <div className="background-banner hstack" role="status">
           <span className="spinner" aria-hidden="true" />
           <span>The bot is finishing work started before this window opened. The result will appear here. Select Stop to cancel.</span>
         </div>}
-        {settled && !busy && <div className="done-banner" role="status">
+        {settled && !busy && <div className="done-banner hstack subtext" role="status">
           <span>This work is in History. Send a message to continue.</span>
         </div>}
-        {setupRequired && <div className="setup-banner" role="alert">
+        {setupRequired && <div className="setup-banner spread" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
           <span className="setup-banner-actions">
             {onGuidedSetup && <Button id="setup-guided" small onClick={onGuidedSetup}>Set up step by step</Button>}
@@ -467,11 +467,11 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
     </div>
     <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
     <footer className="chat-footer">
-      {!atBottom && <button type="button" className="jump-latest" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
+      {!atBottom && <button type="button" className="jump-latest inline-row" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
       <PlanPanel plan={chat.plan} busy={busy} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       {/* Not a live region: the window's one (Announcer.jsx) says when a reply starts, needs an answer, ends or fails (#759). */}
-      <div id="status" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'} aria-hidden={activeTurn ? 'true' : undefined}>{phaseText}</div>
+      <div id="status" className={activeTurn || !phaseText ? 'sr-only' : 'status-line truncate'} aria-hidden={activeTurn ? 'true' : undefined}>{phaseText}</div>
       {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
       <div className="composer-dock">
         <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} answering={Boolean(chat.prompt)} commands={chat.commands} sentHistory={sentHistory} saved={savedDraft}

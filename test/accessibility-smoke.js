@@ -494,7 +494,8 @@ async function checkBotProfiles() {
     await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');
     await check('bot ' + await js(`document.querySelector('${selector}').textContent`), { from: 'place-back' });
     if (index === 2) {
-      await click('#new-task');
+      await js("document.getElementById('new-task').focus()");
+      await press(' ', 32);
       await until("!!document.querySelector('dialog[open] .when-fields')", 'new task dialog');
       await check('new scheduled task', { keys: false });
       await press('Escape', 27);

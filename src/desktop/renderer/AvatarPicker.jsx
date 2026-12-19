@@ -26,7 +26,7 @@ export function AvatarPicker({ look, onChange, name, onExpand }) {
   const large = !onExpand;
   const avatar = <BotAvatar look={look} size={large ? 180 : 102} state={state} />;
   return <div className={large ? 'avatar-picker expanded' : 'avatar-picker'}>
-    <div className="avatar-preview">
+    <div className="avatar-preview vstack">
       {large ? avatar : <>
         <button type="button" className="preview-button" onClick={onExpand} title="Preview expressions" aria-label="Preview expressions">{avatar}</button>
         <select value={pose} aria-label="Preview activity" onChange={event => preview(Number(event.target.value))}>

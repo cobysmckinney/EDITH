@@ -11,14 +11,14 @@ const SAVED_NOTICE_MS = 5000;
 // A card for an artifact in the conversation: opens it in the panel. People
 // read "Files" for the panel and its documents; "artifact" stays in code.
 export function ArtifactCard({ artifact, onOpen }) {
-  return <button type="button" className="artifact-card" data-artifact-id={artifact.id} onClick={() => onOpen(artifact.id)}
+  return <button type="button" className="artifact-card hstack" data-artifact-id={artifact.id} onClick={() => onOpen(artifact.id)}
     title="Show in the Files panel">
     <span className={`artifact-kind artifact-kind-${artifact.kind}`} aria-hidden="true"><Icon name={kindIcon(artifact.kind)} size={18} /></span>
     <span className="artifact-card-text">
-      <span className="artifact-card-title">{artifact.title}</span>
-      <span className="artifact-card-detail">{artifactDetail(artifact)}{artifact.version > 1 ? ` · version ${artifact.version}` : ''}</span>
+      <span className="artifact-card-title truncate">{artifact.title}</span>
+      <span className="artifact-card-detail caption">{artifactDetail(artifact)}{artifact.version > 1 ? ` · version ${artifact.version}` : ''}</span>
     </span>
-    <span className="artifact-card-open">Open <Icon name="arrow" size={14} /></span>
+    <span className="artifact-card-open inline-row">Open <Icon name="arrow" size={14} /></span>
   </button>;
 }
 
@@ -57,7 +57,7 @@ function useRequestedLink(artifactKey) {
 // (PanelHead). artifact: the one shown, or null when the chat has none;
 // artifacts: every artifact of the chat, for switching between them.
 export const FilesPanel = memo(function FilesPanel({ chatId, conversation, artifact, artifacts, head, onPick, onOpenLink, onError }) {
-  return <section id="artifact-panel" className="browser-panel artifact-panel" aria-label="Files from this bot">
+  return <section id="artifact-panel" className="browser-panel vstack artifact-panel" aria-label="Files from this bot">
     <PanelHead head={head} scope={head.botName} />
     {artifacts.length > 1 && <div id="files-list" className="files-list" role="group" aria-label="Files">
       {artifacts.map(item => <button key={item.id} type="button" className="files-item" data-artifact-id={item.id} aria-pressed={item.id === artifact?.id}
@@ -65,7 +65,7 @@ export const FilesPanel = memo(function FilesPanel({ chatId, conversation, artif
     </div>}
     {artifact
       ? <FileView key={`${chatId}:${conversation}`} chatId={chatId} artifact={artifact} onOpenLink={onOpenLink} onError={onError} />
-      : <div className="browser-empty files-empty">
+      : <div className="browser-empty vstack files-empty">
         <Icon name="doc" size={30} />
         <h2>No files yet</h2>
         <p>Ask for a report, slide deck, or spreadsheet. You can preview and save it here.</p>
@@ -89,13 +89,13 @@ function FileView({ chatId, artifact, onOpenLink, onError }) {
   const saveCopy = () => api.artifacts.saveAs(chatId, artifact.id).then(name => { if (name) setSaved(`Saved a copy as ${name}`); }, onError);
   const note = view?.problem || view?.note || '';
   return <>
-    <header className="artifact-head">
+    <header className="artifact-head hstack">
       <span className={`artifact-kind artifact-kind-${artifact.kind}`} aria-hidden="true"><Icon name={kindIcon(artifact.kind)} size={17} /></span>
       <div className="artifact-heading">
-        <h2 id="artifact-title" className="artifact-title">{artifact.title}</h2>
+        <h2 id="artifact-title" className="artifact-title truncate">{artifact.title}</h2>
         <span className="artifact-detail">{artifactDetail(artifact)} · {artifact.name}</span>
       </div>
-      <div className="browser-head-actions">
+      <div className="browser-head-actions hstack">
         <IconButton id="artifact-reload" icon="reload" label="Reload from the file" onClick={reload} />
         <IconButton id="artifact-save" icon="download" label="Save a copy" title="Save a copy…" onClick={saveCopy} />
         {opensInOwnApp(artifact.kind) && <IconButton id="artifact-open" icon="external" label={openLabel(artifact.kind)} onClick={act('open')} />}
@@ -104,13 +104,13 @@ function FileView({ chatId, artifact, onOpenLink, onError }) {
     </header>
     {note && <p className={`artifact-note${view?.problem ? ' artifact-problem' : ''}`} role={view?.problem ? 'alert' : 'note'}>{note}</p>}
     {saved && <p className="artifact-note" role="status">{saved}</p>}
-    {link && <div className="artifact-link" role="status">
-      <span className="artifact-link-text">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url">{link.shown}</span></span>
+    {link && <div className="artifact-link hstack" role="status">
+      <span className="artifact-link-text vstack">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url truncate">{link.shown}</span></span>
       <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Wingman's browser</Button>
       <CloseButton label="Dismiss" onClick={dismissLink} />
     </div>}
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>
-      <p className="browser-stage-note">{covered ? 'The document is hidden while something is open over it.' : view === null ? 'Opening…' : ''}</p>
+      <p className="browser-stage-note caption">{covered ? 'The document is hidden while something is open over it.' : view === null ? 'Opening…' : ''}</p>
     </div>
   </>;
 }

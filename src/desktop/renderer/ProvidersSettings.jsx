@@ -108,8 +108,8 @@ export function ModelChoices({ models, filter, onPick }) {
   if (!models.length) return null;
   return <div className="model-choices" role="listbox" aria-label="Available models">
     {matching.slice(0, SHOWN_MODELS).map(model => <button key={model} type="button" role="option" aria-selected={model === filter} onClick={() => onPick(model)}>{model}</button>)}
-    {!matching.length && <p className="model-choices-note">No listed model matches. You can still use this ID.</p>}
-    {matching.length > SHOWN_MODELS && <p className="model-choices-note">{matching.length - SHOWN_MODELS} more: type to narrow the list.</p>}
+    {!matching.length && <p className="model-choices-note caption">No listed model matches. You can still use this ID.</p>}
+    {matching.length > SHOWN_MODELS && <p className="model-choices-note caption">{matching.length - SHOWN_MODELS} more: type to narrow the list.</p>}
   </div>;
 }
 
@@ -257,7 +257,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
           placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>
       </>}
-      <div className="wide check-row">
+      <div className="wide check-row wrap-row">
         <Button disabled={checking} onClick={() => runCheck()}>{checking ? 'Checking…' : 'Check connection'}</Button>
         {envision && <Button disabled={checking} onClick={() => runCheck(values.model, true)}>Test capabilities</Button>}
         <CheckResult check={check} />
@@ -328,11 +328,11 @@ function BalancingSettings({ view, onChanged, onError }) {
     finally { setBusy(false); }
   };
   if (apiProviders.length < 2) return null;
-  return <div className="balance-settings">
+  return <div className="balance-settings vstack">
     <Toggle id="provider-balance" label="Load balance across providers" checked={view.balance?.enabled === true}
       description="Each new request goes to the next provider that serves the chosen model; a failing or rate-limited provider is skipped. Providers must use the same API dialect and tool mode."
       onChange={enabled => run(() => api.setBalancing(enabled))} />
-    {view.balance?.enabled && <div className="balance-status">
+    {view.balance?.enabled && <div className="balance-status spread">
       <p>{balanceSummary(view)}</p>
       <Button variant="text" small disabled={busy} onClick={() => run(() => api.refreshProviderCatalogs())}>
         {busy ? 'Refreshing…' : 'Refresh model lists'}
@@ -360,9 +360,9 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
     description="The services Wingman can send your messages to. Switch providers below the message box.">
       {view.providers.map(provider => editing === provider.id
         ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} claudeCode={view.claudeCode} />
-        : <div key={provider.id} className="provider-row">
+        : <div key={provider.id} className="provider-row hstack">
           <div className="row-main">
-            <div className="row-title"><span>{provider.name}</span>
+            <div className="row-title hstack"><span>{provider.name}</span>
               {provider.id === view.active && <span className="tag tag-sage">In use</span>}
               {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
@@ -402,7 +402,7 @@ function WindowRow({ item, onChanged, onError }) {
   };
   const assumed = (item.assumedTokens ?? 32_000).toLocaleString('en-US');
   return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Wingman assumes ${assumed} tokens.`}>
-    <form className="window-form" onSubmit={save}>
+    <form className="window-form wrap-row" onSubmit={save}>
       <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
         aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
       <Button type="submit" small disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</Button>

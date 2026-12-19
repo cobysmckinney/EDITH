@@ -100,13 +100,13 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
       Replaced by {memoryLabel(replacedBy) || memory.replacedBy}. Editing updates this archived copy, while Wingman keeps using the newer memory until that one is forgotten.
     </p>}
     {editing && scope.length > 0 && <p className="memory-editor-meta">Applies to {scope.join(', ')}. Scope stays unchanged when editing.</p>}
-    {changed && <div className="memory-editor-error" role="alert">
+    {changed && <div className="memory-editor-error wrap-row" role="alert">
       <p className="form-error">This memory changed elsewhere. Compare your draft with the latest saved version before saving.</p>
       <strong>{memory.description}</strong>
       <p className="row-text">{memory.content}</p>
       <Button small onClick={() => { setError(''); onReview(); }}>Keep editing my draft</Button>
     </div>}
-    {error && !changed && <div className="memory-editor-error" role="alert">
+    {error && !changed && <div className="memory-editor-error wrap-row" role="alert">
       <p className="form-error">{error}</p>
       {duplicateMemory && onEditExisting && <Button small onClick={() => onEditExisting(duplicateMemory)}>Edit existing memory</Button>}
     </div>}
@@ -125,7 +125,7 @@ export function MemoryDetails({ memory, memories, busy = false, onEdit, onConfir
   return <>
     <p className="row-text">{memory.content}</p>
     {facts.length > 0 && <dl className="row-facts">{facts.map(([label, text]) => <React.Fragment key={label}><dt>{label}</dt><dd>{text}</dd></React.Fragment>)}</dl>}
-    <p className="memory-file">Saved as <code>{memory.name}.md</code></p>
+    <p className="memory-file caption">Saved as <code>{memory.name}.md</code></p>
     <div className="row-actions">
       <Button small icon="pencil" disabled={busy} onClick={() => onEdit(memory)}> Edit</Button>
       {canConfirmMemory(memory) && <Button small icon="check" disabled={busy} onClick={() => onConfirm(memory)}> Confirm</Button>}
@@ -174,9 +174,9 @@ export function SuggestedMemory({ item, pending = false, onDecide }) {
 export function MemoryNotice({ notice, onJump, onDelete, onDismiss }) {
   if (!notice) return null;
   const attention = notice.kind === 'reactivated';
-  return <div className={attention ? 'memory-notice memory-notice-attention' : 'memory-notice'} role="status">
+  return <div className={attention ? 'memory-notice spread memory-notice-attention' : 'memory-notice spread'} role="status">
     <span className="memory-notice-text">{notice.text}</span>
-    <div className="memory-notice-actions">
+    <div className="memory-notice-actions wrap-row">
       {notice.targetName && onJump && <Button small onClick={() => onJump(notice.targetName)}>{notice.targetLabel || 'Show it'}</Button>}
       {notice.forgetName && onDelete && <ConfirmButton confirmLabel="Confirm: forget this too" onConfirm={() => onDelete(notice.forgetName)}>
         Forget it too
@@ -195,7 +195,7 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
     ? `Showing ${shownActive} of ${totalActive} active ${totalActive === 1 ? 'memory' : 'memories'}${shownReplaced ? ` · ${shownReplaced} replaced` : ''}`
     : `${totalActive} active ${totalActive === 1 ? 'memory' : 'memories'}`;
   return <>
-    <div className="memory-filters">
+    <div className="memory-filters wrap-row">
       {showSource && <select aria-label="Filter by source" value={source} onChange={event => onSource(event.target.value)}>
         <option value="">All sources</option>
         {sources.map(id => <option key={id} value={id}>{sourceLabel(id)}</option>)}
@@ -208,9 +208,9 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
         {MEMORY_SORTS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
     </div>
-    <div className="memory-status-bar">
+    <div className="memory-status-bar spread caption">
       <span>{countText}</span>
-      <div className="memory-status-actions">
+      <div className="memory-status-actions wrap-row">
         {showSource && inferredCount > 0 && source !== 'inferred' && <Button variant="text" small onClick={onReviewInferred}>
           Review inferred ({inferredCount})
         </Button>}
@@ -408,7 +408,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     </PageHeader>
     {editing && !editing.name && <MemoryEditor key="new" memory={null} memories={data ?? []} onSave={save} onCancel={() => setEditing(null)} onDraft={rememberDraft}
       onEditExisting={existing => jumpToMemory(existing.name, { edit: true })} />}
-    {error && <div className="load-error memory-load-error">
+    {error && <div className="load-error memory-load-error spread">
       <span>{error}</span>
       <Button small onClick={reload}>Retry</Button>
     </div>}
@@ -435,9 +435,9 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
       />
     </>}
     <MemoryNotice notice={notice} onJump={name => jumpToMemory(name)} onDelete={remove} onDismiss={() => setNotice(null)} />
-    {editingHidden && <div className="memory-notice" role="status">
+    {editingHidden && <div className="memory-notice spread" role="status">
       <span className="memory-notice-text">Editing "{memoryLabel(editing)}" (hidden by current filters).</span>
-      <div className="memory-notice-actions">
+      <div className="memory-notice-actions wrap-row">
         <Button small onClick={() => jumpToMemory(editing.name)}>Show memory</Button>
         <Button variant="text" small onClick={() => setEditing(null)}>Cancel edit</Button>
       </div>
@@ -452,7 +452,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
             </>
             : 'Ask your bot to remember something, or add a memory here. Wingman also saves lasting preferences it learns along the way.'}
         </Empty>)}
-    {replaced.length > 0 && <details className="archived-skills" open={replacedOpen} onToggle={event => setReplacedOpen(event.currentTarget.open)}>
+    {replaced.length > 0 && <details className="archived-skills subtext" open={replacedOpen} onToggle={event => setReplacedOpen(event.currentTarget.open)}>
       <summary>Replaced by a newer memory ({replaced.length})</summary>
       <div className="rows">{replaced.map(rowFor)}</div>
     </details>}

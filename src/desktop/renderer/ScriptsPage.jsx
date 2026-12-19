@@ -118,7 +118,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
     {detail.risks?.length > 0 && <ul className="script-risks">{detail.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
     <h3 className="section-title">Parameters</h3>
     <Parameters parameters={detail.parameters} />
-    <div className="script-versions">
+    <div className="script-versions wrap-row">
       <label>Version{' '}
         <select value={detail.version} onChange={event => setVersion(Number(event.target.value))} aria-label="Version">
           {[...detail.versions].reverse().map(record => <option key={record.version} value={record.version}>
@@ -141,7 +141,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
 }
 
 function ScriptRow({ script, onCompose, onDeleted, onChanged, onError }) {
-  return <ExpandableRow title={<><span>{script.name}</span> <span className="script-version">v{script.version}</span> <Badges script={script} /></>}
+  return <ExpandableRow title={<><span>{script.name}</span> <span className="script-version caption">v{script.version}</span> <Badges script={script} /></>}
     sub={<>
       <div className="row-sub">{script.description}</div>
       <div className="row-sub">{runStatsText(script, whenLabel)}{script.tags?.length ? ` · ${script.tags.join(', ')}` : ''}</div>

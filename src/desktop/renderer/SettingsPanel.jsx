@@ -318,7 +318,7 @@ function RuleForm({ tools, onAdded, onCancel }) {
 // command itself, other command rules the pattern.
 function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
   const scripts = item?.scripts && typeof item.scripts === 'object' ? Object.keys(item.scripts).length : 0;
-  return <div className="rule-row">
+  return <div className="rule-row hstack">
     <div className="row-main">
       <span className={`tag ${decisionTag[item?.decision] ?? ''}`}>{DECISIONS.find(([id]) => id === item?.decision)?.[1] ?? String(item?.decision ?? '')}</span>
       <strong>{item?.tool === '*' ? 'Any tool' : String(item?.tool ?? '')}</strong>
@@ -327,8 +327,8 @@ function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
       {typeof item?.path === 'string' && <code>path {item.path}</code>}
       {typeof item?.operation === 'string' && <code>{item.operation}</code>}
       {typeof item?.cwd === 'string' && <code>in {item.cwd}</code>}
-      {scripts > 0 && <span className="rule-note">while its {scripts === 1 ? 'script file is' : `${scripts} script files are`} unchanged</span>}
-      {typeof item?.note === 'string' && item.note && <span className="rule-note">{item.note}</span>}
+      {scripts > 0 && <span className="rule-note caption">while its {scripts === 1 ? 'script file is' : `${scripts} script files are`} unchanged</span>}
+      {typeof item?.note === 'string' && item.note && <span className="rule-note caption">{item.note}</span>}
     </div>
     {onMove && detail?.id && <div className="rule-order">
       <IconButton label="Move up" disabled={first} onClick={() => onMove(index, 'up', detail.id)}>↑</IconButton>
@@ -396,8 +396,8 @@ function HistoryBudget() {
 }
 
 function SaveStatus({ saving, error, saved }) {
-  if (error) return <p className="form-error settings-status" role="alert">{error}</p>;
-  return <p className="settings-status" role="status" aria-live="polite">
+  if (error) return <p className="form-error settings-status inline-row" role="alert">{error}</p>;
+  return <p className="settings-status inline-row" role="status" aria-live="polite">
     {saving ? 'Saving…' : saved ? <><Icon name="check" size={14} /> Saved</> : ''}
   </p>;
 }
@@ -428,7 +428,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
     <div className="settings-layout">
       <SettingsTabs tab={id} onTab={onTab} />
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
-        <div className="settings-heading">
+        <div className="settings-heading spread">
           <h2 className="settings-panel-title">{label}</h2>
           <SaveStatus saving={saving} error={error} saved={saved} />
         </div>

@@ -29,11 +29,11 @@ function useDictationStatus(onError) {
 function DictationSetup({ view, onDownload, onCancel, onRemove }) {
   const { model, progress } = view;
   const percent = progress?.total ? Math.min(100, Math.floor((progress.received / progress.total) * 100)) : 0;
-  return <div className="dictation-setup">
+  return <div className="dictation-setup vstack">
     <p>Dictation turns your speech into text on this computer with {model.name}; your voice never leaves it.
       {!view.installed && ` It needs a one-time ${byteLabel(model.size)} download.`}</p>
     <small className="page-note">{model.license}{model.licenseUrl && <> (<a href={model.licenseUrl} onClick={event => { event.preventDefault(); api.openExternal(model.licenseUrl).catch(() => {}); }}>terms</a>)</>}.</small>
-    {view.phase === 'downloading' && <div className="dictation-progress" role="status">
+    {view.phase === 'downloading' && <div className="dictation-progress hstack" role="status">
       <progress max={100} value={percent} aria-label="Download progress" />
       <span>{percent}% of {byteLabel(model.size)}</span>
       <Button small onClick={onCancel}>Cancel</Button>
@@ -105,7 +105,7 @@ const silentWave = () => new Array(WAVE_BARS).fill(0);
 // The microphone's loudness over the last few seconds, newest on the right,
 // so the user can see it is picking them up.
 function DictationWave({ levels }) {
-  return <span className="dictation-wave" aria-hidden="true">
+  return <span className="dictation-wave hstack" aria-hidden="true">
     {levels.map((level, index) => <i key={index} style={{ '--height': level.toFixed(2) }} />)}
   </span>;
 }
@@ -261,7 +261,7 @@ export function DictationButton({ disabled, field, onStart, onText, onEnd, onErr
     : pending ? `${phase === 'starting' ? 'Starting dictation' : 'Finishing the text'}… Click or press Escape to cancel.`
     : view.installed ? 'Dictate: your words appear as you speak' : 'Dictate (needs a one-time download)';
 
-  return <div className="dictation">
+  return <div className="dictation hstack">
     {offer && <div className="dictation-offer" role="dialog" aria-label="Set up dictation">
       <DictationSetup view={view} onDownload={download} onCancel={cancel} />
     </div>}

@@ -26,7 +26,7 @@ function NotebookHistory({ bot, onAction, onClose }) {
     <FormError>{error}</FormError>
     {versions && !versions.length && <p className="row-text">No versions yet. Each change to the notebook from now on is kept here.</p>}
     {versions && versions.length > 0 && <ul className="bot-runs">{versions.map((entry, index) => <li key={entry.version} className="bot-run">
-      <button type="button" className="bot-run-head" aria-expanded={shown === entry.version} onClick={() => setShown(value => (value === entry.version ? null : entry.version))}>
+      <button type="button" className="bot-run-head hstack subtext" aria-expanded={shown === entry.version} onClick={() => setShown(value => (value === entry.version ? null : entry.version))}>
         <span className="tag">v{entry.version}</span>
         <span>{entry.at ? whenLabel(entry.at) : 'Unknown time'} · {notebookAuthorText(entry, whenLabel)}{diffCountText(entry.diff) && ` · ${diffCountText(entry.diff)}`}{index === 0 ? ' · current' : ''}</span>
       </button>
@@ -81,7 +81,7 @@ function Upcoming({ entries, onShow }) {
   const days = upcomingDays(entries, useMinute());
   if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
   return <div className="upcoming">{days.map(({ date, day, entries: due }) => <section key={date} className="upcoming-group" aria-label={day}>
-    <h2 className="upcoming-day">{day}</h2>
+    <h2 className="upcoming-day caption">{day}</h2>
     <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
       <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
         <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>

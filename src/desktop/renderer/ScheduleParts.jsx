@@ -54,7 +54,7 @@ export function ScheduleFileNotice({ notice }) {
   const message = scheduleFileNoticeText(notice);
   if (!message || dismissed === notice.kept || scheduleFileNoticeDismissed(notice)) return null;
   const close = () => { dismissScheduleFileNotice(notice); setDismissed(notice.kept); };
-  return <div className="store-notice" role="status">
+  return <div className="store-notice wrap-row subtext" role="status">
     <span>{message}</span>
     <Button small onClick={close}>Dismiss</Button>
   </div>;
@@ -71,7 +71,7 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
   const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
-    {!scheduler?.runsDisabled && !dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
+    {!scheduler?.runsDisabled && !dismissed && offerBackground(background, count) && <div className="background-offer wrap-row" role="status">
       <span>{rename(backgroundOfferText(background))}</span>
       <Button variant="primary" small onClick={turnOn}>Turn on</Button>
       <Button small onClick={close}>Not now</Button>
@@ -160,7 +160,7 @@ export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
   // Steps refused for want of an approval, with the mode the run worked in.
   const refused = refusedStepsLine(run.approval);
   return <li className="bot-run">
-    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
+    <button type="button" className="bot-run-head hstack subtext" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
       <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
       <span>{run.taskName && `${run.taskName} · `}{latest && 'Last report · '}{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}

@@ -42,7 +42,7 @@ const STARTERS = [
 ];
 
 function BriefRow({ icon, title, detail, onClick, hint }) {
-  return <button type="button" className="brief-row" title={hint} onClick={onClick}>
+  return <button type="button" className="brief-row subtext" title={hint} onClick={onClick}>
     <Icon name={icon} size={17} /><strong>{title}</strong><span>{detail}</span><Icon name="chevron" size={15} />
   </button>;
 }
@@ -103,9 +103,9 @@ export function Welcome({ bot, mainBot, onTasks, overview, tourOffer, onStart, o
   const last = latestReport(bot);
   return <section id="welcome">
     <div className="starters">
-      {starters.map(({ icon, label, hint, text }) => <button key={label} type="button" className="starter" title={hint ?? text} onClick={() => onStart(text)}>
+      {starters.map(({ icon, label, hint, text }) => <button key={label} type="button" className="starter inline-row subtext" title={hint ?? text} onClick={() => onStart(text)}>
         {icon && <Icon name={icon} size={16} />}{label}</button>)}
-      {!bot && <button type="button" className="starter" title="Look at a file" onClick={onAttach}><Icon name="doc" size={16} />File</button>}
+      {!bot && <button type="button" className="starter inline-row subtext" title="Look at a file" onClick={onAttach}><Icon name="doc" size={16} />File</button>}
     </div>
     {last && <ul className="bot-runs bot-latest"><RunItem run={last} bot={bot} latest onOpenSession={session => onOpenRun({ session })} /></ul>}
     {!bot && <WhatsNewCard {...(whatsNew ?? {})} />}

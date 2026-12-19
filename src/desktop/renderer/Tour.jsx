@@ -95,7 +95,7 @@ export function Tour({ tour, onStep, onClose }) {
       <div className="tour-dots" aria-hidden="true">
         {tour.steps.map((item, at) => <span key={item.id} className={at === index ? 'current' : at < index ? 'done' : ''} />)}
       </div>
-      <div className="tour-actions">
+      <div className="tour-actions hstack">
         {!last && <Button variant="text" className="tour-skip" onClick={() => finish(false)}>Skip</Button>}
         <span className="tour-spacer" />
         {index > 0 && <Button small className="tour-back" onClick={back}>Back</Button>}

@@ -69,7 +69,7 @@ export function SectionPage(props) {
   useEscapeBack(Boolean(content), onBack);
   if (!content) return null;
   return <div className="place" data-place={props.page}>
-    <header className="place-nav">
+    <header className="place-nav hstack">
       <SidebarOpener />
       <IconButton id="place-back" icon="back" size={18} label={returnToList ? 'Back to bots' : 'Back to bot'} onClick={onBack} title="Back (Esc)" />
       <h1>{title}</h1>

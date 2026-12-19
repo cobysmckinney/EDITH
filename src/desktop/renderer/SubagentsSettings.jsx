@@ -45,7 +45,7 @@ function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
       <Field label="Tool calls" hint={`At most ${limits.maxToolCalls}. Default ${profile.defaultMaxToolCalls}.`}>
         <input type="number" min="1" max={limits.maxToolCalls} value={values.maxToolCalls} onChange={event => change('maxToolCalls', event.target.value)} required />
       </Field>
-      <p className="wide subagent-tools">Tools: {profile.tools}</p>
+      <p className="wide subagent-tools caption">Tools: {profile.tools}</p>
     </div>
     <FormError>{error}</FormError>
     <div className="editor-actions">
@@ -60,13 +60,13 @@ function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
 function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, onDelete }) {
   const model = profile.model || profile.defaultModel || 'Chat’s model';
   return <div className={`subagent-row${profile.enabled ? '' : ' is-off'}`}>
-    <div className="subagent-head">
+    <div className="subagent-head hstack">
       <div className="row-main">
-        <div className="row-title"><span>{profile.name}</span>
+        <div className="row-title hstack"><span>{profile.name}</span>
           <span className={`tag ${profile.readOnly ? '' : 'tag-brass'}`}>{profile.readOnly ? 'Read-only' : 'Can make changes'}</span>
           {!profile.builtIn && <span className="tag">Personal</span>}
         </div>
-        <p className="subagent-description">{profile.description}</p>
+        <p className="subagent-description subtext">{profile.description}</p>
         <p className="row-sub">{model} · {profile.maxRounds} replies · {profile.maxToolCalls} tool calls</p>
       </div>
       <Button variant="text" small icon="pencil" aria-expanded={expanded} onClick={onExpand}> Customize</Button>

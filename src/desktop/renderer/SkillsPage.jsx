@@ -72,7 +72,7 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
   // and the model use, shown when the title does not already say it.
   const id = skillIdText(skill);
   return <ExpandableRow data-skill-name={skill.name}
-    title={<><span>{skillTitle(skill)}</span>{id && <code className="skill-id">{id}</code>}{badge && <span className={skill.builtIn ? 'sr-only' : `tag ${badge.tone}`}>{badge.label}</span>}</>}
+    title={<><span>{skillTitle(skill)}</span>{id && <code className="skill-id truncate caption">{id}</code>}{badge && <span className={skill.builtIn ? 'sr-only' : `tag ${badge.tone}`}>{badge.label}</span>}</>}
     sub={<>
       <div className="row-sub">{skillSummaryText(skill)}</div>
       {stats && <div className="row-sub skill-stats">{stats}</div>}
@@ -140,9 +140,9 @@ function Learning({ view, onChanged, onError }) {
   return <>
     <h2 className="section-title">Learning</h2>
     {view.suggestions.length > 0 && <div className="rows">{view.suggestions.map(item => <Suggestion key={item.id} item={item} onDecide={decide} onError={onError} />)}</div>}
-    {view.archived.length > 0 && <details className="archived-skills">
+    {view.archived.length > 0 && <details className="archived-skills subtext">
       <summary>Archived skills ({view.archived.length})</summary>
-      <div className="rows">{view.archived.map(item => <div className="rule-row" key={item.name}>
+      <div className="rows">{view.archived.map(item => <div className="rule-row hstack" key={item.name}>
         <div className="row-main"><strong>{item.name}</strong> <span className="row-sub">{item.description}</span></div>
         <Button variant="text" small onClick={() => unarchive(item.name)}>Restore</Button>
       </div>)}</div>

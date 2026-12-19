@@ -27,7 +27,7 @@ function StepOutput({ text }) {
   const [all, setAll] = useState(false);
   const preview = outputPreview(text);
   return <div className="step-output">
-    <div className="step-output-head">
+    <div className="step-output-head spread caption">
       <span>Output{preview.truncated ? ` · ${preview.total} lines` : ''}</span>
       <CopyButton text={text} label="Copy output" />
     </div>
@@ -54,9 +54,9 @@ function LiveOutput({ text, id }) {
     if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 8;
   };
   return <div className="step-detail step-live" id={id}>
-    <div className="step-output-head"><span>Live output</span></div>
+    <div className="step-output-head spread caption"><span>Live output</span></div>
     {text ? <pre ref={box} onScroll={onScroll} aria-live="off">{text}</pre>
-      : <p className="step-live-empty">No output yet.</p>}
+      : <p className="step-live-empty caption">No output yet.</p>}
   </div>;
 }
 
@@ -80,8 +80,8 @@ const StepRow = memo(function StepRow({ entry, nested = [], elapsed }) {
       </span>
       <span className="step-action">{action}</span>
       {target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
-      {entry.summary && !running && <span className="step-summary">{entry.summary}</span>}
-      {liveLine && <span className="step-summary step-live-line">{liveLine}</span>}
+      {entry.summary && !running && <span className="step-summary truncate">{entry.summary}</span>}
+      {liveLine && <span className="step-summary truncate step-live-line">{liveLine}</span>}
       <span className={elapsed ? 'step-duration live-time' : 'step-duration'}>{running ? elapsed : formatStepDuration(entry.duration_ms)}</span>
     </button>
     {open && running && expandable && <LiveOutput text={entry.live ?? ''} id={detailId} />}
@@ -93,7 +93,7 @@ const StepRow = memo(function StepRow({ entry, nested = [], elapsed }) {
       </dl>
       {entry.detail ? <StepOutput text={entry.detail} /> : null}
     </div>}
-    {nested.length > 0 && (running || open) && <ol className="step-children" aria-label={`${action} steps`}>
+    {nested.length > 0 && (running || open) && <ol className="step-children vstack" aria-label={`${action} steps`}>
       {nested.map(child => <StepRow key={child.id} entry={child} />)}
     </ol>}
   </li>;
@@ -121,7 +121,7 @@ function WorkList({ work, entries, endAt, active, showReasoning, status, since }
   const current = status && work.find(entry => entry.role === 'STEP' && !entry.parent && entry.status === 'running' && entry.label === status);
   const elapsed = status && formatElapsed(endAt - since);
   return <div className={active ? 'work work-live' : 'work'}>
-    {work.length > 0 && <ol className="work-list">
+    {work.length > 0 && <ol className="work-list vstack">
       {work.map((entry, index) => {
         if (entry.parent) return null;
         if (entry.role === 'THINKING') return <ThinkingRow key={entry.id} entry={entry} duration={thinkingDuration(entries, index, endAt)}
@@ -143,7 +143,7 @@ function Answer({ entries }) {
 function Artifacts({ entries, onOpen }) {
   const cards = artifactCards(entries);
   if (!cards.length) return null;
-  return <div className="artifact-cards" aria-label="Files">
+  return <div className="artifact-cards vstack" aria-label="Files">
     {cards.map(artifact => <ArtifactCard key={artifact.id} artifact={artifact} onOpen={onOpen} />)}
   </div>;
 }
@@ -155,16 +155,16 @@ const FILE_KINDS = { created: 'Created', changed: 'Changed', moved: 'Moved here'
 function ReplyFiles({ files, onReveal }) {
   if (!files?.files?.length) return null;
   return <section className="reply-files" aria-label="Files from this reply">
-    <h3 className="reply-files-head"><Icon name="folder" size={14} /> Files</h3>
+    <h3 className="reply-files-head hstack"><Icon name="folder" size={14} /> Files</h3>
     <ul>
-      {files.files.map(file => <li key={file.id} className="reply-file">
-        <span className="reply-file-name" title={file.folder ? `${file.name} in ${file.folder}` : file.name}>{file.name}</span>
-        <span className="reply-file-kind">{FILE_KINDS[file.kind] ?? ''}</span>
-        {file.folder && <span className="reply-file-folder">{file.folder}</span>}
+      {files.files.map(file => <li key={file.id} className="reply-file hstack">
+        <span className="reply-file-name truncate" title={file.folder ? `${file.name} in ${file.folder}` : file.name}>{file.name}</span>
+        <span className="reply-file-kind caption">{FILE_KINDS[file.kind] ?? ''}</span>
+        {file.folder && <span className="reply-file-folder truncate caption">{file.folder}</span>}
         {onReveal && <Button variant="text" small onClick={() => onReveal(file.id)} aria-label={`Show ${file.name} in its folder`}>Show in folder</Button>}
       </li>)}
     </ul>
-    {files.more > 0 && <p className="reply-files-more">and {files.more} more</p>}
+    {files.more > 0 && <p className="reply-files-more caption">and {files.more} more</p>}
   </section>;
 }
 

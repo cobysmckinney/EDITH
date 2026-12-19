@@ -74,11 +74,11 @@ function CredentialCard({ prompt, onCredential }) {
           <p id="prompt-label">{typeof prompt.host === 'string' && prompt.host ? `Host ${prompt.host.slice(0, 80)}${prompt.address ? ` (${String(prompt.address).slice(0, 253)})` : ''}. ` : ''}
             {typeof prompt.label === 'string' ? prompt.label.slice(0, 500) : ''}</p></div>
       </header>
-      <label className="credential-field">User name
+      <label className="credential-field vstack subtext">User name
         <input ref={first} id="credential-username" type="text" value={username} onChange={event => setUsername(event.target.value)}
           maxLength={256} autoComplete="off" spellCheck={false} placeholder={'DOMAIN\\user or user@domain'} />
       </label>
-      <label className="credential-field">Password
+      <label className="credential-field vstack subtext">Password
         <input id="credential-password" type="password" value={password} onChange={event => setPassword(event.target.value)}
           maxLength={1024} autoComplete="new-password" />
       </label>
@@ -134,7 +134,7 @@ function ApprovalCard({ prompt, onAnswer }) {
     </header>
     {plain && <EffectLines lines={view.lines} undoable={view.effect.undoable} />}
     {view.targets && <TargetHosts targets={view.targets} />}
-    {view.risky && <ul className="risk-findings" aria-label="Why this needs care">
+    {view.risky && <ul className="risk-findings vstack" aria-label="Why this needs care">
       {view.findings.map((finding, index) => <li key={index}>
         <strong>{finding.label || finding.categoryLabel}</strong>
         {finding.categoryLabel && finding.label && <span className="risk-category">{finding.categoryLabel}</span>}
@@ -149,7 +149,7 @@ function ApprovalCard({ prompt, onAnswer }) {
       {evidence && !(careful || view.elevated) && <><div className="approval-exact-label">{evidenceLabel}</div>{evidence}</>}
       {view.tool && <p>Tool: <code>{view.tool}</code></p>}
     </details>}
-    {view.alwaysUnavailable && <p className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
+    {view.alwaysUnavailable && <p className="always-scope subtext">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Don't allow</button>
       {view.allowAlways && <Button id="always" ref={alwaysRef} aria-disabled={!armed} aria-haspopup="dialog"
@@ -180,7 +180,7 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
       <div><h2 id="prompt-title">Always allow this?</h2>
         <p>{view.effect ? view.effect.what : view.description || view.tool}</p></div>
     </header>
-    <p id="always-scope" className="always-scope">All bots will stop asking for {view.alwaysScope || 'this'}.
+    <p id="always-scope" className="always-scope subtext">All bots will stop asking for {view.alwaysScope || 'this'}.
       Anything else still asks. You can remove the rule any time in <SettingsLink tab="permissions" />.</p>
     <div className="prompt-actions">
       <Button id="always-back" ref={backRef} onClick={onBack}>Back</Button>
@@ -269,7 +269,7 @@ function PlanCard({ prompt, onAnswer }) {
         <p>Read-only so far. Nothing has changed.</p></div>
     </header>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
-    <p id="prompt-description" className="always-scope">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Wingman will carry out the plan now.</p>
+    <p id="prompt-description" className="always-scope subtext">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Wingman will carry out the plan now.</p>
     <div className="prompt-actions">
       <Button id="cancel" onClick={() => onAnswer(null)}>Change the plan</Button>
       <Button id="confirm" ref={approveRef} variant="primary" aria-disabled={!armed} aria-describedby="prompt-description"

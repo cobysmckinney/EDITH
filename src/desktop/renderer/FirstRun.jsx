@@ -127,7 +127,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
         <input id="first-run-key" type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off" placeholder={foundry ? 'Paste the token' : 'Paste the key'} />
       </Field>}
     </div>
-    <div className="check-row first-run-check">
+    <div className="check-row wrap-row first-run-check">
       <Button id="first-run-test" disabled={checking} onClick={() => runCheck()}>{checking ? 'Testing…' : 'Test'}</Button>
       <CheckResult check={check} />
     </div>
@@ -205,7 +205,7 @@ export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSetting
   const connected = view => { onProvidersChanged(view); setScreen('ask'); };
   return <main className="first-run" aria-labelledby="first-run-title" data-screen={screen}>
     <div className="first-run-card">
-      <div className="first-run-steps"><LogoMark size={36} />Step {step} of 3</div>
+      <div className="first-run-steps spread subtext"><LogoMark size={36} />Step {step} of 3</div>
       {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} />}
       {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} savedId={savedId} onSaved={setSavedId} onConnected={connected} onNoKey={() => setScreen('no-key')}
         onBack={() => setScreen('welcome')} onSettings={onUseSettings} />}

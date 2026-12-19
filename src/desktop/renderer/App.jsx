@@ -114,7 +114,7 @@ function useFirstRun({ store, handlers, navigate }) {
 function UncleanExitBar({ notice, onDetails, onDismiss }) {
   if (!notice) return null;
   const detail = uncleanExitDetail(notice);
-  return <div className="update-ready-bar is-notice" role="status" id="unclean-exit">
+  return <div className="update-ready-bar wrap-row is-notice" role="status" id="unclean-exit">
     <span><strong>{uncleanExitHeadline(notice)}</strong>{detail && ` ${detail}`}</span>
     {notice.pack && <Button small onClick={onDetails}>Details</Button>}
     <CloseButton onClick={onDismiss} />

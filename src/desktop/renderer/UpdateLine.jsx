@@ -44,7 +44,7 @@ export function UpdateLine({ view, onExpand, onStatus, onError, onBeforeRestart,
   const install = () => { setBusy(true); api.updates.install().then(onStatus, onError).finally(() => setBusy(false)); };
   const className = `update-line${line.level > 0 ? ' insist' : ''}${line.state === 'installing' ? ' working' : ''}`;
   return <div id="update-line" className={className} role="status" data-state={line.state} data-level={line.level}>
-    <span className="update-line-text">{line.title}<small>{line.detail}</small>
+    <span className="update-line-text vstack">{line.title}<small>{line.detail}</small>
       {line.state === 'installing' && line.percent !== null && <span className="update-line-meter" aria-hidden="true"><span style={{ width: `${line.percent}%` }} /></span>}
     </span>
     {line.state === 'ready' && <Button variant="primary" small onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart'}</Button>}

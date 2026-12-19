@@ -44,7 +44,7 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
 function Waiting({ view, onCancel, onError }) {
   const code = view.method === 'device_code' ? view.code : null;
   return <div className="connection-block" role="status">
-    <p className="update-progress"><span className="spinner" /> {waitingText(view)}</p>
+    <p className="update-progress inline-row subtext"><span className="spinner" /> {waitingText(view)}</p>
     {code?.userCode && <div className="update-row">
       <code className="connection-code">{code.userCode}</code>
       <CopyButton text={code.userCode} label="Copy code" className="outline-button small-button" onError={onError} resetMs={null} />

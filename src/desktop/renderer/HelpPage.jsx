@@ -28,7 +28,7 @@ function HelpHome({ topics, onOpen }) {
     {home.cards.length > 0 && <section className="help-section" aria-labelledby="help-how-title">
       <h2 id="help-how-title">How do I…</h2>
       <div className="help-cards">
-        {home.cards.map(card => <button key={card.id} type="button" className="help-card" data-topic={card.id} onClick={() => onOpen(card.id)}>
+        {home.cards.map(card => <button key={card.id} type="button" className="help-card vstack" data-topic={card.id} onClick={() => onOpen(card.id)}>
           <Icon name={card.icon} size={20} /><strong>{card.title}</strong><small>{card.text}</small>
         </button>)}
       </div>
@@ -54,10 +54,10 @@ function TopicList({ topics, selected, searching, query, onOpen }) {
   return <nav className="help-topics" aria-label="Help topics">
     {topics && !topics.length && <p className="settings-empty">Nothing in Help mentions “{query.trim()}”.</p>}
     {topicGroups(topics).map(group => <div key={group.section} className="help-group">
-      <h2 className="help-group-title">{group.title}</h2>
+      <h2 className="help-group-title caption">{group.title}</h2>
       <ul>
         {group.topics.map(item => <li key={item.id}>
-          <button type="button" className="help-topic" aria-current={item.id === selected ? 'page' : undefined} onClick={() => onOpen(item.id)}>{item.title}</button>
+          <button type="button" className="help-topic subtext" aria-current={item.id === selected ? 'page' : undefined} onClick={() => onOpen(item.id)}>{item.title}</button>
           {searching && item.headings?.length > 0 && <ul className="help-headings">
             {item.headings.slice(0, 8).map(heading => <li key={heading}>
               <button type="button" onClick={() => onOpen(item.id, heading)}>{heading}</button>

@@ -73,7 +73,7 @@ function UsageChart({ report }) {
         <span>{shown.requests} {shown.requests === 1 ? 'request' : 'requests'}</span>
       </div>}
     </div>
-    <div className="usage-axis" aria-hidden="true">
+    <div className="usage-axis caption" aria-hidden="true">
       {[0, Math.round(last / 3), Math.round(2 * last / 3), last].map(index => <span key={index} style={{ gridColumn: index + 1 }}>
         {bucketLabel(report.series[index].start, report.unit)}
       </span>)}

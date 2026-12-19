@@ -26,22 +26,22 @@ function SessionRow({ item, words = [], onResume, onDelete, onRename, onKeep }) 
   const details = [label, !workId && place, ...rowDetails(item)].filter(Boolean);
   const openRef = useRef(null);
   const focusOpen = useFocusAfterRender(openRef);
-  return <li className="session-row" data-session-id={item.temporary ? undefined : item.id} data-work-id={workId}>
+  return <li className="session-row hstack" data-session-id={item.temporary ? undefined : item.id} data-work-id={workId}>
     {renaming
       ? <RenameField className="session-rename" label="History title" title={item.title || ''} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(item.id, value); }} />
-      : <button ref={openRef} type="button" className="session-open" onClick={() => onResume(item)} title={item.title}>
+      : <button ref={openRef} type="button" className="session-open hstack" onClick={() => onResume(item)} title={item.title}>
         {scheduled && <span className="session-kind" title="Scheduled task run"><Icon name="clock" size={13} /><span className="sr-only">Scheduled task run: </span></span>}
-        <span className="session-text">
-          <span className="session-heading">
+        <span className="session-text vstack">
+          <span className="session-heading hstack">
             <span className="session-title"><Highlighted text={title} words={words} /></span>
             {item.kept && <span className="session-pin" role="img" aria-label="Pinned"><Icon name="pin" size={13} /></span>}
           </span>
           {details.length > 0 && <span className="session-details">{details.join(' · ')}</span>}
-          {item.snippet && <span className="session-snippet"><Highlighted text={plainExcerpt(item.snippet)} words={words} /></span>}
+          {item.snippet && <span className="session-snippet subtext"><Highlighted text={plainExcerpt(item.snippet)} words={words} /></span>}
         </span>
         <small>{rowDate(item.savedAt)}</small>
       </button>}
-    {!item.temporary && <><button type="button" className={`session-keep text-button small-button${item.kept ? ' kept' : ''}`} aria-pressed={item.kept === true}
+    {!item.temporary && <><button type="button" className={`session-keep inline-row text-button small-button${item.kept ? ' kept' : ''}`} aria-pressed={item.kept === true}
       aria-label={item.kept ? `Unpin ${title}` : `Pin ${title}`}
       title={item.kept ? 'Unpin from History' : 'Keep this work in History'}
       onClick={() => onKeep(item.id, !item.kept)}><Icon name="pin" size={14} /> {item.kept ? 'Unpin' : 'Pin'}</button>
@@ -90,13 +90,13 @@ export const HistoryPage = memo(function HistoryPage({ sessions, list, bots, sav
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and messages" label="Search history" />
     </div>
-    {searchNote && <p className="session-search-note" role="status">{searchNote}</p>}
+    {searchNote && <p className="session-search-note caption" role="status">{searchNote}</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>
       <h2 className="section-title">{group.name}</h2>
-      <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} words={words}
+      <ul className="session-list vstack">{group.items.map(item => <SessionRow key={item.id} item={item} words={words}
         onResume={open} onDelete={onDelete} onRename={onRename} onKeep={onKeep} />)}</ul>
     </section>)}
-    {unreadable && !query && <p className="store-notice" role="status"><span>{unreadable}</span></p>}
+    {unreadable && !query && <p className="store-notice wrap-row subtext" role="status"><span>{unreadable}</span></p>}
     {!groups.length && <Empty title={query ? 'Nothing matches' : 'No saved work yet'}>
       {query ? 'Try other words.' : 'Your work with Wingman will appear here.'}
     </Empty>}
