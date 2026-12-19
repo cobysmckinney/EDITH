@@ -64,7 +64,7 @@
 // and platform is reused, not built again (publishedModules).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -285,35 +285,39 @@ function modulesFingerprint(files) {
   } finally { removeTreeSync(work); }
 }
 
+// Build beside the cache entry so a rename can publish it without copying
+// a second full archive. Windows tar.exe requires the .zip extension.
+export function ensureModulesArchive(cached, build) {
+  if (isZipFile(cached)) return;
+  mkdirSync(dirname(cached), { recursive: true });
+  const scratch = mkdtempSync(join(dirname(cached), ".building-"));
+  try {
+    const archive = join(scratch, "modules.zip");
+    build(archive);
+    if (!isZipFile(archive)) throw new Error(`The dependencies for ${cached} are not a zip archive. Nothing was uploaded.`);
+    renameSync(archive, cached);
+  } finally { removeTreeSync(scratch, { maxRetries: 3 }); }
+}
+
 // node_modules for HEAD's lockfile on one platform, cached by fingerprint.
 function buildModules(files, fingerprint, platform) {
-  const lock = files.find((file) => file.path === "package-lock.json");
-  const manifest = files.find((file) => file.path === "package.json");
-  const work = mkdtempSync(join(tmpdir(), "orion-modules-"));
-  try {
-    writeFileSync(join(work, "package-lock.json"), lock.content);
-    writeFileSync(join(work, "package.json"), manifest.content);
-    const name = `${fingerprint}-${platform}-${MODULES_RECIPE}.zip`;
-    const cached = join(modulesCache, name);
-    // A cached archive that is not a zip (built as "<name>.zip.part", which
-    // Windows' tar.exe wrote as a tar) is built again.
-    if (!isZipFile(cached)) {
+  const name = `${fingerprint}-${platform}-${MODULES_RECIPE}.zip`;
+  const cached = join(modulesCache, name);
+  ensureModulesArchive(cached, (archive) => {
+    const work = mkdtempSync(join(tmpdir(), "orion-modules-"));
+    try {
+      for (const path of ["package-lock.json", "package.json"]) {
+        writeFileSync(join(work, path), files.find((file) => file.path === path).content);
+      }
       console.log(`Building dependencies for ${platform} (npm ci)...`);
       runNpm(work, platform);
       const removed = removeUnusedModules(join(work, "node_modules"));
-      const files = removeUnusedFiles(join(work, "node_modules"));
-      console.log(`Left out of the archive: ${[...removed, `${files} source maps and TypeScript files`].join(", ")}.`);
-      mkdirSync(modulesCache, { recursive: true });
-      const building = join(modulesCache, `building-${name}`);
-      rmSync(building, { force: true });
-      zipDirectory(work, "node_modules", building, platform === thisPlatform() ? [] : [".bin"]);
-      if (!isZipFile(building)) throw new Error(`The dependencies archive built for ${platform} is not a zip archive (${building}). Nothing was uploaded.`);
-      rmSync(cached, { force: true });
-      copyFileSync(building, cached);
-      rmSync(building, { force: true });
-    }
-    return { fingerprint, platform, name, path: cached };
-  } finally { removeTreeSync(work); }
+      const count = removeUnusedFiles(join(work, "node_modules"));
+      console.log(`Left out of the archive: ${[...removed, `${count} source maps and TypeScript files`].join(", ")}.`);
+      zipDirectory(work, "node_modules", archive, platform === thisPlatform() ? [] : [".bin"]);
+    } finally { removeTreeSync(work); }
+  });
+  return { fingerprint, platform, name, path: cached };
 }
 
 // The archive's name on the server. Two builds of one lockfile differ byte for
