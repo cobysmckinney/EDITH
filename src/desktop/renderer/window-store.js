@@ -31,7 +31,7 @@ export function storeReducer(store, action) {
 // Subscribes to every chat's events. Streamed text is batched to at most one
 // store update per frame; any other event flushes the batch first, so events
 // still apply in order.
-export function useChatEvents(dispatch) {
+export function useChatEvents(dispatch, setToast) {
   useEffect(() => {
     let queue = [], frame = 0;
     const flush = () => {
@@ -41,6 +41,7 @@ export function useChatEvents(dispatch) {
       dispatch({ type: 'events', events, now: Date.now() });
     };
     const unsubscribe = api.chats.onEvent(event => {
+      if (event?.type === 'transfer-closing') { setToast('Orion will close when the setup transfer finishes.'); return; }
       queue.push(event);
       if (event?.type === 'append') { if (!frame) frame = requestAnimationFrame(flush); return; }
       flush();

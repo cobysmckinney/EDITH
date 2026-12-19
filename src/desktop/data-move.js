@@ -6,8 +6,8 @@ import { Worker } from 'node:worker_threads';
 export function runTransferWorker(request) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./transfer-worker.js', import.meta.url), { workerData: request });
-    worker.once('message', ({ result, error, incomplete }) => {
-      if (error) reject(Object.assign(new Error(error), { incomplete }));
+    worker.once('message', ({ result, error, incomplete, backup }) => {
+      if (error) reject(Object.assign(new Error(error), { incomplete, backup }));
       else resolve(result);
     });
     const failed = () => reject(Object.assign(new Error('Orion could not finish the transfer. Check the data folder before trying again.'),
@@ -33,11 +33,14 @@ function importWarning(view) {
 // reviewed. The window receives neither the fingerprint nor any setter for
 // the folder or replacement decision. Recheck activity after the native prompt.
 export function createDesktopTransfers({ choose, confirm, checkReady, restart, run = runTransferWorker }) {
-  let current = null, pending = null, busy = false, applying = false;
+  let current = null, pending = null, active = null, applying = false;
   async function exclusive(action) {
-    if (busy || pending || applying) throw new Error('Another transfer is in progress.');
-    busy = true;
-    try { return await action(); } finally { busy = false; }
+    if (active || pending || applying) throw new Error('Another transfer is in progress.');
+    // An ordinary quit waits through the worker's final copy or cleanup.
+    // The wait always resolves, including when the operation itself fails.
+    let release;
+    active = new Promise(resolve => { release = resolve; });
+    try { return await action(); } finally { active = null; release(); }
   }
   const save = includeKeys => exclusive(async () => {
     const folder = await choose('export');
@@ -64,6 +67,8 @@ export function createDesktopTransfers({ choose, confirm, checkReady, restart, r
   const apply = id => exclusive(async () => {
     if (!current || current.id !== id) throw new Error('Review the export again.');
     checkReady();
+    await run({ kind: 'check', folder: current.view.folder, review: current.review });
+    checkReady();
     if (!await confirm(importWarning(current.view))) return false;
     checkReady();
     pending = { folder: current.view.folder, review: current.review };
@@ -85,5 +90,8 @@ export function createDesktopTransfers({ choose, confirm, checkReady, restart, r
         detail: [backup && 'Previous data saved in ' + backup, ...redo].filter(Boolean).join('\n\n'), buttons: ['Restart Orion'] };
     } finally { applying = false; }
   }
-  return { save, preview, apply, finish, get busy() { return busy; }, get pending() { return Boolean(pending || applying); } };
+  return { save, preview, apply, finish,
+    whenIdle: () => active ?? Promise.resolve(),
+    get busy() { return Boolean(active); },
+    get pending() { return Boolean(pending || applying); } };
 }

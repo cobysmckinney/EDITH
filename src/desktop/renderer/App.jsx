@@ -184,7 +184,7 @@ export function App() {
   const windowsKey = unknownWindows(store.chats).map(item => `${item.providerId}\n${item.model}`).join('\n');
   const windowsUnknown = useMemo(() => unknownWindows(storeRef.current.chats), [windowsKey]);
 
-  useChatEvents(dispatch);
+  useChatEvents(dispatch, setToast);
   useSnapshots(store, dispatch);
   const start = useCallback(async () => {
     const { activeChatId, restore: handed } = await api.ready();

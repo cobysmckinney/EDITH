@@ -703,7 +703,7 @@ function restartFromWindow(scheduler, restore, start) {
 }
 
 // Whether closing this window starts the new release (startNewWindow).
-const relaunchPending = () => relaunchRequested && Boolean(readEnv(process.env, 'NODE'));
+const relaunchPending = () => relaunchRequested && !stopEverything && Boolean(readEnv(process.env, 'NODE'));
 
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
@@ -1370,7 +1370,7 @@ app.whenReady().then(async () => {
     closing = true;
     stopEverything = true;
     const exit = () => exitApp(0);
-    chats.quitAll({ timeoutMs: 1500 }).then(exit, exit);
+    Promise.allSettled([chats.quitAll({ timeoutMs: 1500 }), transfers.whenIdle()]).then(exit);
     return true;
   });
   // Closing the window while chats work keeps them going without a window
@@ -1396,13 +1396,24 @@ app.whenReady().then(async () => {
     browser.continueWithoutWindow();
     window.destroy();
   };
-  let choosing = false;
+  let choosing = false, closingAfterTransfer = false;
   window.on('close', event => {
     // Repeated closes must not interrupt a transfer, especially a rollback.
     if (transfers?.pending && closing) { event.preventDefault(); return; }
-    if (closing) return;
+    if (closing) { if (transfers.busy) event.preventDefault(); return; }
     event.preventDefault();
-    if (transfers?.busy && !transfers.pending && !stopEverything) return;
+    // Wait for file copies and cleanup even on Quit. A confirmed import
+    // deliberately closes the window from inside apply(), before it returns.
+    if (transfers.busy && !transfers.pending) {
+      if (closingAfterTransfer) return;
+      closingAfterTransfer = true;
+      sendEvent({ type: 'transfer-closing' });
+      transfers.whenIdle().then(() => {
+        closingAfterTransfer = false;
+        if (!closing && !window.isDestroyed()) window.close();
+      });
+      return;
+    }
     // A quit (Ctrl+C, the launcher) does not wait for an open question.
     if (stopEverything) { closeWindow('stop'); return; }
     if (choosing) return;

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataDir } from "../src/data-dir.js";
-import { finishDesktopImport, reviewDesktopImport, exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { checkDesktopImport, finishDesktopImport, reviewDesktopImport, exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
 import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
 import { createVisitStore } from "../src/browser/visits.js";
 import { removeTree } from "./helpers/fixture-home.js";
@@ -736,9 +736,11 @@ test("desktop import refuses other processes, new conflicts and changed bytes wi
   const { review } = reviewDesktopImport(folder, { home });
   assert.throws(() => finishDesktopImport({ folder }, { home }), /Review/);
   assert.throws(() => finishDesktopImport({ folder, review }, { home, running: () => [{ pid: 1 }] }), /Another Orion/);
+  assert.equal(checkDesktopImport({ folder, review }, { home }), true);
   const original = join(dataDir({ home }), "memory", "local.md");
   write(original, "my original");
   const apply = reviewed => finishDesktopImport({ folder, review: reviewed }, { home, running: () => [] });
+  assert.throws(() => checkDesktopImport({ folder, review }, { home }), /changed/);
   assert.throws(() => apply(review), /changed/);
   const second = reviewDesktopImport(folder, { home });
   assert.equal(second.view.categories.find(item => item.label === "Memories").conflict, true);

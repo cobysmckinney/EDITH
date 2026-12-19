@@ -102,6 +102,14 @@ test("dictation ends on a forced exit and before background work or a restart, b
   assert.match(mainSource, /allowed: \(\) => !inTray && !closing && Boolean\(dictation\?\.installed\(\)\)/);
 });
 
+test("a full quit waits for setup export cleanup and cancels any pending restart", () => {
+  const windowClose = mainSource.slice(mainSource.indexOf("let choosing = false"));
+  const wait = windowClose.indexOf("transfers.whenIdle().then(");
+  assert.ok(wait >= 0 && wait < windowClose.indexOf("if (stopEverything) { closeWindow('stop')"));
+  assert.match(windowClose, /sendEvent\(\{ type: 'transfer-closing' \}\)/);
+  assert.match(mainSource, /relaunchPending = \(\) => relaunchRequested && !stopEverything/);
+});
+
 test("Restart to update starts the new window after this one's chats, scheduler lock, tray place and browser are let go (#914)", () => {
   const finish = closeWindowSource.slice(closeWindowSource.indexOf("const finish = async chatsClosed => {"));
   const order = ["await scheduler.idle({ timeoutMs: 10_000 })", "await trayClosed;", "browser.dispose();", "artifacts.dispose();", "await transfers.finish(", "startNewWindow();", "window.destroy();"]

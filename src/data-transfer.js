@@ -523,6 +523,20 @@ export function reviewDesktopImport(folder, options = {}) {
   };
 }
 
+function checkedPlan(folder, home, now, values, review) {
+  const preview = planImport(folder, home, review ? new Date(review.time) : now, values);
+  if (review && importSelection(preview) !== review.selection) throw new Error("The export or the data here changed. Review the export again.");
+  return preview;
+}
+
+// Detect a changed selection or new local conflict before closing any chat.
+// The actual import repeats this check under shutdown and verifies all bytes.
+export function checkDesktopImport({ folder, review }, { home = homedir() } = {}) {
+  if (!review?.digest) throw new Error("Review the export before importing it.");
+  checkedPlan(folder, home, null, new Map(), review);
+  return true;
+}
+
 // Imports into this home’s data folder. Throws, changing nothing, when data is
 // already there and replace is not set. A failure partway is undone; if that
 // cannot be done either, the error names the backup folder that holds what
@@ -530,8 +544,7 @@ export function reviewDesktopImport(folder, options = {}) {
 export function importData(folder, { home = homedir(), replace = false, now = new Date(), review = null } = {}) {
   if (typeof replace !== "boolean") throw new Error("Choose whether to replace existing data.");
   const values = new Map();
-  const preview = planImport(folder, home, review ? new Date(review.time) : now, values);
-  if (review && importSelection(preview) !== review.selection) throw new Error("The export or the data here changed. Review the export again.");
+  const preview = checkedPlan(folder, home, now, values, review);
   const { categories, unusable } = preview;
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = categories.filter((category) => category.conflict);
