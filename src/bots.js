@@ -246,9 +246,9 @@ export function deleteBot(id) {
   return removed;
 }
 
-export async function deleteBotAsync(id) {
+export async function deleteBotAsync(id, check) {
   requireBot(id);
-  const removed = await removeScheduledJobAsync(id);
+  const removed = await removeScheduledJobAsync(id, check);
   for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
   return removed;

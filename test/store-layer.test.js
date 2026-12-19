@@ -3,24 +3,15 @@
 // reported by name only), two processes changing one store lose no change,
 // and the desktop's main process never waits on another process's lock with
 // its event loop held up.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 import { basename, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-store-layer-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { root: fixture, home } = fixtureHome("store-layer");
 
 const SRC = join(import.meta.dirname, "..", "src");
 const source = (name) => pathToFileURL(join(SRC, name)).href;
@@ -333,7 +324,7 @@ for (const store of STORES) {
 // to sessions/unreadable, the others are still listed, and History counts it.
 for (const [kind, damage] of Object.entries(DAMAGE)) {
   test(`sessions: a ${kind} conversation does not throw, moves to sessions/unreadable and is counted`, () => {
-    rmSync(SESSION_DIR, { recursive: true, force: true });
+    removeTree(SESSION_DIR);
     const good = sessions.saveSession({ messages: [{ role: "user", content: "Plan the trip" }, { role: "assistant", content: "Done." }] });
     const other = sessions.saveSession({ messages: [{ role: "user", content: "Second" }, { role: "assistant", content: "Fine." }] });
     const text = readFileSync(other.file, "utf8");
@@ -353,7 +344,7 @@ for (const [kind, damage] of Object.entries(DAMAGE)) {
 }
 
 test("a session of another version is not damage: it stays where it is", () => {
-  rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   const saved = sessions.saveSession({ messages: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi." }] });
   const newer = JSON.stringify({ ...JSON.parse(readFileSync(saved.file, "utf8")), version: 2 });
   writeFileSync(saved.file, newer);
@@ -537,6 +528,29 @@ test("the Bots page's notebook edit, Undo and Restore, and the run-report marker
   // The marker only moves forward, also from the desktop.
   await botsData.botChatDirectory.reported(bot.id, "2026-02-01T08:00:00.000Z");
   assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
+});
+
+test("a desktop removal cannot delete tasks added or promoted while waiting for the schedule lock", async () => {
+  const { addJob, removeJob, updateJobs } = await import("../src/schedule.js");
+  const { botFromScheduledTask, findBot, tasksOf, deleteBot } = await import("../src/bots.js");
+  const { jobActionFromDesktop } = await import("../src/desktop/data.js");
+  const { botActionFromDesktop } = await import("../src/desktop/bots-data.js");
+  const fields = { name: "Report", prompt: "Prepare a report.", schedule: "every 2h", workspace: fixture };
+  const { id } = addJob(fields);
+  const before = readJobs();
+  botFromScheduledTask(id);
+  const extra = addJob({ ...fields, botId: id });
+  const text = readFileSync(SCHEDULE_PATH, "utf8");
+  // Each time, have the other process publish the finished bot and its
+  // task while the window waits to remove what it saw a moment earlier.
+  updateJobs(() => before);
+  await assert.rejects(whileLocked(SCHEDULE_PATH, () => jobActionFromDesktop(id, "remove"), { text }), /now a bot/);
+  assert.ok(findBot(id));
+  removeJob(extra.id);
+  const review = { tasks: 1, taskIds: [id], clearBrowser: false };
+  await assert.rejects(whileLocked(SCHEDULE_PATH, () => botActionFromDesktop(id, "remove", review), { text }), /task list changed/);
+  assert.deepEqual(tasksOf(id).map(task => task.id), [extra.id]);
+  deleteBot(id);
 });
 
 test("deleting a bot waits for a last notebook, chat or report save before removing its files", async () => {

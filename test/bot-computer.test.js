@@ -208,6 +208,34 @@ test("removing a bot can clear only its own browser, including after switching t
   assert.deepEqual(removed, [bot.id, profile, other.id]);
 });
 
+test("removal checks the reviewed tasks again after closing the bot and inside the schedule lock", async () => {
+  const bot = make("Keep new work");
+  const original = add(bot);
+  const remove = (review, hooks) => api.botActionFromDesktop(bot.id, "remove", review, hooks);
+  const review = { tasks: 1, taskIds: [original.id], clearBrowser: true };
+  const changed = /task list changed/i;
+  const cleared = [];
+  const controls = { clearBotProfile: key => cleared.push(key) };
+
+  await assert.rejects(remove({ ...review, taskIds: [bot.id] }, controls), changed);
+  await assert.rejects(remove({ ...review, taskIds: "all" }, controls), /Invalid bot removal/);
+  await assert.rejects(remove(review, { ...controls, closeBot: () => add(bot) }), changed);
+  assert.equal(bots.tasksOf(bot.id).length, 2);
+  assert.deepEqual(cleared, [], "a change before clearing leaves the profile alone");
+
+  const two = { tasks: 2, taskIds: bots.tasksOf(bot.id).map(task => task.id), clearBrowser: true };
+  const replace = () => { schedule.removeJob(original.id); add(bot); };
+  await assert.rejects(remove(two, { clearBotProfile: replace }), /browser was cleared.*task list changed/i);
+  assert.ok(bots.findBot(bot.id));
+  assert.equal(bots.tasksOf(bot.id).length, 2, "a task replaced during the clear survives");
+  await assert.rejects(remove(two, controls), changed, "retrying an outdated review must not delete the replacement");
+
+  const latest = bots.tasksOf(bot.id).map(task => task.id).reverse();
+  await remove({ tasks: 2, taskIds: latest, clearBrowser: false }, controls);
+  assert.equal(bots.findBot(bot.id), null);
+  assert.equal(bots.tasksOf(bot.id).length, 0);
+});
+
 test("switching back during a profile write keeps new visits visible and never restores a cleared list", async () => {
   const store = createVisitStore({ path: join(root, "queued.json") });
   const first = "https://one.example/", second = "https://two.example/", last = "https://three.example/";

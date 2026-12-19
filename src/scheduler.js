@@ -468,8 +468,8 @@ export function removeScheduledJob(id) {
 }
 
 // removeScheduledJob for the desktop's main process (#915).
-export async function removeScheduledJobAsync(id) {
-  return afterJobRemoved(await removeJobAsync(id));
+export async function removeScheduledJobAsync(id, check) {
+  return afterJobRemoved(await removeJobAsync(id, undefined, check));
 }
 
 function afterJobRemoved(job) {

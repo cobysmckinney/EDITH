@@ -429,13 +429,14 @@ export function findJob(id, path = SCHEDULE_PATH) {
   return readJobs(path).find((job) => job.id === id) ?? null;
 }
 
-function removeJobPlan(id) {
+function removeJobPlan(id, check) {
   const found = { job: null };
   // Remove the profile and its tasks atomically. The scheduler then stops
   // their processes and clears their run records, just as for one task.
   const change = jobs => {
     const removed = jobs.find(job => job.id === id);
     if (!removed) return jobs;
+    check?.(jobs, removed);
     const tasks = isBotJob(removed) ? jobs.filter(job => job.ownerBotId === id) : [];
     found.job = tasks.length ? { ...removed, removedTasks: tasks } : removed;
     return jobs.filter(job => job !== removed && !tasks.includes(job));
@@ -447,8 +448,8 @@ export function removeJob(id, path = SCHEDULE_PATH) {
   return writeJobs(removeJobPlan(id), path);
 }
 
-export async function removeJobAsync(id, path = SCHEDULE_PATH) {
-  return writeJobsAsync(removeJobPlan(id), path);
+export async function removeJobAsync(id, path = SCHEDULE_PATH, check) {
+  return writeJobsAsync(removeJobPlan(id, check), path);
 }
 
 // Whether the job is off because its one-off run is behind it: the scheduler

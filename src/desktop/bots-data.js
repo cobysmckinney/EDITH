@@ -130,19 +130,45 @@ export async function createBotFromDesktop(fields, workspace) {
   return { ...botsView(), created: bot.id };
 }
 
-// Review the current task list before closing the bot. The renderer
-// chooses whether to sign out, never which profile to clear.
-function removalProfile(bot, review) {
-  if (review == null) return null;
-  if (!record(review) || typeof review.clearBrowser !== 'boolean' || !Number.isSafeInteger(review.tasks)) throw new Error('Invalid bot removal.');
-  const jobs = readJobs();
-  if (tasksOf(bot.id, jobs).length + Number(Boolean(bot.schedule)) !== review.tasks) {
-    throw new Error('The task list changed. Review this bot’s tasks before deleting it.');
+// A task can arrive (or be replaced) while a profile is closing. Check
+// before each destructive step, including inside the schedule write lock.
+// Only the host ever knows which browser profile to clear.
+function validRemoval(review) {
+  if (review == null) return true;
+  if (!record(review) || typeof review.clearBrowser !== 'boolean' || !Number.isSafeInteger(review.tasks)) return false;
+  const ids = review.taskIds;
+  return ids === undefined || (Array.isArray(ids) && ids.length === review.tasks && ids.every(validBotId));
+}
+
+async function removeBot(bot, review, closeBot, clearBotProfile) {
+  if (!validRemoval(review)) throw new Error('Invalid bot removal.');
+  const profile = review?.clearBrowser ? checkProfileKey(bot.computer?.key) : null;
+  if (profile && !clearBotProfile) throw new Error('The bot’s browser is unavailable.');
+  let expected;
+  const check = jobs => {
+    const bots = listBots(jobs);
+    const current = bots.find(other => other.id === bot.id);
+    if (!current) throw new Error('That bot no longer exists.');
+    const ids = tasksOf(bot.id, jobs).map(task => task.id);
+    if (current.schedule) ids.push(bot.id);
+    expected ??= new Set(review?.taskIds ?? ids);
+    if ((review && ids.length !== review.tasks) || ids.length !== expected.size || ids.some(id => !expected.has(id))) {
+      throw new Error('The task list changed. Review this bot’s tasks before deleting it.');
+    }
+    if (profile && current.computer?.key !== profile) throw new Error('This bot’s browser changed. Review it before deleting.');
+    if (profile && bots.some(other => other !== current && other.computer?.key === profile)) throw new Error('Another bot uses this browser profile.');
+  };
+  check(readJobs());
+  await closeBot?.(bot.id);
+  if (profile) {
+    check(readJobs());
+    await clearBotProfile(profile);
   }
-  if (!review.clearBrowser) return null;
-  const key = checkProfileKey(bot.computer?.key);
-  if (listBots(jobs).some(other => other.id !== bot.id && other.computer?.key === key)) throw new Error('Another bot uses this browser profile.');
-  return key;
+  try { await deleteBotAsync(bot.id, check); }
+  catch (error) {
+    if (!profile) throw error;
+    throw new Error('The separate browser was cleared. ' + error.message, { cause: error });
+  }
 }
 
 // action: run | pause | resume | remove | edit (payload: fields) |
@@ -156,11 +182,7 @@ export async function botActionFromDesktop(id, action, payload, { checkIdle, com
   else if (action === 'pause') await updateBotAsync(id, { enabled: false });
   else if (action === 'resume') await updateBotAsync(id, { enabled: true });
   else if (action === 'remove') {
-    const profile = removalProfile(bot, payload);
-    if (profile && !clearBotProfile) throw new Error('The bot’s browser is unavailable.');
-    await closeBot?.(id);
-    if (profile) await clearBotProfile(profile);
-    await deleteBotAsync(id);
+    await removeBot(bot, payload, closeBot, clearBotProfile);
   } else if (action === 'computer') {
     const updated = await changeBotComputer(id, payload, checkIdle);
     computerChanged?.(defaultFolder(updated));
