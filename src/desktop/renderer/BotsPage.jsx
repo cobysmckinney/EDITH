@@ -76,8 +76,7 @@ function Notebook({ bot, limits, onAction }) {
   </section>;
 }
 
-// What /schedule opens (board M9): the bots and tasks that will run, by day,
-// soonest first. Picking one shows its row in the list.
+// Upcoming shows tasks across all bots, grouped by day.
 function Upcoming({ entries, onShow }) {
   const days = upcomingDays(entries, useMinute());
   if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;

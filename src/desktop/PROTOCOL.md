@@ -64,7 +64,7 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
 | `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
-| `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
+| `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |

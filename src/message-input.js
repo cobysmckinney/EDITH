@@ -13,6 +13,14 @@ export function parseInput(input) {
   };
 }
 
+// Typed /resume uses the same syntax in the terminal and desktop. The
+// desktop decides which bot owns the result before loading any messages.
+export function parseResume(argument) {
+  const [sessionId, flag, extra] = argument.split(/\s+/);
+  if (!sessionId || (flag && flag !== "--here") || extra) throw new Error("Usage: /resume <id> [--here]");
+  return { sessionId, here: flag === "--here" };
+}
+
 // Control commands leave the files in the box for the next message.
 // A command that can use files still has to accept the particular request.
 export function acceptsAttachments(text) {

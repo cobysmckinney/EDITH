@@ -2896,16 +2896,20 @@ try {
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
   assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
+  // /schedule follows the active bot without adding a message.
+  const checkScheduleFor = async name => {
+    await send('/schedule');
+    await until(`document.querySelector('.profile-header h2')?.textContent.includes(${JSON.stringify(name)}) && !!document.querySelector('#new-task')`);
+    assert.equal(await js("!!document.querySelector('.row[data-task-id=f1f1f1f1]')"), false, 'another bot’s task stays out');
+    await js("document.getElementById('place-back').click()");
+    await until("!document.querySelector('.place') && !!document.getElementById('conversation')");
+  };
+  await checkScheduleFor('Price watch bot');
   await closeBotConversation();
   await js(`document.querySelector('[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
-  // /schedule typed in a chat opens the Bots page's Upcoming view and adds nothing to the conversation.
   await until("!!document.getElementById('conversation') && !document.querySelector('.place')");
   const entriesBeforeSchedule = await js("document.querySelectorAll('#messages .message, #messages .turn').length");
-  await send('/schedule');
-  await until("document.querySelector('.place')?.dataset.place === 'bots' && document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
-  await until("[...document.querySelectorAll('main[aria-label=Bots] .upcoming-list span')].some(node => node.textContent === 'Morning inbox summary')");
-  await js("document.getElementById('place-back').click()");
-  await until("!document.querySelector('.place') && !!document.getElementById('conversation')");
+  await checkScheduleFor('Orion');
   assert.equal(await js("document.querySelectorAll('#messages .message, #messages .turn').length"), entriesBeforeSchedule);
   await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");

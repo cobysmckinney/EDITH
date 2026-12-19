@@ -3,6 +3,7 @@
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -35,11 +36,11 @@ const { default: botsFeature } = await import("../src/features/bots.js");
 after(() => {
   process.chdir(originalCwd);
   process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
+  removeTreeSync(fixture, { maxRetries: 5 });
 });
 
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTreeSync(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
 
@@ -308,7 +309,7 @@ test("repeating Resume keeps an enabled task's queued run and overdue slot", () 
   assert.ok(schedule.isRunNow(active));
 });
 
-test("/schedule run on a paused task runs it once, and /schedule remove takes a bot's notebook with it", async () => {
+test("/schedule manages the selected bot’s tasks without deleting the bot, its notebook or siblings", async () => {
   const { createHeadlessUI } = await import("../src/headless-ui.js");
   const ui = createHeadlessUI();
   const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [], executeLlmCall: async () => final("unused") });
@@ -322,10 +323,37 @@ test("/schedule run on a paused task runs it once, and /schedule remove takes a 
     const bot = bots.createBot({ name: "Inbox", mission: "Sort my inbox." });
     bots.writeNotebook(bot.id, "- Newsletters go to Later.");
     bots.recordChatExchange(bot.id, { user: "Skip receipts.", reply: "Will do." });
+    const create = name => schedule.addJob({ name, botId: bot.id, schedule: "0 8 * * *", prompt: "Check my inbox." });
+    const morning = create("Morning mail");
+    const later = create("Flagged mail");
     await agent.submit(`/schedule remove ${bot.id}`);
-    assert.match(ui.transcript.at(-1).text, /Removed Inbox\./);
-    assert.equal(schedule.findJob(bot.id), null);
-    assert.deepEqual(existsSync(BOTS_DIR) ? readdirSync(BOTS_DIR) : [], []);
+    assert.match(ui.transcript.at(-1).text, /already runs on demand/);
+    bots.updateBot(bot.id, { schedule: "0 12 * * *" });
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Weekly report/);
+    assert.match(ui.transcript.at(-1).text, /Morning mail/);
+    ui.openSchedule = () => {};
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Weekly report/);
+    assert.doesNotMatch(ui.transcript.at(-1).text, /Morning mail/);
+    agent.featureAction("bindBotChat", bot.id);
+    await agent.submit("/schedule list");
+    assert.match(ui.transcript.at(-1).text, /Morning mail/);
+    assert.doesNotMatch(ui.transcript.at(-1).text, /Weekly report/);
+    for (const action of ["run", "pause", "resume", "remove"]) {
+      await agent.submit(`/schedule ${action} ${task.id}`);
+      assert.match(ui.transcript.at(-1).text, /No such task here/);
+    }
+    assert.equal(schedule.findJob(task.id).pause_after_run, true);
+    await agent.submit(`/schedule remove ${bot.id}`);
+    assert.match(ui.transcript.at(-1).text, /Removed the schedule for Inbox/);
+    assert.equal(schedule.findJob(bot.id).schedule, null);
+    assert.equal(schedule.findJob(morning.id).ownerBotId, bot.id);
+    await agent.submit(`/schedule remove ${morning.id}`);
+    assert.equal(schedule.findJob(morning.id), null);
+    assert.equal(schedule.findJob(later.id).ownerBotId, bot.id);
+    assert.equal(bots.readNotebook(bot.id), "- Newsletters go to Later.");
+    assert.equal(bots.pendingChat(bot.id).length, 1);
   } finally { await agent.quit(); }
 });
 

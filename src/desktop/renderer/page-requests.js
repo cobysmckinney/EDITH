@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
 import { latestOnly } from './latest-only.js';
+import { orion } from './bots-view.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
 const api = window.orion;
@@ -102,14 +103,18 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   useEffect(() => { if (page !== 'help') setHelpRequest(null); }, [page]);
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   // /help and /docs in the shown chat open Help instead of filling the
-  // conversation; /schedule opens the Bots page's Upcoming view.
+  // conversation. /schedule opens Tasks for the selected bot.
   useEffect(() => {
     const current = settingsReads.start();
     api.getSettings().then(view => { if (current()) setConfigWarnings(warningList(view?.configWarnings)); }, () => {});
   }, []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type === 'config-warnings') { setConfigWarnings(warningList(event.warnings)); return; }
-    if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) { showBots(null, 'upcoming'); return; }
+    if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) {
+      const selected = storeRef.current.list.find(item => item.id === event.chatId);
+      showBots(selected?.botId ?? orion.id, 'all', 'tasks');
+      return;
+    }
     if (event?.type !== 'open-help' || event.chatId !== storeRef.current.selectedChatId) return;
     showHelp(typeof event.topic === 'string' ? event.topic : null, typeof event.query === 'string' ? event.query.slice(0, 100) : '');
   }), []);

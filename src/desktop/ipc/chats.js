@@ -181,7 +181,7 @@ export default [
   chats('resume', 'chats:resume', {
     params: [chat(), arg('sessionId'), arg('here', null, { default: false })],
     returns: '`{ chatId }`',
-    notes: 'Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead.',
+    notes: 'Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id.',
   }),
   chats('deleteSession', 'sessions:delete', {
     params: [chat(), arg('sessionId')],

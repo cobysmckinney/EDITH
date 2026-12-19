@@ -13,13 +13,14 @@ import { DATA_DIR_LABEL } from "../data-dir.js";
 // desktop: false for commands the desktop app has a control for instead.
 export const COMMANDS = [
   { name: "/help", description: "Browse all commands", help: "Show this help. In the desktop app, opens Help on the commands." },
-  { name: "/new", description: "Start a fresh conversation", help:
-    "Clear local conversation context and return to the Orion splash screen.\n" +
+  { name: "/new", description: "Start fresh with an empty message history", help:
+    "Clear the current message context. Use /task new to keep earlier messages.\n" +
     "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
   { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
     "Show the active task, its objective and its open actions (numbered for\n" +
     "/scope-drop). After an unfinished task (stopped, a limit, an error, open\n" +
-    "actions) your next message continues it; /task new starts a new task instead." },
+    "actions) your next message continues it. Use /task new to start another task.",
+  picker: [{ command: "/task new", description: "Start a new task and keep earlier messages" }] },
   { name: "/continue", description: "Continue the active task", usage: "[message]", help:
     "Continue the active task, finished or not, with its plan and obligations." },
   { name: "/update", desktop: false, description: "Send a follow-up to a running task", usage: "<message>", help:
@@ -33,16 +34,17 @@ export const COMMANDS = [
   { name: "/scope-drop", description: "Stop counting an open action", usage: "<number|all>", help:
     "Remove an open action (its number in /task, or all) from completion scope,\n" +
     "retaining its historical outcome and unknown-effect retry protection." },
-  { name: "/save", description: "Save this conversation", help:
+  { name: "/save", description: "Save and pin these messages", help:
     `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and pin it:\n` +
     "History never removes a pinned conversation to stay within its budget." },
-  { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
+  { name: "/sessions", description: "List or delete saved sessions", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
     "List saved conversations (pinned ones say so) and recovery checkpoints, or\n" +
     "delete a saved record." },
-  { name: "/resume", description: "Continue a saved conversation", usage: "<id> [--here]", help:
-    "Restore idle history without running saved operations. --here explicitly accepts\n" +
-    "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
-    "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
+  { name: "/resume", description: "Reopen saved work", usage: "<id> [--here]", help:
+    "On desktop, reopen saved work with its bot. Saved operations stay idle.\n" +
+    "Use --here to accept a different workspace. The current model and endpoint\n" +
+    "stay unchanged. Check uncertain tool outcomes before continuing. Orion\n" +
+    "restores the tool mode for this session.\n" +
     "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
     "conversation is kept until you delete it, within History's budget (the\n" +
     "oldest conversations not pinned go first; /save pins one).\n" +
@@ -101,12 +103,12 @@ export const COMMANDS = [
     "Skills with passwords or keys, or that tell Orion to skip approvals, are refused.\n" +
     "Afterwards Orion follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
-  { name: "/mode", description: "Asks first, Works on its own or Plans first: how this chat approves changes", usage: "[ask|auto|plan]", help:
+  { name: "/mode", description: "Choose when to ask for approval", usage: "[ask|auto|plan]", help:
     "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
     "changes run without asking. plan (Plans first): read-only. Orion investigates and\n" +
-    "presents a plan; approve it and this chat switches to auto and carries the plan out.\n" +
+    "presents a plan. Approve it and Orion switches to auto to carry out the plan.\n" +
     "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
-    "runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto).\n" +
+    "runs. The default follows CONFIRM_TOOLS (ask when set, else auto).\n" +
     "Saved with the conversation.",
   picker: [
     { command: "/mode ask", description: "Asks first: approve every change" },
@@ -153,8 +155,10 @@ export const COMMANDS = [
     "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
     "unless a task process it started is still running; stop that process first.\n" +
     "An interrupted task is marked interrupted and never re-run automatically.\n" +
-    "/schedule lists, pauses, resumes, runs or removes jobs. In the desktop app,\n" +
-    "/schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs." },
+    "On desktop, /schedule opens Tasks for the selected bot. Use /schedule list\n" +
+    "for task ids. In the terminal the list includes all bots. Pause, resume, run\n" +
+    "or remove a task by id. Removing a bot’s own schedule leaves the bot and\n" +
+    "its other tasks in place." },
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
     `this conversation, today and recent days. Totals are kept in ${DATA_DIR_LABEL}/usage.json.` },
@@ -195,13 +199,12 @@ export const COMMAND_DETAILS = COMMANDS.flatMap(commandDetails);
 // keep catalog order), each subcommand right after its command. Commands the
 // desktop has a control for, and /exit, carry desktop: false; the menu leaves
 // them out, but the composer still knows them as commands.
-const DESKTOP_FIRST = ["/new", "/btw", "/mode", "/skills", "/learn", "/schedule", "/model", "/models", "/usage", "/context",
-  "/stop", "/help", "/docs", "/save", "/sessions", "/resume", "/status", "/thinking", "/activity"];
+const DESKTOP_FIRST = ["/task", "/continue", "/schedule", "/btw", "/mode", "/skills", "/learn", "/model", "/models", "/usage", "/context",
+  "/stop", "/help", "/docs", "/save", "/new", "/sessions", "/resume", "/status", "/thinking", "/activity"];
 const desktopRank = (entry) => { const rank = DESKTOP_FIRST.indexOf(entry.name); return rank < 0 ? DESKTOP_FIRST.length : rank; };
 export const DESKTOP_COMMAND_DETAILS = COMMANDS
-  .map((entry, index) => ({ entry, index }))
-  .sort((a, b) => desktopRank(a.entry) - desktopRank(b.entry) || a.index - b.index)
-  .flatMap(({ entry }) => commandDetails(entry).map((detail) => (entry.desktop === false ? { ...detail, desktop: false } : detail)));
+  .toSorted((a, b) => desktopRank(a) - desktopRank(b))
+  .flatMap(entry => commandDetails(entry).map((detail) => (entry.desktop === false ? { ...detail, desktop: false } : detail)));
 
 function helpEntry(entry) {
   const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);

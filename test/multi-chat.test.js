@@ -401,6 +401,53 @@ test("an unavailable computer blocks just its bot and can be repaired without lo
   assert.equal(requests, 2);
 });
 
+test("typed /resume and History reopen work with its owner and leave the source bot intact", async t => {
+  const bots = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const specialist = name => bots.createBot({ name, mission: "Organize my work.", computer: { ownFolder: true, ownBrowser: true } });
+  const writer = specialist("Writer");
+  const scout = specialist("Scout");
+  let requests = 0;
+  const { manager, first } = await managerWith(async () => { requests++; return final("Done."); }, { bots: botChatDirectory });
+  t.after(async () => {
+    await manager.quitAll({ timeoutMs: 2000 });
+    for (const bot of [writer, scout]) bots.deleteBot(bot.id);
+  });
+  const talk = async (id, text) => {
+    await manager.whenStarted(id);
+    await manager.submit(id, text).done;
+  };
+  await talk(first, "Private work with Orion");
+  const origin = manager.openBot(writer.id).id;
+  await talk(origin, "A first draft");
+  const other = manager.openBot(scout.id).id;
+  await talk(other, "Field notes");
+  const saved = (await manager.close(other)).sessionId;
+  const main = (await manager.close(first)).sessionId;
+  const agent = manager.get(origin).agent;
+  const original = agent.conversation;
+  assert.equal(agent.directory, writer.workspace);
+  await assert.rejects(manager.submitDraft(origin, `/resume ${saved} --other`), /Usage: \/resume/);
+  await manager.submitDraft(origin, `  /RESUME   ${saved}  `);
+  const reopened = manager.activeChatId;
+  await manager.whenStarted(reopened);
+  assert.equal(manager.get(reopened).botId, scout.id);
+  assert.equal(manager.get(reopened).agent.directory, scout.workspace);
+  assert.ok(manager.get(reopened).agent.conversation.some(entry => entry.content === "Field notes"));
+  manager.activate(origin);
+  await manager.submitDraft(origin, `/resume ${main}`);
+  const general = manager.activeChatId;
+  assert.equal(manager.get(general).botId, null);
+  assert.ok(manager.get(general).agent.conversation.some(entry => entry.content === "Private work with Orion"));
+  manager.activate(origin);
+  assert.deepEqual(await manager.resumeInto(origin, main), { chatId: general });
+  await manager.submitDraft(general, `/resume ${agent.recoveryId}`);
+  assert.equal(manager.activeChatId, origin);
+  assert.equal(agent.conversation, original);
+  assert.equal(agent.directory, writer.workspace);
+  assert.equal(requests, 3, "changing bots never replays a request");
+});
+
 test("each bot has one chat: bound to the bot, reported to by its runs, and reopened with its conversation", async () => {
   const botStore = await import("../src/bots.js");
   const { botChatDirectory } = await import("../src/desktop/bots-data.js");

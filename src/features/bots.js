@@ -252,7 +252,7 @@ export default {
   createState: () => ({ botId: null, reviewer: createChatReviewer() }),
   disposeState: (state) => state?.reviewer?.close(),
   onRequestFinished: (event, { state }) => chatTurnFinished(event, state),
-  actions: { bindBotChat },
+  actions: { bindBotChat, currentBotId: state => state?.botId },
   turnNotes: botChatNotes,
   // A bot's chat talks about and changes its bot: its tools stay loaded.
   requiredGroups: (state) => (chatBot(state) ? ["bots"] : []),

@@ -10,11 +10,11 @@ Show this help. In the desktop app, opens Help on the commands.
 
 ## `/new`
 
-Clear local conversation context and return to the Orion splash screen. Saved configuration, AGENTS.md, selected model, and workspace files remain.
+Clear the current message context. Use /task new to keep earlier messages. Saved configuration, AGENTS.md, selected model, and workspace files remain.
 
 ## `/task [new]`
 
-Show the active task, its objective and its open actions (numbered for /scope-drop). After an unfinished task (stopped, a limit, an error, open actions) your next message continues it; /task new starts a new task instead.
+Show the active task, its objective and its open actions (numbered for /scope-drop). After an unfinished task (stopped, a limit, an error, open actions) your next message continues it. Use /task new to start another task.
 
 ## `/continue [message]`
 
@@ -44,7 +44,7 @@ List saved conversations (pinned ones say so) and recovery checkpoints, or delet
 
 ## `/resume <id> [--here]`
 
-Restore idle history without running saved operations. --here explicitly accepts a different workspace; current endpoint/model stay unchanged. Inspect uncertain tool outcomes before continuing. Tool mode is restored for this conversation. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not pinned go first; /save pins one). Set RECOVERY_ENABLED=0 in ~/.orion/config to disable future checkpoints.
+On desktop, reopen saved work with its bot. Saved operations stay idle. Use --here to accept a different workspace. The current model and endpoint stay unchanged. Check uncertain tool outcomes before continuing. Orion restores the tool mode for this session. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not pinned go first; /save pins one). Set RECOVERY_ENABLED=0 in ~/.orion/config to disable future checkpoints.
 
 ## `/settings`
 
@@ -84,7 +84,7 @@ Orion reads the source one document at a time and saves one skill per procedure 
 
 ## `/mode [ask|auto|plan]`
 
-ask (Asks first): every change waits for your approval. auto (Works on its own): changes run without asking. plan (Plans first): read-only. Orion investigates and presents a plan; approve it and this chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
+ask (Asks first): every change waits for your approval. auto (Works on its own): changes run without asking. plan (Plans first): read-only. Orion investigates and presents a plan. Approve it and Orion switches to auto to carry out the plan. In every mode, risky commands and Administrator actions still ask. Works while a task runs. The default follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
 
 ## `/subagents [list|show <name>|path]`
 
@@ -112,7 +112,7 @@ Attach a file to your next message. Text files are included directly, images are
 
 ## `/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]`
 
-Manage scheduled tasks. Ask Orion in plain words to schedule one. Tasks run while Orion is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.orion/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs. In the desktop app, /schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs.
+Manage scheduled tasks. Ask Orion in plain words to schedule one. Tasks run while Orion is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.orion/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. On desktop, /schedule opens Tasks for the selected bot. Use /schedule list for task ids. In the terminal the list includes all bots. Pause, resume, run or remove a task by id. Removing a bot’s own schedule leaves the bot and its other tasks in place.
 
 ## `/usage`
 

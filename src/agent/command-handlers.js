@@ -3,10 +3,11 @@
 // and /attach. The command table in commands.js routes to them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseResume } from "../message-input.js";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
 import { unreadableSessionsText } from "../unreadable-sessions.js";
-import { notifyConversationRestored } from "../features/index.js";
+import { notifyConversationRestored, runFeatureAction } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -23,7 +24,8 @@ import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
-import { deleteBot } from "../bots.js";
+import { updateBot } from "../bots.js";
+import { ownerOf } from "../bot-tasks.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "../machine-policy.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
@@ -68,11 +70,10 @@ export function installCommandHandlers(ctx) {
         const unreadable = unreadableSessionsText(unreadableSessions());
         return display("Sessions", unreadable ? `${unreadable}.\n\n${listing}` : listing);
       }
-      const parts = argument.split(/\s+/);
-      if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
-      const saved = loadSession(parts[0]);
+      const { sessionId, here } = parseResume(argument);
+      const saved = loadSession(sessionId);
       const mismatch = !saved.workspace || !sameFile(saved.workspace, process.cwd());
-      if (mismatch && parts[1] !== "--here") {
+      if (mismatch && !here) {
         throw new Error(`Saved workspace: ${saved.workspace || "unknown"}\nCurrent workspace: ${process.cwd()}\nNothing changed. To explicitly continue in this workspace: /resume ${saved.id} --here`);
       }
       assertRecoveryAvailable(saved, recoveryOwner);
@@ -141,40 +142,49 @@ export function installCommandHandlers(ctx) {
       `The damaged file is kept as ${notice.kept} in ${DATA_DIR_LABEL}.\n\n` : "";
   }
 
-  function scheduleListText() {
+  function scheduleListText(owner) {
     const runner = schedulerRunnerText(schedulerStatus());
     let jobs;
-    try { jobs = readJobs(); }
+    try { jobs = readJobs().filter(job => owner === undefined || (ownerOf(job) === owner && (!isBotJob(job) || job.schedule))); }
     catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
     const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
       : "No scheduled tasks. Ask Orion to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
     return `${scheduleFileText()}${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
-  // A bot is a scheduled job with a notebook, a chat queue and run records
-  // of its own: removing one removes those with it. Either way a run in
-  // progress is stopped.
-  function removeScheduled(id) {
-    return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
+  // Older profiles can have timing on their own instructions. Removing
+  // that timing must never cascade to the profile, notebook or other tasks.
+  function removeScheduled(job) {
+    if (isBotJob(job)) {
+      if (!job.schedule) return `${job.name} already runs on demand. Manage the bot from its profile.`;
+      return `Removed the schedule for ${updateBot(job.id, { schedule: null }).name}. The bot can still run on demand.`;
+    }
+    const removed = removeScheduledJob(job.id, (_, target) => {
+      if (isBotJob(target)) throw new Error("This task became a bot. Review its schedule again.");
+    });
+    return `Removed ${removed.name}.`;
   }
 
-  // A bare /schedule in the desktop opens the Bots page's Upcoming view
-  // (ui.openSchedule); /schedule list prints the jobs with their ids.
+  // In the desktop the selected bot owns this list, including Orion
+  // (null). The standalone terminal can manage tasks across all bots.
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
       if (!argument.trim() && ui.openSchedule) return ui.openSchedule();
-      if (action === "list") return display("Schedule", scheduleListText());
+      const owner = runFeatureAction(ctx.featureStates, "currentBotId") ?? (ui.openSchedule ? null : undefined);
+      if (action === "list") return display("Schedule", scheduleListText(owner));
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
-      if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);
+      const job = findJob(id);
+      if (!job || (owner !== undefined && ownerOf(job) !== owner)) throw new Error("No such task here. Use /schedule list to see task ids.");
+      if (action === "remove") return display("Schedule", removeScheduled(job));
       if (action === "pause") return display("Schedule", `Paused ${setJobEnabled(id, false).name}.`);
       if (action === "resume") return display("Schedule", `Resumed ${setJobEnabled(id, true).name}.`);
       if (action === "run") {
-        const job = queueJobRun(id);
+        const queued = queueJobRun(id);
         const status = schedulerStatus();
         const when = status.blocked ? ` once scheduling is unblocked (${status.reason ?? "scheduler lock could not be checked"})`
           : status.running ? "" : " once a scheduler is running";
-        return display("Schedule", `${job.name} is queued and starts within a minute${when}.${job.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
+        return display("Schedule", `${queued.name} is queued and starts within a minute${when}.${queued.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
       }
       throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
     } catch (err) { return display("Schedule", err.message); }

@@ -40,7 +40,8 @@ const names = (list) => list.map((item) => item.command);
 
 test("the desktop command list has every command, everyday ones first, terminal-only ones marked", () => {
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).sort(), names(COMMAND_DETAILS).sort(), "nothing is lost");
-  assert.equal(DESKTOP_COMMAND_DETAILS[0].command, "/new");
+  assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(0, 4), ["/task", "/task new", "/continue", "/schedule"]);
+  assert.deepEqual(names(commandSuggestions("/task", DESKTOP_COMMAND_DETAILS, false)).slice(0, 2), ["/task", "/task new"]);
   const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
   for (const command of ["/update", "/attach", "/exit"]) assert(marked.includes(command), command);
   // Subcommands follow their command.

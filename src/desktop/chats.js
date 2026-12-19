@@ -18,7 +18,7 @@ import { createModelDone } from "./chats/model-done.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
 import { discardStagedAttachments, MAX_ATTACHMENTS, stageAttachmentsFromPaths } from "../attachments.js";
-import { acceptsAttachments, MAX_TASK_TEXT_CHARS, TASK_BUSY } from "../message-input.js";
+import { acceptsAttachments, MAX_TASK_TEXT_CHARS, parseInput, parseResume, TASK_BUSY } from "../message-input.js";
 import { combineFollowUps } from "./task-update.js";
 
 // The pieces that live in ./chats/ are exported from here too.
@@ -641,6 +641,15 @@ export function createChatManager(options) {
     const board = invitees?.length ? bots.invitedBots(text, chat.botId, invitees) : null;
     if (!attachmentIds.length) {
       if (!text.trim()) throw new Error("Enter a message.");
+      const { command, argument } = parseInput(text.trim());
+      if (command === "/resume") {
+        const { sessionId, here } = parseResume(argument);
+        // Preserve the current bot, work and draft exactly as History does.
+        if (chat.agent.conversation.length || chat.staged.size || chat.heldNotes.length || chat.customTitle) {
+          await openSession(sessionId, { here });
+        } else await resumeInto(chatId, sessionId, { here });
+        return;
+      }
       submit(chatId, text, [], null, board);
       return;
     }
@@ -1144,6 +1153,8 @@ export function createChatManager(options) {
   // { chatId }: the chat that shows it.
   async function resumeInto(chatId, sessionId, { here = false } = {}) {
     const chat = get(chatId);
+    // A specialist always keeps its own role, messages and working folder.
+    if (chat.botId) return { chatId: (await openSession(sessionId, { here })).id };
     checkSessionRequest(sessionId, here);
     const saved = loadSession(sessionId);
     const route = resumeRoute(sessionId, saved, { here, current: chat });
