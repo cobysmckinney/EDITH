@@ -574,10 +574,18 @@ try {
     const computer = async () => {
       await clickBot('.chat-header .manage-bot');
       await clickBot('.bot-sections button:last-child');
-      await until("!!document.querySelector('#bot-computer #bot-own-browser')");
+      await until("!!document.querySelector('#bot-computer')?.offsetWidth");
     };
     const switchBoth = async () => {
+      const choice = "document.getElementById('bot-own-browser').checked";
+      const previous = await js(choice);
       await clickBot('#bot-own-browser');
+      await clickBot('.bot-sections button:nth-child(2)');
+      await until("!!document.querySelector('#new-task')");
+      await clickBot('.bot-sections button:last-child');
+      await until("!!document.querySelector('#bot-computer')?.offsetWidth");
+      assert.equal(await js(choice), !previous, 'visiting Tasks keeps the pending computer change');
+      assert.equal((await js(saved)).computer.ownBrowser, previous, 'switching tabs does not apply it');
       await clickBot('#bot-own-folder');
       await clickBot('#bot-computer .primary-button');
       await until("!!document.querySelector('#bot-computer [role=status]') && !document.querySelector('#bot-computer .primary-button')");
@@ -2553,7 +2561,7 @@ try {
   await until("document.activeElement?.id === 'settings-tab-bots' && !!document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED]')");
   await shot('settings-bots');
   await js("document.querySelector('#settings-current-bot button:last-child').click()");
-  await until("!!document.querySelector('#bot-computer') && document.getElementById('place-back')?.getAttribute('aria-label') === 'Back to Settings'");
+  await until("!!document.querySelector('#bot-computer')?.offsetWidth && document.getElementById('place-back')?.getAttribute('aria-label') === 'Back to Settings'");
   await js("document.getElementById('place-back').click()");
   await until("!!document.querySelector('#settings-panel-bots')");
   const recovery = await js("window.orion.getSettings().then(value => value.recoveryEnabled)");

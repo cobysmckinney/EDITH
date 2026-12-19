@@ -141,9 +141,10 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
       {sections.map(label => <button key={label} type="button" aria-pressed={tab === label.toLowerCase()}
         onClick={() => setTab(label.toLowerCase())}>{label}</button>)}
     </div>
+    {/* Keep each editor and any pending save with this bot across tabs. */}
     <div hidden={tab !== 'profile'}>{profile}</div>
     <div hidden={tab !== 'notebook'}>{notebook}</div>
-    {tab === 'computer' && <Computer bot={bot} onSave={onComputer} />}
+    <div hidden={tab !== 'computer'}><Computer bot={bot} onSave={onComputer} /></div>
     {tab === 'runs' && <ScheduleReports bot={bot} onOpenSession={onOpenSession} />}
     {tab === 'tasks' && <>
       {children}

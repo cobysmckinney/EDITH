@@ -134,11 +134,13 @@ function ComputerOptions({ settings, onChange, disabled }) {
 export function Computer({ bot, onSave }) {
   const primary = bot.id === MAIN_BOT;
   const current = bot.computer ?? { ownFolder: false, ownBrowser: false };
-  const [settings, setSettings] = useState(current);
+  const [draft, setDraft] = useState(null);
+  const settings = draft ?? current;
   const [saved, setSaved] = useState(false);
   const changed = current.ownFolder !== settings.ownFolder || current.ownBrowser !== settings.ownBrowser;
   const { submit: apply, saving, error, setError } = useSubmission(async () => {
     await onSave(bot.id, 'computer', settings);
+    setDraft(null);
     setSaved(true);
   });
   const open = () => window.orion.bots.openFolder(primary ? null : bot.id).catch(problem => setError(problem.message));
@@ -149,7 +151,7 @@ export function Computer({ bot, onSave }) {
     </SettingRow>
     {primary
       ? <SettingRow label="Orion’s browser" description="Specialists with a shared browser profile also use these sign-ins and browsing history." />
-      : <ComputerOptions settings={settings} onChange={next => { setSettings(next); setSaved(false); setError(''); }} disabled={saving} />}
+      : <ComputerOptions settings={settings} onChange={next => { setDraft(next); setSaved(false); setError(''); }} disabled={saving} />}
     <p className="page-note">Scheduled tasks use the same computer as their bot. Bookmarks are shared across bots.</p>
     {bot.folderUnavailable && <p className="page-warning" role="status">
       This folder is unavailable. Put it back or create an empty folder for this bot. Orion won’t move your files or replace a link.
@@ -157,7 +159,7 @@ export function Computer({ bot, onSave }) {
     {(changed || bot.folderUnavailable) && <div>
       <p className="page-note">Saving closes this bot’s tabs and stops its downloads. Existing files stay where they are.</p>
       <div className="row-actions">
-        {changed && <Button variant="text" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</Button>}
+        {changed && <Button variant="text" disabled={saving} onClick={() => { setDraft(null); setError(''); }}>Cancel</Button>}
         <Button variant="primary" disabled={saving} onClick={apply}>{changed ? 'Save computer settings' : 'Create folder'}</Button>
       </div>
     </div>}
