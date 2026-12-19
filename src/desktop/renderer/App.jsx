@@ -175,7 +175,7 @@ export function App() {
   const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sidebarOverlay, solo } = layout;
-  const requests = usePageRequests({ page, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
+  const requests = usePageRequests({ page, report, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
   const { navigate } = requests;
 
   const selectedId = store.selectedChatId;
@@ -207,7 +207,8 @@ export function App() {
   // Keep only the committed draft, without an invitation or dictation preview.
   const prepareRestart = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
-    return saveRestartRestore({ chatId, text: handlers.savedDraft(chatId)?.text });
+    const text = handlers.savedDraft(chatId)?.text ?? '';
+    return saveRestartRestore({ chatId, text });
   }, []);
   const [pendingUpdate, setPendingUpdate] = useState(null);
   const [updateActions] = useState(() => createUpdateActions(api, {

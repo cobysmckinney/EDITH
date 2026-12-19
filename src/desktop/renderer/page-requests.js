@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader, useStableCallback } from './ui.jsx';
 import { orion } from './bots-view.js';
+import { settingsTab } from './settings-tabs.js';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
 const api = window.orion;
@@ -15,7 +16,7 @@ const warningList = value => (Array.isArray(value) ? value.filter(item => typeof
 
 // page: what the window shows (useWorkspaceLayout); openPage shows a page;
 // closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
-export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef }) {
+export function usePageRequests({ page, report, openPage, closeSidebarIfNarrow, storeRef }) {
   const config = useLoader(api.getSettings);
   const appearance = useLoader(api.preferences);
   const zoom = useLoader(api.textSize);
@@ -63,12 +64,24 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     setSettingsSaved(false);
     return readSettings();
   }, [readSettings]);
+  // A request can finish after the user leaves. Name the original section
+  // without recording the field, its value or a service error in Activity.
+  const saveFailed = useStableCallback((tab, edit, error) => {
+    // Writes within a group finish in order. Let a newer edit speak for
+    // these fields only if it replaces all of them. Keys have no preview.
+    const index = pendingSettings.indexOf(edit);
+    if (index >= 0 && pendingSettings.slice(index + 1).some(next =>
+      next.group === edit.group && edit.fields.every(key => Object.hasOwn(next.preview, key)))) return;
+    const label = settingsTab(tab)?.[1];
+    if (page !== 'settings') report(new Error(`A change didn’t save. Try again in Settings${label ? ' → ' + label : ''}.`));
+    else setSettingsError(`${label && tab !== settingsTarget.tab ? label + ' · ' : ''}${error?.message || 'Unable to save this change.'}`);
+  });
   // Overlay edits in submission order until their own replies arrive.
   // A rejected edit then reveals only that field's last saved value.
   const commit = useStableCallback(async (group, values) => {
     const preview = { ...values };
     delete preview.searchKey; // Never keep credentials with the pending edits.
-    const edit = { group, preview };
+    const edit = { group, preview, fields: Object.keys(values) };
     setPendingSettings(pending => [...pending, edit]);
     setSettingsError('');
     try {
@@ -77,7 +90,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
       else config.setData(await api.saveSettings(values));
       setSettingsSaved(true);
       return true;
-    } catch (error) { setSettingsError(error.message); return false; }
+    } catch (error) { saveFailed(settingsTarget.tab, edit, error); return false; }
     finally { setPendingSettings(pending => pending.filter(item => item !== edit)); }
   });
   const saveSettings = useCallback(values => commit('settings', values), [commit]);

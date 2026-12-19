@@ -112,7 +112,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     setPlace(null);
     if (!chatId) return;
     if (chatId !== storeRef.current.selectedChatId) dispatch({ type: 'select', chatId });
-    if (tell) api.chats.activate(chatId).catch(report);
+    if (tell) api.chats.activate(chatId).catch(error => report(error, chatId));
   }, []);
   // Shows a place in the main area, in the place of the one shown, or the
   // chat ('chat'). A place this platform lacks is not opened.

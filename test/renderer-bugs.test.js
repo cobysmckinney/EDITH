@@ -585,6 +585,8 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   // On screen in its own conversation: the entry there is enough.
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: false }), false);
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat" }), false);
+  assert.equal(errorNeedsToast(store, undefined, { page: "chat" }), true, "app problems must be visible");
+  assert.equal(errorNeedsToast({ ...store, selectedChatId: null }, null, { page: "chat" }), true);
   // The side pane has the place of the chat: the conversation is not displayed.
   assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: true }), true);
   // As before: another page, another chat, or a run writing its reply.
@@ -598,7 +600,7 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   // Solo hides the main pane, where the toast is drawn...
   assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
   assert.match(await rendererSource("workspace-layout.js"), /shownRef\.current = \{ page, solo \};/);
-  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, target, shownRef\.current\)\) setShown\(\{ text, kind: 'error' \}\);/);
+  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, chatId, shownRef\.current\)\) setShown\(\{ text, kind: 'error' \}\);/);
   assert.match(app, /const browserSolo = solo;/);
   assert.match(app, /toast && <div className=\{browserSolo \? 'browser-toast-bar' : 'toast'\} role=\{toastKind === 'error' \? 'alert' : 'status'\}>/);
   assert.match(app, /<span>\{toast\}<\/span><CloseButton label="Dismiss" onClick=\{dismissToast\}/);
@@ -678,7 +680,7 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.match(composer, /finishDictation\(base, text, words\)/);
   assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
   const windowStore = await rendererSource("window-store.js");
-  assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
+  assert.ok(windowStore.includes("dispatch({ type: 'error', chatId, text, now: Date.now() });"), "preserve the caller's target");
   // Per-chat actions name their chat.
   const chatActions = await rendererSource("chat-actions.js");
   for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)"]) {

@@ -307,12 +307,15 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(relativeTime(undefined, now), "");
 });
 
-test("renderer errors land in the shown chat, global activity is capped", () => {
+test("renderer errors stay with their bot, app errors stay in bounded Activity", () => {
   let store = twoChats();
   store = localError(store, A, "That did not work", 5);
   assert.equal(store.chats[A].entries.at(-1).role, "ERROR");
-  store = localError(store, null, "No chat yet", 5);
-  assert.equal(store.globalActivity.at(-1).text, "No chat yet");
+  const before = store.chats;
+  store = localError(store, undefined, "Update failed", 5);
+  store = localError(store, "closed", "Reply after closing", 6);
+  assert.equal(store.chats, before);
+  assert.deepEqual(store.globalActivity.map(entry => entry.text), ["Update failed", "Reply after closing"]);
   for (let index = 0; index < 250; index++) store = receiveEvent(store, { type: "activity", text: `x${index}` });
   assert.equal(store.globalActivity.length, 200);
 });

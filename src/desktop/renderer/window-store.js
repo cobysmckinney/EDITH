@@ -92,12 +92,9 @@ export function useSnapshots(store, dispatch) {
   useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
 }
 
-// A problem the window ran into: in the conversation of the chat it is
-// about (chatId; the shown chat by default), and also as a toast when that
-// conversation is not on screen (another tab or chat, or the browser or a
-// document has the whole place) or a run is writing its reply there (the
-// chat's Activity log keeps it; localError). shownRef: { page, solo }, what
-// the window shows (useWorkspaceLayout keeps it current).
+// Bot actions name their own work even after a switch. App errors and
+// failures for closed work go to Activity and a toast (localError), so
+// an update failure can't become a message from an unrelated bot.
 // A problem's toast stays until it is dismissed; a notice (setToast: text
 // size and the like) goes away by itself (toastTimesOut).
 export const toastTimesOut = kind => kind !== 'error';
@@ -107,10 +104,8 @@ export function useProblems(storeRef, dispatch) {
   const setToast = useCallback(text => setShown({ text: String(text ?? ''), kind: 'info' }), []);
   const report = useCallback((error, chatId) => {
     const text = error?.message || String(error);
-    const { selectedChatId, chats } = storeRef.current;
-    const target = chatId && chats[chatId] ? chatId : selectedChatId;
-    dispatch({ type: 'error', chatId: target, text, now: Date.now() });
-    if (errorNeedsToast(storeRef.current, target, shownRef.current)) setShown({ text, kind: 'error' });
+    dispatch({ type: 'error', chatId, text, now: Date.now() });
+    if (errorNeedsToast(storeRef.current, chatId, shownRef.current)) setShown({ text, kind: 'error' });
   }, []);
   const dismissToast = useCallback(() => setShown({ text: '', kind: 'info' }), []);
   useEffect(() => {

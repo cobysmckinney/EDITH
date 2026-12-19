@@ -520,7 +520,7 @@ export function localError(store, chatId, text, now = Date.now()) {
 // pane has the whole place: solo), or a run is writing its reply there
 // (localError keeps it out of the conversation then).
 export function errorNeedsToast(store, chatId, { page, solo = false }) {
-  return solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
+  return !chatId || solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
 }
 
 // The side panel was closed. id: only when it still shows that question.

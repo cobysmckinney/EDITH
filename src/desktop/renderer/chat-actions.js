@@ -41,7 +41,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const restoreUnsent = useCallback((chatId, text, attachments = []) => {
     dispatch({ type: 'restore-unsent', chatId, text, attachments, nonce: Date.now() });
   }, []);
-  const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
+  const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(error => report(error, chatId)); }, []);
   // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
   // byOrion } or null. byOrion: Orion marked it Done (#748).
   const [doneNotice, setDoneNotice] = useState(null);
@@ -68,7 +68,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     setDoneNotice(null);
     if (!notice) return;
     const stillHere = undoShowsChat(notice) ? beginVisit() : null;
-    api.chats.settle(notice.chatId, false).then(() => { if (stillHere?.()) showChat(notice.chatId); }).catch(report);
+    api.chats.settle(notice.chatId, false).then(() => { if (stillHere?.()) showChat(notice.chatId); }).catch(error => report(error, notice.chatId));
   }, []);
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;
@@ -136,13 +136,13 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   // no chat yet: it sets the default and finishes setup.
   const switchModel = useCallback(async (providerId, modelId, chatId) => {
     const target = storeRef.current.setupRequired ? undefined : chatId ?? storeRef.current.selectedChatId ?? undefined;
-    try { setProviders(await api.useModel(providerId, modelId, target)); await finishSetup(); } catch (error) { report(error); }
+    try { setProviders(await api.useModel(providerId, modelId, target)); await finishSetup(); } catch (error) { report(error, chatId); }
   }, []);
   // "Show reasoning in replies": shown at once; main owns the setting (#502)
   // and its reasoning-visible event confirms it, or the box goes back.
   const setReasoningVisible = useCallback((chatId, visible) => {
     dispatch({ type: 'reasoning', chatId, visible });
-    api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
+    api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error, chatId); });
   }, []);
 
   // Orion reuses its current work. Only a specialist has a job id to
