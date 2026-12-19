@@ -36,7 +36,7 @@ const APPROVED_MANIFEST = Object.freeze({
   // Owner decision E (2026-12-12, docs/github-releases-plan.md 6.3): only the
   // address moved, to the runtime's GitHub Release. The bytes, size, SHA-256
   // and install folder are those that were approved.
-  url: 'https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v44.4.5-signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip',
+  url: 'https://github.com/cobysmckinney/orion/releases/download/runtime-electron-v44.4.5-signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip',
   size: 158141617,
   sha256: '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5',
   source: {
@@ -67,7 +67,7 @@ test('only the runtime archive\'s address moved (decision E); everything else is
   // The new address is the runtime's own release in Wingman's repository,
   // named like its install folder, under the archive's own name.
   const { url, version, sha256, archive } = JSON.parse(text);
-  assert.equal(url, `https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v${version}-signed-${sha256.slice(0, 12)}/${archive}`);
+  assert.equal(url, `https://github.com/cobysmckinney/orion/releases/download/runtime-electron-v${version}-signed-${sha256.slice(0, 12)}/${archive}`);
 });
 
 test('the runtime unpacks into the approved folder under Program Files\\Wingman\\electron', () => {

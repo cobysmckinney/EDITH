@@ -126,7 +126,7 @@ The choice is **copies on Pages**, with each one taken from a release asset:
 keep a redirect-only front for `agent.ascii.computer`. That could be the
 existing Caddy host with redirects only, or a CDN redirect rule. It answers
 `/content/source|modules|objects|electron/*` with a 302 to
-`https://github.com/cobysmckinney/EDITH/releases/download/<tag>/<asset>`.
+`https://github.com/cobysmckinney/orion/releases/download/<tag>/<asset>`.
 6.4 follows that: two hops (front → github.com → release-assets) is within
 its 5. The site itself would still be on Pages under another name. This
 keeps a server, which the owner wants retired, so it is the fallback only.
@@ -187,7 +187,7 @@ keeps a server, which the owner wants retired, so it is the fallback only.
   manifest keeps every format-2 field and adds
   `assets: { tag, files: { "<role or path>": "<asset name>" } }`.
 - Files come from
-  `https://github.com/cobysmckinney/EDITH/releases/download/<tag>/<asset>`.
+  `https://github.com/cobysmckinney/orion/releases/download/<tag>/<asset>`.
   The prefix is fixed in `src/update`. The manifest supplies only `tag` and the
   asset names, checked by pattern, so even a validly signed manifest cannot
   send clients to another host. `EDITH_UPDATE_URL` still overrides everything
@@ -473,7 +473,7 @@ does not fetch 255 MB again every night. The repository cache limit is 10 GB.
   client secret;
 - a federated credential on it:
   - issuer `https://token.actions.githubusercontent.com`;
-  - subject `repo:cobysmckinney/EDITH:environment:signing`;
+  - subject `repo:cobysmckinney/orion:environment:signing`;
   - audience `api://AzureADTokenExchange`
 
   ([OIDC in Azure](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure));
@@ -647,10 +647,10 @@ Each is safe alone: nothing changes for installed copies until the cut-over
      forced on: build, Artifact Signing through OIDC, manifest signing (with a
      throwaway key in a `release-test` environment, or the real key with
      nothing published), draft releases, candidate and bridge tests.
-   - `pages.yml` deploys to `https://cobysmckinney.github.io/EDITH/` with the
+   - `pages.yml` deploys to `https://cobysmckinney.github.io/orion/` with the
      `/content/` bridge built from the **current live 6.4.0 manifests**
      (imported into `release-state`).
-   - On a 6.4.0 VM, `EDITH_UPDATE_URL=https://cobysmckinney.github.io/EDITH/content/`
+   - On a 6.4.0 VM, `EDITH_UPDATE_URL=https://cobysmckinney.github.io/orion/content/`
      updates to a dry-run candidate. This proves the 255 MB file, the
      redirects, `irm | iex`, and the action against `.ps1`.
    - Needs the owner's environments, secrets and federated credential.
@@ -685,12 +685,12 @@ Before P3:
 - [ ] Secrets `EDITH_RELEASE_KEY_PEM` and `RELEASE_STATE_DEPLOY_KEY`; deploy
       key added with write access; the `signing` variables (3.6).
 - [ ] Azure: the app registration, the federated credential
-      `repo:cobysmckinney/EDITH:environment:signing`, and the role "Artifact
+      `repo:cobysmckinney/orion:environment:signing`, and the role "Artifact
       Signing Certificate Profile Signer" on `OrionPublic`.
 - [ ] Rulesets for `release-state` and the release tags; immutable releases
       on; Actions pinned-SHA policy.
 - [ ] **On a managed PC:** open
-      `https://github.com/cobysmckinney/EDITH/releases/download/<P1 runtime tag>/electron-v44.4.5-win32-x64.zip`
+      `https://github.com/cobysmckinney/orion/releases/download/<P1 runtime tag>/electron-v44.4.5-win32-x64.zip`
       with `curl.exe -I -L`, and confirm that the redirect to
       **release-assets.githubusercontent.com** is allowed, not only
       objects.githubusercontent.com (7).

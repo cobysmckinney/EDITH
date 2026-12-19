@@ -23,7 +23,7 @@ test('a signed build keeps the archive name in a release of its own, and the man
   const manifest = signedRuntimeManifest(OFFICIAL, { size: 123, sha256: SIGNED_SHA, signedFiles: ['vulkan-1.dll', 'electron.exe'] });
   assert.equal(signedFolder(SIGNED_SHA), 'signed-abababababab');
   assert.equal(manifest.archive, OFFICIAL.archive);
-  assert.equal(manifest.url, `https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v44.4.5-signed-abababababab/${OFFICIAL.archive}`);
+  assert.equal(manifest.url, `https://github.com/cobysmckinney/orion/releases/download/runtime-electron-v44.4.5-signed-abababababab/${OFFICIAL.archive}`);
   // The release scripts/release-assets.js keeps it in has the same tag.
   assert.equal(runtimeReleaseTag(manifest.version, manifest.sha256), runtimeRelease(manifest).tag);
   assert.deepEqual(manifest.signedFiles, ['electron.exe', 'vulkan-1.dll']);

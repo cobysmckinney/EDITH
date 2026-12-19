@@ -51,7 +51,6 @@
   "src/ui-helpers.js": 1,
   "src/ui-roles.js": 1,
   "src/update/elevate.js": 1,
-  "src/update/release-envelope.js": 1,
   "src/update/release.js": 2,
   "src/update/uninstall.js": 14,
   "src/windows-events.js": 3,

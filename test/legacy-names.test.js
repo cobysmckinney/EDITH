@@ -69,7 +69,6 @@ const WHERE = [
   [PREVIOUS_INSTALL.folderMarker, "src/data-dir.js"],
   [KEPT.manifestName, "src/update/release.js"],
   [KEPT.manifestName, "scripts/release-build.js"],
-  [KEPT.releaseRepository, "src/update/release-envelope.js"],
   [KEPT.graphSignInEntropy, "src/graph/token-store.js"],
   [KEPT.graphSignInMarker, "src/graph/token-store.js"],
   [KEPT.installerMark, "site/public/install.mjs"],

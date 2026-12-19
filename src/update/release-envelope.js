@@ -26,7 +26,7 @@ import { signRelease, verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { checkedManifest, manifestJson, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 
 export const ENVELOPE_FORMAT = 3;
-export const RELEASE_REPOSITORY = "cobysmckinney/EDITH";
+export const RELEASE_REPOSITORY = "cobysmckinney/orion";
 // Where the files of every release are downloaded from: fixed here, never
 // taken from a manifest.
 export const RELEASE_ASSET_URL = `https://github.com/${RELEASE_REPOSITORY}/releases/download/`;

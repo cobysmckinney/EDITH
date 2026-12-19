@@ -34,7 +34,7 @@ import { argument, isMain } from "./cli.js";
 
 // Where the files are served now: the address installed copies use.
 export const CONTENT_URL = "https://agent.ascii.computer/content/";
-export const REPOSITORY = "cobysmckinney/EDITH";
+export const REPOSITORY = "cobysmckinney/orion";
 export const WHICH = Object.freeze(["runtime", "model", "both"]);
 
 const SHA256 = /^[0-9a-f]{64}$/;

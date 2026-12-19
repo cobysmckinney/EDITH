@@ -120,7 +120,7 @@ test("both manifests are signed at once, open as copies open them, and carry the
   assert.equal(envelope.releasedAt, formatTwo.releasedAt);
   assert.equal(envelope.expires, formatTwo.expires);
   assert.equal(envelope.assets.tag, "nightly-20261212");
-  assert.match(envelope.source.url, /^https:\/\/github\.com\/cobysmckinney\/EDITH\/releases\/download\/nightly-20261212\/source-[0-9a-f]{64}\.zip$/);
+  assert.match(envelope.source.url, /^https:\/\/github\.com\/cobysmckinney\/orion\/releases\/download\/nightly-20261212\/source-[0-9a-f]{64}\.zip$/);
   assert.match(envelope.modules.builds["win32-x64"].url, /\/releases\/download\/deps-ffffffffffff-r3\/modules-win32-x64-[0-9a-f]{16}\.zip$/);
   const sums = readChecksums(readFileSync(join(release, "SHA256SUMS"), "utf8"));
   assert.deepEqual(Object.keys(sums), ["beta.json", "beta.json.sig", "beta.release.json", sourceAssetName(envelope.source.sha256)]);
@@ -145,7 +145,7 @@ test("the candidate is served in both layouts: copies from 27.1 and 6.4 read it,
   const { release, deps, unsigned } = signedRelease(t);
   const routes = candidateRoutes(release, deps);
   const linux = unsigned.manifest.modules.builds["linux-x64"];
-  assert.deepEqual(routes.get(`/${linux.file}`), { redirect: `https://github.com/cobysmckinney/EDITH/releases/download/${unsigned.assets[linux.file]}` });
+  assert.deepEqual(routes.get(`/${linux.file}`), { redirect: `https://github.com/cobysmckinney/orion/releases/download/${unsigned.assets[linux.file]}` });
   const { base, server } = await serveCandidate(routes);
   t.after(() => server.close());
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/$/);
@@ -187,7 +187,7 @@ function fakeGitHub(releases = new Map()) {
     if (command === "create") releases.set(tag, { id: releases.size + 1, tag, draft: args.includes("--draft"), prerelease: args.includes("--prerelease"), assets: [] });
     if (command === "upload") {
       const release = releases.get(tag);
-      for (const path of args.slice(3).filter((arg) => !arg.startsWith("--") && arg !== "cobysmckinney/EDITH")) {
+      for (const path of args.slice(3).filter((arg) => !arg.startsWith("--") && arg !== "cobysmckinney/orion")) {
         const bytes = readFileSync(path);
         const name = path.split(/[\\/]/).at(-1);
         release.assets = release.assets.filter((asset) => asset.name !== name).concat({ name, size: bytes.length, digest: `sha256:${sha(bytes)}` });

@@ -15,9 +15,6 @@ export const KEPT = /* @__PURE__ */ Object.freeze({
   // Every installed copy rejects a release manifest with another name
   // (src/update/release.js).
   manifestName: "EDITH",
-  // The repository installed copies download releases from
-  // (src/update/release-envelope.js).
-  releaseRepository: "cobysmckinney/EDITH",
   // The entropy of the Microsoft 365 sign-in's DPAPI protection and its
   // marker: another value signs every user out (src/graph/token-store.js).
   graphSignInEntropy: "EDITH Microsoft Graph sign-in v1",
