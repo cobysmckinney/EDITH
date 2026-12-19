@@ -3,25 +3,16 @@
 // read-only access, budgets, approvals labelled with the subagent, the
 // host's record of changes, source-checked findings, parallel runs and
 // cancellation.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 import { recordingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
-const originalCwd = process.cwd();
+const { root: fixture, workspace } = agentFixture("subagents");
 // Every action of the task: its own and its subagents' records.
 const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR, SUBAGENTS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -35,17 +26,10 @@ const { buildReport, readSources } = await import("../src/subagents/report.js");
 const { resolveSubagentModel, subagentDefinitions } = await import("../src/agent/subagents.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 mkdirSync(SUBAGENTS_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
   removeTree(SUBAGENTS_DIR);
   mkdirSync(SUBAGENTS_DIR, { recursive: true });
-});
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
 });
 
 function mockUi({ approve = true } = {}) {

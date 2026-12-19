@@ -18,12 +18,12 @@ import { removeTreeSync } from "../../src/core/remove-tree.js";
 export const CLEANUP_RETRIES = Object.freeze({ maxRetries: 10, retryDelay: 200 });
 
 // Use the same offline provider whether the test reads the environment or config.
-const modelEnv = {
+export const modelEnv = Object.freeze({
   API_URL: "https://fixture.invalid/v1",
   API_KEY: "fixture-not-a-secret",
   MODEL: "fixture",
   TOOL_MODE: "native",
-};
+});
 export const baseConfig = Object.entries(modelEnv).map(([key, value]) => `${key}=${value}\n`).join("");
 
 export function agentFixture(name) {
@@ -47,7 +47,7 @@ export function temporaryFolder(prefix, t) {
 }
 
 // name: a short label for the folder (orion-<name>-XXXXXX).
-// workspace: also make <root>/workspace and change to it.
+// workspace: true changes to <root>/workspace, "home" to <home>/workspace.
 // env: more variables to set, restored afterwards with the rest.
 // Returns { root, home, workspace, quitAfter(agent), teardown(fn) }.
 export function fixtureHome(name, { workspace = false, env = {} } = {}) {
@@ -60,7 +60,7 @@ export function fixtureHome(name, { workspace = false, env = {} } = {}) {
   // analysis cache under AppData\Local; when that folder is missing it writes
   // the cache relative to the current folder instead (e.g. src/Microsoft).
   if (process.platform === "win32") mkdirSync(join(home, "AppData", "Local"), { recursive: true });
-  const workspacePath = workspace ? join(root, "workspace") : null;
+  const workspacePath = workspace ? join(workspace === "home" ? home : root, "workspace") : null;
   if (workspacePath) mkdirSync(workspacePath);
   // An inherited data-folder override would take priority over this home.
   delete process.env.ORION_HOME;

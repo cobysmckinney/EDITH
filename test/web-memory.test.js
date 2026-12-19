@@ -8,16 +8,14 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, basename, dirname } from "node:path";
 import { createServer } from "node:http";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { home } = fixtureHome("web-memory");
 const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody, pagePassages } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
-test.after(() => removeTreeSync(home, { maxRetries: 5 }));
-
 const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
 function withFetch(handler, run) {

@@ -1,28 +1,20 @@
 // A chat's working folder: chosen by the user, used by that chat's tools,
 // shell, approvals and model context, saved with the open-chat list and the
 // conversation. Without one a chat works where Orion was started, as before.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-chat-directory-")));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
+const { root: fixture, workspace } = agentFixture("chat-directory");
 const folderA = join(fixture, "project-a");
 const folderB = join(fixture, "project-b");
-for (const directory of [home, workspace, folderA, folderB]) mkdirSync(directory);
+for (const directory of [folderA, folderB]) mkdirSync(directory);
 writeFileSync(join(workspace, "note.txt"), "from the default workspace");
 writeFileSync(join(folderA, "note.txt"), "from project a");
 writeFileSync(join(folderB, "note.txt"), "from project b");
 writeFileSync(join(folderA, "AGENTS.md"), "Project A guidance: answer in haiku.");
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -35,14 +27,8 @@ const { serializeSession } = await import("../src/sessions.js");
 const { createFeatureStates, disposeFeatureStates, notifyWorkspaceChanged } = await import("../src/features/index.js");
 const { runShellInSession } = await import("../src/features/shell-session.js");
 mkdirSync(CONFIG_DIR);
-const config = () => writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
+const config = () => writeFileSync(CONFIG_PATH, baseConfig);
 beforeEach(() => { config(); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
 
 const call = (name, args, id = "call-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");

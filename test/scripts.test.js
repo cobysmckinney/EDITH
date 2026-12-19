@@ -4,20 +4,15 @@
 // powershell.exe children keep their normal environment.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-scripts-")));
-const home = join(fixture, "home");
+const { root: fixture, home, teardown } = fixtureHome("scripts");
 const workspace = join(fixture, "workspace");
-mkdirSync(home, { recursive: true });
 mkdirSync(workspace, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const scripts = await import("../src/scripts.js");
 const feature = (await import("../src/features/scripts.js")).default;
 const features = await import("../src/features/index.js");
@@ -31,7 +26,6 @@ const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 // The PowerShell saved scripts run in on this machine (PowerShell 7 when it is installed).
 const CORE_HOST = scriptHost().edition === "core";
@@ -46,11 +40,8 @@ function withHost(host, run) {
 const states = features.createFeatureStates("agent-scripts-test");
 const handlers = features.bindFeatureHandlers(states, "agent-scripts-test");
 
-after(async () => {
-  await features.disposeFeatureStates(states);
-  disposeScriptCheck();
-  removeTree(fixture);
-});
+teardown(disposeScriptCheck);
+teardown(() => features.disposeFeatureStates(states));
 
 const PARAM_SCRIPT = [
   "[CmdletBinding()]",

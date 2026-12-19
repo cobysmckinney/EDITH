@@ -3,21 +3,16 @@
 // refusing files is portable; cases that need PowerShell's parser run on
 // Windows only. ~/.edith points at a temp home for the imports, as in
 // scripts.test.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-script-import-")));
-const home = join(fixture, "home");
+const { root: fixture, teardown } = fixtureHome("script-import");
 const folder = join(fixture, "my scripts");
-mkdirSync(home, { recursive: true });
 mkdirSync(folder, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const scripts = await import("../src/scripts.js");
 const feature = (await import("../src/features/scripts.js")).default;
 const features = await import("../src/features/index.js");
@@ -30,7 +25,6 @@ const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 // The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
 // elsewhere its approval text is declared here, as src/features/index.js does there.
 declareApprovalFormats(feature.definitions);
@@ -38,11 +32,8 @@ declareApprovalFormats(feature.definitions);
 const states = features.createFeatureStates("agent-script-import-test");
 const handlers = features.bindFeatureHandlers(states, "agent-script-import-test");
 
-after(async () => {
-  await features.disposeFeatureStates(states);
-  disposeScriptCheck();
-  removeTree(fixture);
-});
+teardown(disposeScriptCheck);
+teardown(() => features.disposeFeatureStates(states));
 
 // A script with its own help, so saving adds nothing: the saved text must be
 // the file's text exactly. It holds characters outside ASCII and both a

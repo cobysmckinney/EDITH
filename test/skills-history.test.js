@@ -1,17 +1,13 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { removeTreeSync } from "../src/core/remove-tree.js";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
-const fixture = mkdtempSync(join(tmpdir(), "edith-skills-history-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("skills-history");
 
 const { CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { saveLearnedSkill, readSkillFile, undoSkillChange, restoreSkillVersion, skillHistory, historyVersions, archiveSkill,
@@ -23,11 +19,6 @@ const { learningView, unarchiveFromDesktop } = await import("../src/desktop/lear
 beforeEach(() => {
   removeTreeSync(CONFIG_DIR);
   mkdirSync(SKILLS_DIR, { recursive: true });
-});
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTreeSync(fixture);
 });
 
 const skill = (steps, name = "demo") => ({ name, description: "A demonstration procedure.", steps });

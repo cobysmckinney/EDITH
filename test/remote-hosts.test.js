@@ -4,27 +4,22 @@
 // ssh argument construction, host facts and the ENVIRONMENT context block.
 // Real remoting against localhost runs only when Test-WSMan localhost works;
 // this suite never enables or configures WinRM.
-import test, { after, mock } from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
+const { root, home, teardown } = fixtureHome("remote-hosts");
 // Folders of the host facts tests that name them under fixture, apart from
 // the other tests' facts folders.
 const fixture = join(root, "facts-records");
 mkdirSync(fixture, { recursive: true });
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const { CONFIG_DIR } = await import("../src/constants.js");
 const hosts = await import("../src/hosts.js");
 const credentials = await import("../src/credentials.js");
@@ -47,14 +42,10 @@ const health = await import("../src/health.js");
 // The PowerShell Orion itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
 const { remotePowerShellBody } = await import("../src/powershell-json.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 const sessions = [];
-after(async () => {
-  await Promise.allSettled(sessions.map((session) => session.dispose()));
-  disposeScriptCheck();
-  removeTree(root);
-});
+teardown(disposeScriptCheck);
+teardown(() => Promise.allSettled(sessions.map((session) => session.dispose())));
 
 const winHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, ...extra });
 const sshHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, transport: "ssh", ...extra });

@@ -1,19 +1,11 @@
-import test, { after, beforeEach, mock } from "node:test";
+import test, { beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = fs.mkdtempSync(join(tmpdir(), "edith-sessions-validation-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-fs.mkdirSync(home); fs.mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+const { root: fixture, workspace } = fixtureHome("sessions-validation", { workspace: true });
 Object.assign(process.env, { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture-current", TOOL_MODE: "native" });
 const { CONFIG_DIR, CONFIG_PATH, SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
 const sessions = await import("../src/sessions.js");
@@ -28,12 +20,6 @@ function config(extra = "") { fs.writeFileSync(CONFIG_PATH, configText + extra);
 beforeEach(() => {
   removeTree(SESSION_DIR);
   config(); process.env.TOOL_MODE = "native";
-});
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
 });
 function state(messages = [{ role: "user", content: "fixture task" }]) { return { messages, model: "saved-model", toolMode: "native" }; }
 function callMessage(...ids) {

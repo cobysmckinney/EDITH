@@ -3,23 +3,16 @@
 // show_artifact tools and their rules, a workbook from write_document
 // becoming an artifact, and what the desktop's conversation makes of one. The panel's page
 // and PDF printing are exercised in the real app by test/desktop-smoke.js.
-import test, { after } from "node:test";
-import { removeTree } from "./helpers/fixture-home.js";
+import test from "node:test";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { EventEmitter } from "node:events";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-artifacts-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
+const { home: fixture } = fixtureHome("artifacts");
 
 const { ARTIFACTS_DIR } = await import("../src/constants.js");
 const { requireArtifactFile, saveArtifactCopy } = await import("../src/desktop/artifact-files.js");

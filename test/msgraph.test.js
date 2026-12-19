@@ -4,30 +4,21 @@
 // renewal, the encrypted token store (real DPAPI on Windows), request
 // building and result shaping against a stand-in Graph, and approval through
 // the real dispatcher. Nothing here contacts Microsoft.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsSystemTool } from "../src/windows-system.js";
-import { removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 import { recordingUi } from "./helpers/agent-ui.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
-const home = join(root, "home");
-const workspace = join(root, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root, workspace } = agentFixture("msgraph");
 for (const key of ["GRAPH_CLIENT_ID", "GRAPH_CLOUD", "GRAPH_TENANT"]) delete process.env[key];
 
 const { CONFIG_DIR, CONFIG_PATH, ATTACHMENTS_DIR } = await import("../src/constants.js");
@@ -55,14 +46,7 @@ const { availableToSubagents, subagentDefinitions } = await import("../src/agent
 const { finishReply } = await import("../src/api.js");
 const { final } = await import("./helpers/model-replies.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
-
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(root);
-});
+writeFileSync(CONFIG_PATH, baseConfig);
 
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
 const idToken = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;

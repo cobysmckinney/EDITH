@@ -4,19 +4,12 @@
 // tested with runs through it here, together with the commands those tables
 // judged differently; each such case says what was decided. Nothing reaches
 // a remote host and no command runs: commands are only parsed.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-read-only-commands-"));
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { teardown } = fixtureHome("read-only-commands");
 const readOnly = await import("../src/read-only-commands.js");
 const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = readOnly;
 const { disposeScriptCheck } = await import("../src/script-check.js");
@@ -24,12 +17,7 @@ const health = await import("../src/health.js");
 const remote = await import("../src/remote.js");
 const changes = await import("../src/changes.js");
 const hosts = await import("../src/hosts.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-
-after(() => {
-  disposeScriptCheck();
-  removeTree(root);
-});
+teardown(disposeScriptCheck);
 
 // An argument as PowerShell's parser reports it: "-x" is a parameter, "@x" a
 // splat, a variable, an expression or an array is not a constant.

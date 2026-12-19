@@ -3,25 +3,15 @@
 // requests in words, and the context window saved per provider and model.
 // Every key here is a made-up fixture; no request leaves this process
 // (fetch is stubbed, or the model client is injected).
-import test, { after, afterEach, beforeEach } from "node:test";
+import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, baseConfig, modelEnv as FIXTURE_ENV } from "./helpers/fixture-home.js";
 import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-provider-setup-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
+const { root: fixture, workspace } = agentFixture("provider-setup");
 const originalFetch = globalThis.fetch;
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-const FIXTURE_ENV = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" };
-Object.assign(process.env, FIXTURE_ENV);
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { executeLlmCall, finishReply } = await import("../src/api.js");
@@ -38,19 +28,12 @@ const { createAgent } = await import("../src/agent.js");
 const { isWarningActivity } = await import("../src/terminal-ui-shared.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
   rmSync(PROVIDERS_PATH, { force: true });
   Object.assign(process.env, FIXTURE_ENV);
 });
 afterEach(() => { globalThis.fetch = originalFetch; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
 
 const listingCall = (id = "probe-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name: "list_files", arguments: JSON.stringify({ path: "." }) } }] }, "tool_calls");

@@ -2,25 +2,20 @@
 // are unavailable, alternate data stream names, the chat's folder in searches,
 // what a search skipped, the guidance file of a chosen folder, and attachment
 // names.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync } from "node:fs";
+import fs, {
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync,
+  linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome, baseConfig, modelEnv, removeTree } from "./helpers/fixture-home.js";
 
 // Isolate the home folder and the start directory before any module reads them.
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-tools-")));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(home, "workspace");
-mkdirSync(workspace, { recursive: true });
-const settings = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" };
-Object.assign(process.env, { HOME: home, USERPROFILE: home }, settings);
-process.chdir(workspace);
+const { root: fixture, workspace } = fixtureHome("file-tools", { workspace: "home", env: modelEnv });
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const { atomicWriteFile } = await import("../src/file-writes.js");
@@ -37,15 +32,8 @@ const { storeAttachmentFromPath, storeAttachmentFromBytes, describeAttachments }
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const writeSettings = () => writeFileSync(CONFIG_PATH, Object.entries(settings).map(([key, value]) => `${key}=${value}\n`).join(""));
+const writeSettings = () => writeFileSync(CONFIG_PATH, baseConfig);
 writeSettings();
-
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
 
 const windows = process.platform === "win32";
 let folderCount = 0;

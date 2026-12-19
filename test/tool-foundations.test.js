@@ -1,28 +1,17 @@
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync,
+  mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync,
   symlinkSync, linkSync, lstatSync, statSync, chmodSync, existsSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, basename, parse } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Import path constants only after isolating both home and workspace. No actual
 // Orion configuration, extension, provider, or PowerShell process is accessed.
-const fixture = mkdtempSync(join(tmpdir(), "edith-tool-foundations-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home);
-mkdirSync(workspace);
-const oldCwd = process.cwd();
-const oldHome = process.env.HOME;
-const oldProfile = process.env.USERPROFILE;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.chdir(workspace);
+const { root: fixture, home, workspace } = fixtureHome("tool-foundations", { workspace: true });
 const constants = await import("../src/constants.js");
 // The guidance file of the directory the tests run in.
 const AGENTS_PATH = join(process.cwd(), constants.AGENTS_FILENAME);
@@ -48,13 +37,6 @@ writeFileSync(constants.CONFIG_PATH, "fixture-secret-only");
 writeFileSync(constants.LEGACY_NOTES_PATH, "fixture-secret-only");
 writeFileSync(AGENTS_PATH, "fixture guidance");
 for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) mkdirSync(directory);
-
-after(() => {
-  process.chdir(oldCwd);
-  if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
-  if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
-  removeTree(fixture);
-});
 
 function file(name, content = "before\n") {
   const path = join(workspace, name);
@@ -589,7 +571,6 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
-
 for (const during of ["unlock", "edit", "cancel"]) {
   test(`edit_file retries a busy file with its original revision and signal: ${during}`, async (t) => {
     const path = file("retry-edit-" + during + ".txt", "draft note");
@@ -684,7 +665,6 @@ test("mocked ownership/rename failures leave originals and no temporary files", 
     } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   }
 });
-
 
 test("read_file preserves paging terminators and mixed-EOL exact edit round-trips", () => {
   const path = file("mixed-eol.txt", "one\r\ntwo\nthree\r\n");
