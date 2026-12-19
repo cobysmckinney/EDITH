@@ -90,6 +90,6 @@ export default [
     params: [bot, arg('name', v.string()), arg('text', v.string()), arg('version', v.integer())],
     invalid: 'Invalid skill edit.',
     returns: '`{ action, name, version, previousVersion }`',
-    notes: 'Saves the edited Markdown as the skill\'s next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',
+    notes: 'Saves the edited Markdown as the skill\'s next version (Versions and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',
   }),
 ];

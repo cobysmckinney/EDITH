@@ -153,7 +153,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
   // A run on the welcome brief or a clicked notification: the bot's chat, or
-  // the task's run, or else the task on the Bots page.
+  // the task's report, or the task in Orion's schedule.
   const openRun = useCallback(({ bot, jobId, session }) => {
     if (bot) return openBot(jobId);
     if (session) return resume(session);

@@ -29,7 +29,7 @@ import { CONFIG_DIR, CONFIG_PATH, USAGE_PATH, SESSION_DIR, PROVIDERS_PATH } from
 import { botLooks } from "./renderer/bot-appearance.js";
 
 export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
-// The choices Settings, Bots and tasks offers for automatic Done, in days.
+// The choices Settings, Behavior offers for automatic Done, in days.
 export const AUTO_DONE_CHOICES = Object.freeze([0, 1, 3, 7, 14, 30]);
 export const DEFAULT_AUTO_DONE_DAYS = 7;
 // Theme in Settings, General, Appearance; "system" follows the computer.

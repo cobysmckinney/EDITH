@@ -383,7 +383,7 @@ const attention = createAttentionNotifier({
 // The window's own preferences (./preferences.js): automatic Done and
 // whether usage figures show.
 const preferences = createPreferences();
-// How often idle chats are checked for automatic Done (Settings, Bots and tasks).
+// How often idle chats are checked for automatic Done (Settings, Behavior).
 const AUTO_DONE_CHECK_MS = 60 * 60 * 1000;
 let autoDoneTimer = null;
 

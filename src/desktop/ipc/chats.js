@@ -23,28 +23,28 @@ export default [
     returns: '`ChatSummary`',
     notes: 'Sets a custom title (kept across restarts).',
   }),
-  // Done: marks a chat's work complete and moves it to History (true), or brings it back to Chats
+  // Done: marks a chat's work complete (true), or brings it back to Chats
   // (false).
   chats('settle', 'chats:settle', {
     params: [chat(), arg('settled', v.boolean(), { default: true })],
     invalid: 'Invalid settle request.',
     returns: '`{ settled, activeChatId }`',
-    notes: 'Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen.',
+    notes: 'Marks the work Done or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen.',
   }),
-  // Whether the chat on screen is in view (false while a page such as Settings or History covers
+  // Whether the chat on screen is in view (false while a page such as Settings or Usage covers
   // it): leaving it may let Orion mark it Done.
   chats('inView', 'chats:in-view', {
     params: [arg('showing', v.boolean())],
     invalid: 'Invalid view state.',
     returns: '`showing`',
-    notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion).',
+    notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or Usage (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion).',
   }),
   // Delete in the chat's menu, once the user has confirmed: closes the chat and deletes its
   // conversation.
   chats('delete', 'chats:delete', {
     params: [chat()],
     returns: '`{ deleted, activeChatId }`',
-    notes: 'Delete in the chat\'s menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History\'s Delete does). The active chat is replaced by a new chat first. Rejects for a bot\'s chat or while the chat works; rejects after closing when a record could not be deleted.',
+    notes: 'Delete in the chat\'s menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation. The active chat is replaced by a new chat first. Rejects for a bot\'s chat or while the chat works; rejects after closing when a record could not be deleted.',
   }),
   chats('activate', 'chats:activate', {
     params: [chat()],
@@ -164,12 +164,12 @@ export default [
     returns: '`boolean`',
     notes: '',
   }),
-  // Keep: History never removes this chat's conversation (true), or may again (false).
+  // Keep: protect this conversation from automatic pruning (true), or may again (false).
   chats('keep', 'chats:keep', {
     params: [chat(), arg('kept', v.boolean())],
     invalid: 'Invalid keep request.',
     returns: '`ChatSummary`',
-    notes: 'Pin (in the chat\'s menu): `true` exempts the chat\'s conversation from History\'s budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task\'s next checkpoint carries it. Rejects for a chat with no conversation.',
+    notes: 'Pin (in the chat\'s menu): `true` exempts the chat\'s conversation from the conversation storage limit, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task\'s next checkpoint carries it. Rejects for a chat with no conversation.',
   }),
   chats('resume', 'chats:resume', {
     params: [chat(), arg('sessionId'), arg('here', null, { default: false })],

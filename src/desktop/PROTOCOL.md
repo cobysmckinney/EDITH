@@ -40,9 +40,9 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Orion is configured. Up to 24 general sessions can be open, plus one for each specialist. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint, quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen. |
-| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion). |
-| `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen. |
+| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or Usage (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion). |
+| `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation. The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
@@ -62,7 +62,7 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
+| `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from the conversation storage limit, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
@@ -83,7 +83,7 @@ specialist's task has a `botId`, and its reports and notifications lead to
 that bot. A `bots.action` of `profile` changes the name and instructions.
 Existing task restrictions survive profile and schedule edits. A `timing` action changes only the original mission's schedule
 (text, or null to stop scheduling it). Removing a profile stops and removes
-its own tasks, leaving saved conversations in History. The desktop sends
+its own tasks, retaining saved conversation records. The desktop sends
 `remove` with `{ tasks, taskIds, clearBrowser }` after review. The count
 and list include the bot’s id for a scheduled mission. Main compares the
 list before closing, before clearing and under the schedule lock. A change
@@ -137,11 +137,7 @@ reaches the chat the same way, open or closed; its report is one line saying
 what happened. Only when that record cannot be written is the outcome kept in
 memory for a chat that is open then.
 
-`sessions()` and the `sessions` event leave out a bot's conversation and the
-sessions of its runs while the bot exists; `openSession`/`resume` still open
-them by id (the Bots page's recent runs do).
-
-History (`window.orion`, all on History's rows, so never a bot's):
+Conversation storage and window preferences (`window.orion`)
 
 <!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
@@ -184,7 +180,7 @@ schedule, prompt }`, checked as on creation; a health check
 takes `{ name, schedule }`; the id, run count and runs stay, and an
 unchanged schedule keeps the next run), `seen` (the row was expanded: its
 runs are no longer new) and `make-bot` (the task becomes a bot with the same
-id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
+id, runs and saved reports. The view has `bot` with
 its id). Health checks cannot become bots. The `schedule()` and bots views
 also have `background`: `{ supported, enabled, running, current?,
 switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
@@ -204,10 +200,9 @@ welcome brief counts them).
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
 sessionId }`: the renderer opens that bot's chat (`botId`), else that
-task's run (`sessionId`), else that task on the Bots page (`jobId`), else the
-Bots page's Upcoming view.
+task’s report (`sessionId`), else that task (`jobId`) or Orion’s schedule.
 
-Global (not per chat) on `window.orion`: `sessions()`, `getSettings()`,
+Global (not per chat) on `window.orion`: `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
@@ -732,7 +727,7 @@ batched per chat). Events without `chatId` are global.
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
                   settledByModel, // Orion marked it Done (see Done by Orion)
-                  kept,         // pinned: first in Chats, never removed from History
+                  kept,         // pinned and exempt from automatic conversation pruning
                   background,   // true while another Orion process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
@@ -752,13 +747,13 @@ batched per chat). Events without `chatId` are global.
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
-  `conversationId` links loaded work to its History group even with recovery disabled.
+  `conversationId` links saves and checkpoints for the same conversation.
   `createdAt` and `lastActivity` (ms since the epoch) are saved with the
   open-chat list, so the order of the chats and their ages survive a restart.
-  Renaming a chat names its conversation too: History lists it under that name
-  after the chat closes and after a restart. See Telling the user for the taskbar
+  Renaming a chat also updates the saved conversation title. See Telling the user for the taskbar
   flash and notifications.
-- `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
+- `transfer-closing` tells the window to show that closing will wait for the
+  current setup transfer to finish.
 - `dictation-stop` is sent when the user closes the window to the tray.
   The composer releases the microphone and discards unfinished dictation.
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
@@ -817,9 +812,8 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 4, 1-16;
-  Settings, Bots and tasks). Submitting past it is refused with a message that says
-  so and names Settings, Bots and tasks.
+- Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 8, range 1–16).
+  When the limit is reached the message points to Settings, Behavior, Concurrent tasks.
 - The clipboard tools use Electron's clipboard in this process
   (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing
@@ -923,7 +917,7 @@ share its skills, memories, version history, suggestions and usage counts.
 | `archive(botId, name)` / `unarchive(botId, name)` | `{ action, name }` | Moves to or from `.archive` in this bot's skills folder; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
 | `decide(botId, suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
 | `source(botId, name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
-| `edit(botId, name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+| `edit(botId, name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (Versions and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
 <!-- END GENERATED ipc -->
 
 A suggestion in `view(botId).suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
