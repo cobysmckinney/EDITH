@@ -237,6 +237,37 @@ test("a one-prompt machine setup uses the release in Program Files and avoids du
 });
 
 for (const host of everyPowerShell()) {
+test("uninstall only unregisters this installed launcher after removal (" + host.image + ")", windowsOnly, () => {
+  const script = adminRemovalScript([], 4321, { detectionRoot: "C:\\Program Files\\Wingman\\app" });
+  // Isolate the exact check from the uninstaller, replacing both registry
+  // cmdlets with test helpers before PowerShell sees the program.
+  const cleanup = script.match(/^if \(\$detectionMain -ieq [\s\S]*?^\}/m)?.[0];
+  assert.ok(cleanup);
+  const fixture = cleanup.replaceAll("Get-ItemProperty", "Read-TestStartup").replaceAll("Remove-ItemProperty", "Remove-TestStartup");
+  const result = runText(host, [
+    "$ErrorActionPreference = 'Stop'",
+    "function Test-Path { $exists }",
+    "function Read-TestStartup { @{ 'Orion scheduler' = $value } }",
+    "function Remove-TestStartup { Write-Host $case }",
+    "function Check-Registration {",
+    fixture,
+    "}",
+    "foreach ($installParent in @('C:\\Program Files\\Wingman', 'C:\\Apps\\Wingman')) {",
+    "  $detectionMain = Join-Path $installParent 'app\\src\\main.js'",
+    "  $run = Join-Path $installParent 'electron\\pinned\\electron.exe'",
+    "  $argsText = (@($run, $detectionMain) | ForEach-Object { if ($_ -match '\\s') { '\"' + $_ + '\"' } else { $_ } }) -join ' '",
+    "  $command = $argsText + ' desktop --hidden'",
+    "  $case = 'still installed'; $exists = $true; $value = $command; Check-Registration",
+    "  $case = 'removed ' + $installParent; $exists = $false; Check-Registration",
+    "  $case = 'different executable'; $value = $command.Replace('electron.exe', 'other.exe'); Check-Registration",
+    "  $case = 'different copy'; $value = $command.Replace('app\\src', 'other\\src'); Check-Registration",
+    "  $case = 'different arguments'; $value = $command + ' --custom'; Check-Registration",
+    "}",
+  ].join("\r\n"));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["removed C:\\Program Files\\Wingman", "removed C:\\Apps\\Wingman"]);
+});
+
 test(`shared launcher setup checks the runtime and registers only the installed copy (${host.image})`, windowsOnly, () => {
   const setup = setupPs1.match(/^function Set-OrionSignIn \{[\s\S]*?^function Install-SharedLaunchers \{[\s\S]*?^\}/m)?.[0];
   assert.ok(setup);
