@@ -203,8 +203,8 @@ try {
     const calls = {
       overview: () => api.overview(), providers: () => api.providers(), providerModels: () => api.providerModels('default'),
       routing: () => api.chats.routing(chatId), context: () => api.chats.context(chatId), chatUsage: () => api.chats.usage(chatId),
-      bots: () => api.bots.view(), memories: () => api.memories(), schedule: () => api.schedule(), skills: () => api.skills(),
-      learning: () => api.learning.view(), tour: () => api.tour.status(), updates: () => api.updates.status(),
+      bots: () => api.bots.view(), memories: () => api.memories(null), schedule: () => api.schedule(), skills: () => api.skills(null),
+      learning: () => api.learning.view(null), tour: () => api.tour.status(), updates: () => api.updates.status(),
       settings: () => api.getSettings(), permissions: () => api.permissions(), subagents: () => api.subagents.view(),
       'usage-24h': () => api.usageReport('24h'), 'usage-7d': () => api.usageReport('7d'),
       'usage-30d': () => api.usageReport('30d'), 'usage-90d': () => api.usageReport('90d'),
