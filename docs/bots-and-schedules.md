@@ -6,7 +6,7 @@
 
 1. Choose **New bot** (Ctrl+N). Start with the blank Custom profile or pick Inbox, Writing, Research or Briefing. While this editor is open, switching templates keeps the name, instructions and face you tried for each one.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
-3. Pick a shape and color. Select the face to preview its expressions.
+3. Pick a shape and color. Orion suggests a face that’s easy to tell apart from your other bots. Reusing a template also suggests a name with a free @handle, such as **Research 2**. Select the face to preview its expressions.
 4. Check **Local computer** if you want to share Orion's folder or browser. Choose **Create bot** to start messaging. A bot can work entirely on demand.
 
 **Briefing** includes a separate **Daily brief** task. Choose a local time (8 AM by default), or switch it off to ask for a brief on demand. It summarizes your connected sources and reports gaps. Change, pause or remove it later in **Tasks**.

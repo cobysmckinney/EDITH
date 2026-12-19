@@ -250,7 +250,7 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
           <Button small icon="settings" iconSize={16} onClick={() => navigate('settings')}>Settings</Button>
         </div>}
       </AvatarEditor>
-      : <BotEditor entry={entry} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
+      : <BotEditor entry={entry} profiles={profiles} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
           onDuplicate={() => onEdit(target, 'duplicate')} onRemove={() => setRemoving(target)} />;
     if (target === 'new' || ['duplicate', 'appearance'].includes(section)) return form;
     return <BotDetails bot={profile} section={section} profile={form} onComputer={act} onEditTask={editTask} onAction={quietAct}

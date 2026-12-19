@@ -9,7 +9,7 @@ import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
 import { DEFAULT_WHEN, canBecomeBot, describeSchedule, isHealthJob, scheduleFrom } from './schedule-view.js';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
-import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm } from './bot-editor.js';
+import { DEFAULT_MISSION, briefingTask, editorForm, starterProfiles } from './bot-editor.js';
 
 function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   return <Field label="Approval mode for unattended runs" hint={UNATTENDED_MODE_NOTES[value]}>
@@ -19,7 +19,7 @@ function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   </Field>;
 }
 
-function Starters({ form, onChoose }) {
+function Starters({ starters, form, onChoose }) {
   const drafts = useRef(new Map());
   const selected = form.label ?? 'Custom';
   // Trying another template keeps what you typed and the face you made.
@@ -31,7 +31,7 @@ function Starters({ form, onChoose }) {
     onChoose({ label, name, instructions, look });
   };
   return <div className="bot-starters" role="group" aria-label="Start with">
-    {BOT_STARTERS.map(starter => <button type="button" key={starter.label} aria-pressed={selected === starter.label}
+    {starters.map(starter => <button type="button" key={starter.label} aria-pressed={selected === starter.label}
       onClick={() => choose(starter)}>
       {starter.name ? <BotAvatar look={starter.look} size={30} /> : <Icon name="plus" size={19} />}
       {starter.label}
@@ -41,9 +41,10 @@ function Starters({ form, onChoose }) {
 
 // Drafts stay here until Save. A profile edit never rewrites a task or
 // reschedules the original mission, even when another process changed it.
-export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplicate, onRemove }) {
+export function BotEditor({ entry, duplicate, profiles, limits, onSave, onCancel, onDuplicate, onRemove }) {
   const { lookFor } = useBotProfiles();
-  const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate));
+  const [starters] = useState(() => starterProfiles(profiles, lookFor));
+  const { values: form, setValues: setForm, input } = useFields(() => editorForm(entry, lookFor, duplicate, starters));
   const [expanded, setExpanded] = useState(false);
   const creating = !entry || duplicate;
   const firstTask = creating ? briefingTask(form) : null;
@@ -56,7 +57,7 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
         <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>
         <Button variant="text" icon="trash" className="delete-profile" onClick={onRemove}>Delete bot</Button>
       </>}>
-      {creating && <Starters form={form} onChoose={change} />}
+      {creating && <Starters starters={starters} form={form} onChoose={change} />}
       {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
         <div className="bot-fields">

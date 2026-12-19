@@ -7,6 +7,9 @@ const keyOf = text => text.normalize("NFKC").toLowerCase();
 const handleOf = name => Array.from(name.normalize("NFKC").replace(/[^\p{L}\p{N}\p{M}_]+/gu, "-"))
   .slice(0, 40).join("").replace(/^-|-$/g, "") || "bot";
 
+// A suggested display name should also leave its @handle free.
+export const botNameKey = name => keyOf(handleOf(name));
+
 // Reserve ~ for duplicate names, so a bot named "Inbox-1" can't take
 // another's handle. Renaming or reordering a duplicate never swaps them.
 export function botRosterHandles(bots) {

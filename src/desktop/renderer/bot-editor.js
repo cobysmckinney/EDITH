@@ -1,5 +1,6 @@
 import { JOB_APPROVAL_MODES } from '../../approval-wording.js';
-import { COLORS, SHAPES } from './bot-appearance.js';
+import { botNameKey } from '../../bot-mentions.js';
+import { COLORS, SHAPES, colorHex } from './bot-appearance.js';
 import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
 
 const custom = { label: 'Custom', name: '', instructions: '', look: { shape: 6, color: 6 } };
@@ -20,6 +21,36 @@ export const BOT_STARTERS = [
   custom,
 ];
 
+// Suggest a distinct face and @handle without changing any saved bot.
+const faceKey = ({ shape, color }) => `${shape.base ?? shape}:${colorHex(color)}`;
+
+export function starterProfiles(profiles, lookFor) {
+  const names = new Set(profiles.map(bot => botNameKey(bot.name)));
+  const used = new Set(profiles.map(bot => faceKey(lookFor(bot.id))));
+  const reserved = new Set([...used, ...BOT_STARTERS.map(bot => faceKey(bot.look))]);
+  return BOT_STARTERS.map(starter => {
+    let { name, look } = starter;
+    for (let n = 2; name && names.has(botNameKey(name)); n++) name = `${starter.name} ${n}`;
+    if (used.has(faceKey(look))) {
+      look = unusedFace(look, reserved);
+      reserved.add(faceKey(look));
+    }
+    return { ...starter, look, name };
+  });
+}
+
+// Rotate both choices together, shifting the palette once per pass so
+// every shape and color combination is reachable.
+function unusedFace({ shape, color }, reserved) {
+  for (let pass = 0; pass < COLORS.length; pass++) {
+    for (let step = 1; step <= SHAPES.length; step++) {
+      const look = { shape: (shape + step) % SHAPES.length, color: (color + step + pass) % COLORS.length };
+      if (!reserved.has(faceKey(look))) return look;
+    }
+  }
+  return { shape, color };
+}
+
 export function briefingTask(form) {
   if (form.label !== 'Briefing' || form.daily === false) return null;
   return { name: 'Daily brief', schedule: scheduleFrom({ kind: 'daily', time: form.time }), approvalMode: 'ask',
@@ -30,10 +61,10 @@ export const DEFAULT_MISSION = 'Help with requests I send here. Ask what I need 
 
 // Duplicate only the profile. The new bot starts on demand, with its own
 // conversation and notebook. It never inherits a schedule or permissions.
-export function editorForm(entry, lookFor, duplicate = false) {
+export function editorForm(entry, lookFor, duplicate = false, starters = BOT_STARTERS) {
   const item = entry?.item;
   const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto', computer: { ownFolder: true, ownBrowser: true } };
-  if (!item) return { ...base, ...custom };
+  if (!item) return { ...base, ...starters.find(option => option.label === custom.label) };
   const look = lookFor(item.id);
   if (duplicate) return { ...base, look, name: item.name.slice(0, 75) + ' copy', instructions: item.mission, approvalMode: 'ask' };
   const bot = entry.type === 'bot';

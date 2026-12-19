@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/desktop/renderer/bot-appearance.js";
 import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
-import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
+import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook, starterProfiles } from "../src/desktop/renderer/bot-editor.js";
 import { botChatStarters, botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
@@ -201,6 +201,36 @@ test("only the matching instructions get a template suggestion, even after renam
   }
   assert.equal(opening(DEFAULT_MISSION).label, "Plan a task");
   assert.equal(opening("Take meeting notes.").label, "Work with me");
+});
+
+test("suggestions keep the template identities until a name or a face is already in use", () => {
+  const inbox = BOT_STARTERS[0];
+  const occupied = [{ id: "old", name: "ｉｎｂｏｘ" }, { id: "two", name: "INBOX-2" }];
+  const oldFace = { color: colorHex(inbox.look.color).toUpperCase(), shape: shapeSettings(inbox.look.shape) };
+  const starters = starterProfiles(occupied, () => oldFace);
+  assert.equal(starters[0].name, "Inbox 3");
+  assert.notDeepEqual(starters[0].look, inbox.look);
+  assert.deepEqual(starters.slice(1), BOT_STARTERS.slice(1));
+  assert.deepEqual(starterProfiles(occupied.toReversed(), () => oldFace), starters);
+  assert.equal(inbox.name, "Inbox");
+  assert.deepEqual(inbox.look, { shape: 2, color: 2 });
+});
+
+test("new profiles stay visually distinct through the 40-bot limit, including repeated templates", () => {
+  const key = look => `${look.shape}:${colorHex(look.color)}`;
+  const profiles = [orion], saved = new Map([[orion.id, botLook()]]);
+  const lookup = id => saved.get(id);
+  for (let i = 0; i < 40; i++) {
+    const choices = starterProfiles(profiles, lookup);
+    const blank = editorForm(null, lookup, false, choices);
+    const keys = [...saved.values(), ...choices.map(choice => choice.look)].map(key);
+    assert.equal(new Set(keys).size, keys.length);
+    const next = i % 2 ? blank : choices[2];
+    const id = String(i);
+    profiles.push({ id, name: next.name || `My bot ${i}` });
+    saved.set(id, next.look);
+  }
+  assert.equal(new Set(profiles.map(bot => bot.name)).size, profiles.length);
 });
 
 test("starter profiles are on demand and a duplicate copies only its source's profile", () => {
