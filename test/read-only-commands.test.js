@@ -8,7 +8,7 @@ const windows = process.platform === "win32";
 const { teardown } = fixtureHome("read-only-commands");
 const readOnly = await import("../src/read-only-commands.js");
 const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = readOnly;
-const { disposeScriptCheck } = await import("../src/script-check.js");
+const { disposeScriptCheck, parsePowerShell } = await import("../src/script-check.js");
 const health = await import("../src/health.js");
 const remote = await import("../src/remote.js");
 const hosts = await import("../src/hosts.js");
@@ -156,6 +156,28 @@ test("method calls and redirections: one rule for every caller", () => {
   }
   assert.match(readOnly.parsedReadOnlyProblem(parsed({ truncated: true }), ""), /too long to check/);
 });
+
+// Each limit is independent of the number of commands. Parse only, without
+// running the expressions or contacting a host.
+for (const [field, limit, source] of [
+  ["types", 500, (count) => Array.from({ length: count }, (_, i) => "[OrionProbe" + i + "]").join("\n")],
+  ["redirects", 2_000, (count) => "1 2>$null\n".repeat(count)],
+  ["assignments", 2_000, (count) => Array.from({ length: count }, (_, i) => "$v" + i).join(",") + " = 1"],
+]) {
+  test("a read-only check refuses an incomplete list of " + field, { skip: !windows, timeout: 120_000 }, async () => {
+    for (const count of [limit, limit + 1]) {
+      const parsed = await parsePowerShell(source(count), { readOnly: true, timeoutMs: 60_000 });
+      assert.equal(parsed.available, true, parsed.reason);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.commands.length, 0);
+      assert.equal(parsed[field].length, limit);
+      assert.equal(parsed.truncated, count > limit);
+      const problem = parsedReadOnlyProblem(parsed, "");
+      if (count > limit) assert.match(problem, /too long to check/);
+      else assert.equal(problem, null);
+    }
+  });
+}
 
 test("constructors and conversions are read-only only for types that stay in memory (#388)", () => {
   const parsed = (extra) => ({ commands: [], dynamic: [], ...extra });

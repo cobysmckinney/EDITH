@@ -206,11 +206,11 @@ function Get-Depth($node) {
 }
 
 # File redirections (request.readOnly): > file, 2>> file, also > $null.
-function Get-FileRedirections($ast) {
-  $list = @()
+function Get-FileRedirections($ast, $result) {
+  $list = New-Object System.Collections.Generic.List[object]
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
-    if ($list.Count -ge $MaxCommands) { break }
-    $list += , @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = (Get-ShortText $node.Location.Extent.Text 200) }
+    if ($list.Count -ge $MaxCommands) { $result.truncated = $true; break }
+    $list.Add(@{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = (Get-ShortText $node.Location.Extent.Text 200) })
   }
   return , $list
 }
@@ -219,30 +219,36 @@ function Get-FileRedirections($ast) {
 # variable by its path ($x is "x", $env:Path "env:Path", ${C:\x.txt}
 # "C:\x.txt"); a property, an element or anything else is target 'other'.
 # ++ and --, the variable of a foreach loop and a parameter are set too.
-function Get-Assignments($ast) {
-  $list = @()
+function Get-Assignments($ast, $result) {
+  $list = New-Object System.Collections.Generic.List[object]
   $nodes = $ast.FindAll({ param($node)
       $node -is [System.Management.Automation.Language.AssignmentStatementAst] -or $node -is [System.Management.Automation.Language.UnaryExpressionAst] -or
       $node -is [System.Management.Automation.Language.ForEachStatementAst] -or $node -is [System.Management.Automation.Language.ParameterAst] }, $true)
   foreach ($node in $nodes) {
-    # 'other' is never read-only, so what is left out is not passed.
-    if ($list.Count -ge $MaxCommands) { $list += , @{ line = $node.Extent.StartLineNumber; text = '(more assignments)'; target = 'other'; variable = $null }; break }
     $left = $null
     if ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) { $left = $node.Left }
     elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) { $left = $node.Variable }
     elseif ($node -is [System.Management.Automation.Language.ParameterAst]) { $left = $node.Name }
     elseif ([string]$node.TokenKind -match 'PlusPlus|MinusMinus') { $left = $node.Child }
     if ($null -eq $left) { continue }
+    if ($list.Count -ge $MaxCommands) { $result.truncated = $true; break }
+    $shown = Get-ShortText $node.Extent.Text 200
     # $a, $b = ... sets each; [int]$a = ... sets $a.
     $pending = New-Object System.Collections.Stack
     $pending.Push($left)
     while ($pending.Count -gt 0) {
       $part = $pending.Pop()
-      if ($part -is [System.Management.Automation.Language.ArrayLiteralAst]) { foreach ($item in $part.Elements) { $pending.Push($item) }; continue }
+      if ($part -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+        foreach ($item in $part.Elements) {
+          if ($list.Count + $pending.Count -ge $MaxCommands) { $result.truncated = $true; break }
+          $pending.Push($item)
+        }
+        continue
+      }
       if ($part -is [System.Management.Automation.Language.AttributedExpressionAst]) { $pending.Push($part.Child); continue }
-      $entry = @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = 'other'; variable = $null }
+      $entry = @{ line = $node.Extent.StartLineNumber; text = $shown; target = 'other'; variable = $null }
       if ($part -is [System.Management.Automation.Language.VariableExpressionAst]) { $entry.target = 'variable'; $entry.variable = $part.VariablePath.UserPath }
-      $list += , $entry
+      $list.Add($entry)
     }
   }
   return , $list
@@ -587,7 +593,7 @@ function Invoke-Parse($request) {
   }
 
   # [Type]::Member(...) calls, type literals and casts.
-  $types = @()
+  $types = New-Object System.Collections.Generic.List[object]
   $seenTypes = @{}
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeExpressionAst] -or $node -is [System.Management.Automation.Language.TypeConstraintAst] }, $true)) {
     $typeName = $node.TypeName.FullName
@@ -600,9 +606,10 @@ function Invoke-Parse($request) {
       }
     }
     $typeKey = "$typeName::$member".ToLowerInvariant()
-    if ($seenTypes.ContainsKey($typeKey) -or $types.Count -ge $MaxItems) { continue }
+    if ($seenTypes.ContainsKey($typeKey)) { continue }
+    if ($types.Count -ge $MaxItems) { $truncated = $true; continue }
     $seenTypes[$typeKey] = $true
-    $types += , @{ name = $typeName; member = $member; line = $node.Extent.StartLineNumber }
+    $types.Add(@{ name = $typeName; member = $member; line = $node.Extent.StartLineNumber })
   }
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
     $memberName = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { '' }
@@ -650,8 +657,8 @@ function Invoke-Parse($request) {
   }
   if ($request.readOnly) {
     $result.members = $members
-    $result.redirects = Get-FileRedirections $ast
-    $result.assignments = Get-Assignments $ast
+    $result.redirects = Get-FileRedirections $ast $result
+    $result.assignments = Get-Assignments $ast $result
   }
   if ($request.analyzer) { $result.analyzer = Invoke-Analyzer $text }
   return $result

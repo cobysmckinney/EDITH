@@ -536,7 +536,7 @@ export function parsedReadOnlyProblem(parsed, suffix) {
     if (problem) blocked.push(problem);
   }
   if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");
-  // More commands than the parser lists: the rest were never looked at.
+  // Any omitted command, member, type, redirection or assignment makes the check incomplete.
   if (parsed?.truncated) blocked.push("a script too long to check");
   const unique = [...new Set(blocked)];
   return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
