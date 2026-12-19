@@ -27,7 +27,7 @@ const WHOLE_NUMBER_FIELDS = FIELDS.filter(entry => entry.type === 'integer' && e
 
 // What the renderer may see: values and whether secrets are configured,
 // never the secrets themselves.
-export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
+export function desktopSettingsSnapshot(saved, env) {
   const { tunables, warnings } = readTunables(saved);
   const { values } = readSettings(saved, process.env);
   const snapshot = {
@@ -41,9 +41,7 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
   };
   for (const entry of [...BOOLEAN_FIELDS, ...CHOICE_FIELDS, ...WHOLE_NUMBER_FIELDS]) snapshot[entry.field] = values[entry.key];
   for (const entry of OPTIONAL_NUMBER_FIELDS) snapshot[entry.field] = text(values[entry.key]);
-  // The chat's own reading of AGENTS_ENABLED, and the endpoint-dependent
-  // STREAM_USAGE default as this process's requests use it.
-  snapshot.agentsEnabled = agentsEnabled;
+  // The endpoint-dependent default as this process uses it.
   snapshot.streamUsage = tunables.streamUsage;
   // Problems in the settings file, which Settings lists (#756).
   snapshot.configWarnings = configWarningList(warnings);

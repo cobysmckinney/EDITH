@@ -38,7 +38,6 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     async confirmTool() { return false; },
     async pickModel() { return null; },
     async pickSetting() { return null; },
-    async editGuidance() { return null; },
     beginRun() { outcome = null; },
     endRun(result) { outcome = result; },
     enterConversation() { viewMode = "conversation"; },

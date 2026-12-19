@@ -272,14 +272,6 @@ export function installCommands(ctx) {
     return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${botKnowledge().skills}${skipped}`);
   }
 
-  async function agentsCommandReportingErrors(argument) {
-    try {
-      return await ctx.agentsCommand(argument);
-    } catch (err) {
-      return display("AGENTS", err.message);
-    }
-  }
-
   function modelCommand(argument, { raw }) {
     if (!argument) return display("Model", `Active model: ${ctx.currentModel()}\n/model <id> switches; /models opens the picker.`);
     if (ctx.refuseWhenBusy(raw, true)) return;
@@ -380,7 +372,6 @@ export function installCommands(ctx) {
     "/learn": startLearn,
     "/mode": modeCommand,
     "/subagents": subagentsCommand,
-    "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,
     "/activity": () => ui.toggleActivity(),
     "/attach": (argument) => ctx.attachCommand(argument),

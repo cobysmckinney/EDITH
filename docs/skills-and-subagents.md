@@ -53,7 +53,7 @@ Saves follow the chat's approval mode: in ask mode every skill is shown first; i
 
 `delegate_task` hands a self-contained task to a subagent. A subagent is a second run of Orion's engine inside the conversation's request: it has its own context (only the brief Orion writes for it), its own tools and budget, and it runs the same model loop, approvals, task evidence and protocol checks as Orion itself. Only its report enters the conversation, so bulky reading and long tool sequences do not crowd it. Several `delegate_task` calls in one reply run at the same time (at most four).
 
-The brief has fields, each in its own section of the subagent's first message: `task` (the goal), `context` (known facts, exact paths and addresses, what was tried or ruled out), `constraints` (scope, what not to touch, sources to prefer) and `report` (what the report must answer). Orion is told to give reading of more than two pages, or of one long document, to the researcher. The project's AGENTS.md goes to a subagent that can make changes, and to a read-only one only when its brief names a file or folder in the workspace: a researcher reading the web does not need it.
+The brief has fields, each in its own section of the subagent's first message: `task` (the goal), `context` (known facts, exact paths and addresses, what was tried or ruled out), `constraints` (scope, what not to touch, sources to prefer) and `report` (what the report must answer). Orion is told to give reading of more than two pages, or of one long document, to the researcher.
 
 Built-in subagents:
 
@@ -89,11 +89,3 @@ Instructions for the subagent.
 ```
 
 Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A model is used only when a saved, enabled provider serves it; otherwise the chat's model runs the subagent. Built-in names are reserved. `/subagents` lists them all. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (`~/.orion/subagents/settings.json`).
-
-## Project guidance (AGENTS.md)
-
-When it is on (`AGENTS_ENABLED`, `/agents on|off`), Orion sends the AGENTS.md files from the workspace root down to the current folder before each request, with the closest one last. Use them for project architecture, formatting and task instructions. A request carries at most 20,000 characters of them: the closest file whole when it fits (otherwise its opening part), and the files above it whole while the total allows, beyond that by their headings only, with a note to read the rest from the file. Activity names a file that is not sent whole, once. This is project guidance, not a replacement system prompt: the provider's own identity, policy and formatting instructions remain in force.
-
-A desktop chat that works in a chosen folder reads the guidance of that folder and the folders above it, and `/agents` shows and edits that folder's file. `/agents` edits only the current workspace's file; guidance from folders above is not copied into it. The model cannot write any AGENTS.md it is given: `edit_file`, `move_path` and `delete_path` refuse them. Change them with `/agents` or an editor.
-
-The old `~/.orion/notes.md` file is kept but no longer sent automatically; if it exists and AGENTS.md does not, Settings offers to import it.

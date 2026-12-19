@@ -170,13 +170,12 @@ export function installRootFrame(ctx) {
     }
   }
 
-  // Extensions and guidance do not change within a turn; they are read once
+  // Extensions do not change within a turn. They are read once
   // per turn rather than once per model round. Provider tool definitions can
   // (load_tools), so buildTurnRequest asks the toolset on every request.
   async function refreshTurnContext(turn) {
     await ctx.refreshExtensions(turn.current);
     ctx.checkCurrent(turn.current);
-    ctx.refreshGuidance();
     await ctx.refreshContextBudget(turn);
   }
 

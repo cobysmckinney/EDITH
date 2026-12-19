@@ -34,8 +34,6 @@ function initialState() {
     directoryNote: "",
     ready: false,
     closed: false,
-    guidanceEnabled: true,
-    guidanceText: "",
     requestNumber: 0,
     toolMode: "bridge",
     maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS,

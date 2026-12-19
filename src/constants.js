@@ -47,7 +47,6 @@ export const PACKAGE_ROOT = _resolve(MODULE_DIR, "..");
 // folder of the workspace.
 export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
-export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
 // Full workflow text sent in one request's turn context (#785): one workflow
 // at a time, so keyword-selected workflows cannot add 10k+ to every round.
@@ -136,10 +135,6 @@ export const MAX_SEARCH_RESULTS = 200;
 export const MAX_GLOB_RESULTS = 500;
 export const MAX_PARALLEL_TOOLS = 8;
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
-export const MAX_AGENTS_FILES = 8;
-// The most AGENTS.md text one request carries, all files together (#799);
-// beyond it, files are shortened (src/guidance-budget.js).
-export const MAX_AGENTS_TOTAL_CHARS = 20_000;
 // A saved session's id (also its file name without .json). Memories name
 // the conversation they were learned in with it.
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;

@@ -567,13 +567,19 @@ test("three identical failing operations stop with actionable error and valid na
   assert.deepEqual(problem[3], { retry: true });
 });
 
-test("AGENTS editor reads workspace baseline rather than aggregated scope labels", async () => {
-  writeFileSync(AGENTS_PATH, "workspace text\n");
-  writeFileSync(join(fixture, "AGENTS.md"), "parent text\n");
-  const ui = mockUi(); ui.editGuidance = async (original, save) => { assert.equal(original, "workspace text\n"); return save("updated workspace\n"); };
-  const { agent } = await agentWith(async () => final(), [], ui);
+test("a legacy setting cannot send folder instructions or enable the editor", async () => {
+  config("AGENTS_ENABLED=1\nNOTES_ENABLED=1\n");
+  writeFileSync(AGENTS_PATH, "private workspace instructions\n");
+  writeFileSync(join(fixture, "AGENTS.md"), "private parent instructions\n");
+  const requests = [];
+  const { agent } = await agentWith(async messages => { requests.push(JSON.stringify(messages)); return final(); });
   await agent.submit("/agents edit");
-  assert.equal(readFileSync(AGENTS_PATH, "utf8"), "updated workspace\n");
+  await agent.submit("/notes on");
+  await agent.submit("Say hello");
+  assert.equal(requests.length, 1);
+  assert.doesNotMatch(requests[0], /private (workspace|parent) instructions|PROJECT GUIDANCE/);
+  assert.equal(readFileSync(AGENTS_PATH, "utf8"), "private workspace instructions\n");
+  await agent.quit();
 });
 
 test("configuration warnings are surfaced and static/active budget failures do not lose task", async () => {
@@ -696,7 +702,7 @@ test("provider builder sanitizes fallback and probe definitions and preserves op
     assert.equal(payload.max_tokens, 100); assert.equal(payload.top_p, 0.8);
   }
   // The approval guidance goes in the turn context, after the conversation (#789).
-  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, {});
+  const context = buildRuntimeContext("bridge", [], TOOL_DEFINITIONS, {});
   assert.doesNotMatch(context, /approve each potentially mutating|Run commands autonomously/);
   const request = (value) => buildRequestMessages({ history: [{ role: "user", content: "hi" }], mode: "bridge", guidance: "", guidanceEnabled: false,
     skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: { "Tool approval": value }, turnState: { now: new Date(0) } }).at(-1).content;

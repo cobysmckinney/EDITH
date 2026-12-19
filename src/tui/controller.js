@@ -19,7 +19,7 @@ import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalLines, terminalPrompts, editGuidanceExternally, problemText,
+  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalLines, terminalPrompts, problemText,
 } from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
@@ -43,9 +43,7 @@ export function createTuiController({ now = Date.now } = {}) {
   const listeners = new Set();
   let snapshot = null;
   let closed = false;
-  // Set by src/tui/index.js: releases the terminal while a callback runs
-  // (an external editor), and ends the Ink app.
-  let suspendTerminal = async (callback) => callback();
+  // Set by src/tui/index.js to end the Ink app.
   let onClose = () => {};
 
   // ---- transcript -------------------------------------------------------
@@ -147,7 +145,7 @@ export function createTuiController({ now = Date.now } = {}) {
   let collapsed = true;
   let activityVisible = false;
   let viewMode = "splash";
-  const meta = { guidanceEnabled: true, toolMode: "bridge", skillCount: 0 };
+  const meta = { toolMode: "bridge", skillCount: 0 };
   let hint = "";
 
   // ---- input ------------------------------------------------------------
@@ -494,7 +492,7 @@ export function createTuiController({ now = Date.now } = {}) {
       },
       picker: pickerView(),
       hint,
-      meta: { model: process.env.MODEL || "", toolMode: meta.toolMode, guidanceEnabled: meta.guidanceEnabled, skillCount: meta.skillCount,
+      meta: { model: process.env.MODEL || "", toolMode: meta.toolMode, skillCount: meta.skillCount,
         collapsed, activityVisible, workspace: process.cwd() },
       viewMode,
     };
@@ -514,7 +512,6 @@ export function createTuiController({ now = Date.now } = {}) {
     pendingInput() { return lineBuffer.length; },
 
     setMeta(value = {}) {
-      if (typeof value.guidanceEnabled === "boolean") meta.guidanceEnabled = value.guidanceEnabled;
       if (value.toolMode) meta.toolMode = value.toolMode;
       if (Number.isInteger(value.skillCount)) meta.skillCount = value.skillCount;
       changed();
@@ -586,7 +583,7 @@ export function createTuiController({ now = Date.now } = {}) {
     },
 
     showStatus() {
-      out(statusText({ phase, run, elapsedMs: run ? now() - run.started : 0, toolMode: meta.toolMode, guidanceEnabled: meta.guidanceEnabled }));
+      out(statusText({ phase, run, elapsedMs: run ? now() - run.started : 0, toolMode: meta.toolMode }));
     },
 
     enterConversation() { viewMode = "conversation"; changed(); },
@@ -782,11 +779,6 @@ export function createTuiController({ now = Date.now } = {}) {
       return openCard(card);
     },
 
-    // AGENTS.md is edited in $EDITOR while the terminal is released.
-    editGuidance(text, save) {
-      return editGuidanceExternally(text, save, { out, info: (line) => out(color.dim(`  ${line}`)), suspend: suspendTerminal });
-    },
-
     close() {
       if (closed) return;
       sealStream();
@@ -804,8 +796,7 @@ export function createTuiController({ now = Date.now } = {}) {
     handlePaste,
     getSnapshot() { return snapshot ??= buildSnapshot(); },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    attach({ suspend, close } = {}) {
-      if (suspend) suspendTerminal = suspend;
+    attach({ close } = {}) {
       if (close) onClose = close;
     },
   };

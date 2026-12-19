@@ -1,5 +1,5 @@
-// The chat's working folder: the folder its file tools, shell, approvals and
-// AGENTS.md guidance use instead of the directory Orion was started from
+// The chat's working folder: the folder its file tools, shell and approvals
+// use instead of the directory Orion was started from
 // (src/workspace.js). null means that default. Only the user sets it; it is
 // saved with the conversation and kept across /new.
 import { checkDirectory, normalizeDirectory, isExistingDirectory, runInWorkspace } from "../workspace.js";
@@ -27,14 +27,12 @@ export function installDirectory(ctx) {
   }
 
   // Shells that started in the old folder end, so the next command starts in
-  // the new one; guidance is re-read from the new folder.
+  // the new one.
   function applyDirectory(directory) {
     if (directory === ctx.workspace.directory) return false;
     ctx.workspace.directory = directory;
     notifyWorkspaceChanged(ctx.featureStates);
-    if (!ctx.ready) return true;
-    try { inWorkspace(() => ctx.refreshGuidance()); }
-    catch (err) { ui.activity(`Guidance not refreshed: ${err.message}`, "warning"); ctx.publishMeta(); }
+    if (ctx.ready) ctx.publishMeta();
     return true;
   }
 

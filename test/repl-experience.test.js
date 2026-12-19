@@ -2,14 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { removeTreeSync } from "../src/core/remove-tree.js";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createReplUI } from "../src/repl.js";
-import { editorCommand, editorSpawn } from "../src/terminal-ui-shared.js";
-import { windowsSystemTool } from "../src/windows-system.js";
 import { completeCommand, compactLine, describeTool } from "../src/repl-style.js";
 import { COMMAND_DETAILS } from "../src/agent/command-catalog.js";
 import { readBuiltInSkills, namedSkills, skillIndex } from "../src/built-in-skills.js";
@@ -364,39 +357,6 @@ test("Markdown renders split tokens, preserves code and converts tables to lists
   assert.match(result, /Name: Alpha\n  Value: 42/);
   assert.ok(result.endsWith("Last line"));
   assert.doesNotMatch(result, /```|\| ---/);
-});
-
-test("the AGENTS.md editor honors EDITOR arguments and a platform-appropriate fallback", () => {
-  assert.deepEqual(editorCommand({ EDITOR: "code --wait" }, "linux"), { command: "code", args: ["--wait"] });
-  assert.deepEqual(editorCommand({ EDITOR: '"C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst' }, "win32"),
-    { command: "C:\\Program Files\\Notepad++\\notepad++.exe", args: ["-multiInst"] });
-  assert.deepEqual(editorCommand({ VISUAL: "nano" }, "linux"), { command: "nano", args: [] });
-  assert.deepEqual(editorCommand({ EDITOR: "vim", VISUAL: "nano" }, "linux"), { command: "vim", args: [] });
-  assert.deepEqual(editorCommand({}, "linux"), { command: "vi", args: [] });
-  assert.deepEqual(editorCommand({ EDITOR: "  " }, "darwin"), { command: "vi", args: [] });
-  assert.deepEqual(editorCommand({}, "win32"), { command: "notepad", args: [] });
-});
-
-test("a .cmd editor on Windows runs through cmd.exe with every word quoted", () => {
-  const bin = mkdtempSync(join(tmpdir(), "edith editor "));
-  try {
-    writeFileSync(join(bin, "code.cmd"), "@echo edited> %2\r\n");
-    const env = { PATH: bin, PATHEXT: ".exe;.cmd", ComSpec: "C:\\Windows\\system32\\cmd.exe" };
-    const target = join(bin, "notes & more.md");
-    const launch = editorSpawn("code", ["--wait", target], "win32", env);
-    assert.equal(launch.file, windowsSystemTool("cmd.exe"), "System32's cmd.exe, not %ComSpec%");
-    assert.deepEqual(launch.args, ["/d", "/v:off", "/s", "/c", `""${join(bin, "code.cmd")}" "--wait" "${target}""`]);
-    assert.equal(launch.options.windowsVerbatimArguments, true);
-    assert.throws(() => editorSpawn("code", ["%PATH%.md"], "win32", env), /safely/, "a % word is refused, not expanded");
-    assert.throws(() => editorSpawn("code", ['a" & calc & "'], "win32", env), /safely/);
-    assert.deepEqual(editorSpawn("code", ["x.md"], "linux", env), { file: "code", args: ["x.md"], options: {} });
-    assert.deepEqual(editorSpawn("notepad", ["x.md"], "win32", env), { file: "notepad", args: ["x.md"], options: {} }, "an .exe is started directly");
-    if (process.platform === "win32") {
-      const result = spawnSync(launch.file, launch.args, { ...launch.options, stdio: "ignore" });
-      assert.equal(result.status, 0);
-      assert.equal(readFileSync(target, "utf8").trim(), "edited", "the editor got the path with its & intact");
-    }
-  } finally { removeTreeSync(bin, { maxRetries: 5 }); }
 });
 
 test("terminal replies and their live preview drop bare control characters", () => {

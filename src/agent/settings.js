@@ -1,5 +1,5 @@
-// Agent configuration state: extensions (skills and custom tools), AGENTS.md
-// guidance, the tool-round limit, and model/tool-mode/provider changes.
+// Agent configuration state: extensions (skills and custom tools),
+// the tool-round limit, and model/tool-mode/provider changes.
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
 import { CONFIG_PATH } from "../constants.js";
@@ -10,14 +10,13 @@ import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
 import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
 import { readSubagentSettings, applySubagentSettings } from "../subagents/settings.js";
 import {
-  readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
-  normalizeConfigValue, normalizeModelId, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
+  readSavedConfig, saveConfig,
+  normalizeConfigValue, normalizeModelId, normalizeToolMode, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
 import { apiDialect, checkEnvisionToken } from "../envision.js";
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomTools, customToolLoadWarnings, customToolDefinitions } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
-import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage, offeredEnvisionModel } from "../providers.js";
 import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
@@ -95,15 +94,6 @@ export function installSettings(ctx) {
     reportOncePerChange("subagentWarnings", warnings);
   }
 
-  function refreshGuidance() {
-    const guidance = readAgentsContext();
-    ctx.guidanceText = guidance.text;
-    // Said once per change, not on every turn: a long file stays long.
-    reportOncePerChange("guidanceWarnings", guidance.warnings.map((warning) => `Guidance warning: ${warning}`));
-    ctx.guidanceEnabled = guidanceSharingEnabled();
-    ctx.publishMeta();
-  }
-
   // Re-read each request so editing ~/.edith/config takes effect without a
   // restart. Returns the problem with the saved value ("" when none); the
   // default is used then.
@@ -154,7 +144,6 @@ export function installSettings(ctx) {
     const provider = selectedProvider();
     if (ctx.selection && !provider) ctx.selection = null;
     ctx.toolMode = provider ? providerToolMode(provider) : normalizeToolMode(process.env.TOOL_MODE);
-    ctx.guidanceEnabled = guidanceSharingEnabled();
     publishMeta();
     return true;
   }
@@ -226,19 +215,6 @@ export function installSettings(ctx) {
     return normalized;
   }
 
-  async function editAgents() {
-    refreshGuidance();
-    // The file of the folder this chat works in, named once: the save runs
-    // after the editor closes.
-    const path = workspaceAgentsPath();
-    const original = readWorkspaceGuidance(path);
-    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original, path));
-    if (saved !== null) {
-      refreshGuidance();
-      ui.activity(`AGENTS.md saved (${saved.length} characters; ${ctx.guidanceEnabled ? "enabled" : "disabled"})`);
-    }
-  }
-
   // Model and tool-mode changes from /model, /models, /tools and Settings all
   // go through these two functions, so the saved provider list stays in step.
   function setToolMode(value) {
@@ -290,5 +266,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  return { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, newConfigWarnings, settingsChanged, updateConfigValue, updateEndpoint, endpointNeedsKey, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider };
+  return { refreshExtensions, refreshSubagents, refreshLimits, newConfigWarnings, settingsChanged, updateConfigValue, updateEndpoint, endpointNeedsKey, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider };
 }

@@ -44,11 +44,10 @@ For support, close Orion and run `orion data-folder --revert` to move the folder
 | `crashes/` | Crash dumps of the desktop app's processes, newest 10 kept. Never uploaded; they hold process memory, so share one only on purpose. See [Troubleshooting](troubleshooting.md). |
 | `background` | Chat and recovery ids of chats finishing without a window. |
 | `connections.json` | Legacy only: the retired Microsoft connector's tokens, if present. Never opened by Orion and refused to the model's file tools. |
-| `notes.md` | Legacy only: old notes, no longer sent with requests; Settings offers to import them into AGENTS.md. |
+| `notes.md` | Notes from earlier versions. Orion keeps the file and no longer sends it with requests. |
 
 Outside `~/.orion`:
 
-- `AGENTS.md` in a workspace (and the folders above it): project guidance; see [Skills and subagents](skills-and-subagents.md#project-guidance-agentsmd).
 - `%ProgramFiles%/Wingman` holds the shared Windows installation. The existing path keeps the approved runtime and deployment policy working. The installer places Orion in `app` and the runtime in `electron`.
 - `%LOCALAPPDATA%/Programs/Orion` and `%LOCALAPPDATA%/edith-electron`: the program and the runtime where they were installed for you only: an install with `ORION_PER_USER=1`, a copy installed before Orion went under Program Files, or (the runtime) a checkout set up with `-PerUser` or started without setup.
 - The install folder: the program itself, with each release under `versions/` (see [Installing and updating](installing.md#install-layout)).

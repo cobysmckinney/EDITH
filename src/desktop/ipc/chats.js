@@ -91,7 +91,7 @@ export default [
   chats('pickDirectory', 'chats:pick-directory', {
     params: [chat()],
     returns: 'path or `null`',
-    notes: 'Shows a folder dialog in the main process and makes the chosen folder the chat\'s working folder: its relative paths, `run_shell`, approvals\' workspace, the model\'s `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat\'s shell (and Administrator) session.',
+    notes: 'Shows a folder dialog in the main process and makes the chosen folder the chat\'s working folder: its relative paths, `run_shell`, approvals\' workspace, and the model\'s `Workspace` use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat\'s shell (and Administrator) session.',
   }),
   chats('clearDirectory', 'chats:clear-directory', {
     params: [chat()],

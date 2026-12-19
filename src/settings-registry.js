@@ -132,10 +132,6 @@ export const SETTINGS = Object.freeze([
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
     docs: "Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning." },
-  { key: "AGENTS_ENABLED", type: "boolean", default: true, aliases: ["NOTES_ENABLED"], field: "agentsEnabled", scope: "request",
-    label: "Share AGENTS.md", description: "1: the AGENTS.md files of the working folder are sent with requests; 0: they are not.", safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, Bots and tasks; /agents on|off",
-    docs: "1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set." },
   { key: "MAX_CONTEXT_CHARS", type: "integer", min: MIN_CONTEXT_CHARS, max: MAX_CONTEXT_CHARS_LIMIT, default: DEFAULT_MAX_CONTEXT_CHARS, scope: "request",
     label: "Request budget", description: "Characters per request when set; otherwise the budget follows the model's context window.", safeForDiagnostics: true,
     group: "Requests and context", docsDefault: "from the model's context window",
@@ -225,7 +221,7 @@ export const SETTINGS = Object.freeze([
   // --- The desktop window ---------------------------------------------------
   { key: "MAX_WORKING_CHATS", type: "integer", min: 1, max: HARD_MAX_WORKING, clamp: true, default: DEFAULT_MAX_WORKING, field: "maxWorkingChats", scope: "window",
     label: "Concurrent tasks", description: "How many requests your bots may work on at once in the desktop app.", safeForDiagnostics: true,
-    group: "Desktop app", changedIn: "Settings, Bots and tasks",
+    group: "Desktop app", changedIn: "Settings, Behavior",
     docs: "How many requests your bots can work on at once in the desktop app. Changes apply to the next message." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
     label: "Notify when a bot needs you", description: "1 flashes the taskbar and shows a notification when a bot finishes or needs you while Orion is in the background.", safeForDiagnostics: true,
@@ -240,12 +236,12 @@ export const SETTINGS = Object.freeze([
   // --- The rest of Orion ----------------------------------------------------
   { key: "SCHEDULER_ENABLED", type: "boolean", default: true, field: "schedulerEnabled", scope: "app",
     label: "Scheduled tasks", description: "1 lets Orion run scheduled tasks and bots; 0 pauses them all, in every Orion process.", safeForDiagnostics: true,
-    group: "Scheduled tasks and bots", changedIn: "Settings, Bots and tasks",
+    group: "Scheduled tasks and bots", changedIn: "Settings, Behavior",
     docs: "0 pauses every scheduled task and bot, in every Orion process." },
   { key: "LEARNING", type: "enum", values: LEARNING_MODES, default: "auto", field: "learningMode", scope: "app",
     invalid: "Choose how Orion learns from your work.",
     label: "Learning", description: "auto applies learned skills and memories with undo, suggest queues them for review, off learns nothing.",
-    group: "Learning", changedIn: "Settings, Learning details",
+    group: "Learning", changedIn: "Settings, Behavior",
     docs: "How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md)." },
   { key: "LEARNING_DAILY_LIMIT", type: "integer", min: 0, max: 500, default: 20, scope: "app",
     label: "Reflections per day", description: "How many finished tasks Orion reflects on per day.",
@@ -430,7 +426,7 @@ export function nearestSettingKey(key) {
 
 // Older releases may still read these keys. Leave them in saved config and
 // ignore them without suggesting them for new installations.
-const RETIRED_KEYS = new Set(["KEEP_AWAKE", "RECOVERY_ENABLED"]);
+const RETIRED_KEYS = new Set(["KEEP_AWAKE", "RECOVERY_ENABLED", "AGENTS_ENABLED", "NOTES_ENABLED"]);
 
 // Keys in a config that are no Orion setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {

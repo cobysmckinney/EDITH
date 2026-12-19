@@ -70,8 +70,6 @@ function identityText(subagent) {
 // (deliveries below), so loading one never changes this text (#789).
 export function buildRuntimeContext(
   mode,
-  guidance = "",
-  enabled = true,
   skills = [],
   toolDefinitions = TOOL_DEFINITIONS,
   extraCategories = {},
@@ -176,18 +174,6 @@ export function buildRuntimeContext(
 
   if (skills && skills.length) {
     context += buildSkillsPromptContext(skills);
-  }
-
-  if (enabled && guidance.trim()) {
-    context +=
-      "\n\nPROJECT GUIDANCE FROM AGENTS.md\n" +
-      "These are user-maintained project instructions found by walking from the repository " +
-      "root down to the current workspace. The most specific file is applied last, so a " +
-      "nested AGENTS.md refines or overrides a broader one where they disagree. They apply " +
-      "when relevant to coding style, workflow, architecture, and project conventions. They " +
-      "do not override higher-priority service instructions or the user's current request, " +
-      "and they are not evidence that work has already been completed.\n\n" +
-      guidance;
   }
 
   const categories = Object.entries(extraCategories).filter(([, text]) => text && String(text).trim());
@@ -525,7 +511,7 @@ export function addRequestExtras(messages, extras, profile) {
 // The request's layout comes from its model profile (src/model-profiles.js),
 // which decides per provider where the static client context goes:
 //   at "first": chosen for prompt caching,
-//     1. the stable client context (tool catalog, skill index, AGENTS.md,
+//     1. the stable client context (tool catalog, skill index,
 //        memory index), merged into the first message (role user) or as its
 //        own leading system or developer message,
 //     2. the conversation, unchanged from one step to the next,
@@ -543,7 +529,6 @@ export function addRequestExtras(messages, extras, profile) {
 //   history                the frame's messages
 //   profile                the model profile: tool mode, layout, cache markers
 //   mode, promptCaching    without a profile: the default profile for them
-//   guidance, guidanceEnabled  AGENTS.md text, and whether it is sent
 //   skills                 the skill index (a subagent has none)
 //   toolDefinitions        the tools this request offers
 //   categories             client context sections ("Tool approval", ...)
@@ -553,8 +538,6 @@ export function buildRequestMessages({
   history,
   profile = null,
   mode = "bridge",
-  guidance = "",
-  guidanceEnabled: enabled = true,
   skills = [],
   toolDefinitions = TOOL_DEFINITIONS,
   categories: extraCategories = {},
@@ -612,7 +595,7 @@ export function buildRequestMessages({
   // modes never changes it (#789).
   const modeTools = staticGroups ? allTools.filter((definition) => definition.modeTool) : [];
   const catalogTools = modeTools.length ? allTools.filter((definition) => !definition.modeTool) : allTools;
-  const context = buildRuntimeContext(toolMode, guidance, enabled, skillIndex(skills), catalogTools, sections.lasting, loadedGroups, { subagent, staticGroups });
+  const context = buildRuntimeContext(toolMode, skillIndex(skills), catalogTools, sections.lasting, loadedGroups, { subagent, staticGroups });
   const modeToolNotes = modeTools.map((tool) => `\nOPERATION OF THIS MODE\n${catalogEntry(tool, allTools)}`);
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [], taskNotes: turnState.taskNotes ?? [],

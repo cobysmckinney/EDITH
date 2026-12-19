@@ -166,7 +166,7 @@ test("the headless UI identifies itself as headless", () => {
 // --- guidance ----------------------------------------------------------------
 
 test("base guidance names risky commands and no desktop control (#828)", () => {
-  const context = buildRuntimeContext("native", "", false, [], TOOL_DEFINITIONS, {});
+  const context = buildRuntimeContext("native", [], TOOL_DEFINITIONS, {});
   assert.match(context, /flags as risky/);
   assert.doesNotMatch(context, /computer tool|Cua|- Desktop:/);
 });

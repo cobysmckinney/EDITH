@@ -1,12 +1,12 @@
 // The built-in file tools and attachments: creating files where hard links
 // are unavailable, alternate data stream names, the chat's folder in searches,
-// what a search skipped, the guidance file of a chosen folder, and attachment
+// what a search skipped, protection of older instruction files, and attachment
 // names.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs, {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync,
-  linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync,
+  linkSync, truncateSync, statSync, lstatSync, symlinkSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import crypto from "node:crypto";
@@ -26,14 +26,10 @@ const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, copyPathTo
 const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChain } = await import("../src/paths.js");
 const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/search-worker.js");
 const { runInWorkspace } = await import("../src/workspace.js");
-const { readWorkspaceGuidance, saveGuidance, readAgentsContext } = await import("../src/config.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { storeAttachmentFromPath, storeAttachmentFromBytes, describeAttachments } = await import("../src/attachments.js");
-const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const writeSettings = () => writeFileSync(CONFIG_PATH, baseConfig);
-writeSettings();
+writeFileSync(CONFIG_PATH, baseConfig);
 
 const windows = process.platform === "win32";
 let folderCount = 0;
@@ -362,7 +358,6 @@ test("guidance in the folders above the chat's folder is protected too", () => {
   mkdirSync(chosen, { recursive: true });
   writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
   inFolder(chosen, () => {
-    assert.ok(readAgentsContext().text.includes("Project rules."), "the model is given the parent file");
     assert.deepEqual(agentsPathChain().slice(-3), [join(project, "AGENTS.md"), join(project, "packages", "AGENTS.md"), join(chosen, "AGENTS.md")]);
     assert.match(editFileTool({ path: join(project, "AGENTS.md"), old_str: "Project", new_str: "No" }).error, GUIDANCE);
     assert.match(editFileTool({ path: join(project, "packages", "AGENTS.md"), old_str: "", new_str: "New rules." }).error, GUIDANCE);
@@ -371,46 +366,6 @@ test("guidance in the folders above the chat's folder is protected too", () => {
     assert.equal(editFileTool({ path: join(chosen, "docs", "AGENTS.md"), old_str: "", new_str: "notes" }).action, "file_created");
   });
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules.\n");
-});
-
-test("the total AGENTS.md limit keeps the chat folder's file and outlines a parent's, by name (#650, #799)", () => {
-  const project = folder("project");
-  const packages = join(project, "packages");
-  const chosen = join(packages, "app");
-  mkdirSync(chosen, { recursive: true });
-  // Each file is within the limit for one file; together they pass the total.
-  writeFileSync(join(project, "AGENTS.md"), `# Project rules\n${"p".repeat(30_000)}\n## Releases\nShip on Fridays.\n`);
-  writeFileSync(join(packages, "AGENTS.md"), "Package rules.\n");
-  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(15_000)}\n`);
-  // The files a request is given whole, in order, read from the text's "From <path> (...)" lines.
-  const sentFiles = (context) => [...context.text.matchAll(/^From (.+) \((?:workspace|parent scope [^)]*), applied (?:last|earlier)\):$/gm)]
-    .map((match) => match[1]).filter((path) => path.startsWith(project));
-  const guidance = readAgentsContext(chosen);
-  assert.ok(guidance.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${guidance.text.length} characters`);
-  assert.deepEqual(sentFiles(guidance), [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
-  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("pppp"));
-  // The parent beyond the limit is listed by its headings, with where to read it.
-  assert.ok(guidance.text.includes(`Outline of ${join(project, "AGENTS.md")} (parent scope`));
-  assert.match(guidance.text, /# Project rules\n## Releases/);
-  const warnings = guidance.warnings.filter((warning) => warning.includes(project));
-  assert.equal(warnings.length, 1);
-  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} is not sent whole`), warnings[0]);
-  assert.match(warnings[0], /20,000/);
-
-  // A closest file longer than the limit keeps its opening lines and lists the rest by heading.
-  writeFileSync(join(chosen, "AGENTS.md"), Array.from({ length: 50 }, (_, index) => `## Rule ${index}\n${"r".repeat(999)}\n`).join(""));
-  const long = readAgentsContext(chosen);
-  assert.ok(long.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${long.text.length} characters`);
-  assert.ok(long.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last; shortened`));
-  assert.ok(long.text.includes("## Rule 0\n") && long.text.includes("## Rule 49"));
-  assert.match(long.text, /Read them with read_file when the task needs them/);
-
-  // Within the limit nothing is shortened or reported.
-  writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
-  writeFileSync(join(chosen, "AGENTS.md"), "App rules.\n");
-  const all = readAgentsContext(chosen);
-  assert.equal(sentFiles(all).length, 3);
-  assert.deepEqual(all.warnings.filter((warning) => warning.includes(project)), []);
 });
 
 test("the start directory's guidance stays protected in a chat with its own folder, and other folders are not", () => {
@@ -438,69 +393,6 @@ test("a second name for the guidance file is refused as well", (t) => {
     assert.ok(deletePathTool({ path: alias }).error);
   });
   assert.equal(readFileSync(guidance, "utf8"), "Answer briefly.\n");
-});
-
-test("the guidance editor loads and saves the file of the chat's folder", () => {
-  const chosen = folder("chosen");
-  const guidance = join(chosen, "AGENTS.md");
-  writeFileSync(guidance, "chosen guidance\n");
-  inFolder(chosen, () => {
-    assert.equal(readWorkspaceGuidance(), "chosen guidance\n");
-    saveGuidance("chosen guidance, revised\n", "chosen guidance\n");
-    assert.throws(() => saveGuidance("again\n", "stale\n"), /changed on disk/);
-  });
-  assert.equal(readFileSync(guidance, "utf8"), "chosen guidance, revised\n");
-  assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
-});
-
-// AGENTS.md is a project file: saving it is not a save of one of Orion's
-// own private files in ~/.edith.
-test("saving guidance keeps the file's mode instead of making it owner-only (#649)", (t) => {
-  if (windows) { t.skip("POSIX file modes"); return; }
-  const chosen = folder("chosen");
-  const guidance = join(chosen, "AGENTS.md");
-  writeFileSync(guidance, "shared rules\n");
-  chmodSync(guidance, 0o664);
-  saveGuidance("shared rules, revised\n", "shared rules\n", guidance);
-  assert.equal(readFileSync(guidance, "utf8"), "shared rules, revised\n");
-  assert.equal(statSync(guidance).mode & 0o777, 0o664);
-  // A new one is an ordinary file, as an editor would create it.
-  const created = join(folder("new"), "AGENTS.md");
-  saveGuidance("new rules\n", "", created);
-  assert.equal(statSync(created).mode & 0o777, 0o666 & ~process.umask());
-  assert.deepEqual(readdirSync(chosen), ["AGENTS.md"], "no temporary file is left");
-});
-
-test("saving guidance through a link changes the file it leads to and keeps the link (#649)", (t) => {
-  const chosen = folder("chosen");
-  const shared = join(chosen, "CLAUDE.md");
-  const guidance = join(chosen, "AGENTS.md");
-  writeFileSync(shared, "shared rules\n");
-  try { symlinkSync("CLAUDE.md", guidance); } catch (err) { t.skip(`symbolic links unavailable: ${err.code}`); return; }
-  saveGuidance("shared rules, revised\n", "shared rules\n", guidance);
-  assert.equal(lstatSync(guidance).isSymbolicLink(), true);
-  assert.equal(readFileSync(shared, "utf8"), "shared rules, revised\n");
-  assert.equal(readWorkspaceGuidance(guidance), "shared rules, revised\n");
-
-  // A link to nothing is reported, not replaced with a file.
-  const dangling = join(folder("dangling"), "AGENTS.md");
-  symlinkSync("missing.md", dangling);
-  assert.throws(() => saveGuidance("rules\n", "", dangling), /link to a file that does not exist/);
-  assert.equal(lstatSync(dangling).isSymbolicLink(), true);
-});
-
-test("saving guidance never replaces a file that appeared meanwhile or one with a second name (#649)", (t) => {
-  const chosen = folder("chosen");
-  const guidance = join(chosen, "AGENTS.md");
-  // The editor opened with no file; one was created before the save.
-  const restore = mockFs(t, "linkSync", () => { throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" }); });
-  try { assert.throws(() => saveGuidance("mine\n", "", guidance), /changed on disk/); } finally { restore(); }
-  assert.deepEqual(readdirSync(chosen), []);
-
-  writeFileSync(guidance, "rules\n");
-  try { linkSync(guidance, join(chosen, "alias.md")); } catch (err) { t.skip(`hard links unavailable: ${err.code}`); return; }
-  assert.throws(() => saveGuidance("revised\n", "rules\n", guidance), /several hard links/);
-  assert.equal(readFileSync(join(chosen, "alias.md"), "utf8"), "rules\n");
 });
 
 // --- Attachment names ------------------------------------------------------------
@@ -591,43 +483,7 @@ test("a long name is shortened by characters and by bytes, and keeps its extensi
   assert.equal(long.mime, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 });
 
-function mockUi(overrides = {}) {
-  const shown = [];
-  const ui = { shown, viewMode: "conversation" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "close", "showSplash", "enterConversation", "reset"]) ui[name] = () => {};
-  ui.notice = (title, text) => { shown.push(String(text)); };
-  ui.message = (title, text) => { shown.push(String(text)); return {}; };
-  ui.confirmTool = async () => true;
-  return Object.assign(ui, overrides);
-}
-
-test("/agents shows and edits the guidance file the chat reads", async () => {
-  writeSettings();
-  const chosen = folder("chosen");
-  const guidance = join(chosen, "AGENTS.md");
-  writeFileSync(guidance, "Answer in haiku.\n");
-  const ui = mockUi({ editGuidance: async (initial, save) => save(`${initial}Sign off with a wave.\n`) });
-  const agent = createAgent(ui, { executeLlmCall: async () => finishReply({ role: "assistant", content: "ok" }, "stop"), loadCustomTools: async () => [] });
-  await agent.start();
-  try {
-    agent.setDirectory(chosen);
-    await agent.submit("/agents path");
-    assert.equal(ui.shown.at(-1), guidance);
-    await agent.submit("/agents status");
-    assert.match(ui.shown.at(-1), /Exists: yes/);
-    assert.ok(ui.shown.at(-1).includes(`Path: ${guidance}`));
-    await agent.submit("/agents edit");
-    assert.equal(readFileSync(guidance, "utf8"), "Answer in haiku.\nSign off with a wave.\n");
-    assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
-    // Back in the default workspace the command names that folder's file again.
-    agent.setDirectory(null);
-    await agent.submit("/agents path");
-    assert.equal(ui.shown.at(-1), join(workspace, "AGENTS.md"));
-  } finally { await agent.quit?.(); }
-});
-
 const file = fileWriter(workspace);
-
 
 // 12. read_file pages fit the budget and report the exact next line.
 test("read_file pages below the result budget with exact next_start, and accepts path", () => {

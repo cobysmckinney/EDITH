@@ -2,8 +2,8 @@
 // src/tui/controller.js. Nothing here decides anything; keys and pastes go
 // straight back to the controller. Plain React.createElement keeps this file
 // runnable by Node without a build step.
-import React, { useEffect, useSyncExternalStore } from "react";
-import { Box, Static, Text, useAnimation, useApp, useInput, usePaste, useWindowSize } from "ink";
+import React, { useSyncExternalStore } from "react";
+import { Box, Static, Text, useAnimation, useInput, usePaste, useWindowSize } from "ink";
 import { elapsedLabel } from "../repl-style.js";
 
 const h = React.createElement;
@@ -241,7 +241,7 @@ function StatusBar({ snapshot }) {
   const keys = busy
     ? "Esc stop · Enter queues · /update steers · /btw side question"
     : "Enter send · Alt+Enter newline · / commands · Ctrl+O activity · Ctrl+T reasoning · Ctrl+C quit";
-  const right = [meta.model || "no model", `${meta.toolMode} tools`, meta.guidanceEnabled ? "" : "guidance off",
+  const right = [meta.model || "no model", `${meta.toolMode} tools`,
     meta.activityVisible ? "activity on" : "", usage].filter(Boolean).join(" · ");
   return h(Box, { flexDirection: "column", paddingX: 1 },
     h(Box, { justifyContent: "space-between", gap: 2 },
@@ -260,8 +260,6 @@ function Queued({ queued, count }) {
 
 export function App({ controller }) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const { suspendTerminal } = useApp();
-  useEffect(() => controller.attach({ suspend: (callback) => suspendTerminal(callback) }), [controller, suspendTerminal]);
   useInput((input, key) => controller.handleKey(input, key));
   usePaste((text) => controller.handlePaste(text));
   const { committed } = snapshot;

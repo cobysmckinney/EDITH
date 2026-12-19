@@ -30,7 +30,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
 import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
-import { briefFields, briefSections, sendsGuidance } from "../subagents/brief.js";
+import { briefFields, briefSections } from "../subagents/brief.js";
 import { createToolset } from "./tool-groups.js";
 import { frameState } from "./turn-loop.js";
 import { unresolvedStepNotes } from "./unresolved-steps.js";
@@ -202,9 +202,8 @@ export function installSubagents(ctx) {
     return ctx.checkpointAsync();
   }
 
-  // The child's own request inputs. Guidance (AGENTS.md) goes with it where
-  // it helps (child.guidance, src/subagents/brief.js); the skill index, plan
-  // and conversation-level notes do not. Its own unresolved steps do (#794).
+  // Each child gets its own unresolved steps, without the parent’s skill
+  // index, plan or conversation-level notes.
   function childRequestContext(child) {
     const { mode, tunables, toolset } = child;
     // A subagent on its own model is built for that model's provider.
@@ -221,7 +220,7 @@ export function installSubagents(ctx) {
       notes: unresolvedStepNotes(child.taskEvidence, { mode }) };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: child.guidance ? ctx.guidanceText : "", guidanceEnabled: ctx.guidanceEnabled,
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile,
       skills: [], toolDefinitions: toolset.definitions, categories, turnState, subagent: true }) };
   }
 
@@ -315,9 +314,7 @@ export function installSubagents(ctx) {
       depth: parent.depth + 1,
       agent: { name: profile.name, label, readOnly: profile.readOnly, maxRounds: profile.maxRounds, maxToolCalls: profile.maxToolCalls },
       history: [{ role: "user", content: boardMessage ?? briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
-      // Invited bots get their own brief, never the lead's guidance or
-      // the machine-wide directory of schedules, hosts and connections.
-      guidance: !boardMessage && sendsGuidance(profile, brief),
+      // Invited bots get their own brief without global feature details.
       ...(boardMessage && { featureContext: {} }),
       mode,
       signal,

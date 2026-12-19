@@ -2,7 +2,7 @@
 // src/agent/ around one shared context object (src/agent/agent-state.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
 //   host-posts.js       messages the host places in an idle conversation
-//   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
+//   settings.js         extensions, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
 //   context-budget.js   the request budget from the model's context window

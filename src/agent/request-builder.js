@@ -87,7 +87,7 @@ export function installRequestBuilder(ctx) {
       "Approval mode": ctx.modeNote(tunables) ?? "",
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
-    // Feature blocks (schedules, hosts) are read once per turn, like guidance:
+    // Feature blocks (schedules, hosts) are read once per turn:
     // not every round, and another chat's change does not alter the prefix
     // mid-turn (#532).
     Object.assign(categories, turn.featureContext ??= featureContextCategories());
@@ -113,7 +113,7 @@ export function installRequestBuilder(ctx) {
         { key: featureObservationKey, mode: profile.observationStubs, oldResultChars: tunables.oldResultChars });
       const lean = leanResults(observed, taskStart, tunables, readOnlyCheck(turn.toolset.definitions));
       // taskStart: where the task's workflows are sent once (#792).
-      return buildRequestMessages({ history: lean, profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
+      return buildRequestMessages({ history: lean, profile, skills: ctx.userSkills,
         toolDefinitions: turn.toolset.definitions, categories, turnState, taskStart });
     };
     return { build };

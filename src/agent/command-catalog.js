@@ -1,7 +1,7 @@
 // The one list of slash commands. The REPL picker, the desktop command menu,
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
-import { CONFIG_PATH, LEGACY_NOTES_PATH } from "../constants.js";
+import { CONFIG_PATH } from "../constants.js";
 import { KEEP_PLAIN_COPIES } from "../key-store.js";
 import { SETTINGS, describeSettingRange, formatSettingValue } from "../settings-registry.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
@@ -15,7 +15,7 @@ export const COMMANDS = [
   { name: "/help", description: "Browse all commands", help: "Show this help. In the desktop app, opens Help on the commands." },
   { name: "/new", description: "Start fresh with an empty message history", help:
     "Clear the current message context. Use /task new to keep earlier messages.\n" +
-    "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
+    "Saved configuration, selected model and workspace files remain." },
   { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
     "Show the active task, its objective and its open actions (numbered for\n" +
     "/scope-drop). After an unfinished task (stopped, a limit, an error, open\n" +
@@ -48,7 +48,7 @@ export const COMMANDS = [
     "Orion saves progress automatically at each tool step and turn. Older\n" +
     "conversations expire when storage fills up. Use /save to pin one." },
   { name: "/settings", description: "Configure Orion", help:
-    "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
+    "Open Settings. Change API URL, API key, model or tool mode." },
   { name: "/config", description: `Show or change a setting in ${DATA_DIR_LABEL}/config`, usage: "[all|<KEY> [value|default]]", help:
     `Every setting in ${DATA_DIR_LABEL}/config is known to Orion. /config lists the ones that\n` +
     "differ from their defaults and where each comes from (the file or the\n" +
@@ -127,9 +127,6 @@ export const COMMANDS = [
     { command: "/subagents list", description: "List subagents" },
     { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },
   ] },
-  { name: "/agents", aliases: ["/notes"], description: "Manage workspace instructions", helpUsage: "/agents [status|edit|on|off|path]", help:
-    "Inspect or manage the current workspace AGENTS.md.\n" +
-    "/notes remains as a compatibility alias and points here." },
   { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test|new <name>]", help:
     "Inspect/change the host protocol or run a read-only connection test.\n" +
     "Bridge mode asks the Orion client for local operations using machine-readable text;\n" +
@@ -256,17 +253,7 @@ CONFIG TUNING
 
 ${CONFIG_TUNING}
 
-PROJECT GUIDANCE
-
-Orion reads AGENTS.md from the current working folder and from the folders
-above it, before each request when AGENTS is enabled. /agents path shows the
-file /agents edits. The model cannot change these files itself. This is
-project guidance, not a replacement system prompt. The provider's own identity,
-policy, and formatting instructions remain in force. Orion describes its local
-client operations as the user-operated local file/code environment available to that prompt.
-
-The old ${LEGACY_NOTES_PATH} file is preserved but no longer injected automatically.
-If it exists and AGENTS.md does not, Settings offers an import action.
+API KEYS
 
 API keys typed into Orion are kept in the system's protected store where there
 is one (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux),

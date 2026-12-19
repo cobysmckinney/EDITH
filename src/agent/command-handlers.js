@@ -1,21 +1,20 @@
 // The longer slash-command handlers: sessions, schedule, usage, debug packs,
-// AGENTS.md, Settings, /tools status and test, /models, /author-skill, /learn
+// Settings, /tools status and test, /models, /author-skill, /learn
 // and /attach. The command table in commands.js routes to them.
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseResume } from "../message-input.js";
-import { sameFile, workspaceAgentsPath } from "../paths.js";
+import { sameFile } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
 import { unreadableSessionsText } from "../unreadable-sessions.js";
 import { notifyConversationRestored, runFeatureAction } from "../features/index.js";
 import {
-  CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
 import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { probeToolCalls, probeRequestOptions, probeDefinitions } from "../tool-probe.js";
 import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
-import { saveConfig, saveGuidance, readTunables } from "../config.js";
+import { readTunables } from "../config.js";
 import { configCommandText } from "./config-command.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
@@ -206,10 +205,7 @@ export function installCommandHandlers(ctx) {
   // /config (src/agent/config-command.js). A saved change reaches this chat
   // and the others the way a Settings change does.
   function configCommand(argument) {
-    const text = configCommandText(argument, { busy: Boolean(ctx.operation), onSaved: (entry) => {
-      if (entry.key === "AGENTS_ENABLED") ctx.refreshGuidance();
-      ctx.settingsChanged();
-    } });
+    const text = configCommandText(argument, { busy: Boolean(ctx.operation), onSaved: ctx.settingsChanged });
     return display("Config", text);
   }
 
@@ -226,53 +222,20 @@ export function installCommandHandlers(ctx) {
     return display("Debug", `${listing}\n\nDebug packs: ${DEBUG_DIR}\nEvent log: ${LOG_DIR}\n/debug save takes a snapshot now.`);
   }
 
-  async function agentsCommand(argument) {
-    const command = (argument || "status").toLowerCase();
-    if (!["status", "edit", "on", "off", "path"].includes(command)) {
-      return display("AGENTS", "Usage: /agents [status|edit|on|off|path]");
-    }
-    if (command === "edit") return ctx.editAgents();
-    if (command === "on" || command === "off") {
-      saveConfig({ AGENTS_ENABLED: command === "on" ? "1" : "0" });
-      ctx.refreshGuidance();
-      return display("AGENTS", `AGENTS.md sharing ${command.toUpperCase()}. This applies to subsequent requests.`);
-    }
-    // The file of the folder this chat works in, which is the one it reads.
-    const agentsPath = workspaceAgentsPath();
-    if (command === "path") return display("AGENTS", agentsPath);
-    ctx.refreshGuidance();
-    return display(
-      "AGENTS",
-      `Path: ${agentsPath}\n` +
-      `Exists: ${existsSync(agentsPath) ? "yes" : "no"}\n` +
-      `Included with requests: ${ctx.guidanceEnabled ? "yes" : "no"}\n` +
-      `Characters: ${ctx.guidanceText.length}`,
-    );
-  }
-
   async function settingsCommand() {
     if (ctx.operation) {
       return display("Settings", "A request is active. Stop it or wait for completion before changing connection settings.");
     }
 
     while (!ctx.closed) {
-      ctx.refreshGuidance();
-      const agentsPath = workspaceAgentsPath();
-      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(agentsPath);
       const items = [
         { key: "api_url", label: `API endpoint    ${process.env.API_URL}` },
         { key: "api_key", label: "API key         configured (hidden)" },
         { key: "model", label: `Model           ${process.env.MODEL}` },
         { key: "model_pick", label: "Select Model    (Browse available models)" },
         { key: "tool_mode", label: `Tool mode       ${ctx.toolMode}` },
-        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(agentsPath) ? "existing file" : "create file"}` },
-        { key: "agents_toggle", label: `Use AGENTS.md    ${ctx.guidanceEnabled ? "ON" : "OFF"}` },
-        { key: "agents_path", label: `AGENTS.md path  ${agentsPath}` },
+        { key: "close", label: "Close settings" },
       ];
-      if (legacyImportAvailable) {
-        items.push({ key: "legacy_import", label: `Import legacy ${DATA_DIR_LABEL}/notes.md into AGENTS.md` });
-      }
-      items.push({ key: "close", label: "Close settings" });
 
       const choice = await ui.pickSetting(items);
       if (!choice || choice === "close") return;
@@ -322,21 +285,6 @@ export function installCommandHandlers(ctx) {
           }
         } else if (choice === "tool_mode") {
           ctx.setToolMode(ctx.toolMode === "native" ? "bridge" : "native");
-        } else if (choice === "agents_edit") {
-          await ctx.editAgents();
-        } else if (choice === "agents_toggle") {
-          saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
-          ctx.refreshGuidance();
-        } else if (choice === "agents_path") {
-          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nOrion reads this file before every request when AGENTS is enabled.`);
-        } else if (choice === "legacy_import") {
-          const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
-          if (existsSync(agentsPath)) {
-            throw new Error("AGENTS.md was created before the import completed. Nothing was overwritten.");
-          }
-          saveGuidance(legacy, "", agentsPath);
-          ctx.refreshGuidance();
-          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${agentsPath}\n\nThe legacy file was left unchanged.`);
         }
       } catch (err) {
         if (err?.message !== "Cancelled.") {
@@ -364,7 +312,7 @@ export function installCommandHandlers(ctx) {
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
       `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
-      "Orion's instructions, the runtime environment, skills and AGENTS.md go in a system message " +
+      "Orion's instructions, the runtime environment and skills go in a system message " +
       "(a developer message for OpenAI's reasoning models; user text for a provider that refuses both), " +
       "and in the final message of a text-bridge request to an API address.\n\n" +
       "Bridge mode: the model emits machine-readable " +
@@ -406,7 +354,7 @@ export function installCommandHandlers(ctx) {
     const profile = ctx.requestProfile(mode, { ...tunables, promptCaching: false });
     // The probe's history, fitted to the budget, in Orion's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+      const build = (items) => buildRequestMessages({ history: items, profile, skills: [], toolDefinitions: definitions,
         categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
@@ -514,5 +462,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  return { sessionCommand, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand };
+  return { sessionCommand, scheduleCommand, usageCommand, configCommand, debugCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand };
 }

@@ -326,10 +326,6 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     pickModel(models) { return request('choice', { title: 'Choose a model', items: models.map(value => ({ key: value, label: value })) }); },
     pickSetting(items) { return request('choice', { title: 'Settings', items }); },
-    async editGuidance(initial, save) {
-      const value = await request('editor', { title: 'Workspace instructions', label: 'AGENTS.md', initial });
-      return value === null ? null : save(value);
-    },
     // Resolves true (once), "always" (and remember a rule) or false.
     // The prompt carries the formatted label (which leads with any risk
     // warning), the tool name, a short description, and the command-safety

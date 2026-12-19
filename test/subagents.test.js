@@ -358,7 +358,7 @@ test("a brief's fields reach the subagent in their own sections", async () => {
   agent.quit();
 });
 
-test("AGENTS.md goes to a worker, and to a read-only subagent only when its brief names a workspace file", async () => {
+test("folder instructions stay out of every subagent request, including work on named files", async () => {
   const guidance = "# Project rules\nAlways use tabs.\n";
   writeFileSync(join(workspace, "AGENTS.md"), guidance);
   writeFileSync(join(workspace, "notes.md"), "notes\n");
@@ -374,45 +374,14 @@ test("AGENTS.md goes to a worker, and to a read-only subagent only when its brie
     await agent.submit("Several things");
     const firstRequest = (task) => sent.find((entry) => entry.sub?.task === task).sub.text;
     assert.doesNotMatch(firstRequest("Look up the release date of the product on the web"), /PROJECT GUIDANCE FROM AGENTS.md/);
-    assert.match(firstRequest("Summarize the open questions"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    assert.doesNotMatch(firstRequest("Summarize the open questions"), /Always use tabs/);
     assert.doesNotMatch(firstRequest("Check https://example.com/page.html says 42"), /PROJECT GUIDANCE FROM AGENTS.md/);
-    assert.match(firstRequest("Tidy the folder"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
-    // The conversation itself still has it.
-    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
+    assert.doesNotMatch(firstRequest("Tidy the folder"), /Always use tabs/);
+    assert.doesNotMatch(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
     agent.quit();
   } finally {
     rmSync(join(workspace, "AGENTS.md"), { force: true });
     rmSync(join(workspace, "notes.md"), { force: true });
-  }
-});
-
-test("with this repository's AGENTS.md, a researcher's round is at least 4,000 tokens (16,000 characters) smaller than a worker's", async () => {
-  const repository = new URL("../AGENTS.md", import.meta.url);
-  writeFileSync(join(workspace, "AGENTS.md"), readFileSync(repository, "utf8"));
-  try {
-    const { api, sent } = router({
-      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web" }]),
-      child: () => report({}),
-    });
-    const { agent } = await agentWith(api);
-    await agent.submit("Research it");
-    const researcher = sent.find((entry) => entry.sub);
-    const size = (entry) => JSON.stringify(entry.messages).length + JSON.stringify(entry.options?.tools ?? []).length;
-    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /PROJECT GUIDANCE FROM AGENTS.md/, "the conversation carries the guidance");
-    assert.doesNotMatch(researcher.sub.text, /PROJECT GUIDANCE FROM AGENTS.md/);
-    // The same researcher brief, naming a workspace file, carries it: the difference is the guidance.
-    const { api: api2, sent: sent2 } = router({
-      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web", context: "See AGENTS.md" }]),
-      child: () => report({}),
-    });
-    const { agent: agent2 } = await agentWith(api2);
-    await agent2.submit("Research it");
-    const withGuidance = sent2.find((entry) => entry.sub);
-    assert.ok(size(withGuidance) - size(researcher) >= 16_000, `${size(withGuidance) - size(researcher)} characters saved`);
-    agent.quit();
-    agent2.quit();
-  } finally {
-    rmSync(join(workspace, "AGENTS.md"), { force: true });
   }
 });
 

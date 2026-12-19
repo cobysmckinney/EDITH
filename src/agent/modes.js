@@ -70,7 +70,7 @@ export function installModes(ctx) {
   // The chat's meta for the UI, with its mode. Every meta update goes here.
   function publishMeta(extra = {}) {
     const tunables = ctx.operation?.tunables ?? readTunables().tunables;
-    ui.setMeta?.({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel(), approvalMode: currentMode(tunables),
+    ui.setMeta?.({ toolMode: ctx.toolMode, model: ctx.currentModel(), approvalMode: currentMode(tunables),
       directory: ctx.workspace.directory, ...extra });
   }
 

@@ -119,9 +119,9 @@ test("two chats working at once each read from their own folder", async () => {
   const reply = (id) => manager.get(id).agent.conversation.at(-1).content;
   assert.match(reply(first), /from project a/);
   assert.match(reply(second), /from the default workspace/);
-  // The model is told where it works, and reads that folder's guidance.
+  // The model sees the path without the folder's instructions.
   assert.ok(requests.get("one").includes(`Workspace: ${JSON.stringify(folderA)} (the folder the user chose for this chat`));
-  assert.ok(requests.get("one").includes("Project A guidance"));
+  assert.ok(!requests.get("one").includes("Project A guidance"));
   assert.ok(requests.get("two").includes(`Workspace: ${JSON.stringify(workspace)}\n`));
   assert.ok(!requests.get("two").includes("Project A guidance"));
 });

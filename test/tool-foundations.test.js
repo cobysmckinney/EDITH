@@ -25,7 +25,6 @@ const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { searchFilesTool, findFilesTool, globToRegExp, fileInfoTool, deletePathTool, movePathTool, makeDirectoryTool } = await import("../src/file-tools.js");
 const { validateToolArguments, extractToolInvocations, prepareToolCalls, BridgeProtocolError, buildRequestMessages, toolResultMessage, looksLikeDetachedToolRefusal } = await import("../src/protocol.js");
 const { loadCustomTools, readUserSkills } = await import("../src/extensions.js");
-const { readAgentsContext } = await import("../src/config.js");
 const { isHostRequestStart } = await import("../src/host-requests.js");
 const { finishReply } = await import("../src/api.js");
 const { atomicWriteFile, fileRevision } = await import("../src/file-writes.js");
@@ -784,20 +783,6 @@ test("a personal skill file that does not load is reported with its file name an
     for (const file of files) rmSync(join(constants.SKILLS_DIR, file), { force: true });
   }
   assert.equal(readUserSkillFiles().failures.some((failure) => files.includes(failure.filename)), false);
-});
-
-test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", () => {
-  const first = readAgentsContext();
-  assert.match(first.text, /fixture guidance/);
-
-  const second = readAgentsContext();
-  assert.equal(second.text, first.text);
-
-  writeFileSync(AGENTS_PATH, "fixture guidance, revised");
-  const third = readAgentsContext();
-  assert.match(third.text, /fixture guidance, revised/);
-  // What its caller reads, and nothing else (#687).
-  assert.deepEqual(Object.keys(third).sort(), ["text", "warnings"]);
 });
 
 // 21. Effects come from one source; schemas validate once; images read once.

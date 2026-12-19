@@ -304,25 +304,21 @@ export function isPrivateConfigFile(path) {
 
 // --- Guidance files -----------------------------------------------------------
 //
-// The model is given every AGENTS.md from the top of the drive down to the
-// folder it works in (readAgentsContext in src/config.js) and follows what
-// they say, so it must not be able to write any of them. The folder is the
-// chat's own when the user chose one, which is why these are worked out when
-// they are asked for and not once when Orion starts.
+// Older releases and other tools can still follow these files as instructions.
+// Keep them protected from edits, even though Orion no longer loads them.
 
 // AGENTS.md of a folder and of every folder above it, outermost first.
 export function agentsPathChain(startDirectory = workspaceDirectory()) {
   return ancestors(startDirectory).reverse().map((directory) => join(directory, AGENTS_FILENAME));
 }
 
-// The guidance file /agents shows and edits: the one of the folder this chat
-// works in.
+// The guidance file of the folder this chat works in.
 export function workspaceAgentsPath() {
   return join(workspaceDirectory(), AGENTS_FILENAME);
 }
 
 // Guidance of this chat's folder, and of the directory Orion was started from,
-// which chats without a folder of their own read.
+// the default workspace for other chats.
 function guidanceFiles() {
   const folders = new Set([workspaceDirectory(), process.cwd()]);
   return [...new Set([...folders].flatMap((folder) => agentsPathChain(folder)))];
@@ -346,7 +342,7 @@ export function isSettingsFile(path) {
   return identity !== null && [...settings, ...guidanceFiles()].some((file) => identity === fileIdentity(statOrNull(file)));
 }
 
-// Anything the user manages through /settings, /agents, or saved sessions is off
+// Anything the user manages through settings, project files or saved sessions is off
 // limits to destructive tools. Matching is done on canonical paths so a symlink
 // or a ".." segment cannot slip past the check.
 // Every data folder, not only the one in use (dataFolders).
@@ -442,7 +438,7 @@ export function describeProtection(path) {
       : "Orion private configuration is not exposed to the model.";
   }
   if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. Orion's file tools do not write, move or delete streams.";
-  if (isSettingsFile(path)) return "Orion settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
+  if (isSettingsFile(path)) return "Orion settings and AGENTS.md are user-managed.";
   if (isProtectedPath(path)) return "Orion's own configuration, skills, tools, and session files are user-managed.";
   return "";
 }

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
 import { botCache, botKnowledge } from "./bot-knowledge.js";
 import { isReservedToolName } from "./tool-definitions.js";
-import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
+import { ensureExtensionDirs } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
@@ -48,6 +48,11 @@ async function importToolModule(fullPath) {
 // the same way ({ mtime, failure }), so it is not parsed again until it changes.
 const skillFileCache = botCache(() => new Map());
 
+function normalizeSkillText(content) {
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(content)) throw new Error("A skill must be plain text without terminal control codes.");
+  return content.replace(/\r\n?/g, "\n");
+}
+
 function loadSkillFile(name, filename, fullPath) {
   // Through the store layer: a damaged file is set aside and its last good
   // copy put back (#778); with none to put back it is reported below.
@@ -60,7 +65,7 @@ function loadSkillFile(name, filename, fullPath) {
   // display: the title and summary the file gives for people (#753); the
   // Skills page shows them, the model never reads them.
   return { name, filename, path: fullPath, display: skillDisplayFields(content),
-    ...parsed, content: normalizeGuidance(parsed.content),
+    ...parsed, content: normalizeSkillText(parsed.content),
     ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
 }
 
