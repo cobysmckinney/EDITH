@@ -177,6 +177,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
       {foot.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}
         dot={place.id === 'settings' ? settingsDot : ''} />)}
     </nav>
-    {update && <UpdateLine onExpand={rail ? () => onCompact(false) : undefined} view={update.view} onStatus={update.onStatus} onError={update.onError} onBeforeRestart={update.onBeforeRestart} />}
+    {update && <UpdateLine {...update} onExpand={rail ? () => onCompact(false) : undefined} />}
   </aside>;
 });

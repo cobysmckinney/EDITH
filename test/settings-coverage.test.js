@@ -15,7 +15,7 @@ const settings = await window.orion.getSettings();
 const noop = () => {};
 
 const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, target: { tab }, onTab: noop, onSave: noop,
-  onError: noop, error: "", providers: null, updateStatus: null, preferences: {}, onPreferences: noop, ...props });
+  onError: noop, error: "", providers: null, update: {}, preferences: {}, onPreferences: noop, ...props });
 const shown = (html) => new Set([...html.matchAll(/data-setting="([^"]+)"/g)].flatMap((match) => match[1].split(" ")));
 
 // The tab a changedIn names: "Settings, Model details" (and anything after a
@@ -156,7 +156,7 @@ test("a search for a conditional setting explains an unavailable control at the 
   assert.doesNotMatch(render("models"), /settings-context-window/);
   assert.match(search("models", "context-window"), /No models need a window size/);
   const updateStatus = { current: { version: "6.1.1" }, channel: "stable", blocker: "Use your source checkout." };
-  const release = search("updates", "release-notes", { updateStatus });
+  const release = search("updates", "release-notes", { update: { view: updateStatus } });
   assert.match(release, /id="settings-release-notes-title"/);
   assert.match(release, /id="settings-update-details-title"[\s\S]*Use your source checkout/);
   assert.doesNotMatch(release, /Orion checks every few hours/);

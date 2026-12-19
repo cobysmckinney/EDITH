@@ -14,7 +14,7 @@ const MAX_DRAFT_CHARS = 100_000;
 
 // Saves the restore; returns what Restart hands main ({ chatId, text }), or
 // null when no chat is open.
-export function saveRestartRestore({ chatId, text }, storage = globalThis.localStorage, now = Date.now()) {
+export function saveRestartRestore({ chatId, text }, storage, now = Date.now()) {
   if (typeof chatId !== 'string' || !chatId) return null;
   const draft = typeof text === 'string' ? text.slice(0, MAX_DRAFT_CHARS) : '';
   writeStoredText(RESTART_RESTORE_KEY, JSON.stringify({ chatId, text: draft, at: now }), storage);
@@ -24,14 +24,14 @@ export function saveRestartRestore({ chatId, text }, storage = globalThis.localS
 // What the next window brings back: main's (handed: ready()'s restore), else
 // the one in localStorage. The stored one is taken either way, so it never
 // comes back later.
-export function restoreToApply(handed, storage = globalThis.localStorage, now = Date.now()) {
+export function restoreToApply(handed, storage, now = Date.now()) {
   const stored = takeRestartRestore(storage, now);
   if (handed && typeof handed.chatId === 'string' && handed.chatId) return { chatId: handed.chatId, text: typeof handed.text === 'string' ? handed.text : '' };
   return stored;
 }
 
 // The saved restore, once: { chatId, text } or null. Reading clears it.
-export function takeRestartRestore(storage = globalThis.localStorage, now = Date.now()) {
+export function takeRestartRestore(storage, now = Date.now()) {
   const saved = readStoredText(RESTART_RESTORE_KEY, '', storage);
   if (!saved) return null;
   writeStoredText(RESTART_RESTORE_KEY, '', storage);

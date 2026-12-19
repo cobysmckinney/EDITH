@@ -54,8 +54,10 @@ test("nothing shows when the installed release added no steps, or on a downgrade
   assert.equal(startupTour({ version: "", seenVersion: null }), null);
 });
 
-test("What's new on demand covers the newest release with steps that is installed", () => {
+test("the feature guide covers the latest topics without labelling an older version as current", () => {
   const news = latestNews("5.3.0", steps);
+  assert.equal(news.steps[0].title, "Feature guide");
+  assert.equal(news.version, "5.2.0");
   assert.deepEqual(news.steps.slice(1).map(step => step.id), ["fivetwo"]);
   assert.equal(latestNews("4.0.0", steps), null);
 });

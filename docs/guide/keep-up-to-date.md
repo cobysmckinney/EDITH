@@ -4,7 +4,7 @@ Orion updates itself. It checks for a new release soon after it starts and every
 
 ## Restart to update
 
-When a release is ready, Orion says so and waits for you: it never restarts while its window is open. **Restart to update** opens the new release. Running tasks finish in the release they started in.
+When a release is ready, Orion waits for you to choose **Restart to update**. Finish or stop any active tasks first. The new window opens on the same bot with its draft.
 
 Settings, Updates shows the version you run, **Check now**, and what changed. When Orion is installed for every user of the computer, an update may need an administrator; Orion says so, and **Install update** asks for one.
 
@@ -17,6 +17,6 @@ Settings, Updates chooses the channel:
 
 ## The tour and what's new
 
-After an update that adds something you will notice, Orion shows what's new. **Take the tour** in Settings, Updates shows the four-step tour again.
+After an update that adds something you will notice, Orion shows what's new. In Settings, open Updates and choose **Take the tour** for the four-step introduction. Choose **Feature guide** to pick a topic.
 
 The reference is in [Installing and updating](../installing.md#updates).

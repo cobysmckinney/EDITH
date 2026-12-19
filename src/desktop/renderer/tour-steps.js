@@ -80,7 +80,7 @@ export const TOUR_STEPS = [
   { id: 'signed', since: '6.1.0', newsOnly: true, title: 'Signed for Windows',
     body: 'Orion\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
-    body: 'Orion downloads changed files in the background. When you choose Restart to update, running tasks finish in the old version. Choose Stable or Beta under Updates in Settings.' },
+    body: 'Orion downloads updates in the background. Restart after your bots finish. Choose Stable or Beta under Updates in Settings.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Orion',
     body: 'New users are offered a short tour on first launch, and updates show what changed, like this. Take the tour any time from Settings, Updates.' },
 ];
@@ -101,11 +101,6 @@ export function compareVersions(a, b) {
 // (versionLine); "6.4" for 6.4.0.
 const majorMinor = version => versionLine(version) ?? String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
 
-function newsIntro(version, steps) {
-  return { id: 'news', title: `What's new in Orion ${majorMinor(version)}`, list: steps.map(step => step.title),
-    body: 'Pick a topic or explore them in order.' };
-}
-
 // The tour, for the welcome screen's offer or "Take the tour".
 export function fullTour() {
   return { kind: 'tour', steps: TOUR_STEPS.filter(step => !step.newsOnly) };
@@ -117,8 +112,10 @@ export function newsSince(seenVersion, version, steps = TOUR_STEPS) {
     compareVersions(step.since, seenVersion) > 0 && compareVersions(step.since, version) <= 0);
 }
 
-function newsTour(version, steps) {
-  return steps.length ? { kind: 'news', version, steps: [newsIntro(version, steps), ...steps] } : null;
+function newsTour(version, steps, title = `What's new in Orion ${majorMinor(version)}`) {
+  if (!steps.length) return null;
+  const intro = { id: 'news', title, list: steps.map(step => step.title), body: 'Pick a topic or explore them in order.' };
+  return { kind: 'news', version, steps: [intro, ...steps] };
 }
 
 // The "What's new" tour of the steps added after seenVersion, up to the
@@ -137,12 +134,12 @@ export function startupTour({ version, seenVersion } = {}) {
   return newsTour(version, newsSince(seenVersion, version));
 }
 
-// "What's new" on demand: the newest release (up to the installed one) that
-// added steps.
+// The guide can predate the installed release. Only the release notes
+// and the startup tour announce a version.
 export function latestNews(version, steps = TOUR_STEPS) {
   const releases = [...new Set(steps.map(step => step.since))]
     .filter(since => since !== BASELINE && compareVersions(since, version) <= 0)
     .sort(compareVersions);
   const newest = releases.at(-1);
-  return newest ? newsTour(newest, steps.filter(step => step.since === newest)) : null;
+  return newest ? newsTour(newest, steps.filter(step => step.since === newest), 'Feature guide') : null;
 }

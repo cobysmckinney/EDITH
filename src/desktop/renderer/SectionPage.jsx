@@ -19,7 +19,7 @@ const NOTHING = () => {};
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, bot, refresh, featurePacks, sessions, requests, handlers, onError, directory, timetable, list, onMain, onBack,
-  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, onBeforeRestart, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
+  providers, onProvidersChanged, update, onStartTour, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
@@ -33,8 +33,8 @@ function placeContent({ page, bot, refresh, featurePacks, sessions, requests, ha
     case 'help': return <HelpPage request={requests.helpRequest} onError={onError} />;
     case 'settings': return <SettingsPanel initial={requests.settings} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
       bot={bot} onManageBot={handlers.manageBot} onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
-      providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart}
-      updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} pending={requests.pendingSettings} error={requests.settingsError}
+      providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
+      update={update} pending={requests.pendingSettings} error={requests.settingsError}
       preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
     default: return null;
   }

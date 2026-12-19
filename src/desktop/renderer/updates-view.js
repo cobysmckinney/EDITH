@@ -116,7 +116,7 @@ export function automaticUpdates(view) {
 }
 
 const NEEDS_ADMIN_DETAIL = 'An administrator needs to install it.';
-const KEEP_GOING = 'Running tasks continue.';
+const RESTART_HINT = 'Restart after tasks finish.';
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The update line (#736, board M7): × hides it for SNOOZE_MS; a release
 // ready for INSIST_AFTER_MS turns amber, and after FIRM_AFTER_MS it has no ×.
@@ -134,9 +134,9 @@ export function readyLevel(since, now = Date.now()) {
 }
 
 function readyDetail(level, since, now) {
-  if (level === 0) return KEEP_GOING;
+  if (level === 0) return RESTART_HINT;
   const days = Math.floor((now - Date.parse(since)) / DAY_MS);
-  return `Ready for ${days} days. ${KEEP_GOING}`;
+  return `Ready for ${days} days. ${RESTART_HINT}`;
 }
 
 // The update line at the foot of the sidebar (UpdateLine.jsx, #736, board

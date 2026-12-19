@@ -49,7 +49,7 @@ const destinations = [
   ['updates', 'update-channel', 'Release channel', 'stable beta'],
   ['updates', 'update-automatic', 'Automatic updates', 'download install schedule'],
   ['updates', 'release-notes', 'Release notes', 'whats new changes'],
-  ['updates', 'tour', 'Tour', 'show walkthrough welcome help'],
+  ['updates', 'tour', 'Tour and feature guide', 'show walkthrough welcome help learn orion'],
   ['model-details', '', 'Message history', 'context window tokens compaction summarize messages fill budget'],
   ['model-details', 'prices', 'Token prices', 'usage and cost estimates price input cached output stream counts mtok per ask'],
   ['subagents', '', 'Subagents', 'delegate delegation helper agent roles profiles tools use'],

@@ -50,9 +50,9 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       </div>
       <div className="update-hero-action vstack">
         {status.state === 'ready'
-          ? <Button variant="primary" icon="reload" onClick={onRestart} disabled={restarting}> {restarting ? 'Restarting…' : 'Restart to update'}</Button>
+          ? <Button variant="primary" icon="reload" onClick={onRestart} disabled={working}> {restarting ? 'Restarting…' : 'Restart to update'}</Button>
           : status.state === 'fallback'
-          ? <Button variant="primary" icon="reload" onClick={onRetry} disabled={restarting}> {restarting ? 'Restarting…' : 'Try again'}</Button>
+          ? <Button variant="primary" icon="reload" onClick={onRetry} disabled={working}> {restarting ? 'Restarting…' : 'Try again'}</Button>
           : ['needs-admin', 'installing'].includes(status.state)
           ? <Button variant="primary" icon="shield" onClick={onInstall} disabled={working}> {view.phase === 'installing' ? 'Installing…' : 'Install update'}</Button>
           : <Button small onClick={onCheck} disabled={working}>
@@ -65,7 +65,7 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       <strong>What's new in Orion {notes.version}</strong>
       <p className="update-notes subtext">{notes.text}</p>
     </div>}
-    {status.state === 'ready' && <small className="update-hero-foot caption">Running tasks continue. Their results appear in the new window.</small>}
+    {status.state === 'ready' && <small className="update-hero-foot caption">Wait for running tasks to finish. Orion will reopen your bot with its current draft.</small>}
   </section>;
 }
 
@@ -139,7 +139,7 @@ function RunningNotes({ version, target }) {
 // Replays the feature tour, or what the newest release added.
 function TourButtons({ version, onStart }) {
   const news = latestNews(version);
-  return <SettingsGroup id="settings-tour" title="Tour" description="A short walk through Orion, or what this release added.">
+  return <SettingsGroup id="settings-tour" title="Tour and feature guide">
     <div className="tour-row">
       <Button small className="tour-replay" icon="play" onClick={() => onStart(fullTour())}> Take the tour</Button>
       {news && <Button small className="tour-news" icon="help" onClick={() => onStart(news)}> {news.steps[0].title}</Button>}
@@ -147,30 +147,12 @@ function TourButtons({ version, onStart }) {
   </SettingsGroup>;
 }
 
-// Settings, Updates: the installed release, the channel, and background
-// downloads that are ready after a restart.
-// status: the app's update view (store.updateStatus, kept current by main's
-// update-status events); onStatus(view) hands it a view a request returned.
-export function UpdatesSettings({ target, status, onStatus, onError, onStartTour, onBeforeRestart }) {
-  // What a click changed, shown until the next view arrives.
-  const [pending, setPending] = useState(null);
-  const [restarting, setRestarting] = useState(false);
-  useEffect(() => setPending(null), [status]);
-  useEffect(() => { if (!status) api.updates.status().then(onStatus, onError); }, []);
-  const view = status && pending ? { ...status, ...pending } : status;
-  if (!view) return <p className="page-note">Loading updates…</p>;
-  const working = ['checking', 'downloading', 'installing', 'updating'].includes(view.phase);
-  const failed = error => { setPending(null); onError(error); };
-  const check = () => { setPending({ phase: 'checking', error: '' }); api.updates.check().then(onStatus, failed); };
-  const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
-  const install = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'installing' } }); api.updates.install().then(onStatus, failed); };
-  const turnOn = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'turning-on' } }); api.updates.turnOnAutomatic().then(onStatus, failed); };
-  // onBeforeRestart: what the next window brings back (restart-restore.js),
-  // handed to main with the restart.
-  const beforeRestart = () => { try { return onBeforeRestart?.() ?? null; } catch { return null; } };
-  const restart = () => { setRestarting(true); api.updates.restart(beforeRestart()).catch(error => { setRestarting(false); onError(error); }); };
-  const retry = () => { setRestarting(true); api.updates.retry(beforeRestart()).catch(error => { setRestarting(false); onError(error); }); };
-
+// Use the same progress and pending action as the sidebar and boot notice.
+export function UpdatesSettings({ target, view, load, onStartTour, working, restarting, check, choose, install, turnOn, restart, retry }) {
+  const { error, reload } = useLoader(load);
+  if (!view) return error
+    ? <div className="wrap-row"><span role="alert" className="form-error">{error}</span><Button onClick={reload}>Try again</Button></div>
+    : <p className="page-note">Loading updates…</p>;
   return <>
     <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onRetry={retry} onInstall={install} restarting={restarting} />
     <AutomaticUpdates view={view} working={working} onTurnOn={turnOn} />

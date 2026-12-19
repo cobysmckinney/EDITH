@@ -121,10 +121,9 @@ test("the next window gets the restore once, from ready(), for a chat that is op
   assert.match(app, /const \{ activeChatId, restore: handed \} = await api\.ready\(\);/);
   assert.match(app, /const restore = restoreToApply\(handed\);/);
   assert.match(app, /return saveRestartRestore\(\{ chatId, text \}\);/);
-  for (const [file, call] of [["UpdateLine.jsx", "api.updates.restart(restore)"], ["UpdatesSettings.jsx", "api.updates.restart(beforeRestart())"],
-    ["UpdatesSettings.jsx", "api.updates.retry(beforeRestart())"], ["UpdateBars.jsx", "api.updates.retry(restore)"]]) {
-    assert.ok(source(`src/desktop/renderer/${file}`).includes(call), `${file}: ${call}`);
-  }
+  assert.match(app, /beforeRestart: prepareRestart/);
+  // The sidebar, fallback and Settings use the same actions (update-line.test.js).
+  assert.equal(app.match(/(?:update=\{update\}|\{\.\.\.update\})/g)?.length, 3);
 });
 
 test("the window's storage is flushed before the new release starts", () => {

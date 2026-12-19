@@ -1,1 +1,1 @@
-In Settings, open Updates and choose **What's new** to jump straight to a topic, including switching bots, scheduling tasks and inviting another bot with @. The guide stays in view when you resize the window.
+In Settings, open Updates and choose **Feature guide** to jump straight to a topic, including switching bots, scheduling tasks and inviting another bot with @. The guide stays in view when you resize the window.

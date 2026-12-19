@@ -831,12 +831,13 @@ try {
       window.webContents.send('orion:event', { type: 'update-status', view: { phase: 'idle', available: false, blocker: '', error: '', progress: null, checkedAt: null,
         channel: 'stable', current, latest: null, fallback: null, ready: { version: '27.2.0', commit: 'c'.repeat(40), releasedAt: new Date().toISOString(), since: new Date().toISOString() } } });
       await until("document.getElementById('update-line')?.dataset.state === 'ready'");
-      assert.match(await js("document.getElementById('update-line').textContent"), /Orion 27\.2 is ready.*Running tasks continue\./);
+      assert.match(await js("document.getElementById('update-line').textContent"), /Orion 27\.2 is ready.*Restart after tasks finish\./);
       assert.equal(await js("document.activeElement?.id"), 'input', 'the update line does not take the keyboard');
       await shot('update-line-ready');
-      await js("window.beforeRestart = true; document.querySelector('#update-line .primary-button').click()");
-      await waitFor(() => restarts === 1);
+      await js("window.beforeRestart = true; { const button = document.querySelector('#update-line .primary-button'); button.click(); button.click(); }");
+      await waitFor(() => restarts > 0);
       await until("!window.beforeRestart && !!document.getElementById('conversation')");
+      assert.equal(restarts, 1, 'a second click cannot start another restart');
       await until(`document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(chatId)}`);
       await until(`document.getElementById('input')?.value === ${JSON.stringify(draft)}`);
       await until("!!document.getElementById('browser-panel')");

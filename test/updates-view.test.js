@@ -96,7 +96,7 @@ const line = (value, options = {}) => updateLine(value, { now: NOW, ...options }
 
 test("update line, ready: Restart, and working chats keep going", () => {
   assert.deepEqual(line(readyView(0)), { state: "ready", key: latest.commit, level: 0, dismissible: true,
-    title: "Orion 6.2.0 is ready", detail: "Running tasks continue." });
+    title: "Orion 6.2.0 is ready", detail: "Restart after tasks finish." });
   // A release staged before 27.1 recorded no time: quiet, never amber.
   assert.equal(line(view({ latest, ready: { version: "6.2.0", commit: latest.commit } })).level, 0);
   assert.equal(settingsDot(readyView(0)), false);
@@ -157,9 +157,9 @@ test("update line, escalated: amber after two days, and no × after seven", () =
   assert.deepEqual([readyLevel(null, NOW), readyLevel("not a date", NOW)], [0, 0]);
   assert.equal(line(readyView(1.9)).level, 0);
   const amber = line(readyView(2));
-  assert.deepEqual([amber.level, amber.dismissible, amber.detail], [1, true, "Ready for 2 days. Running tasks continue."]);
+  assert.deepEqual([amber.level, amber.dismissible, amber.detail], [1, true, "Ready for 2 days. Restart after tasks finish."]);
   const firm = line(readyView(7));
-  assert.deepEqual([firm.level, firm.dismissible, firm.detail], [2, false, "Ready for 7 days. Running tasks continue."]);
+  assert.deepEqual([firm.level, firm.dismissible, firm.detail], [2, false, "Ready for 7 days. Restart after tasks finish."]);
   // An old snooze no longer hides a release ready for seven days.
   assert.equal(line(readyView(7), { snooze: { key: latest.commit, until: NOW + DAY } }).state, "ready");
   assert.equal(line(readyView(2), { snooze: { key: latest.commit, until: NOW + DAY } }), null);

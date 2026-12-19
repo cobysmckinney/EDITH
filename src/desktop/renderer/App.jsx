@@ -19,6 +19,7 @@ import { Announcer } from './Announcer.jsx';
 import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
+import { createUpdateActions, updateControls } from './update-actions.js';
 import { saveRestartRestore, restoreToApply } from './restart-restore.js';
 import { startupNotice } from './whats-new-view.js';
 import { fullTour } from './tour-steps.js';
@@ -204,9 +205,6 @@ export function App() {
   // new list only when the models change.
   const windowsKey = unknownWindows(store.chats).map(item => `${item.providerId}\n${item.model}`).join('\n');
   const windowsUnknown = useMemo(() => unknownWindows(storeRef.current.chats), [windowsKey]);
-  // An update view a request returned, held like one main sent (the one
-  // copy: the update line and Settings, Updates both read store.updateStatus).
-  const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
 
   useChatEvents(dispatch);
   useSnapshots(store, dispatch);
@@ -234,12 +232,17 @@ export function App() {
     const text = draftText(chatId);
     return saveRestartRestore({ chatId, text });
   }, []);
-  const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
+  const [pendingUpdate, setPendingUpdate] = useState(null);
+  const [updateActions] = useState(() => createUpdateActions(api.updates, {
+    current: () => storeRef.current.updateStatus, beforeRestart: prepareRestart, onPending: setPendingUpdate, onError: report,
+    onStatus: view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }),
+  }));
+  const update = useMemo(() => updateControls(store.updateStatus, pendingUpdate, updateActions), [store.updateStatus, pendingUpdate, updateActions]);
   useEffect(() => {
     handlers.refreshSessions().catch(report);
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
-    api.updates.status().then(receiveUpdateStatus).catch(() => {});
+    updateActions.load().catch(() => {});
   }, []);
 
   // The tour runs over the chat page; finishing or skipping it records the
@@ -357,7 +360,7 @@ export function App() {
     <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
       onSearch={requests.searchHistory} onNavigate={navigate} onOpenBot={handlers.openBot} onRunBot={handlers.runBot}
-      onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={sidebarUpdate} />
+      onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
     </ErrorBoundary>
     {sidebarOverlay && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace" inert={sidebarOverlay}>
@@ -371,7 +374,7 @@ export function App() {
         <div className="main-pane">
           {!browserSolo && notice}
           {!toast && <DoneNotice notice={handlers.doneNotice} onUndo={handlers.undoDone} onDismiss={handlers.dismissDone} />}
-          <FallbackBar view={store.updateStatus} onError={report} onBeforeRestart={prepareRestart} />
+          <FallbackBar {...update} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} bots={sidebarBots} mainBot={mainBot} providers={providers} overview={overview}
@@ -389,7 +392,7 @@ export function App() {
           <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
             onMain={openMain}
-            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} onBeforeRestart={prepareRestart}
+            providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} unknownWindows={windowsUnknown}
             textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
           </ErrorBoundary>

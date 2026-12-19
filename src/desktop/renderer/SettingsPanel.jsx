@@ -420,7 +420,7 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, onBeforeRestart, updateStatus, onUpdateStatus, pending = [], error, onError, refresh,
+export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTab, onSave, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, pending = [], error, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
   // Removing a rejected edit reveals the last saved value for that field.
   const saving = pending.length > 0;
@@ -489,7 +489,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
         {id === 'models' && <ContextWindowSettings requested={target.anchor === 'context-window'} unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
-        {id === 'updates' && <UpdatesSettings target={target} status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart} />}
+        {id === 'updates' && <UpdatesSettings target={target} {...update} onStartTour={onStartTour} />}
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}
         {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /></>}
