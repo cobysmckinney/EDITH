@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
-import { inputsFor } from './EditorForm.jsx';
+import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   MEMORY_SOURCES, MEMORY_SORTS, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_CONTENT,
@@ -23,9 +23,7 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
   const [fields, setFields] = useState(draft ?? (memory
     ? { name: memory.name, description: memory.description ?? '', type: memory.type ?? 'fact', content: memory.content ?? '' }
     : { name: '', description: '', type: 'preference', content: '' }));
-  const [error, setError] = useState('');
   const [duplicateName, setDuplicateName] = useState('');
-  const [saving, setSaving] = useState(false);
   const formRef = useRef(null);
 
   useEffect(() => {
@@ -45,25 +43,13 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
   const scope = editing ? scopeTags(memory) : [];
   const replacedBy = editing && memory.replacedBy ? memories.find(item => item.name === memory.replacedBy) : null;
 
-  const submit = event => {
-    event.preventDefault();
-    if (saving || changed) return;
+  const { submit, saving, error, setError } = useSubmission(() => {
+    if (changed) return;
     const prepared = prepareMemorySave(fields, { editing, existingMemories: memories, allowedTypes: MEMORY_TYPE_IDS });
-    if (prepared.error) {
-      setError(prepared.error);
-      setDuplicateName(prepared.duplicateName ?? '');
-      return;
-    }
-    setSaving(true);
-    setError('');
-    setDuplicateName('');
-    Promise.resolve()
-      .then(() => onSave(prepared.payload))
-      .catch(problem => {
-        setError(problem?.message || String(problem));
-        setSaving(false);
-      });
-  };
+    setDuplicateName(prepared.duplicateName ?? '');
+    if (prepared.error) { setError(prepared.error); return; }
+    return onSave(prepared.payload);
+  });
 
   const onKeyDown = event => {
     if (event.key === 'Escape') {
@@ -75,9 +61,9 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
   const duplicateMemory = duplicateName ? memories.find(item => item.name === duplicateName) : null;
 
   return <form ref={formRef} className={inline ? 'editor memory-inline-editor' : 'editor'} onSubmit={submit} onKeyDown={onKeyDown}
-    aria-label={editing ? `Edit ${fields.name}` : 'Add a memory'}>
+    aria-busy={saving} aria-label={editing ? `Edit ${fields.name}` : 'Add a memory'}>
     <h2>{editing ? `Edit ${fields.name}` : 'Add a memory'}</h2>
-    <div className="editor-grid">
+    <fieldset className="editor-grid" disabled={saving}>
       <Field label="Summary" hint="One line to help Orion find the right memory.">
         <input {...input('description')} maxLength={MAX_MEMORY_DESCRIPTION} required autoFocus />
       </Field>
@@ -96,7 +82,7 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
         hint={`What Orion should know, with enough context to be useful months from now. No passwords or keys. (${fields.content.length.toLocaleString()} / ${MAX_MEMORY_CONTENT.toLocaleString()} characters)`}>
         <textarea rows={5} {...input('content')} maxLength={MAX_MEMORY_CONTENT} required />
       </Field></div>
-    </div>
+    </fieldset>
     {editing && memory.provenance === 'inferred' && <p className="memory-editor-meta">Orion inferred this memory. Saving your edit marks it as something you told Orion.</p>}
     {editing && memory.status === 'replaced' && <p className="memory-editor-meta memory-editor-warning">
       Replaced by {memoryLabel(replacedBy) || memory.replacedBy}. Editing updates this archived copy, while Orion keeps using the newer memory until that one is forgotten.

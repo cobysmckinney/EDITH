@@ -1,4 +1,5 @@
 import React, { useEffect, useState, memo } from 'react';
+import { useFields, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
@@ -43,25 +44,19 @@ function Parameters({ parameters }) {
 // It holds a token for that file, never a path; a file with syntax errors has
 // no token and cannot be imported.
 function ImportForm({ preview, onImported, onCancel }) {
-  const [name, setName] = useState(preview.name);
-  const [description, setDescription] = useState(preview.description);
+  const { values: { name, description }, input } = useFields({ name: preview.name, description: preview.description });
   // The name of an existing script this import would add a version to.
   const [taken, setTaken] = useState(preview.exists ? preview.name : '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const importable = Boolean(preview.token);
   const replaces = taken !== '' && taken === name.trim();
-  const submit = event => {
-    event.preventDefault();
-    setError('');
-    setBusy(true);
-    api.importScript(preview.token, { name: name.trim(), description: description.trim(), overwrite: replaces }).then(result => {
-      if (result.exists) setTaken(name.trim());
-      else if (result.error) setError(result.error);
-      else onImported(result);
-    }, problem => setError(problem.message)).finally(() => setBusy(false));
-  };
-  return <form className="editor" onSubmit={submit} aria-label="Import a script">
+  const { submit, saving, error, setError } = useSubmission(async () => {
+    if (!importable) return;
+    const result = await api.importScript(preview.token, { name: name.trim(), description: description.trim(), overwrite: replaces });
+    if (result.exists) setTaken(name.trim());
+    else if (result.error) setError(result.error);
+    else onImported(result);
+  });
+  return <form className="editor" onSubmit={submit} aria-busy={saving} aria-label="Import a script">
     <h2>Import {preview.file}</h2>
     <p className="page-note">{importFileLine(preview)}</p>
     {!importable && <>
@@ -70,20 +65,20 @@ function ImportForm({ preview, onImported, onCancel }) {
     </>}
     {preview.admin && <p className="page-note">Needs administrator rights{preview.admin.length ? `: ${preview.admin.join('; ')}` : ''}</p>}
     {preview.risks.length > 0 && <ul className="script-risks">{preview.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
-    {importable && <div className="editor-grid">
+    {importable && <fieldset className="editor-grid" disabled={saving}>
       <Field label="Name" hint="Letters, digits, - and _. This is how Orion and you refer to the script.">
-        <input value={name} onChange={event => setName(event.target.value)} maxLength={64} pattern={SCRIPT_NAME_INPUT_PATTERN} required autoFocus />
+        <input {...input('name')} maxLength={64} pattern={SCRIPT_NAME_INPUT_PATTERN} required autoFocus />
       </Field>
       <div className="wide"><Field label="Description" hint="What the script does. Taken from the script's own help when it has some.">
-        <textarea rows={3} value={description} onChange={event => setDescription(event.target.value)} maxLength={2000} required />
+        <textarea rows={3} {...input('description')} maxLength={2000} required />
       </Field></div>
-    </div>}
+    </fieldset>}
     <pre className="script-code" aria-label={`Contents of ${preview.file}`}><code>{preview.text}</code></pre>
     {replaces && <p className="page-note" role="status">A script named {taken} already exists. Importing saves this file as its next version; earlier versions are kept.</p>}
     <FormError>{error}</FormError>
     <div className="editor-actions">
-      <Button onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</Button>
-      {importable && <Button type="submit" variant="primary" disabled={busy}>{replaces ? 'Import as a new version' : 'Import'}</Button>}
+      <Button disabled={saving} onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</Button>
+      {importable && <Button type="submit" variant="primary" disabled={saving}>{replaces ? 'Import as a new version' : 'Import'}</Button>}
     </div>
   </form>;
 }

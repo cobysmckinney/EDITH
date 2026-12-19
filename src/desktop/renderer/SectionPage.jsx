@@ -46,7 +46,13 @@ function useEscapeBack(shown, onBack) {
   const back = useLatest(onBack);
   useEffect(() => {
     if (!shown) return undefined;
-    const onKey = event => { if (escapeGoesBack(event, document)) { event.preventDefault(); back.current(); } };
+    const onKey = event => {
+      // A disabled field loses focus while saving. Escape must not discard
+      // that editor before a refusal can return the draft to the user.
+      if (!escapeGoesBack(event, document) || document.querySelector('.place [aria-busy=true]')) return;
+      event.preventDefault();
+      back.current();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [shown]);

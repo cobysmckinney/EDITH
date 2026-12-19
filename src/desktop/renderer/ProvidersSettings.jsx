@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { latestOnly } from './latest-only.js';
-import { EditorForm, inputsFor, useFields } from './EditorForm.jsx';
+import { EditorForm, inputsFor, useFields, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
@@ -313,21 +313,15 @@ function balanceSummary(view) {
 // Load balancing: the chosen model is spread across every saved API provider
 // that lists it, moving to another provider when one fails or is rate limited.
 function BalancingSettings({ view, onChanged, onError }) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
   const apiProviders = view.providers.filter(provider => (provider.kind ?? 'api') === 'api');
-  const run = async action => {
-    setBusy(true); setNotice('');
-    try {
-      const { view: next, failed } = await action();
-      onChanged(next);
-      if (failed.length) setNotice(`Could not list models from ${failed.join(', ')}.`);
-    } catch (problem) { onError(problem); }
-    finally { setBusy(false); }
-  };
+  const { run, saving: busy, error: notice, setError } = useSubmission(async action => {
+    const { view: next, failed } = await action();
+    onChanged(next);
+    if (failed.length) setError(`Could not list models from ${failed.join(', ')}.`);
+  }, onError);
   if (apiProviders.length < 2) return null;
   return <div className="balance-settings vstack">
-    <Toggle id="provider-balance" label="Load balance across providers" checked={view.balance?.enabled === true}
+    <Toggle id="provider-balance" label="Load balance across providers" checked={view.balance?.enabled === true} disabled={busy}
       description="Each new request goes to the next provider that serves the chosen model; a failing or rate-limited provider is skipped. Providers must use the same API dialect and tool mode."
       onChange={enabled => run(() => api.setBalancing(enabled))} />
     {view.balance?.enabled && <div className="balance-status spread">
@@ -387,21 +381,15 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
 // tokens, saved for that model in its provider.
 function WindowRow({ item, onChanged, onError }) {
   const [tokens, setTokens] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState('');
-  const save = async event => {
-    event.preventDefault();
+  const { submit: save, saving, error: problem, setError } = useSubmission(async () => {
     const value = Number(tokens.replace(/[\s,._]/g, ''));
-    if (!Number.isSafeInteger(value) || value <= 0) { setProblem('Enter the window in tokens, for example 131072.'); return; }
-    setSaving(true); setProblem('');
-    try { onChanged(await api.setModelWindow(item.providerId, item.model, value)); }
-    catch (error) { setProblem(error.message); onError?.(error); }
-    finally { setSaving(false); }
-  };
+    if (!Number.isSafeInteger(value) || value <= 0) { setError('Enter the window in tokens, for example 131072.'); return; }
+    onChanged(await api.setModelWindow(item.providerId, item.model, value));
+  }, onError);
   const assumed = (item.assumedTokens ?? 32_000).toLocaleString('en-US');
   return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Orion assumes ${assumed} tokens.`}>
-    <form className="window-form wrap-row" onSubmit={save}>
-      <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
+    <form className="window-form wrap-row" aria-busy={saving} onSubmit={save}>
+      <input className="short-input" inputMode="numeric" disabled={saving} value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
         aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
       <Button type="submit" small disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</Button>
     </form>

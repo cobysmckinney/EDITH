@@ -1,0 +1,1 @@
+Repeated clicks while saving a memory, skill, model setting, bookmark or script import now submit once. Browser suggestions stay tied to the current search, and a delayed provider refresh no longer replaces a newer edit.

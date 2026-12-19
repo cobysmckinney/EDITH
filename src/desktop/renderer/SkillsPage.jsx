@@ -1,5 +1,6 @@
 import React, { memo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
+import { useSubmission } from './EditorForm.jsx';
 import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
@@ -10,18 +11,13 @@ const api = window.orion;
 // the text was saved; main checks it and its refusal is shown here.
 function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) {
   const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const save = () => {
-    setSaving(true);
-    onSave(draft).catch(problem => { setError(problem?.message || String(problem)); setSaving(false); });
-  };
-  return <div className="skill-editor">
-    <textarea rows={16} value={draft} aria-label={label} spellCheck={false} onChange={event => { setDraft(event.target.value); setError(''); }} />
+  const { run: save, saving, error, setError } = useSubmission(() => onSave(draft));
+  return <div className="skill-editor" aria-busy={saving}>
+    <textarea rows={16} value={draft} aria-label={label} disabled={saving} spellCheck={false} onChange={event => { setDraft(event.target.value); setError(''); }} />
     <p className="page-note">{draft.length.toLocaleString()} characters. {note}</p>
     <FormError>{error}</FormError>
     <div className="row-actions">
-      <Button small onClick={onCancel}>Cancel</Button>
+      <Button small disabled={saving} onClick={onCancel}>Cancel</Button>
       <Button variant="primary" small disabled={saving || !draft.trim() || draft === initial} onClick={save}>{saveLabel}</Button>
     </div>
   </div>;

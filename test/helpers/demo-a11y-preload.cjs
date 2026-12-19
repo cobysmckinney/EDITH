@@ -52,9 +52,9 @@ window.a11yDemo = {
       return result;
     };
   },
-  holdCreation(task) {
-    const host = task ? api : api.bots;
-    const method = task ? 'createScheduledTask' : 'create';
+  holdCreation(kind) {
+    const host = kind === 'bot' ? api.bots : api;
+    const method = { bot: 'create', task: 'createScheduledTask', memory: 'saveMemory' }[kind];
     const original = host[method];
     const saves = window.a11yDemo.saves = [];
     host[method] = fields => {

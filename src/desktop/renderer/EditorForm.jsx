@@ -31,7 +31,7 @@ export function useFields(initial) {
 
 // Two submit events can arrive before React disables the form. Take only
 // one, and leave all of the user's entries in place for a retry.
-export function useSubmission(save) {
+export function useSubmission(save, onError) {
   const pending = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -41,7 +41,10 @@ export function useSubmission(save) {
     setError('');
     setSaving(true);
     try { await save(...args); }
-    catch (problem) { setError(problem?.message || String(problem)); }
+    catch (problem) {
+      setError(problem?.message || String(problem));
+      onError?.(problem);
+    }
     finally { pending.current = false; setSaving(false); }
   };
   const submit = event => { event.preventDefault(); return run(); };

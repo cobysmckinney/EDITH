@@ -152,13 +152,9 @@ export function useBots(refresh) {
   return { bots: roster.bots, mainBot: roster.mainBot, reloadBots, directory: roster, timetable };
 }
 
-// The model providers, for the pickers and Settings. load() fetches them; the
-// shown chat's model changing (a /model command) and a finished run (which
-// may have switched a provider off at its usage limit) load them again.
+// A model change or a finished run can change the active provider.
 export function useProviders(report, model, refresh) {
-  const [providers, setProviders] = useState(null);
-  const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
-  useEffect(() => { if (model) loadProviders(); }, [model]);
-  useEffect(() => { if (refresh) loadProviders(); }, [refresh]);
-  return { providers, setProviders, loadProviders };
+  const { data: providers, setData: setProviders, error } = useLoader(api.providers, `${refresh}:${model ?? ''}`);
+  useEffect(() => { if (error) report(error); }, [error, report]);
+  return { providers, setProviders };
 }

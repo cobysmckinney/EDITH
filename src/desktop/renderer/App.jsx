@@ -196,7 +196,7 @@ export function App() {
   const selectedId = store.selectedChatId;
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = list.find(item => item.id === selectedId) ?? null;
-  const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
+  const { providers, setProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ store, storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
   const openMain = useCallback(() => handlers.openBot(orion.id), []);
   const windowPreferences = useWindowPreferences();
@@ -237,7 +237,6 @@ export function App() {
   const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
   useEffect(() => {
     handlers.refreshSessions().catch(report);
-    loadProviders();
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
     api.updates.status().then(receiveUpdateStatus).catch(() => {});

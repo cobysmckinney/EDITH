@@ -1,12 +1,12 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Icon, CloseButton, IconButton } from './Icons.jsx';
-import { Button, ConfirmButton, SearchField, useChange, useClock } from './ui.jsx';
+import { Button, ConfirmButton, SearchField, useChange, useClock, useLoader } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
   loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarkChips, bookmarksIn,
   importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter, canTakeOver, MAX_HAND_BACK_NOTE_CHARS,
   LIBRARY_SECTIONS, visitsOf, timelineOf, timelineText, byDay, dayLabel, clockTime, suggestionRows, SUGGESTION_GROUPS, addressAtRest, addressParts } from './browser-panel-view.js';
-import { latestOnly } from './latest-only.js';
+import { useFields, useSubmission } from './EditorForm.jsx';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { browserShortcut } from '../shortcuts.js';
@@ -344,14 +344,18 @@ function DownloadList({ downloads, onError }) {
   </ul>;
 }
 
-// The star's editor: a strip under the toolbar (it pushes the page down;
-// nothing is drawn over the page). Name, folder (one level) and the note
-// Orion reads when it looks for a site. Done saves; Escape closes without
-// changing anything; Remove takes the bookmark away.
+// The two inline editors keep their input if the browser refuses. Ignore
+// repeated submissions and Escape until an outstanding change settles.
+function useBrowserForm(save, onClose, onError) {
+  const { saving, submit, run } = useSubmission(async action => { await save(action); onClose(); }, onError);
+  const onKeyDown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); if (!saving) onClose(); }
+  };
+  return { saving, run, form: { onSubmit: submit, onKeyDown, 'aria-busy': saving } };
+}
+
 function BookmarkEditor({ bookmark, folders, onClose, onError }) {
-  const [title, setTitle] = useState(bookmark.title);
-  const [folder, setFolder] = useState(bookmark.folder);
-  const [note, setNote] = useState(bookmark.note);
+  const { values: { title, folder, note }, input } = useFields({ title: bookmark.title, folder: bookmark.folder ?? '', note: bookmark.note ?? '' });
   const first = useRef(null);
   // Closing gives the keyboard back to what had it before (the composer, or
   // the star), as the tour does, unless the user has moved on elsewhere.
@@ -364,23 +368,21 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
     };
   }, []);
   useEffect(() => { first.current?.focus(); first.current?.select(); }, [bookmark.id]);
-  const save = event => {
-    event.preventDefault();
-    api.browser.updateBookmark(bookmark.id, { title: title.slice(0, 200), folder: folder.slice(0, 60), note: note.slice(0, 300) }).then(onClose, onError);
-  };
-  return <form id="browser-bookmark-editor" className="browser-bookmark-editor" aria-label="Edit bookmark" onSubmit={save}
-    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
+  const { form, saving, run } = useBrowserForm(action => action === 'remove'
+    ? api.browser.removeBookmark(bookmark.id)
+    : api.browser.updateBookmark(bookmark.id, { title: title.slice(0, 200), folder: folder.slice(0, 60), note: note.slice(0, 300) }), onClose, onError);
+  return <form id="browser-bookmark-editor" className="browser-bookmark-editor" aria-label="Edit bookmark" {...form}>
     <p className="browser-editor-head hstack"><Icon name="star" size={14} /> Bookmark saved <span>{hostOf(bookmark.url)} · shared with all your bots</span></p>
     <label className="browser-editor-field vstack"><span>Name</span>
-      <input ref={first} type="text" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
+      <input ref={first} type="text" maxLength={200} {...input('title')} readOnly={saving} /></label>
     <label className="browser-editor-field vstack"><span>Folder</span>
-      <input type="text" maxLength={60} value={folder} placeholder="No folder" list="browser-bookmark-folders" onChange={event => setFolder(event.target.value)} /></label>
+      <input type="text" maxLength={60} {...input('folder')} readOnly={saving} placeholder="No folder" list="browser-bookmark-folders" /></label>
     <datalist id="browser-bookmark-folders">{folders.map(name => <option key={name} value={name} />)}</datalist>
     <label className="browser-editor-field vstack wide"><span>Note for your bots</span>
-      <input type="text" maxLength={300} value={note} placeholder="When to use this site, or what to know about it" onChange={event => setNote(event.target.value)} /></label>
+      <input type="text" maxLength={300} {...input('note')} readOnly={saving} placeholder="When to use this site, or what to know about it" /></label>
     <div className="browser-editor-actions">
-      <Button variant="text" small className="browser-editor-remove" onClick={() => api.browser.removeBookmark(bookmark.id).then(onClose, onError)}>Remove</Button>
-      <Button type="submit" variant="primary" small>Done</Button>
+      <Button variant="text" small disabled={saving} className="browser-editor-remove" onClick={() => run('remove')}>Remove</Button>
+      <Button type="submit" variant="primary" small disabled={saving}>Done</Button>
     </div>
   </form>;
 }
@@ -425,11 +427,10 @@ function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
 // are kept. Says what was added.
 function ImportBookmarks({ onError }) {
   const [summary, setSummary] = useState('');
-  const [busy, setBusy] = useState(false);
-  const run = () => {
-    setBusy(true);
-    api.browser.importBookmarks().then(counts => { if (counts) setSummary(importSummary(counts)); }, onError).finally(() => setBusy(false));
-  };
+  const { run, saving: busy } = useSubmission(async () => {
+    const counts = await api.browser.importBookmarks();
+    if (counts) setSummary(importSummary(counts));
+  }, onError);
   return <div className="browser-bookmarks-foot wrap-row">
     <Button id="browser-bookmarks-import" variant="text" small disabled={busy} onClick={run}
       title="Export your bookmarks as an HTML file from Chrome, Edge, Firefox or Safari, then choose that file">Import from a file…</Button>
@@ -487,36 +488,23 @@ function Suggestions({ rows, choice, onChoose, onPick }) {
   </div>;
 }
 
-// Replies from the main process for the shown list, newest request only,
-// fetched again when deps change (after a short pause while typing).
-function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
-  const [value, setValue] = useState(initial);
-  const [requests] = useState(latestOnly);
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    const current = requests.start();
-    const timer = setTimeout(() => {
-      Promise.resolve().then(fetch).then(result => { if (current()) setValue(result); }, () => { /* the list stays as it was */ });
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [...deps, again]);
-  return [value, () => setAgain(count => count + 1)];
+// The address bar (null when empty) and Library share history. Keep
+// results scoped to the current bot and the exact query while typing.
+function useVisits(chatId, query, limit, delay) {
+  return useLoader(() => query === null ? [] : api.browser.history(query, limit, chatId).then(visitsOf),
+    null, JSON.stringify([chatId, query]), query ? delay : 0);
 }
 
-// The Library's This chat: the chat's tabs by group (Orion's, with how
-// many of the tabs it may open it has, then the user's), then what was
-// browsed in this chat, newest first, by the user and by Orion, with
-// Reopen for a tab that was closed.
 function LibraryChat({ view, query, onDone, onError }) {
   const { botName } = useContext(BrowserBot);
-  const [timeline] = useFetched(() => api.browser.timeline(view.chatId).then(timelineOf), [view.tabs]);
+  const { data: timeline } = useLoader(() => api.browser.timeline(view.chatId).then(timelineOf), view.tabs, view.chatId);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (...fields) => words.every(word => fields.join('\n').toLowerCase().includes(word));
   const tabs = view.tabs.filter(tab => matches(tabLabel(tab), tab.url));
   const orion = tabs.filter(tab => tab.byAgent);
   const yours = tabs.filter(tab => !tab.byAgent);
   const agentCount = view.tabs.filter(tab => tab.byAgent).length;
-  const entries = timeline.filter(entry => matches(entry.title, entry.url));
+  const entries = (timeline ?? []).filter(entry => matches(entry.title, entry.url));
   const tabRow = tab => {
     const shown = tab.id === view.activeTabId;
     return <Row key={tab.id} lead={<SiteLead url={tab.url} />} selected={shown} label={tab.url}
@@ -545,16 +533,16 @@ function LibraryChat({ view, query, onDone, onError }) {
 // given to the model. Clear history forgets it.
 function LibraryHistory({ chatId, query, onDone, onError }) {
   const { ownBrowser } = useContext(BrowserBot);
-  const [visits, refresh] = useFetched(() => api.browser.history(query.trim(), 200, chatId).then(visitsOf), [chatId, query], { delay: query ? 150 : 0 });
+  const { data: visits, reload: refresh, error } = useVisits(chatId, query.trim(), 200, 150);
   const clear = () => api.browser.clearHistory(chatId, ownBrowser).then(refresh, onError);
   return <>
-    {visits.length ? byDay(visits).map(group => <React.Fragment key={group.day}>
+    {error && <p role="alert" className="load-error">{error}</p>}
+    {visits && (visits.length ? byDay(visits).map(group => <React.Fragment key={group.day}>
       <h3 className="browser-group">{group.day}</h3>
       <ul className="browser-rows">{group.items.map(visit => <Row key={visit.url} lead={<SiteLead url={visit.url} />} label={visit.url} title={visit.title}
         detail={[hostOf(visit.url), clockTime(visit.at), visit.here ? 'in this session' : 'in another session', visit.byAgent ? 'by a bot' : ''].filter(Boolean).join(' · ')}
         onOpen={() => api.browser.open(visit.url, chatId).then(onDone, onError)} />)}</ul>
-    </React.Fragment>)
-      : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
+    </React.Fragment>) : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>)}
     <div className="browser-bookmarks-foot wrap-row">
       <span className="browser-bookmarks-note">Pages visited with this profile stay here for 90 days. The list is never given to the model.</span>
       <ConfirmButton key={String(ownBrowser)} disabled={ownBrowser == null} confirmLabel={ownBrowser ? "Clear this bot’s history?" : "Clear shared history?"} onConfirm={clear}>Clear history</ConfirmButton>
@@ -653,17 +641,13 @@ function HandBack({ tab, onClose, onError }) {
   const [note, setNote] = useState('');
   const field = useRef(null);
   useEffect(() => { field.current?.focus(); }, []);
-  const handBack = event => {
-    event.preventDefault();
-    api.browser.handBack(tab.id, note.trim()).then(onClose, onError);
-  };
-  return <form id="browser-hand-back-strip" className="browser-hand-back wrap-row" aria-label={`Hand back to ${botName}`} onSubmit={handBack}
-    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
+  const { form, saving } = useBrowserForm(() => api.browser.handBack(tab.id, note.trim()), onClose, onError);
+  return <form id="browser-hand-back-strip" className="browser-hand-back wrap-row" aria-label={`Hand back to ${botName}`} {...form}>
     <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to {botName}</label>
     <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="Add a note (optional)"
-      onChange={event => setNote(event.target.value)} />
-    <Button variant="text" small onClick={onClose}>Keep it</Button>
-    <Button type="submit" variant="primary" small>Hand back</Button>
+      readOnly={saving} onChange={event => setNote(event.target.value)} />
+    <Button variant="text" small disabled={saving} onClick={onClose}>Keep it</Button>
+    <Button type="submit" variant="primary" small disabled={saving}>Hand back</Button>
   </form>;
 }
 
@@ -718,12 +702,10 @@ function BrowserStart({ view, bookmarks, address, results, onOpen, onEdit, onErr
 
 function ProfileOptions({ chatId, onClose, onError }) {
   const { botId, botName, ownBrowser, onManage } = useContext(BrowserBot);
-  const [clearing, setClearing] = useState(false);
-  const clear = async () => {
-    setClearing(true);
-    try { await api.browser.clearData(chatId, ownBrowser); onClose(); }
-    catch (error) { setClearing(false); onError(error); }
-  };
+  const { run: clear, saving: clearing } = useSubmission(async () => {
+    await api.browser.clearData(chatId, ownBrowser);
+    onClose();
+  }, onError);
   return <section id="browser-more" className="browser-more vstack" aria-label="Browser options">
     <div className="hstack">
       <h2 className="truncate">{ownBrowser == null ? 'Checking profile…' : ownBrowser ? `Only ${botName} and its tasks` : 'Shared with other bots'}</h2>
@@ -766,7 +748,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   const [choice, setChoice] = useState(-1);
   const onTyped = value => { setTyped(value); setChoice(-1); };
   const searching = typed?.trim() ?? '';
-  const [visits] = useFetched(() => (searching ? api.browser.history(searching, 20, view.chatId).then(visitsOf) : Promise.resolve([])), [view.chatId, searching], { delay: searching ? 120 : 0 });
+  const { data: visits } = useVisits(view.chatId, searching || null, 20, 120);
   // The bookmark the star's editor shows (its id), or null.
   const [editing, setEditing] = useState(null);
   // The tab whose hand-back strip is open (its id), or null.
@@ -830,7 +812,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
       runShortcut(action);
     }
   };
-  const rows = searching ? suggestionRows(searching, { tabs: view.tabs.filter(item => item.id !== tab?.id), bookmarks, visits }) : [];
+  const rows = searching ? suggestionRows(searching, { tabs: view.tabs.filter(item => item.id !== tab?.id), bookmarks, visits: visits ?? [] }) : [];
   // The suggestions, and the Library, take the page's place: it is out of view meanwhile.
   const suggesting = rows.length > 0;
   const home = !library && (!tab || (!addressOf(tab) && !tab.loading && !tab.canGoBack && !tab.canGoForward &&
@@ -884,7 +866,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
         label={downloading ? 'Library (a download is in progress)' : 'Library'} title={`Open tabs, bookmarks, history and downloads (${COMMAND}+H)`} />
       {tab?.loading && tab.loadStage && !tab.failed && <span className="browser-progress" aria-hidden="true"><span style={{ width: `${LOAD_STAGE_WIDTH[tab.loadStage]}%` }} /></span>}
     </div>}
-    {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(null)} onError={onError} />}
+    {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(id => id === edited.id ? null : id)} onError={onError} />}
     {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
     {attention && <div className="browser-attention" role="status">
       <button type="button" id="browser-attention" className="hstack" onClick={() => selectTab(attention.id)}>
@@ -905,7 +887,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
           : <p className="browser-stage-note caption">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>}
         </div>)}
     {!home && tab && (handingBack === tab.id && tab.takenOver
-      ? <HandBack key={tab.id} tab={tab} onClose={() => setHandingBack(null)} onError={onError} />
+      ? <HandBack key={tab.id} tab={tab} onClose={() => setHandingBack(id => id === tab.id ? null : id)} onError={onError} />
       : <StatusLine tab={tab} downloads={view.downloads} onAsk={library || suggesting ? null : onAsk} onHandBack={() => setHandingBack(tab.id)} onError={onError} />)}
   </section></BrowserBot.Provider>;
 });

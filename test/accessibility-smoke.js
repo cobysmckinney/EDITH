@@ -480,24 +480,25 @@ async function checkAttachments() {
   await js(`${files}.restore()`);
 }
 
-// Back-to-back submissions must create only one bot or scheduled task.
-async function checkCreation(task) {
+// Holding the save open catches duplicate submissions before React disables the button.
+async function checkCreation(kind) {
   const saves = 'window.a11yDemo.saves';
-  const form = task ? "document.querySelector('.task-dialog[open] .bot-editor')" : "document.querySelector('.bot-editor')";
+  const selector = { task: '.task-dialog[open] .bot-editor', bot: '.bot-editor', memory: 'form[aria-label="Add a memory"]' }[kind];
+  const form = `document.querySelector(${JSON.stringify(selector)})`;
   const name = `${form}.querySelector('input')`;
-  await js(`window.a11yDemo.holdCreation(${task}); ${name}.focus(); ${name}.select()`);
+  await js(`window.a11yDemo.holdCreation(${JSON.stringify(kind)}); ${name}.focus(); ${name}.select()`);
   await window.webContents.insertText('Morning review');
   try {
     for (const attempt of [1, 2]) {
-      if (attempt === (task ? 1 : 2)) {
+      if (attempt === (kind === 'bot' ? 2 : 1)) {
         await js(`${form}.querySelector('textarea').focus()`);
         await window.webContents.insertText('Review the morning list.');
       }
       await js(`${form}.requestSubmit(); ${form}.requestSubmit()`);
       await until(`${name}.matches(':disabled') && !${form}.querySelector('.form-error')`, 'pending save protects the draft');
-      if (task) await press('Escape', 27);
+      if (kind !== 'bot') await press('Escape', 27);
       if (await js(`${saves}.length !== ${attempt}`)) throw new Error('Repeated submission added a duplicate.');
-      if (!task && !await js(`${saves}.last.schedule === null && ${saves}.last.firstTask === null &&
+      if (kind === 'bot' && !await js(`${saves}.last.schedule === null && ${saves}.last.firstTask === null &&
         ${saves}.last.mission.startsWith('${attempt === 1 ? 'Help with requests' : 'Review the morning list.'}')`)) {
         throw new Error('A custom bot should start on demand, with default instructions only when left blank.');
       }
@@ -549,7 +550,7 @@ async function checkBotProfiles() {
   await until("document.activeElement.matches('.avatar-dialog .custom-color')", 'cancel only the color edit');
   await press('Escape', 27);
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
-  await checkCreation(false);
+  await checkCreation('bot');
   await click('#place-back');
   await click('.bots-page .row[data-bot-id]:not([data-bot-id=main]) .row-controls button:last-child');
   await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
@@ -575,7 +576,7 @@ async function checkBotProfiles() {
       await press(' ', 32);
       await until("!!document.querySelector('dialog[open] .when-fields')", 'new task dialog');
       await check('new scheduled task', { keys: false });
-      await checkCreation(true);
+      await checkCreation('task');
       await press('Escape', 27);
       await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to task list');
     }
@@ -586,7 +587,7 @@ async function checkBotProfiles() {
   await click('.bots-page .page-actions button');
   const saves = 'window.a11yDemo.saves';
   const looks = "JSON.parse(localStorage.getItem('orion.botLooks'))";
-  await js('window.a11yDemo.holdCreation(false)');
+  await js("window.a11yDemo.holdCreation('bot')");
   try {
     await click('.bot-starters button:first-child');
     await until("document.querySelector('.bot-editor input').value === 'Inbox'", 'Inbox template');
@@ -840,6 +841,12 @@ async function run() {
     if (id === 'nav-upcoming') await until("document.querySelector('#bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'", 'Upcoming is selected');
     if (id !== 'settings') {
       await check(id.replace(/^nav-/, ''));
+      if (id === 'nav-memory') {
+        await js("document.querySelector('main[aria-label=Memory] .page-header .primary-button').click()");
+        await until("!!document.querySelector('form[aria-label=\"Add a memory\"]')", 'memory editor');
+        await checkCreation('memory');
+        await js("document.querySelector('form[aria-label=\"Add a memory\"] .editor-actions button').click()");
+      }
       if (id === 'nav-bots') {
         const size = window.getContentSize();
         window.setContentSize(520, 800);

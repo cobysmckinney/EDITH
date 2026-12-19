@@ -59,29 +59,29 @@ export function useStableCallback(fn) {
   return useCallback((...args) => latest.current(...args), []);
 }
 
-// Loads data from the main process; reload() fetches again. `refresh` is any
-// value whose change should trigger a reload (for example, a finished run),
-// and `key` names what is loaded (a chat id, a period): a new key loads again.
-// Nothing else does: the fetcher may be a new function on every render (an
-// inline arrow, the website demo's stand-in API), and the newest one is the
-// one called. Only the newest request's reply is shown: after a quick switch
-// never show the previous bot’s figures, even while the new ones load.
-export function useLoader(fetcher, refresh, key) {
+// Only the newest request wins. A change of key (bot, period, search)
+// hides the previous result immediately. Refresh keeps it while loading.
+export function useLoader(fetcher, refresh, key, delay = 0) {
   const [state, setState] = useState({ key, data: null, error: '' });
   const [requests] = useState(latestOnly);
-  const latest = useLatest(fetcher);
+  const latest = useLatest({ key, fetcher });
   const reload = useCallback(() => {
+    if (key !== latest.current.key) return Promise.resolve();
     const newest = requests.start();
-    return Promise.resolve().then(() => latest.current()).then(
+    const { fetcher } = latest.current;
+    return Promise.resolve().then(() => fetcher()).then(
       data => { if (newest()) setState({ key, data, error: '' }); },
       error => { if (newest()) setState(previous => ({ key, data: previous.key === key ? previous.data : null, error: error?.message || String(error) })); },
     );
   }, [key]);
-  useEffect(() => { reload(); }, [refresh, reload]);
+  useEffect(() => {
+    if (!delay) { reload(); return; }
+    const timer = setTimeout(reload, delay);
+    return () => clearTimeout(timer);
+  }, [delay, refresh, reload]);
   const setData = useCallback(data => {
-    // A save can finish before a refresh that started before it. Never
-    // replace the save's result with that older list.
-    requests.start();
+    if (key !== latest.current.key) return;
+    requests.start(); // A late refresh must never replace a save.
     setState({ key, data, error: '' });
   }, [key]);
   const data = state.key === key ? state.data : null;

@@ -45,7 +45,7 @@ function Notebook({ bot, limits, onAction }) {
     await onAction(bot.id, action, payload);
     setDraft(null);
   });
-  return <section className="bot-section">
+  return <section className="bot-section" aria-busy={saving}>
     <div className="bot-section-head">
       <h3>Notebook</h3>
       <span className="row-sub">{bot.notebookUpdated ? `Updated ${whenLabel(bot.notebookUpdated)}` : 'Nothing learned yet'}</span>
