@@ -142,7 +142,7 @@ Conversation storage and window preferences (`window.orion`)
 <!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | Conversation storage and limits in Settings, Data and transfer. Scheduled results also count toward storage. |
+| `historyStorage()` | `{ conversations, kept, bytes, unreadable: { count, folder }, limits: { conversations, bytes } }` | Conversation storage and limits in Settings, Data and transfer. Scheduled results also count toward storage. |
 | `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme, botLooks, animateBots }` | The window's own preferences, from `~/.orion/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
 | `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme?, botLooks?, animateBots? }` after checking every value. Avatar choices in `botLooks` map a bot id or `main` to a shape and color. Motion uses a boolean. A read returns null for either field until set, so this window can migrate older choices. |
 <!-- END GENERATED ipc -->
@@ -226,13 +226,16 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `dataExport(includeKeys)` shows a folder dialog in main and exports into a new
 `Orion export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
-`dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
-edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
-notMoved, dataFolder }` (`edith`: the release that wrote the export;
-`dataFolder`: Orion's data folder as people read it, such as `~/.orion`,
-also in `diagnostics()`): import itself refuses while Orion runs, so the page shows
-`command` to run in `terminal` ("PowerShell" on Windows, where the command
-runs the desktop runtime as Node; "a terminal" elsewhere) after closing Orion. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+`dataImportPreview()` opens a folder dialog and returns a review or `null` on cancellation.
+The review includes `{ id, folder, createdAt, edith, keysIncluded, categories: [{ label, conflict }], command, terminal, notMoved, dataFolder }`.
+The `edith` field identifies the source release. The terminal command is an optional
+alternative for a closed installation. `dataImport(id)` rechecks the reviewed files
+and conflicts before asking for native confirmation. After a clean shutdown a worker
+checks again, backs up replaced items and applies the import before relaunch.
+Main accepts only the current review id. The window cannot supply a folder or change
+what gets replaced. Exporting plain-text keys also requires native confirmation.
+
+`useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `orion.chats.routing(chatId)` and
 `orion.chats.context(chatId)` return the providers a chat's requests use and
@@ -613,10 +616,10 @@ report action: nothing is sent anywhere.
 
 ### Connections (`window.orion.connections`)
 
-Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`
-over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
-of every chat. Every method resolves the same view; no token, code verifier
-or refresh token is ever part of it.
+Settings, Accounts uses `src/desktop/connections.js` and `src/graph/connection.js` for Microsoft 365.
+The same sign-in serves the `graph_*` tools of every chat. The nested `github` methods
+use the installed GitHub CLI. Switching accounts or signing out there also affects
+the user's terminal. The window receives no access token, code verifier or refresh token.
 
 <!-- BEGIN GENERATED ipc connections: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
@@ -626,11 +629,11 @@ or refresh token is ever part of it.
 | `cancelSignIn()` | `status()` result | Ends a sign-in started here. One started by `graph_sign_in` in a chat belongs to that chat. |
 | `signOut()` | `status()` result | Removes the sign-in from this computer. |
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
-| `status()` | `{ installed, accounts, problem, phase, code, url, error }` | `accounts`: `[{ host, login, active, ok, source, protocol, scopes, problem }]`, as gh reports them. Runs `gh auth status`; while `phase` is `signing-in` it returns the waiting sign-in without asking gh again. |
-| `signIn()` | `github.status()` result | Starts `gh auth login --web` for github.com and resolves at once with `phase: 'signing-in'` and, once gh prints them, the one-time `code` and the `url` to enter it at. |
-| `cancelSignIn()` | `github.status()` result | Stops a waiting GitHub sign-in. |
-| `switchAccount(host, login)` | `github.status()` result | Makes an account gh is already signed in to the active one for its host (`gh auth switch`). Main checks the host and login again. |
-| `signOut(host, login)` | `github.status()` result | Removes gh's sign-in for that account on this computer (`gh auth logout`); the account on GitHub is untouched. |
+| `github.status()` | `{ installed, accounts, problem, phase, code, url, error }` | `accounts`: `[{ host, login, active, ok, source, protocol, scopes, problem }]`, as gh reports them. Runs `gh auth status`; while `phase` is `signing-in` it returns the waiting sign-in without asking gh again. |
+| `github.signIn()` | `github.status()` result | Starts `gh auth login --web` for github.com and resolves at once with `phase: 'signing-in'` and, once gh prints them, the one-time `code` and the `url` to enter it at. |
+| `github.cancelSignIn()` | `github.status()` result | Stops a waiting GitHub sign-in. |
+| `github.switchAccount(host, login)` | `github.status()` result | Makes an account gh is already signed in to the active one for its host (`gh auth switch`). Main checks the host and login again. |
+| `github.signOut(host, login)` | `github.status()` result | Removes gh's sign-in for that account on this computer (`gh auth logout`); the account on GitHub is untouched. |
 <!-- END GENERATED ipc -->
 
 `microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.

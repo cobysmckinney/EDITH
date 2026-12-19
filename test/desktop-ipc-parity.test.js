@@ -187,6 +187,13 @@ test("every window.orion method is described in PROTOCOL.md", () => {
   for (const entry of IPC_METHODS) assert.ok(protocol.includes(`| \`${entry.path.replace(/[^.]+$/, "")}${signature(entry)}\` |`), `${entry.path} is in Every method`);
 });
 
+test("the Accounts table distinguishes GitHub and Microsoft sign-in", () => {
+  const accounts = protocol.split("<!-- BEGIN GENERATED ipc connections:")[1].split("<!-- END GENERATED ipc -->")[0];
+  for (const name of ["status()", "github.status()", "signIn(options)", "github.signIn()", "github.signOut(host, login)"]) {
+    assert.ok(accounts.includes("| `" + name + "` |"), name);
+  }
+});
+
 // #684: a caller written from the document must not be refused by the preload.
 test("PROTOCOL.md gives the permission methods the arguments the preload requires", async () => {
   for (const path of ["removePermission", "movePermission"]) {

@@ -100,7 +100,10 @@ export function tableMarkdown(id, methods = IPC_METHODS) {
   const header = ['Method', ...(result ? [result] : []), 'Notes'];
   const rows = [];
   for (const method of methods.filter((entry) => entry.doc?.table === id)) {
-    const cell = `\`${signature(method)}\``;
+    // The heading already gives the outer namespace. Preserve deeper
+    // names so GitHub's status and sign-in cannot be mistaken for Microsoft's.
+    const nested = method.path.split('.').slice(1, -1);
+    const cell = `\`${[...nested, signature(method)].join('.')}\``;
     if (method.doc.joinPrevious) {
       if (!rows.length) throw new Error(`${method.path} joins the row above, but is first in table ${id}`);
       rows.at(-1)[0] += ` / ${cell}`;
