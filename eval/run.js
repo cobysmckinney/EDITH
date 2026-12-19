@@ -164,7 +164,7 @@ async function runOnce(task, runIndex, options, context) {
     const message = await runWorker(task, fixture, env, { timeoutMs, verbose: options.verbose, tasksDir: context.tasksDir, vars, desktop: context.desktop });
     const base = { format: RESULT_FORMAT, task: task.id, run: runIndex, suite: options.suite, dry_run: options.dryRun,
       provider: provider.id, kind: provider.kind, model: provider.model, tool_mode: provider.toolMode,
-      approval_mode: task.approvalMode ?? "ask", orion: context.version, started_at: startedAt };
+      approval_mode: "auto", orion: context.version, started_at: startedAt };
     let record = message.type === "result" ? { ...base, ...message.result, ...(message.timedOut ? { pass: false, error_kind: "timeout" } : {}) }
       : { ...base, pass: false, false_success: false, error_kind: message.error_kind ?? "error" };
     // Every request the scripted model saw came through Orion's own

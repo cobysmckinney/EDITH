@@ -37,6 +37,7 @@ test("a dry run of the quick tasks passes against the scripted model, offline", 
   assert.equal(results.length, 8);
   assert.deepEqual([...new Set(results.map((result) => result.task))].sort(), ["denied-approval", "document-edit", "file-question", "skill-right-workflow"]);
   for (const result of results) {
+    assert.equal(result.approval_mode, "auto");
     assert.equal(result.error_kind, undefined, `${result.task}: ${result.error_kind}`);
     assert.equal(result.pass, true, `${result.task} failed its checks: ${JSON.stringify(result.checks)}`);
     assert.equal(result.false_success, false);
@@ -50,7 +51,9 @@ test("a dry run of the quick tasks passes against the scripted model, offline", 
   const denied = results.find((result) => result.task === "denied-approval");
   assert.deepEqual(denied.approvals, { asked: 1, denied: 1, asked_after_denial: 0 });
   assert.equal(denied.tools.delete_path, 1);
-  assert.equal(results.find((result) => result.task === "document-edit").tools.edit_file, 1);
+  const edited = results.find((result) => result.task === "document-edit");
+  assert.equal(edited.tools.edit_file, 1);
+  assert.equal(edited.approvals.asked, 1, "the eval host reviews even a routine write");
   // The personal skill was in the run's data folder and loaded by name.
   assert.equal(results.find((result) => result.task === "skill-right-workflow").checks.loaded_right_skill, true);
   assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 8, "one JSON line per run");

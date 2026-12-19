@@ -11,5 +11,8 @@ export function installModes(ctx) {
       directory: ctx.workspace.directory, ...extra });
   }
 
-  return { currentMode, confirmTools: () => restricted, approvalPolicy, publishMeta };
+  // A test host can interpose its scripted decisions on every change without
+  // giving the model or a resumed chat a way to alter that safeguard.
+  const reviewChanges = restricted || ctx.dependencies.reviewChanges === true;
+  return { currentMode, confirmTools: () => reviewChanges, approvalPolicy, publishMeta };
 }

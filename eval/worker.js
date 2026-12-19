@@ -90,14 +90,12 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
   const ui = await evalUI(task);
   // Offered mark_done as a desktop chat is (src/agent/mark-done.js): the
   // signal is recorded and has no effect here.
-  const agent = createAgent(ui, { chatDone: { offered: () => true } });
+  const agent = createAgent(ui, { reviewChanges: true, chatDone: { offered: () => true } });
   activeAgent = agent;
   const workspace = process.cwd();
   let wallMs = 0;
   try {
     await agent.start();
-    const problem = agent.setApprovalMode(task.approvalMode ?? "ask");
-    if (problem) throw new Error(problem);
     if (stopRequested) throw new Error("The run was stopped before its task was sent.");
     const started = Date.now();
     for (const turn of task.turns ?? []) {
