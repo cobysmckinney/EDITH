@@ -101,7 +101,7 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "Create a key in the Claude Console (platform.claude.com), under API keys. Reached through its OpenAI-compatible endpoint." }),
   Object.freeze({ id: "google", name: "Google Gemini", apiUrl: GOOGLE_API_URL, dialect: "google", toolMode: "native", keyless: false,
     keyHint: "Create a key in Google AI Studio (aistudio.google.com), under Get API key. Reached through Google's own Gemini API." }),
-  Object.freeze({ id: "palantir", name: "Palantir LLMs Proxy", apiUrl: "", customAddress: true, dialect: "google",
+  Object.freeze({ id: "palantir", name: "Palantir LLM Proxy", apiUrl: "", customAddress: true, dialect: "google",
     toolMode: "bridge", keyless: false, keyHint: "Use a Foundry token without the Bearer prefix and the full model RID." }),
   Object.freeze({ id: "envision-google", name: "Envision (Google)", apiUrl: ENVISION_GOOGLE_URL, dialect: "google",
     defaultModel: "ri.language-model-service..language-model.gemini-4-neon", toolMode: "bridge", keyless: false,
@@ -116,8 +116,62 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "Any server that speaks Google's Gemini API (generateContent): its base address, without /models, and its key, sent as x-goog-api-key." }),
 ]);
 
-// "Other (OpenAI-compatible)": the plain address and key fields.
+// "Other": the plain address and key fields, for any OpenAI-compatible
+// server (OTHER_PRESET) or Google-compatible one (OTHER_GOOGLE_PRESET). The
+// menus offer one "Other" choice and ask for the API format beside it.
 export const OTHER_PRESET = "other";
+export const OTHER_NAME = "Other (OpenAI- or Google-compatible)";
+
+// The services the add-provider menus offer, in order, before "Other".
+// Every preset stays known (findPreset, presetForProvider), so a provider
+// saved with one that is no longer offered (Azure OpenAI, Envision) keeps
+// its service when it is edited; serviceMenu lists it only then.
+export const OFFERED_PRESETS = Object.freeze(["openai", "openrouter", "anthropic", "google", "palantir", "ollama", "lmstudio"]);
+
+export function isOtherService(id) {
+  return id === OTHER_PRESET || id === OTHER_GOOGLE_PRESET;
+}
+
+// The "Other" service for an API format ("openai" or "google").
+export function otherService(format) {
+  return format === "google" ? OTHER_GOOGLE_PRESET : OTHER_PRESET;
+}
+
+// The value the service menu shows for a service: both "Other" formats are one choice.
+export function serviceMenuValue(id) {
+  return isOtherService(id) ? OTHER_PRESET : id;
+}
+
+// The service menu: [{ id, name }]. current: the service of the provider
+// being edited, listed after the offered ones when it is no longer offered.
+export function serviceMenu(current = "") {
+  const ids = [...OFFERED_PRESETS];
+  if (findPreset(current) && !isOtherService(current) && !ids.includes(current)) ids.push(current);
+  return [...ids.map((id) => ({ id, name: findPreset(id).name })), { id: OTHER_PRESET, name: OTHER_NAME }];
+}
+
+// Whether a service's models can be listed before one is chosen: Foundry
+// generates by model RID with no model list, and Envision's list is fixed.
+export function listsModels(preset) {
+  if (!preset) return true;
+  return preset.id !== "palantir" && preset.id !== "envision-google" && preset.dialect !== "envision";
+}
+
+// Whether a provider form can query the model list on its own, before
+// anything is chosen: a service that lists models, an address, and a key
+// (typed, a saved one kept for this address, or none needed).
+export function canQueryModels({ preset, apiUrl, apiKey = "", keySaved = false }) {
+  if (!listsModels(preset) || !isWebAddress(apiUrl)) return false;
+  return Boolean(preset?.keyless || keySaved || String(apiKey).trim());
+}
+
+// A complete http(s) address with a host, so a half-typed one is not queried.
+function isWebAddress(address) {
+  try {
+    const url = new URL(String(address ?? "").trim());
+    return (url.protocol === "https:" || url.protocol === "http:") && Boolean(url.hostname) && url.hostname.length > 1;
+  } catch { return false; }
+}
 
 export function findPreset(id) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id) ?? null;

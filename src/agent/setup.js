@@ -9,10 +9,11 @@ import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
 import { keySavedNote } from "../key-store.js";
-import { presetConnection, palantirAddress, PALANTIR_HINT, palantirDialect, PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForProvider, hasResource, presetAddress } from "../provider-presets.js";
+import { presetConnection, palantirAddress, PALANTIR_HINT, palantirDialect, OFFERED_PRESETS, OTHER_GOOGLE_PRESET, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForProvider, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
-const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
+// The services offered by name (any other preset id is still accepted).
+const SERVICE_NAMES = [...OFFERED_PRESETS, OTHER_GOOGLE_PRESET].join(", ");
 
 // A setup that belongs in Settings (the desktop: the provider form with its
 // presets and connection check) ends here; the window then asks for it.
