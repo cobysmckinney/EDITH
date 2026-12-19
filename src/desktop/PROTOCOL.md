@@ -218,11 +218,10 @@ Global (not per chat) on `window.orion`: `sessions()`, `getSettings()`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
-`openFolder(name)`, `overview()`, `memories()`,
-`saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
-`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `reportRendererError(report)`, `learning.*` (see Learning loop) and
-the script library methods below. `reportRendererError` takes `{ kind, area,
+`openFolder(name, botId?)`, `overview()`, `schedule()`, `createScheduledTask(fields)`,
+`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `permissions()`, `addPermission(rule)`,
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)` and `reportRendererError(report)`.
+`reportRendererError` takes `{ kind, area,
 name, frames, components }`: `kind` `component` (an error boundary caught
 it), `script` (a window error) or `rejection` (an unhandled rejection),
 `area` the part of the window, `name` the error's type, and `frames` and
@@ -253,10 +252,11 @@ the process-wide default. `orion.chats.routing(chatId)` and
 `orion.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
-`openFolder(name)` opens one of Orion's own folders by name: `skills`,
+`openFolder(name, botId?)` opens one of Orion's own folders by name: `skills`,
 `memory`, `debug`, `logs`, `attachments`, `runs`, `subagents`,
 `tools`, `downloads` (documents
-`web_fetch` saved) and `outputs` (full outputs of long commands).
+`web_fetch` saved) and `outputs` (full outputs of long commands). Only
+`skills` and `memory` accept a bot id. An omitted id opens Orion's folder.
 
 `help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
 headings }]`, the commands first (from the command catalog, without the
@@ -303,7 +303,11 @@ it is rejected, and so is a removal or a move from an out-of-date list. Rules ad
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
-`memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
+The library methods take a bot id first. Pass `null` for Orion and the
+profile id for another bot. Main rejects an absent or unknown id before
+accessing files. `skills(botId)` includes the built-in skills and that
+bot's personal skills. `memories(botId)`, `saveMemory(botId, fields)` and
+`deleteMemory(botId, name, revision?)` return that bot's memories, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Orion's guess) or
@@ -314,7 +318,7 @@ that memory. `status` is
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
 conversation the learning loop took the memory from; `sessionId` is `null` when
 it is no longer saved, otherwise `chats.resume`/`openSession` open it.
-`undoMemory(name, version)` deletes a memory the learning loop created, with the
+`undoMemory(botId, name, version)` deletes a memory the learning loop created, with the
 `version` of its `learned` notice; it rejects when the memory changed since. If
 the memory had replaced another, that one is current again. Memory text is
 model-influenced: render it as plain text.
@@ -793,7 +797,7 @@ batched per chat). Events without `chatId` are global.
 | `open-schedule` | `{}` `/schedule` was typed with nothing after it: show the Bots page's Upcoming view, the bots and scheduled tasks by their next run. Nothing is added to the conversation. Not replayed. |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Orion asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). An approval Orion can describe carries `effect: { kind, title, what, where, undo, undoable, count? }`, built by Orion's code from the call's arguments and the risk findings, never from text the model wrote (src/approval-effect.js): `kind` is one of a fixed list and `title` the fixed headline for it ("Orion wants to delete files"); `what` (at most 300 characters) says what happens, naming only the files, folders or pages acted on; `where` (at most 400) the folder, site or account; `undo` (at most 200) whether and how it can be undone, with `undoable` `'yes'`, `'no'` or `'unknown'`; `count` the number of items when known. Every field is one line of plain text with control and direction-changing characters removed (src/approval-wording.js `effectView`, applied again in the renderer). Show What, Where and Undo first, as plain text, with `title` as the heading. With an `effect` comes `reason` (at most 400 characters): the model's own explanation, the prose of the reply that made the call. Show it last, quoted and labelled "Orion's own explanation", never as the heading or merged into the effect. An approval without `effect` keeps `title`, `description` and `label` as before. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
-| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
+| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(botId, name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(botId, name, version)`); a memory the loop rewrote in place has no Undo. |
 | `artifact` | `{ artifact, show, card }` a document the chat created or showed (`Artifact`, see Artifacts). Keep the chat's list of artifacts by `id` (a later event for the same `id` is its new version). `card: true`: add its card to the reply in progress, shown under the answer; one card per artifact in a reply, with its newest version. `show: true`: open the Artifacts panel on it, for a live event only (not one from a snapshot). After a `/resume`, the conversation's artifacts arrive again with `show` and `card` false. A `reset` empties the list. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
@@ -907,8 +911,9 @@ A window opened while another process is finishing chats restores them with
 
 After a qualifying task (see `src/learning/digest.js`) each chat runs one background
 reflection model call and sends a `learned` event when it created, updated or
-queued something. Methods (global; arguments validated in the preload and again in
-`src/desktop/learning-data.js`):
+queued something. Every method takes that bot's id first (`null` for Orion).
+The preload and main validate arguments. The bot's chat and scheduled tasks
+share its skills, memories, version history, suggestions and usage counts.
 
 <!-- BEGIN GENERATED ipc learning: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
@@ -923,7 +928,7 @@ queued something. Methods (global; arguments validated in the preload and again 
 | `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
 <!-- END GENERATED ipc -->
 
-A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
+A suggestion in `view(botId).suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
 skill. A suggested skill (new, update or merge) also has `editable: true` and `diff`: a plain-text line diff of
 `preview` against the skill it would change (`- ` removed, `+ ` added, two spaces unchanged), empty for a new skill.
 Show `diff` and `preview` as text, never as markup: they are written by the model.
