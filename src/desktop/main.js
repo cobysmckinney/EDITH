@@ -13,6 +13,7 @@ import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
 import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
+import { createPstackImporter, pstackCatalog } from './pstack.js';
 import * as bots from './bots-data.js';
 import { ownerOf } from '../bot-tasks.js';
 import * as subagents from './subagents-data.js';
@@ -27,7 +28,7 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
+import { installRoot, isInstalledCopy, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
 import { adoptOwnProfile } from './profile.js';
 import { PREVIOUS_INSTALL } from '../legacy-names.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
@@ -84,7 +85,7 @@ import { notifyExecute } from '../notify.js';
 import { createQuitTeardown, trackQuitRequests } from './quit-teardown.js';
 import { HOST_CHECK_MS, closeOutcome, createHostCheck, createTrayIcon, firstCloseToTray, hasScheduledWork, hasTray, quitPromptOptions,
   createResidentClaim, startsHidden, trayExplanation, trayMenuTemplate, trayPlace } from './tray-host.js';
-import { backgroundWanted, holdDaemon } from '../scheduler-daemon.js';
+import { holdDaemon } from '../scheduler-daemon.js';
 import { readJobs } from '../schedule.js';
 import { coalesced } from './coalesce.js';
 import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
@@ -163,11 +164,11 @@ function sendEvent(event) {
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
-// "Run when Orion is closed" (src/desktop/autostart.js): the sign-in entry
+// The installed copy's automatic sign-in entry (src/desktop/autostart.js)
 // runs the install folder's launcher, so it survives updates. Its status is
 // read from the system at most every STATUS_TTL_MS (the Schedule and Bots
 // views show it) and again after every change.
-const signInStart = createSignInStart({ root: installRoot(PACKAGE_ROOT) });
+const signInStart = createSignInStart({ root: isInstalledCopy(LAUNCHED_RELEASE.install) ? LAUNCHED_RELEASE.install : null });
 const STATUS_TTL_MS = 30_000;
 let signInStatus = null;
 function backgroundStatus({ fresh = false } = {}) {
@@ -943,14 +944,7 @@ function installDataHandlers() {
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
   handle('overview', since => data.overviewView(since));
-  // "Run when Orion is closed": the renderer sends only a boolean.
   handle('autostart', () => backgroundStatus({ fresh: true }));
-  handle('autostart-set', async enabled => {
-    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
-    await (enabled ? signInStart.enable() : signInStart.disable());
-    sendEvent({ type: 'schedule-changed' });
-    return backgroundStatus({ fresh: true });
-  });
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', data.forBot(data.memoriesView));
   handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
@@ -985,6 +979,10 @@ function installDataHandlers() {
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
   handle('skills', data.forBot(data.skillsView));
+  const pstack = createPstackImporter();
+  handle('pstack-catalog', () => pstackCatalog());
+  handle('pstack-preview', data.forBot(pstack.preview));
+  handle('pstack-install', data.forBot(pstack.install));
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', data.forBot(learning.learningView));
   handle('learning-history', data.forBot(learning.historyView));
@@ -1226,7 +1224,7 @@ function installTrayHost(scheduler) {
     runInFlight: () => scheduler.running,
     updateReady: () => Boolean(updates?.view().ready),
     scheduledWork: scheduledWorkExists,
-    residentByChoice: () => STARTED_HIDDEN && backgroundWanted(),
+    residentByChoice: () => STARTED_HIDDEN,
     restart: () => {
       relaunchHidden = true;
       recordDiagnostic('desktop_tray', { outcome: 'idle_restart' });
@@ -1347,7 +1345,11 @@ app.whenReady().then(async () => {
   // tray instead); an entry left pointing elsewhere, or an older release's
   // `scheduler --sign-in` entry, is rewritten now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
-  signInStart.repair().catch(() => {});
+  signInStart.repair().then(changed => {
+    if (!changed) return;
+    signInStatus = null;
+    sendEvent({ type: 'schedule-changed' });
+  }).catch(error => recordDiagnostic('sign_in_registration_failed', { phase: 'desktop', error }));
   if (TRAY) installTrayHost(scheduler);
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
