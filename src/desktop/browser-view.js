@@ -38,7 +38,7 @@ import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathT
 import { parseBookmarksHtml, looksLikeBookmarksFile, MAX_IMPORT_BYTES } from "../browser/bookmark-import.js";
 import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { shortcutFor } from "./shortcuts.js";
+import { browserShortcut, shortcutFor } from "./shortcuts.js";
 import { validPanelBounds } from "./zoom.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { uploadApprovalText } from "../browser/upload-approval.js";
@@ -866,7 +866,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // Keyboard shortcuts while the page has focus. Returns true when handled.
   // They are the user's: a key Orion presses in a page goes to the page.
   function shortcut(tab, input) {
-    if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
+    if (input.type !== "keyDown" || input.isAutoRepeat || input.isComposing || tab.agentRunning) return false;
     const command = input.control || input.meta;
     // Leave AltGr and other Control+Alt combinations to the page.
     if (command && input.alt) return false;
@@ -874,8 +874,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Shift reloads without the cache, as in other browsers.
     if ((command && key === "r") || key === "f5") { reloadTab(tab, { fresh: input.shift }); return true; }
     // Ctrl+= / Ctrl+- / Ctrl+0 zoom the page, not Orion's text.
-    const zoom = !command ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
-    if (zoom) { zoomTab(tab, zoom); return true; }
+    const browserAction = command ? browserShortcut(key, input.shift) : null;
+    if (browserAction?.startsWith("zoom-")) { zoomTab(tab, browserAction.slice(5)); return true; }
     const history = tab.view.webContents.navigationHistory;
     if (input.alt && key === "arrowleft") { if (canGoBack(history)) history.goBack(); return true; }
     if (input.alt && key === "arrowright") { if (history.canGoForward()) history.goForward(); return true; }
@@ -886,11 +886,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
-    // New tab, the tab closed last, find in page, the next or previous tab,
-    // the Library: the panel (in the app's own page) carries them out.
-    const browserAction = !command ? null : input.shift && key === "t" ? "reopen" : !input.shift && key === "t" ? "new-tab"
-      : !input.shift && key === "f" ? "find" : !input.shift && key === "d" ? "bookmark" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab"
-        : input.shift && key === "p" ? "take-over" : !input.shift && key === "h" ? "library" : null;
+    // The panel in the app's window handles the other browser commands.
     if (browserAction) {
       if (mainUsable()) mainWindow.webContents.focus();
       send({ type: "browser-shortcut", action: browserAction });

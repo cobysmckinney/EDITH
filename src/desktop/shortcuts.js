@@ -63,13 +63,31 @@ export function shortcutFor(event, { mac = false } = {}) {
   return null;
 }
 
+// Page and toolbar shortcuts share the same command keys. Their callers
+// decide when Ctrl or Cmd applies and keep AltGr available for typing.
+export function browserShortcut(key, shift = false) {
+  switch (key) {
+    case "=": case "+": return "zoom-in";
+    case "-": case "_": return "zoom-out";
+    case "0": return "zoom-reset";
+    case "pagedown": return "next-tab";
+    case "pageup": return "previous-tab";
+    case "t": return shift ? "reopen" : "new-tab";
+    case "f": return shift ? null : "find";
+    case "d": return shift ? null : "bookmark";
+    case "p": return shift ? "take-over" : null;
+    case "h": return shift ? null : "library";
+    default: return null;
+  }
+}
+
 // What the list and tooltips show for a shortcut on this platform.
 export function shortcutKeys(id, { mac = false } = {}) {
   const keys = SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys ?? "";
   return mac && !keys.startsWith("Ctrl+Tab") && !keys.startsWith("Ctrl+Shift+Tab") ? keys.replaceAll("Ctrl+", "Cmd+") : keys;
 }
 
-// A control's tooltip with its shortcut: "New chat (Ctrl+N)".
+// A control's tooltip with its shortcut: "New bot (Ctrl+N)".
 export function withShortcut(title, id, options) {
   const keys = shortcutKeys(id, options);
   return keys ? `${title} (${keys})` : title;

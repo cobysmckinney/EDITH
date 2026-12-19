@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Icon, CloseButton, IconButton } from './Icons.jsx';
-import { Button, ConfirmButton, SearchField, useClock } from './ui.jsx';
+import { Button, ConfirmButton, SearchField, useChange, useClock } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
   loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarkChips, bookmarksIn,
@@ -9,6 +9,7 @@ import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDeta
 import { latestOnly } from './latest-only.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
+import { browserShortcut } from '../shortcuts.js';
 import { PanelHead } from './PanelHead.jsx';
 
 const api = window.orion;
@@ -717,30 +718,21 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   };
   // Only a key pressed while the panel is shown: the app keeps the count, so
   // the one the panel mounts with is left over from an earlier showing.
-  const shortcutCount = shortcut?.count;
-  const shownShortcut = useRef(shortcutCount);
-  useEffect(() => {
-    if (shortcutCount === shownShortcut.current) return;
-    shownShortcut.current = shortcutCount;
-    runShortcut(shortcut.action);
-  }, [shortcutCount]);
+  useChange(shortcut?.count, () => { if (shortcut) runShortcut(shortcut.action); });
   const onPanelKey = event => {
     const command = IS_MAC ? event.metaKey : event.ctrlKey && !event.metaKey;
-    if (!command || event.altKey) return;
-    const key = event.key.toLowerCase();
-    // Zoom keys in the panel zoom the shown page, not Orion's text (the
-    // window's own shortcut skips a key handled here).
-    const zoom = key === '=' || key === '+' ? 'in' : key === '-' || key === '_' ? 'out' : key === '0' ? 'reset' : null;
-    if (zoom && tab && !tab.unloaded) {
-      event.preventDefault();
-      api.browser.zoom(tab.id, zoom).catch(onError);
-      return;
-    }
-    const action = key === 'f' && !event.shiftKey ? 'find' : key === 't' ? (event.shiftKey ? 'reopen' : 'new-tab') : key === 'd' && !event.shiftKey ? 'bookmark'
-      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : key === 'p' && event.shiftKey ? 'take-over' : key === 'h' && !event.shiftKey ? 'library' : null;
+    if (!command || event.altKey || event.defaultPrevented || event.isComposing) return;
+    const action = browserShortcut(event.key.toLowerCase(), event.shiftKey);
     if (!action) return;
-    event.preventDefault();
-    runShortcut(action);
+    if (action.startsWith('zoom-')) {
+      // Without a loaded page, let the app handle text size.
+      if (!tab || tab.unloaded) return;
+      event.preventDefault();
+      api.browser.zoom(tab.id, action.slice(5)).catch(onError);
+    } else {
+      event.preventDefault();
+      runShortcut(action);
+    }
   };
   const rows = searching ? suggestionRows(searching, { tabs: view.tabs.filter(item => item.id !== tab?.id), bookmarks, visits }) : [];
   // The suggestions, and the Library, take the page's place: it is out of view meanwhile.

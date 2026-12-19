@@ -1033,6 +1033,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .look-slider { min-width: 0; font-size: var(--t-ui); font-weight: 500; }
 .look-slider .spread span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--t-small); }
 .look-slider input {
+  --percent: 0%; --bright: #fff;
   appearance: none; display: block; width: 100%; margin: 0; height: 24px; background: none; cursor: pointer;
 }
 .look-slider input::-webkit-slider-runnable-track {

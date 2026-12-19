@@ -1,21 +1,16 @@
 // The desktop's chat conveniences: the command menu and message recall
 // (#211), keyboard shortcuts and text size (#208), copying replies and the
 // right-click menu (#214), the files a reply wrote (#215) and Help (#219).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-chat-ux-"));
 const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture, workspace } = fixtureHome("chat-ux", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
+} });
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -24,7 +19,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { COMMANDS, COMMAND_DETAILS, DESKTOP_COMMAND_DETAILS, HELP_TEXT } = await import("../src/agent/command-catalog.js");
 const { commandSuggestions, busyInputAction, sentMessages, recallStep } = await import("../src/desktop/renderer/composer-input.js");
-const { SHORTCUTS, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
+const { SHORTCUTS, browserShortcut, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
 const { nextZoomLevel, normalZoomLevel, scaleBounds, createZoomStore, zoomPercent, MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL } = await import("../src/desktop/zoom.js");
 const { contextMenuTemplate } = await import("../src/desktop/context-menu.js");
 const { filesFromResult, createFileRecord } = await import("../src/desktop/turn-files.js");
@@ -36,13 +31,6 @@ const { parseDoc, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic }
 const { shortcutsTopic, withShortcutsTopic, HELP_CARDS, helpHome, topicGroups } = await import("../src/desktop/renderer/help-view.js");
 const { FOLDERS } = await import("../src/desktop/data.js");
 const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
-
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 const ctrl = (k, mods = {}) => key(k, { ctrlKey: true, ...mods });
@@ -129,6 +117,18 @@ test("every shortcut needs Ctrl (Cmd on a Mac); single keys, Alt and IME composi
   assert.deepEqual(shortcutFor(ctrl("Tab"), { mac: true }), { id: "next-chat" }, "Ctrl+Tab stays Ctrl on a Mac");
   // Nothing answers a request, and every action has a key.
   for (const shortcut of SHORTCUTS) assert.doesNotMatch(`${shortcut.id} ${shortcut.label}`, /approve|deny|allow|answer/i);
+});
+
+test("the browser and its toolbar agree on command keys, including their shifted forms", () => {
+  for (const [key, normal, shifted = normal] of [
+    ["t", "new-tab", "reopen"], ["p", null, "take-over"], ["h", "library", null],
+    ["f", "find", null], ["d", "bookmark", null], ["pagedown", "next-tab"], ["pageup", "previous-tab"],
+    ["=", "zoom-in"], ["+", "zoom-in"], ["-", "zoom-out"], ["_", "zoom-out"], ["0", "zoom-reset"],
+    ["tab", null], ["1", null], ["k", null], ["constructor", null],
+  ]) {
+    assert.equal(browserShortcut(key), normal, key);
+    assert.equal(browserShortcut(key, true), shifted, "shift+" + key);
+  }
 });
 
 test("each key press maps to its own shortcut", () => {
