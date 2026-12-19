@@ -2,6 +2,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { searchFilesTool, findFilesTool } from "./file-tools.js";
 import { DEFAULT_SEARCH_TIMEOUT_MS } from "./constants.js";
 import { workspaceDirectory, hasChosenDirectory, runInWorkspace, workspaceConversation } from "./workspace.js";
+import { botKnowledge, withBotKnowledge } from "./bot-knowledge.js";
 
 const WORKER_TOOLS = { search: searchFilesTool, find: findFilesTool };
 
@@ -9,7 +10,7 @@ if (!isMainThread) {
   // The chat's folder travels with the caller's async context, which a new
   // thread does not have. Without it a missing or relative path would mean
   // the directory Orion was started from, unlike in every other file tool.
-  const search = () => WORKER_TOOLS[workerData.tool](workerData.args);
+  const search = () => withBotKnowledge(workerData.botId, () => WORKER_TOOLS[workerData.tool](workerData.args));
   // So is the conversation, whose saved tool results alone it may read.
   parentPort.postMessage(runInWorkspace({ directory: workerData.directory, conversationId: workerData.conversationId }, search));
 }
@@ -23,7 +24,9 @@ function runInWorker(tool, args, context, label) {
   if (context.signal?.aborted) return Promise.resolve({ error: `${label} cancelled.`, complete: false });
   return new Promise(resolve => {
     const directory = hasChosenDirectory() ? workspaceDirectory() : null;
-    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args, directory, conversationId: workspaceConversation() } });
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { tool, args, directory, conversationId: workspaceConversation(), botId: botKnowledge().id },
+    });
     let finished = false;
     const finish = result => {
       if (finished) return;

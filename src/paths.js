@@ -2,9 +2,10 @@ import { realpathSync, statSync, lstatSync, readdirSync } from "node:fs";
 import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative } from "node:path";
 import { homedir } from "node:os";
 import { workspaceDirectory, workspaceConversation } from "./workspace.js";
+import { botKnowledge } from "./bot-knowledge.js";
 import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
-  CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN,
+  CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN, MEMORY_DIR, SKILLS_DIR, BOTS_DIR,
 } from "./constants.js";
 import { dataDirCandidates, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
 
@@ -175,7 +176,20 @@ const privateFiles = () => inEveryDataFolder([CONFIG_PATH, PROVIDERS_PATH, LEGAC
 // embedded browser's profile (src/desktop/main.js), whose cookies, Local
 // Storage and saved form data are signed-in sessions on the user's sites.
 const privateFolders = () => inEveryDataFolder([SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
-  join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR]);
+  join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR,
+  MEMORY_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index")]);
+
+// Long skills are read with read_file. Give a bot that path to its own
+// skills, while keeping other bots' files and the main library private.
+// The host's memory and session tools already limit their own reads.
+function privateBotFiles() {
+  const { id } = botKnowledge();
+  const roots = inEveryDataFolder([BOTS_DIR]).map(canonicalRoot);
+  const main = id ? inEveryDataFolder([SKILLS_DIR]).map(canonicalRoot) : [];
+  const skills = id && join(canonicalRoot(BOTS_DIR), id, "skills");
+  return target => main.some(root => containsPath(root, target)) ||
+    (roots.some(root => containsPath(root, target)) && !(skills && containsPath(skills, target)));
+}
 
 // Saved tool results (#793, src/result-store.js) are conversation content:
 // the model's file tools may read the current conversation's folder,
@@ -255,6 +269,7 @@ function sessionFileIdentities() {
 export function createPrivateFileChecker() {
   const privateCanonicals = privateFiles().flatMap(privateFileForms);
   const folderRoots = privateFolders().map(canonicalRoot);
+  const privateBotFile = privateBotFiles();
   const resultRoots = toolResultsFolders().map(canonicalRoot);
   const conversationId = workspaceConversation();
   const privateStats = privateFiles().map(statOrNull).filter(Boolean);
@@ -266,7 +281,7 @@ export function createPrivateFileChecker() {
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
     if (privateCanonicals.includes(target) || copyOwners(target).some((owner) => privateCanonicals.includes(owner))
-      || folderRoots.some((root) => containsPath(root, target))
+      || folderRoots.some((root) => containsPath(root, target)) || privateBotFile(target)
       || isOtherConversationsResult(target, resultRoots, conversationId)) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
