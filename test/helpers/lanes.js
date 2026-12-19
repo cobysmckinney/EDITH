@@ -25,6 +25,7 @@ export const PROCESS_LANE = Object.freeze([
   "ps-session.test.js",
   "remote-hosts.test.js",
   "running-folder.test.js",
+  "scheduler-kill-recovery.test.js",
   "script-check.test.js",
   "shell-platform.test.js",
   "shell-session.test.js",
