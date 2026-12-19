@@ -20,7 +20,7 @@ async function drawAssets(source, sizes) {
   image.src = 'data:image/png;base64,' + source;
   await image.decode();
   if (image.width !== 1241 || image.height !== 1268) throw new Error('Check the Orion tile bounds for this artwork.');
-  return sizes.map(([size, desktop]) => {
+  const icons = sizes.map(([size, desktop]) => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const g = canvas.getContext('2d');
@@ -32,6 +32,25 @@ async function drawAssets(source, sizes) {
     g.drawImage(image, 85, 97, 1073, 1070, inset, inset, edge, edge);
     return canvas.toDataURL('image/png').split(',')[1];
   });
+
+  // Link previews use the original tile at its native aspect ratio.
+  const card = document.createElement('canvas');
+  card.width = 1200;
+  card.height = 630;
+  const g = card.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, card.width, card.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(image, 104, 98, 425, 434);
+  g.fillStyle = '#f7f8ff';
+  g.font = '600 156px "Segoe UI Variable Display", "Segoe UI", sans-serif';
+  g.letterSpacing = '-6px';
+  g.fillText('Orion', 561, 334);
+  g.fillStyle = '#b3b9cf';
+  g.font = '400 45px "Segoe UI", sans-serif';
+  g.letterSpacing = '-1px';
+  g.fillText('One bot or a whole team.', 569, 410);
+  return [...icons, card.toDataURL('image/png').split(',')[1]];
 }
 
 // An .ico whose entries are PNG images (Windows Vista and later).
@@ -69,7 +88,8 @@ async function main() {
   mkdirSync(iconDir, { recursive: true });
   writeFileSync(join(iconDir, 'orion.ico'), packIco(ICO_SIZES.map((size, i) => ({ size, data: pngs[i] }))));
   outputs.forEach(([path], i) => writeFileSync(path, pngs[ICO_SIZES.length + i]));
-  console.log('Wrote the Orion desktop icons, app mark and favicon.');
+  writeFileSync(join(root, 'site', 'public', 'og.png'), pngs.at(-1));
+  console.log('Wrote the Orion desktop icons, app mark, favicon and link preview.');
 }
 
 main().then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });

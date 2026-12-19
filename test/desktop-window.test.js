@@ -512,9 +512,9 @@ test("the shortcut icon is a copy of this release's icon in ~/.edith, refreshed 
 test("the icon files are a real ICO and PNG", () => {
   const ico = readFileSync(ICON_ICO);
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1]);
-  const checkPng = (png, size) => {
+  const checkPng = (png, width, height = width) => {
     assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [size, size]);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height]);
   };
   const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
   assert.equal(ico.readUInt16LE(4), sizes.length);
@@ -527,6 +527,7 @@ test("the icon files are a real ICO and PNG", () => {
   checkPng(readFileSync(new URL("../src/desktop/icons/orion.png", import.meta.url)), 512);
   checkPng(readFileSync(new URL("../src/desktop/icons/orion-mark.png", import.meta.url)), 192);
   checkPng(readFileSync(new URL("../site/public/favicon.png", import.meta.url)), 96);
+  checkPng(readFileSync(new URL("../site/public/og.png", import.meta.url)), 1200, 630);
 });
 
 test("a detached launch that fails leaves its explanation in a file opened for the user", (t) => {

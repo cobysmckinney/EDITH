@@ -1033,7 +1033,7 @@ test("a demo side question fills the side panel and leaves the conversation alon
 
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {
   const { chat, api } = await play("What's the weather in Lisbon?");
-  assert.match(chat.entries.findLast((entry) => entry.role === "WINGMAN").text, /replays a few recorded tasks/);
+  assert.match(chat.entries.findLast((entry) => entry.role === "ORION").text, /replays a few recorded tasks/);
   await assert.rejects(api.saveMemory({ name: "x" }), /demo/);
   await assert.rejects(api.learning.undo("x"), /demo/);
   assert.equal(matchScenario("please remember my seat preference")?.id, "remember");
@@ -1068,31 +1068,36 @@ test("every demo button on the home page names a scenario, and every scenario ha
 });
 
 // The website goes live with 27.1 (#999): it describes what 27.1 does, not 6.4.
-test("the landing page describes 27.1: no desktop-app control, Node.js 24, the wingman command, today's mode names", () => {
+test("the landing page describes Orion bots, scopes, commands and supported platforms", () => {
   const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
   const script = readFileSync(new URL("../site/public/site.js", import.meta.url), "utf8");
   for (const text of [page, script]) {
     assert.doesNotMatch(text, /desktop apps|your apps|one exact window/i, "27.1 does not control desktop apps (#828)");
     assert.doesNotMatch(text, /Node\.js 22/, "the installers need Node.js 24");
-    assert.doesNotMatch(text, /(?:the|an) (?:<code>)?edith(?:<\/code>)? command/i, "the command is wingman, with edith beside it");
+    assert.doesNotMatch(text, /(?:the|an) (?:<code>)?edith(?:<\/code>)? command/i, "the command is orion, with edith beside it");
   }
+  assert.doesNotMatch(page + script, /wingman/i);
+  assert.match(page, /<title>Orion /);
+  assert.match(page, /Schedules by bot/);
+  assert.match(page, /All bots run under your computer account/);
   assert.doesNotMatch(page, /Ask, Auto or Plan/);
   assert.match(page, /Asks first, Works on its own or Plans first/);
   assert.match(page, /Node\.js 24 or newer/);
-  assert.match(page, /<code>wingman<\/code> command/);
+  assert.match(page, /<code>orion<\/code> command/);
 });
 
-// 27.1 keeps its data in ~/.wingman (#765). The recording's only ~/.edith is
+// 27.1 keeps its data in ~/.orion (#765). The recording's only ~/.edith is
 // text a built-in skill itself says.
-test("the demo shows the data folder as ~/.wingman", async () => {
+test("the demo uses the Orion identity and data folder", async () => {
   const text = JSON.stringify(recording);
+  assert.doesNotMatch(text, /wingman/i);
   assert.doesNotMatch(text, /\\\\\.edith\\\\/, "no C:\\Users\\alex\\.edith path");
   const skills = readdirSync(new URL("../src/skills/", import.meta.url)).filter((name) => name.endsWith(".md"))
     .map((name) => readFileSync(new URL(`../src/skills/${name}`, import.meta.url), "utf8")).join("\n");
   for (const [mention] of JSON.stringify(recording).matchAll(/[^"\\]{0,40}~\/\.edith[^"\\]{0,20}/g)) {
     assert.ok(skills.includes(mention), `a ~/.edith that no built-in skill says: ${mention}`);
   }
-  assert.match(text, /\\\\alex\\\\\.wingman\\\\config/);
+  assert.match(text, /\\\\alex\\\\\.orion\\\\config/);
   const { api } = createDemoBackend(recording);
-  assert.equal((await api.customTools()).folder, "~/.wingman/tools");
+  assert.equal((await api.customTools()).folder, "~/.orion/tools");
 });

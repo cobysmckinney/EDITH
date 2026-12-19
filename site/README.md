@@ -39,7 +39,8 @@ web fonts. The one colour is the soft gradient glow behind the demo frame and
 the install command; buttons are solid ink. The colours are the custom
 properties at the top of `styles.css`. The desktop and website use the artwork in
 `design/orion.png`. Run `node src/desktop/launch.js scripts/make-icon.js`
-to produce the app icons and `favicon.png`, then `npm run build`.
+to produce the app icons, `favicon.png` and the 1200 × 630 link preview in
+`og.png`, then `npm run build`.
 
 ## Deploying the site
 
