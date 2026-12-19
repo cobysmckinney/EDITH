@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { EditorDialog, EditorForm, useFields, useSubmission } from './EditorForm.jsx';
@@ -19,10 +19,20 @@ function ApprovalMode({ value, onChange, id = 'bot-approval-mode' }) {
   </Field>;
 }
 
-function Starters({ selected, onChoose }) {
+function Starters({ form, onChoose }) {
+  const drafts = useRef(new Map());
+  const selected = form.label ?? 'Custom';
+  // Trying another template keeps what you typed and the face you made.
+  // Share the computer and approval choices across the whole editor.
+  const choose = starter => {
+    if (selected === starter.label) return;
+    drafts.current.set(selected, form);
+    const { label, name, instructions, look } = drafts.current.get(starter.label) ?? starter;
+    onChoose({ label, name, instructions, look });
+  };
   return <div className="bot-starters" role="group" aria-label="Start with">
     {BOT_STARTERS.map(starter => <button type="button" key={starter.label} aria-pressed={selected === starter.label}
-      onClick={() => onChoose(starter)}>
+      onClick={() => choose(starter)}>
       {starter.name ? <BotAvatar look={starter.look} size={30} /> : <Icon name="plus" size={19} />}
       {starter.label}
     </button>)}
@@ -46,15 +56,15 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
         <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>
         <Button variant="text" icon="trash" className="delete-profile" onClick={onRemove}>Delete bot</Button>
       </>}>
-      {creating && <Starters selected={form.label} onChoose={change} />}
+      {creating && <Starters form={form} onChoose={change} />}
       {duplicate && !form.label && <p className="page-note">The copy starts with a fresh notebook, no messages or scheduled tasks, and Asks first for unattended runs.</p>}
       <div className="bot-form">
         <div className="bot-fields">
           <Field label="Bot name">
             <input {...input('name')} maxLength={200} required pattern=".*\S.*"
-              autoFocus autoComplete="off" placeholder="Bot name" />
+              autoFocus autoComplete="off" placeholder="Project planner" />
           </Field>
-          <Field label="What should this bot do?">
+          <Field label={creating ? 'Instructions (optional)' : 'What should this bot do?'}>
             <textarea rows={6} {...input('instructions')}
               maxLength={limits?.mission ?? 8000} required={!creating} placeholder={DEFAULT_MISSION} />
           </Field>

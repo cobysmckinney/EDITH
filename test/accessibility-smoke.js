@@ -278,6 +278,19 @@ async function checkNewChat() {
     await until("document.activeElement.id === 'input' && !!document.querySelector('#suggestions.bot-options')", 'invite a bot by keyboard');
     await press('Escape', 27);
     await until("!document.getElementById('suggestions') && document.activeElement.id === 'input' && !document.activeElement.value", 'Escape removes the temporary @');
+    await js("document.getElementById('invite-bot').click()");
+    await until("!!document.querySelector('#suggestions.bot-options')", 'the invitation picker reopens');
+    await press('Tab');
+    await until("!!document.querySelector('.invited-bots li')", 'Tab invites the selected bot');
+    await window.webContents.insertText(draft.repeat(3));
+    await settle();
+    await js("document.querySelector('.landing').scrollTop = 0");
+    if (!await js("document.getElementById('composer').getBoundingClientRect().bottom <= innerHeight")) {
+      failures.push('an invitation and a long draft push Send below the compact window');
+    }
+    await js("document.getElementById('input').select()");
+    await press('Backspace', 8);
+    await until("!document.querySelector('.invited-bots') && !document.getElementById('input').value", 'clearing a draft removes its invitation');
     await window.webContents.insertText('/');
     await until("!!document.getElementById('suggestions')", 'the command list');
     if (!await js("document.getElementById('suggestions').scrollWidth <= document.getElementById('suggestions').clientWidth + 1")) {
@@ -468,14 +481,20 @@ async function checkCreation(task) {
   const name = `${form}.querySelector('input')`;
   await js(`window.a11yDemo.holdCreation(${task}); ${name}.focus(); ${name}.select()`);
   await window.webContents.insertText('Morning review');
-  await js(`${form}.querySelector('textarea').focus()`);
-  await window.webContents.insertText('Review the morning list.');
   try {
     for (const attempt of [1, 2]) {
+      if (attempt === (task ? 1 : 2)) {
+        await js(`${form}.querySelector('textarea').focus()`);
+        await window.webContents.insertText('Review the morning list.');
+      }
       await js(`${form}.requestSubmit(); ${form}.requestSubmit()`);
       await until(`${name}.matches(':disabled') && !${form}.querySelector('.form-error')`, 'pending save protects the draft');
       if (task) await press('Escape', 27);
       if (await js(`${saves}.length !== ${attempt}`)) throw new Error('Repeated submission added a duplicate.');
+      if (!task && !await js(`${saves}.last.schedule === null && ${saves}.last.firstTask === null &&
+        ${saves}.last.mission.startsWith('${attempt === 1 ? 'Help with requests' : 'Review the morning list.'}')`)) {
+        throw new Error('A custom bot should start on demand, with default instructions only when left blank.');
+      }
       await js(`${saves}[${attempt - 1}]()`);
       await until(`${form}.querySelector('[role=alert]')?.textContent === 'Sample refusal' &&
         ${name}.matches(':enabled') && ${name}.value === 'Morning review'`, 'a failed save keeps the form open for retry');
@@ -563,6 +582,8 @@ async function checkBotProfiles() {
   const looks = "JSON.parse(localStorage.getItem('orion.botLooks'))";
   await js('window.a11yDemo.holdCreation(false)');
   try {
+    await click('.bot-starters button:first-child');
+    await until("document.querySelector('.bot-editor input').value === 'Inbox'", 'Inbox template');
     await click('.bot-editor button[type=submit]');
     await until(`${saves}.length === 1`, 'pending bot creation');
     await click('#place-back');

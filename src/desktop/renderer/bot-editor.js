@@ -2,6 +2,8 @@ import { JOB_APPROVAL_MODES } from '../../approval-wording.js';
 import { COLORS, SHAPES } from './bot-appearance.js';
 import { scheduleFrom, whenFromSchedule } from './schedule-view.js';
 
+const custom = { label: 'Custom', name: '', instructions: '', look: { shape: 6, color: 6 } };
+
 export const BOT_STARTERS = [
   { label: 'Inbox', name: 'Inbox', look: { shape: 2, color: 2 },
     starter: { icon: 'check', label: 'Prioritize mail', text: 'Which recent messages need a reply today? List them by urgency, with a link to each. Leave my inbox unchanged.' },
@@ -15,7 +17,7 @@ export const BOT_STARTERS = [
   { label: 'Briefing', name: 'Briefing', look: { shape: 9, color: 4 },
     starter: { icon: 'clock', label: 'Today’s brief', text: 'Give me today’s brief using my connected sources. Flag anything you couldn’t check. Leave my calendar and messages unchanged.' },
     instructions: 'Give me a short daily brief. Lead with today’s priorities, then meetings, deadlines and messages that need a reply. Link to the sources you used and flag anything you couldn’t check.' },
-  { label: 'Custom', name: '', instructions: '', look: { shape: 6, color: 6 } },
+  custom,
 ];
 
 export function briefingTask(form) {
@@ -31,7 +33,7 @@ export const DEFAULT_MISSION = 'Help with requests I send here. Ask what I need 
 export function editorForm(entry, lookFor, duplicate = false) {
   const item = entry?.item;
   const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto', computer: { ownFolder: true, ownBrowser: true } };
-  if (!item) return { ...base, ...BOT_STARTERS[0] };
+  if (!item) return { ...base, ...custom };
   const look = lookFor(item.id);
   if (duplicate) return { ...base, look, name: item.name.slice(0, 75) + ' copy', instructions: item.mission, approvalMode: 'ask' };
   const bot = entry.type === 'bot';

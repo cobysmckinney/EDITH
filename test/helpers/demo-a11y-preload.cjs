@@ -57,7 +57,8 @@ window.a11yDemo = {
     const method = task ? 'createScheduledTask' : 'create';
     const original = host[method];
     const saves = window.a11yDemo.saves = [];
-    host[method] = () => {
+    host[method] = fields => {
+      saves.last = fields;
       const { promise, resolve, reject } = Promise.withResolvers();
       saves.push(result => result ? resolve(result) : reject(new Error('Sample refusal')));
       return promise;

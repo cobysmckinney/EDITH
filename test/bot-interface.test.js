@@ -205,6 +205,8 @@ test("only the matching instructions get a template suggestion, even after renam
 
 test("starter profiles are on demand and a duplicate copies only its source's profile", () => {
   const fresh = editorForm(null, botLook);
+  assert.deepEqual([fresh.label, fresh.name, fresh.instructions], ["Custom", "", ""]);
+  assert.equal(briefingTask(fresh), null);
   assert.equal(scheduleFrom(fresh), null);
   assert.equal(fresh.learns, true);
   assert.equal(fresh.approvalMode, "auto");

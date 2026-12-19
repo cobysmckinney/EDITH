@@ -88,7 +88,7 @@ export function Greeting({ bot, state = 'idle' }) {
   return <div className="welcome">
     <BotAvatar id={bot?.id} size={76} state={state} />
     {!bot && <p className="welcome-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>}
-    <h1>{bot?.name ?? greeting(now.getHours())}</h1>
+    <h1 title={bot?.name}>{bot?.name ?? greeting(now.getHours())}</h1>
     {bot && <p className="bot-mission">{bot.mission}</p>}
   </div>;
 }

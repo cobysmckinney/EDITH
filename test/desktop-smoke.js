@@ -467,6 +467,11 @@ try {
   // dialog previews changes locally and returns to the same editor.
   async function chooseAvatar() {
     assert.deepEqual(await js("[...document.querySelectorAll('.bot-starters button')].map(b => b.textContent)"), ['Inbox', 'Writing', 'Research', 'Briefing', 'Custom']);
+    await until("document.querySelector('.bot-starters button[aria-pressed=true]')?.textContent === 'Custom'");
+    assert.equal(await js("document.querySelector('.bot-editor input').value"), '');
+    await fill('.bot-editor input', 'My planner');
+    assert.ok(await js("document.querySelector('.bot-editor').checkValidity()"), 'a name is enough for a bot');
+    await fill('.bot-editor textarea', 'Help me plan.');
     await clickBot('.bot-starters button:nth-child(4)');
     await until("document.querySelector('.brief-schedule input[type=time]')?.value === '08:00'");
     await fill('.brief-schedule input[type=time]', '07:35');
@@ -486,6 +491,14 @@ try {
     await until("!!document.querySelector('dialog .avatar-preview .face-done')");
     await clickBot('dialog[open] .primary-button');
     await until("!document.querySelector('dialog[open]') && !!document.querySelector('.avatar-shapes [aria-label=Kite][aria-pressed=true]')");
+    await clickBot('.bot-starters button:last-child');
+    await until("document.querySelector('.bot-editor input').value === 'My planner' && document.querySelector('.bot-editor textarea').value === 'Help me plan.'");
+    await clickBot('.bot-starters button:nth-child(4)');
+    await until("document.querySelector('#schedule-brief')?.checked === false");
+    await clickBot('#schedule-brief');
+    await until("document.querySelector('.brief-schedule input[type=time]')?.value === '07:35'");
+    await clickBot('.bot-starters button:nth-child(3)');
+    await until("!document.querySelector('.brief-schedule') && !!document.querySelector('.avatar-shapes [aria-label=Kite][aria-pressed=true]')");
     await clickBot('.preview-button');
     await clickBot('dialog[open] .avatar-colors [aria-label=Rose]');
     await clickBot('dialog[open] .text-button');

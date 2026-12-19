@@ -4,7 +4,7 @@
 
 ## Create a specialist
 
-1. Choose **New bot** (Ctrl+N). Choose Inbox, Writing, Research, Briefing or Custom.
+1. Choose **New bot** (Ctrl+N). Start with the blank Custom profile or pick Inbox, Writing, Research or Briefing. While this editor is open, switching templates keeps the name, instructions and face you tried for each one.
 2. Name the bot. Describe what it should do, what to leave out and what to report. An on-demand bot can start with just a name.
 3. Pick a shape and color. Select the face to preview its expressions.
 4. Check **Local computer** if you want to share Orion's folder or browser. Choose **Create bot** to start messaging. A bot can work entirely on demand.

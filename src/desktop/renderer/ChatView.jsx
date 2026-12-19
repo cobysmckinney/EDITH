@@ -263,7 +263,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
         title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
         ? <RenameField className="chat-rename header-rename" label="History title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
-        : <div className="bot-title"><h1 id="chat-title">{profile.name}</h1>
+        : <div className="bot-title"><h1 id="chat-title" title={profile.name}>{profile.name}</h1>
           {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
       {settled && <span className="status-pill tone-settled" title="Saved in History. Send a message to continue.">Done</span>}

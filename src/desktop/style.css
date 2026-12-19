@@ -271,7 +271,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .sidebar-collapsed .header-new-bot { display: inline-flex; }
 .chat-tools .header-button { padding-inline: 8px; }
 .chat-tools .manage-bot { padding-inline: 12px; margin-left: 6px; }
-.bot-mission { max-width: 56ch; max-height: 7em; overflow: auto; margin: 12px auto 0; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.bot-mission { max-width: 56ch; max-height: 4.5em; line-height: 1.5; overflow: auto; margin: 12px auto 0; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
 .bot-runs.bot-latest { margin: 18px 0 4px; }
 .bot-latest .report { margin-top: 4px; max-height: 320px; overflow: auto; }
 .settle-button { gap: 5px; margin-right: 2px; }
@@ -553,20 +553,17 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 
 /* The new chat scrolls as a single page. Keep its message box mounted
    when the transcript begins to scroll independently. */
+.landing { container: landing / size; }
 .landing #conversation { flex: none; min-height: 0; margin-top: auto; padding-block: 24px 28px; overflow: visible; }
 .welcome { text-align: center; }
 .welcome .bot-avatar { margin: 0 auto 14px; }
 .welcome-date { font-size: var(--t-ui); color: var(--faint); }
-.welcome h1 { margin-top: 8px; font: 600 40px/1.15 var(--display); letter-spacing: -.04em; overflow-wrap: anywhere; }
+.welcome h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 8px; font: 600 40px/1.15 var(--display); letter-spacing: -.04em; overflow-wrap: anywhere; overflow: hidden; }
 .landing .chat-footer { padding-bottom: 28px; }
 @media (max-height: 580px) {
   .sidebar-scroll { min-height: 104px; }
   .places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .place-row { gap: 6px; padding-inline: 6px; }
-  .landing #conversation { padding-block: 14px 18px; }
-  .welcome .bot-avatar { width: 44px; height: 44px; margin-bottom: 8px; }
-  .welcome h1 { font-size: 28px; }
-  .landing .chat-footer { padding-bottom: 18px; }
 }
 #welcome { width: min(660px, 100% - 32px); margin: 0 auto auto; padding-bottom: 32px; }
 /* What's new after an update (#736, board M7): until dismissed. */
@@ -1489,6 +1486,17 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .brief-row, .brief-runs .brief-row { grid-template-columns: 16px minmax(0, 1fr) 14px; row-gap: 2px; }
   .brief-row > span { grid-area: 2 / 2; }
   .brief-row svg { grid-row: 1 / 3; }
+}
+/* Size the greeting to the room left after the bot toolbar wraps. */
+@container landing (max-height: 700px) {
+  .landing #conversation { padding-block: 10px; }
+  .welcome { display: grid; grid-template-columns: auto minmax(0, max-content); gap: 3px 12px; align-items: center; justify-content: center; text-align: start; }
+  .welcome .bot-avatar { grid-area: 1 / 1 / 3 / 2; margin: 0; width: 45px; height: 45px; }
+  .welcome h1 { margin: 0; font-size: 26px; line-height: 1.2; -webkit-line-clamp: 1; }
+  .bot-mission { margin: 0; max-height: 3em; font-size: var(--t-ui); }
+  .landing .chat-footer { padding-bottom: 16px; }
+  #composer { gap: 6px; padding-block: 8px; }
+  #composer:has(.invitation-bar) #input { max-height: clamp(48px, 100cqh - 330px, 190px); }
 }
 @media (max-height: 370px) {
   .chat-header { min-height: 44px; }
