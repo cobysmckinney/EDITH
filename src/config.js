@@ -362,11 +362,6 @@ export function readTunables(config = readSavedConfig()) {
       output: values.PRICE_OUTPUT_PER_MTOK,
     },
     schedulerEnabled: values.SCHEDULER_ENABLED,
-    // Keeps the PC from idle sleep while the desktop app has a chat working or
-    // a scheduled task running. The ORION_KEEP_AWAKE (or EDITH_KEEP_AWAKE)
-    // environment variable
-    // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
-    keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or
     // needs an answer while Orion is not in front (src/desktop/attention.js).
     notifyChats: values.NOTIFY_CHATS,

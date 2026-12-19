@@ -6,7 +6,6 @@ import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deleteEnv, envNames, childEnv, envSource, readEnv, setEnv } from "../src/env-names.js";
-import { settingEnvNames, settingSource, readSetting } from "../src/settings-registry.js";
 import { desktopSettingsSnapshot } from "../src/desktop/settings.js";
 import { eventLogEnabled } from "../src/event-log.js";
 import { tuiSupported } from "../src/tui/index.js";
@@ -64,19 +63,13 @@ test("a child receives matching values under every name a previous release reads
 
 // --- Each user-facing variable ------------------------------------------------
 
-test("KEEP_AWAKE: either name overrides the saved value, and Settings names the one that is set", () => {
-  assert.deepEqual(settingEnvNames("KEEP_AWAKE"), ["ORION_KEEP_AWAKE", "WINGMAN_KEEP_AWAKE", "EDITH_KEEP_AWAKE"]);
-  for (const { env, expect } of spellings("KEEP_AWAKE", "1", "0")) {
-    assert.equal(readSetting("KEEP_AWAKE", { KEEP_AWAKE: expect === "1" ? "0" : "1" }, { env }), expect === "1");
-    const source = settingSource("KEEP_AWAKE", {}, env);
-    assert.equal(source.source, "environment");
-    assert.equal(source.raw, expect);
-    const snapshot = desktopSettingsSnapshot({}, env, true);
-    assert.equal(snapshot.keepAwakeFromEnvironment, true);
-    assert.equal(snapshot.keepAwakeVariable, Object.keys(env)[0]);
+test("the retired keep-awake preferences stay out of Settings", () => {
+  for (const { env } of spellings("KEEP_AWAKE", "0", "1")) {
+    const snapshot = desktopSettingsSnapshot({ KEEP_AWAKE: "0" }, env);
+    assert.equal("keepAwake" in snapshot, false);
+    assert.equal("keepAwakeVariable" in snapshot, false);
+    assert.deepEqual(snapshot.configWarnings, []);
   }
-  const saved = desktopSettingsSnapshot({ KEEP_AWAKE: "0" }, {}, true);
-  assert.deepEqual([saved.keepAwakeFromEnvironment, saved.keepAwakeVariable], [false, ""]);
 });
 
 test("LOG turns the event log on or off under either name", () => {

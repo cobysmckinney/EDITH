@@ -549,47 +549,38 @@ test("a detached launch that fails leaves its explanation in a file opened for t
 
 // --- Window settings (#217) ----------------------------------------------------
 
-test("chats working at once, keep awake, notifications and closing are in Settings", () => {
-  const saved = process.env.EDITH_KEEP_AWAKE;
-  delete process.env.EDITH_KEEP_AWAKE;
-  try {
-    const snapshot = desktopSettingsSnapshot({ MAX_WORKING_CHATS: "7", KEEP_AWAKE: "0", NOTIFY_CHATS: "0", ON_CLOSE: "background" }, {}, true);
-    assert.deepEqual([snapshot.maxWorkingChats, snapshot.keepAwake, snapshot.keepAwakeFromEnvironment, snapshot.notifyChats, snapshot.onClose], [7, false, false, false, "background"]);
-    const defaults = desktopSettingsSnapshot({}, {}, true);
-    assert.deepEqual([defaults.maxWorkingChats, defaults.keepAwake, defaults.notifyChats, defaults.onClose], [4, true, true, "ask"]);
-    process.env.EDITH_KEEP_AWAKE = "1";
-    const overridden = desktopSettingsSnapshot({ KEEP_AWAKE: "0" }, process.env, true);
-    assert.deepEqual([overridden.keepAwake, overridden.keepAwakeFromEnvironment], [true, true]);
-  } finally {
-    if (saved === undefined) delete process.env.EDITH_KEEP_AWAKE; else process.env.EDITH_KEEP_AWAKE = saved;
-  }
-  assert.deepEqual(desktopSettingsChanges({ maxWorkingChats: 12, keepAwake: false, notifyChats: true, onClose: "stop" }),
-    { MAX_WORKING_CHATS: "12", KEEP_AWAKE: "0", NOTIFY_CHATS: "1", ON_CLOSE: "stop" });
+test("the desktop defaults to eight active tasks and ignores retired sleep settings", () => {
+  const snapshot = desktopSettingsSnapshot({ MAX_WORKING_CHATS: "7", KEEP_AWAKE: "0", NOTIFY_CHATS: "0", ON_CLOSE: "background" }, {});
+  assert.deepEqual([snapshot.maxWorkingChats, snapshot.notifyChats, snapshot.onClose], [7, false, "background"]);
+  const defaults = desktopSettingsSnapshot({}, {});
+  assert.deepEqual([defaults.maxWorkingChats, defaults.notifyChats, defaults.onClose], [8, true, "ask"]);
+  assert.deepEqual(desktopSettingsChanges({ maxWorkingChats: 12, notifyChats: true, onClose: "stop" }),
+    { MAX_WORKING_CHATS: "12", NOTIFY_CHATS: "1", ON_CLOSE: "stop" });
   for (const bad of [0, 17, 2.5, "8"]) assert.throws(() => desktopSettingsChanges({ maxWorkingChats: bad }), /1 to 16/);
   assert.throws(() => desktopSettingsChanges({ onClose: "later" }), /closing the window/);
-  assert.throws(() => desktopSettingsChanges({ keepAwake: "yes" }), /Invalid keepAwake/);
+  assert.throws(() => desktopSettingsChanges({ keepAwake: false }), /Invalid settings/);
 });
 
 test("the window's own settings save while chats work; any other setting still waits", () => {
-  assert.equal(changesNeedIdleChats({ MAX_WORKING_CHATS: "8", KEEP_AWAKE: "0", NOTIFY_CHATS: "1", ON_CLOSE: "ask" }), false);
+  assert.equal(changesNeedIdleChats({ MAX_WORKING_CHATS: "8", NOTIFY_CHATS: "1", ON_CLOSE: "ask" }), false);
   assert.equal(changesNeedIdleChats({ MAX_WORKING_CHATS: "8", MODEL: "other" }), true);
   assert.equal(changesNeedIdleChats({ SCHEDULER_ENABLED: "0" }), true);
 });
 
-test("turning keep-awake off releases the wake lock at the next check, without a restart", async (t) => {
-  let keepAwake = true;
+test("a missed idle notification still releases the wake lock at the next check", async (t) => {
+  let busy = true;
   const started = new Set();
   let next = 0;
   const powerSaveBlocker = {
     start: () => { started.add(++next); return next; }, stop: (id) => started.delete(id), isStarted: (id) => started.has(id),
   };
-  const power = installPowerAwareness({ powerSaveBlocker, isBusy: () => true, keepAwake: () => keepAwake, pollMs: 10, platform: "linux" });
+  const power = installPowerAwareness({ powerSaveBlocker, isBusy: () => busy, pollMs: 10, platform: "linux" });
   t.after(() => power.dispose());
   assert.equal(started.size, 1);
-  keepAwake = false;
+  busy = false;
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(started.size, 0);
-  keepAwake = true;
+  busy = true;
   power.notifyBusyChanged();
   assert.equal(started.size, 1);
 });

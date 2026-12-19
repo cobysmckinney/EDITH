@@ -190,7 +190,7 @@ test("the working-chat limit is enforced and global settings wait for every chat
   manager.assertNoneWorking();
   await manager.command(third, "/model other-model");
   assert.equal(process.env.MODEL, "other-model");
-  assert.equal(normalizeMaxWorking("3"), 3); assert.equal(normalizeMaxWorking("0"), 4); assert.equal(normalizeMaxWorking(99), 16);
+  assert.equal(normalizeMaxWorking("3"), 3); assert.equal(normalizeMaxWorking("0"), 8); assert.equal(normalizeMaxWorking(99), 16);
   await manager.quitAll({ timeoutMs: 2000 });
 });
 

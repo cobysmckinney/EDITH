@@ -19,15 +19,9 @@
 // have no Electron and keep no wake lock (SetThreadExecutionState needs native
 // code, which Orion does not ship).
 import { setScreenLocked } from "./screen-lock.js";
-import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
 const DEFAULT_POLL_MS = 5_000;
-
-function keepAwakeSetting() {
-  try { return readTunables().tunables.keepAwake !== false; }
-  catch { return true; }
-}
 
 function safeBusy(isBusy) {
   try { return Boolean(isBusy?.()); } catch { return false; }
@@ -44,10 +38,8 @@ function idleLockState(powerMonitor, platform) {
   return state === "active" || state === "idle" ? false : null;
 }
 
-// keepAwake: a boolean, or a function read at every check (the default reads
-// the saved setting, so Settings applies without a restart).
 export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, onLockChange = () => {},
-  keepAwake = keepAwakeSetting, pollMs = DEFAULT_POLL_MS, platform = process.platform } = {}) {
+  pollMs = DEFAULT_POLL_MS, platform = process.platform } = {}) {
   let blockerId = null;
   let disposed = false;
   let locked = null;
@@ -76,15 +68,10 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
     recordDiagnostic("keep_awake", { outcome: "stopped" });
   }
 
-  const wanted = () => { try { return typeof keepAwake === "function" ? keepAwake() !== false : Boolean(keepAwake); } catch { return true; } };
-
-  // Starts or stops the blocker to match isBusy() and the setting; safe to
-  // call any time. Turning keep-awake off releases a blocker in use.
+  // Event-driven where possible. The timer also covers missed state changes.
   function notifyBusyChanged() {
     if (disposed || !powerSaveBlocker) return;
-    // The setting is read only while busy: reading it reads the config file,
-    // and this runs every few seconds for as long as the app is open (#532).
-    const busy = safeBusy(isBusy) && wanted();
+    const busy = safeBusy(isBusy);
     if (busy && blockerId === null) startBlocker();
     else if (!busy && blockerId !== null) stopBlocker();
   }

@@ -53,7 +53,6 @@ import {
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
 import { API_DIALECTS } from "./provider-presets.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
-import { envNames } from "./env-names.js";
 import { editDistance } from "./core/edit-distance.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
@@ -68,7 +67,7 @@ export const SETTING_GROUPS = Object.freeze(["Model and provider", "Tools and ap
 export const SEARCH_PROVIDERS = Object.freeze(["duckduckgo", "brave", "tavily", "searxng"]);
 export const LEARNING_MODES = Object.freeze(["auto", "suggest", "off"]);
 export const ON_CLOSE_CHOICES = Object.freeze(["ask", "background", "stop"]);
-export const DEFAULT_MAX_WORKING = 4;
+export const DEFAULT_MAX_WORKING = 8;
 export const HARD_MAX_WORKING = 16;
 export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
 export const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
@@ -232,10 +231,6 @@ export const SETTINGS = Object.freeze([
     label: "Concurrent tasks", description: "How many requests your bots may work on at once in the desktop app.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, Bots and tasks",
     docs: "How many requests your bots can work on at once in the desktop app. Changes apply to the next message." },
-  { key: "KEEP_AWAKE", type: "boolean", default: true, env: envNames("KEEP_AWAKE"), field: "keepAwake", scope: "window",
-    label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a bot or scheduled task is running (the display may still lock).", safeForDiagnostics: true,
-    group: "Desktop app", changedIn: "Settings, General",
-    docs: "1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
     label: "Notify when a bot needs you", description: "1 flashes the taskbar and shows a notification when a bot finishes or needs you while Orion is in the background.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
@@ -437,9 +432,13 @@ export function nearestSettingKey(key) {
   return best ? settingDefinition(best).key : null;
 }
 
+// Older releases may still read these keys. Leave them in saved config and
+// ignore them without suggesting them for new installations.
+const RETIRED_KEYS = new Set(["KEEP_AWAKE"]);
+
 // Keys in a config that are no Orion setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {
-  return Object.keys(config).filter((key) => !BY_KEY.has(key)).map((key) => ({ key, suggestion: nearestSettingKey(key) }));
+  return Object.keys(config).filter((key) => !BY_KEY.has(key) && !RETIRED_KEYS.has(key)).map((key) => ({ key, suggestion: nearestSettingKey(key) }));
 }
 
 export function unknownKeyWarning({ key, suggestion }) {
