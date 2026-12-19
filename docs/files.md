@@ -2,7 +2,7 @@
 
 <!-- help: administrators -->
 
-Run `orion data-folder` to find the folder on this computer. A new installation stores its settings, schedules and history in `~/.orion` (on Windows, `%USERPROFILE%\.orion`). Open Settings, Tools and folders to check space usage. Uninstalling keeps these files unless you ask to remove them. See [Moving to another computer](installing.md#moving-to-another-computer) for export and import.
+Run `orion data-folder` to find the folder on this computer. A new installation stores its settings, schedules and conversations in `~/.orion` (on Windows, `%USERPROFILE%\.orion`). Open Settings, Data and transfer to check space usage. Uninstalling keeps these files unless you ask to remove them. See [Moving to another computer](installing.md#moving-to-another-computer) for export and import.
 
 ## Data folders on upgrade
 
@@ -20,6 +20,7 @@ For support, close Orion and run `orion data-folder --revert` to move the folder
 | `providers.json` | Saved model providers, with a plain-text copy of their keys for now. Owner-only; never sent to the window or put in debug packs. |
 | `keys/` | Saved API keys in the protected store on Windows (DPAPI), and `index.json`, which lists them without the keys; see [Saved API keys](configuration.md#saved-api-keys). |
 | `approvals.json` | Optional [approval rules](approvals.md#approval-rules). |
+| `desktop-preferences.json` | Desktop preferences including bot shapes, colors and animation. Open the updated app once before exporting to bring over choices saved by older versions. |
 | `sessions/` | Saved conversations and recovery checkpoints, private plain text; see [Context and recovery](context-and-recovery.md). |
 | `index/` | A cached session listing and search index. Each bot can recall its own conversations and scheduled work. |
 | `memory/` | Orion’s memories, one Markdown file each. |

@@ -96,4 +96,4 @@ max_tool_calls: 40               (optional, up to 200)
 Instructions for the subagent.
 ```
 
-Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A model is used only when a saved, enabled provider serves it; otherwise the chat's model runs the subagent. Built-in names are reserved. `/subagents` lists them all. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (`~/.orion/subagents/settings.json`).
+Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A subagent can use a model from a saved, enabled provider or fall back to the chat’s model. Built-in names are reserved. Use `/subagents` to see the list. In Settings, Extensions you can turn off delegation or individual subagents and change their model and budget (`~/.orion/subagents/settings.json`).

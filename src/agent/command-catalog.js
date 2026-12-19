@@ -36,7 +36,7 @@ export const COMMANDS = [
     "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save and pin these messages", help:
     `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and pin it:\n` +
-    "History never removes a pinned conversation to stay within its budget." },
+    "Pinned conversations stay saved when Orion makes room for newer ones." },
   { name: "/sessions", description: "List or delete saved sessions", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
     "List saved conversations (pinned ones say so) and recovery checkpoints, or\n" +
     "delete a saved record." },
@@ -109,7 +109,7 @@ export const COMMANDS = [
     `Add your own as ${DATA_DIR_LABEL}/subagents/<name>.md: front matter (description, tools:\n` +
     "read-only | all | names, access: read-only | act, model, max_rounds,\n" +
     "max_tool_calls) followed by the subagent's instructions.\n" +
-    "In the desktop app, Settings, Subagents switches delegation or single subagents\n" +
+    "In the desktop app, Settings, Extensions switches delegation or single subagents\n" +
     `off and changes their model and budget (${DATA_DIR_LABEL}/subagents/settings.json).`,
   picker: [
     { command: "/subagents list", description: "List subagents" },
