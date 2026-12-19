@@ -108,7 +108,7 @@ const appIcon = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
 // inBackground: the window closed while chats were working; they finish
 // here, then Orion exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, transfers, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, transfers, browser, artifacts, dictation, power, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 // The tray host (./tray-host.js), on Windows and macOS: inTray while the
 // window is hidden and Orion goes on in the tray. STARTED_HIDDEN: the
 // sign-in entry (or a hidden restart into an update) started it so.
@@ -406,7 +406,7 @@ function createChats() {
     conversations: { history: () => sessionList() },
     // The Browser panel shows the tabs of the chat in view (#808): which chat
     // that is comes from here, never from the renderer's browser calls.
-    onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
+    onStatus: view => { power?.notifyBusyChanged(); attention.status(view); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: (chatId, options) => browser?.endChat(chatId, options),
     resetBrowser: chatId => browser?.endChat(chatId),
@@ -1306,8 +1306,7 @@ app.whenReady().then(async () => {
   if (uncleanExit) uncleanNotice = reportUncleanExit(uncleanExit, { restored: hadOpenChats });
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost, bots.computerFor(ownerOf(job))) });
-  // A run that needs the model waits for the network after sleep (#777).
-  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
+  function scheduleEvent({ type, job, result, removed }) {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     // A bot's run reports back in the chat with that bot: now when the chat
@@ -1318,16 +1317,17 @@ app.whenReady().then(async () => {
       chats.botRunFinished(botId, { taskName: job.ownerBotId ? job.name : undefined,
         outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
-  } });
+  }
+  // A run that needs the model waits for the network after sleep (#777).
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob,
+    networkReady: providerReachable, onEvent: scheduleEvent, onRunStateChange: () => power?.notifyBusyChanged() });
   onQuit(() => scheduler.stop());
   // Waking from sleep: a run waiting for the network counts its wait from now.
   const schedulerResumed = () => scheduler.resumed();
   powerMonitor.on('resume', schedulerResumed);
   onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
-  // With "Run when Orion is closed" on, the background scheduler takes over
-  // when this window goes (Linux; on Windows and macOS Orion stays in the
-  // tray instead); an entry left pointing elsewhere, or an older release's
-  // `scheduler --sign-in` entry, is rewritten now.
+  // On Linux the standalone scheduler takes over when the window closes.
+  // Windows and macOS keep scheduled work in this process in the tray.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
   signInStart.repair().then(changed => {
     if (!changed) return;
@@ -1335,11 +1335,12 @@ app.whenReady().then(async () => {
     sendEvent({ type: 'schedule-changed' });
   }).catch(error => recordDiagnostic('sign_in_registration_failed', { phase: 'desktop', error }));
   if (TRAY) installTrayHost(scheduler);
-  // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
-  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
-    isBusy: () => chats.anyWorking() || scheduler.running,
+  // Cover chat work and scheduled tasks, including work hosted in the tray.
+  // An idle check for due tasks does not need a wake lock.
+  power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
+    isBusy: () => scheduler.runInFlight || chats.anyWorking(),
     onLockChange: (locked) => globalActivity(locked
-      ? 'Screen locked: Orion keeps working on non-screen steps; desktop actions wait until you unlock.'
+      ? 'Screen locked. Orion can keep working in the background.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
   // Stalls and process health of this process (../watchdog.js). A computer

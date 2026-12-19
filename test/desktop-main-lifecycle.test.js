@@ -31,6 +31,12 @@ test("main.js registers no before-quit teardown outside the guard (#499)", () =>
   }
 });
 
+test("chat and scheduler changes update the wake lock without waiting for a poll", () => {
+  assert.match(mainSource, /onStatus: view => \{ power\?\.notifyBusyChanged\(\);/);
+  assert.match(mainSource, /onRunStateChange: \(\) => power\?\.notifyBusyChanged\(\)/);
+  assert.match(mainSource, /isBusy: \(\) => scheduler\.runInFlight \|\| chats\.anyWorking\(\)/);
+});
+
 test("opening or saving a chat does not publish a global list of saved conversations", () => {
   assert.doesNotMatch(mainSource, /sendSessions|type: 'sessions'|handle\('sessions',/);
   assert.match(mainSource, /conversations: \{ history: \(\) => sessionList\(\) \}/);

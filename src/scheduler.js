@@ -671,6 +671,8 @@ export async function sendRunNotification(args) {
 
 // The in-process loop. onEvent receives { type: "started"|"finished", job, result };
 // a "finished" event has removed: true when the job was removed while it ran.
+// onRunStateChange mirrors runInFlight for wake locks. It also sees jobs
+// that stop before a report is ready, and never fires for an idle poll.
 // notify({ title, message, job, result }) announces a run that could not
 // announce itself (sendRunNotification in the apps; without it such a run is
 // only recorded). ownerNotifies: every run's notification goes through
@@ -682,12 +684,17 @@ export async function sendRunNotification(args) {
 // is checked). A due run that needs the model waits while it
 // cannot, up to networkWaitMs of waking time, without using its slot: the
 // slot is taken only when the run starts (markStarted). now: the clock.
-export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
+export function startScheduler({ onEvent = () => {}, onRunStateChange, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
   networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree, policy = machinePolicy() } = {}) {
   let running = false;
   // A window may restart during an idle check, but not between claiming
   // a due slot and finishing its report.
   let runInFlight = false;
+  function setRunInFlight(active) {
+    runInFlight = active;
+    try { onRunStateChange?.(active); }
+    catch (error) { recordDiagnostic("scheduled_run_listener_failed", { phase: "scheduler", error }); }
+  }
   let acquiring = false;
   let stopped = false;
   // The process of the run in progress, and whether stop({ endRun }) ended it.
@@ -846,13 +853,13 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 
   // One bad job must not stop the others or leave itself marked running.
   async function runIsolated(job) {
-    runInFlight = true;
+    setRunInFlight(true);
     try { await runDue(job); }
     catch (error) {
       recordDiagnostic("scheduled_job_error", { job: typeof job?.id === "string" ? job.id : undefined, phase: "scheduler", error });
       try { if (!unfinished.has(job.id)) markFailed(job); }
       catch (markError) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error: markError }); }
-    } finally { runInFlight = false; }
+    } finally { setRunInFlight(false); }
   }
 
   const safeTick = () => tick().catch((error) => recordDiagnostic("scheduler_tick_failed", { phase: "scheduler", error }));

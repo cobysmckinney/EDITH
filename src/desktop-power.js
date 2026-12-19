@@ -5,16 +5,16 @@
 //   import { powerMonitor, powerSaveBlocker } from 'electron';
 //   import { installPowerAwareness } from '../desktop-power.js';
 //   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
-//     isBusy: () => chats.anyWorking() || scheduler.running,
+//     isBusy: () => scheduler.runInFlight || chats.anyWorking(),
 //     onLockChange: (locked) => globalActivity(locked
-//       ? 'Screen locked: Orion keeps working on non-screen steps; desktop actions wait until you unlock.'
+//       ? 'Screen locked. Orion can keep working in the background.'
 //       : 'Screen unlocked.') });
 //   app.on('before-quit', () => power.dispose());
 //
 // Keep-awake uses powerSaveBlocker 'prevent-app-suspension' only while isBusy()
 // is true. It stops idle sleep; the display may still turn off and lock, and a
 // user-chosen sleep (power button, lid, Start > Sleep) still happens. Scheduled
-// job children spawned by this app are covered because scheduler.running is
+// job children spawned by this app are covered because scheduler.runInFlight is
 // true while one runs. The readline REPL and the standalone scheduler daemon
 // have no Electron and keep no wake lock (SetThreadExecutionState needs native
 // code, which Orion does not ship).
@@ -63,7 +63,11 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
 
   function stopBlocker() {
     try { if (powerSaveBlocker.isStarted?.(blockerId) !== false) powerSaveBlocker.stop(blockerId); }
-    catch (error) { recordDiagnostic("keep_awake_failed", { phase: "desktop", error }); }
+    catch (error) {
+      // Keep the id so the next idle check can retry a failed release.
+      recordDiagnostic("keep_awake_failed", { phase: "desktop", error });
+      return;
+    }
     blockerId = null;
     recordDiagnostic("keep_awake", { outcome: "stopped" });
   }
@@ -86,14 +90,21 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
     const state = idleLockState(powerMonitor, platform);
     if (state !== null && state !== locked) reportLock(state, "electron_idle_state");
   }
-  reconcileLock();
-
-  const timer = setInterval(() => {
+  // The system can drop a blocker during sleep. Recheck as soon as it
+  // wakes, and on the fallback timer if the resume event was missed.
+  function reconcile() {
+    if (disposed) return;
+    if (blockerId !== null) {
+      try { if (powerSaveBlocker.isStarted?.(blockerId) === false) blockerId = null; }
+      catch (error) { recordDiagnostic("keep_awake_failed", { phase: "desktop", error }); }
+    }
     notifyBusyChanged();
     reconcileLock();
-  }, pollMs);
+  }
+  powerMonitor?.on?.("resume", reconcile);
+  const timer = setInterval(reconcile, pollMs);
   timer.unref?.();
-  notifyBusyChanged();
+  reconcile();
 
   return {
     notifyBusyChanged,
@@ -103,6 +114,7 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
       clearInterval(timer);
       powerMonitor?.removeListener?.("lock-screen", onLock);
       powerMonitor?.removeListener?.("unlock-screen", onUnlock);
+      powerMonitor?.removeListener?.("resume", reconcile);
       if (blockerId !== null) stopBlocker();
     },
   };

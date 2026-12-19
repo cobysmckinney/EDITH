@@ -100,6 +100,28 @@ test("keep-awake starts while busy and stops when idle", () => {
   assert.equal(powerSaveBlocker.started.size, 0, "dispose releases the blocker");
 });
 
+test("resume restores a dropped wake lock, and idle retries a failed release", () => {
+  const { powerMonitor, powerSaveBlocker } = fakeElectron();
+  let busy = true;
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy });
+  try {
+    assert.equal(powerSaveBlocker.started.size, 1);
+    powerSaveBlocker.started.clear();
+    powerMonitor.emit("resume");
+    powerMonitor.emit("resume");
+    assert.deepEqual([...powerSaveBlocker.started], [2], "only one replacement lock");
+    const stop = powerSaveBlocker.stop;
+    powerSaveBlocker.stop = () => { throw new Error("temporarily busy"); };
+    busy = false;
+    power.notifyBusyChanged();
+    assert.equal(powerSaveBlocker.started.size, 1);
+    powerSaveBlocker.stop = stop;
+    power.notifyBusyChanged();
+    assert.equal(powerSaveBlocker.started.size, 0);
+  } finally { power.dispose(); }
+  assert.equal(powerMonitor.listenerCount("resume"), 0);
+});
+
 test("a throwing isBusy counts as idle", () => {
   const { powerMonitor, powerSaveBlocker } = fakeElectron();
   const throwing = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => { throw new Error("x"); }, platform: "win32" });
