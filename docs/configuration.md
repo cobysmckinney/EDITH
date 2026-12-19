@@ -62,14 +62,10 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | REASONING_EFFORT | none | one of minimal, low, medium, high |
 | PROMPT_CACHING | 0 | 1 or 0 |
 | STREAM_USAGE | 1 for api.openai.com, else 0 | 1 or 0 |
-| CONFIRM_TOOLS | 0 | 1 or 0 |
-| CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
-| AGENTS_ENABLED | 1 | 1 or 0 |
 | ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
 | SHELL_IDLE_MINUTES | 20 | a whole number of at least 0 (above 1440 counts as 1440) |
 | MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
 | REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
-| RECOVERY_ENABLED | 1 | 1 or 0 |
 | MAX_CONTEXT_CHARS | from the model's context window | a whole number from 20000 to 4000000 |
 | CONTEXT_TOKENS | none | a whole number from 4000 to 2000000 |
 | KEEP_RECENT_MESSAGES | 8 | a whole number from 1 to 100 |
@@ -77,8 +73,7 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | COMPACTION | model | one of model, deterministic |
 | REQUEST_TIMEOUT_MS | 300000 | a whole number from 1000 to 900000 |
 | REQUEST_RETRIES | 3 | a whole number from 0 to 8 |
-| MAX_WORKING_CHATS | 4 | a whole number of at least 1 (above 16 counts as 16) |
-| KEEP_AWAKE | 1 | 1 or 0 |
+| MAX_WORKING_CHATS | 8 | a whole number of at least 1 (above 16 counts as 16) |
 | NOTIFY_CHATS | 1 | 1 or 0 |
 | ON_CLOSE | ask | one of ask, background, stop |
 | SCHEDULER_ENABLED | 1 | 1 or 0 |
@@ -109,7 +104,7 @@ api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on 
 
 ### API_DIALECT
 
-OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLMs Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
+OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLM Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
 
 *Default: openai · Values: one of openai, google, envision · Overridden by the environment variable API_DIALECT · Changed in: Settings, AI model (Service)*
 
@@ -177,24 +172,6 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ## Tools and approvals
 
-### CONFIRM_TOOLS
-
-When you haven’t chosen a mode, 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
-
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (Default approval mode)*
-
-### CONFIRM_TOOLS_SKIP
-
-Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning.
-
-*Default: none · Values: comma-separated tool names*
-
-### AGENTS_ENABLED
-
-1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
-
-*Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, Bots and tasks; /agents on|off*
-
 ### ADMIN_IDLE_MINUTES
 
 Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Orion closes it.
@@ -217,15 +194,9 @@ Tool rounds one request may take. Raise it for long tasks that need many steps i
 
 ### REQUEST_DEADLINE_MS
 
-Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
+Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval or a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
 
 *Default: 1800000 · Values: a whole number from 60000 to 86400000*
-
-### RECOVERY_ENABLED
-
-1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works.
-
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
 
 ### MAX_CONTEXT_CHARS
 
@@ -279,13 +250,7 @@ Retries of a model call after a transient failure. The SDK's own retries are off
 
 How many requests your bots can work on at once in the desktop app. Changes apply to the next message.
 
-*Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Bots and tasks*
-
-### KEEP_AWAKE
-
-1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it.
-
-*Default: 1 · Values: 1 or 0 · Overridden by the environment variable ORION_KEEP_AWAKE · Changed in: Settings, General*
+*Default: 8 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Behavior*
 
 ### NOTIFY_CHATS
 
@@ -305,7 +270,7 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 0 pauses every scheduled task and bot, in every Orion process.
 
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, Behavior*
 
 ## Learning
 
@@ -313,7 +278,7 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Behavior*
 
 ### LEARNING_DAILY_LIMIT
 

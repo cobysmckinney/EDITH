@@ -10,7 +10,7 @@ Show this help. In the desktop app, opens Help on the commands.
 
 ## `/new`
 
-Clear the current message context. Use /task new to keep earlier messages. Saved configuration, AGENTS.md, selected model, and workspace files remain.
+Clear the current message context. Use /task new to keep earlier messages. Saved configuration, selected model and workspace files remain.
 
 ## `/task [new]`
 
@@ -36,7 +36,7 @@ Remove an open action (its number in /task, or all) from completion scope, retai
 
 ## `/save`
 
-Save the idle conversation privately in ~/.orion/sessions and pin it: History never removes a pinned conversation to stay within its budget.
+Save the idle conversation privately in ~/.orion/sessions and pin it: Pinned conversations stay saved when Orion makes room for newer ones.
 
 ## `/sessions [delete <id> [<id> ...]]`
 
@@ -44,11 +44,11 @@ List saved conversations (pinned ones say so) and recovery checkpoints, or delet
 
 ## `/resume <id> [--here]`
 
-On desktop, reopen saved work with its bot. Saved operations stay idle. Use --here to accept a different workspace. The current model and endpoint stay unchanged. Check uncertain tool outcomes before continuing. Orion restores the tool mode for this session. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not pinned go first; /save pins one). Set RECOVERY_ENABLED=0 in ~/.orion/config to disable future checkpoints.
+On desktop, reopen saved work with its bot. Saved operations stay idle. Use --here to accept a different workspace. The current model and endpoint stay unchanged. Check uncertain tool outcomes before continuing. Orion restores the tool mode for this session. Orion saves progress automatically at each tool step and turn. Older conversations expire when storage fills up. Use /save to pin one.
 
 ## `/settings`
 
-Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md.
+Open Settings. Change API URL, API key, model or tool mode.
 
 ## `/config [all|<KEY> [value|default]]`
 
@@ -64,11 +64,11 @@ Fetch models from the configured endpoint and pick one by number.
 
 ## `/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]`
 
-Browse built-in and personal workflows, read one, or start a task with it. Includes ticket triage, research, inbox triage, data entry, weekly review and troubleshooting. Personal workflows live in ~/.orion/skills. Orion also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.orion/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
+Browse built-in and personal workflows, read one, or start a task with it. Includes ticket triage, research, inbox triage, data entry, weekly review and troubleshooting. /skills path shows this bot's skills folder. Orion also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.orion/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
 
 ## `/author-skill <name> [description]`
 
-Teach Orion a new reusable skill by describing the task in conversation instead of recording one. Orion interviews you with follow-up questions (and may look at a website itself in its browser) until it understands the task, then writes `~/.orion/skills/<name>.md`. The name is lowercase letters, digits and dashes (for example weekly-report). The skill passes the same safety checks as a learned one and keeps a history: /skills undo `<name>` removes it again. Keep answering normally; there is no separate stop step.
+Teach Orion a new reusable skill by describing the task in conversation instead of recording one. Orion interviews you with follow-up questions (and may look at a website itself in its browser) until it understands the task, then writes `<name>.md` in this bot's skills folder. The name is lowercase letters, digits and dashes (for example weekly-report). The skill passes the same safety checks as a learned one and keeps a history: /skills undo `<name>` removes it again. Keep answering normally; there is no separate stop step.
 
 ## `/learn <what to learn from>`
 
@@ -80,21 +80,11 @@ Have Orion learn from something and save it as skills: a folder of SOPs or manua
 /learn how I just filed that expense report
 ```
 
-Orion reads the source one document at a time and saves one skill per procedure in ~/.orion/skills, each naming the document it came from. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save follows the current approval mode. In ask mode you see every skill first. Skills with passwords or keys, or that tell Orion to skip approvals, are refused. Afterwards Orion follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
-
-## `/mode [ask|auto|plan]`
-
-ask (Asks first): every change waits for your approval. auto (Works on its own): changes run without asking. plan (Plans first): read-only. Orion investigates and presents a plan. Approve it and Orion switches to auto to carry out the plan. In every mode, risky commands and Administrator actions still ask. Works while a task runs. The default follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
+Orion reads the source one document at a time and saves one skill per procedure in this bot's skills folder, naming its source. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save uses your approval rules. Skills with passwords or keys, or that tell Orion to skip approvals, are refused. Afterwards Orion follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
 
 ## `/subagents [list|show <name>|path]`
 
-Orion hands self-contained work to subagents with delegate_task. Each works in its own context with its own tools and budget and returns a checked report. Built in: researcher and verifier (read-only) and worker (can make changes; every change goes through your usual approvals). Several run at once. Add your own as `~/.orion/subagents/<name>.md`: front matter (description, tools: read-only | all | names, access: read-only | act, model, max_rounds, max_tool_calls) followed by the subagent's instructions. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (~/.orion/subagents/settings.json).
-
-## `/agents [status|edit|on|off|path]`
-
-Inspect or manage the current workspace AGENTS.md. /notes remains as a compatibility alias and points here.
-
-*Also typed as `/notes`.*
+Orion hands self-contained work to subagents with delegate_task. Each works in its own context with its own tools and budget and returns a checked report. Built in: researcher and verifier (read-only) and worker (can make changes; every change goes through your usual approvals). Several run at once. Add your own as `~/.orion/subagents/<name>.md`: front matter (description, tools: read-only | all | names, access: read-only | act, model, max_rounds, max_tool_calls) followed by the subagent's instructions. In the desktop app, Settings, Extensions switches delegation or single subagents off and changes their model and budget (~/.orion/subagents/settings.json).
 
 ## `/tools [status|bridge|native|test|new <name>]`
 

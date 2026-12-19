@@ -34,20 +34,17 @@ const EVENT_CHANNEL = 'orion:event';
 // process's own (src/desktop/ids.js, src/artifacts/store.js).
 const CHAT_ID = /^chat-[0-9a-f]{12}$/;
 const BOT_ID = /^[a-f0-9]{8}$/;
-const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const CHANGE_ID = /^CHG-\d{8}-\d{3,}$/;
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const ARTIFACT_ID = /^a[1-9][0-9]{0,5}$/;
 const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
 const DOWNLOAD_ID = /^d[1-9][0-9]{0,8}$/;
 const CERTIFICATE_REQUEST_ID = /^c[1-9][0-9]{0,8}$/;
 const HELP_TOPIC_ID = /^[a-z0-9-]{1,64}$/;
-const IMPORT_TOKEN = /^[0-9a-f]{32}$/;
 const PERMISSION_RULE_ID = /^[0-9a-f]{16}$/;
 const ERROR_AREA = /^[a-z][a-z-]{0,29}$/;
 const ID_PATTERNS = Object.freeze({
-  CHAT_ID, BOT_ID, SCRIPT_NAME, CHANGE_ID, TAB_ID, ARTIFACT_ID, BOOKMARK_ID, DOWNLOAD_ID,
-  CERTIFICATE_REQUEST_ID, HELP_TOPIC_ID, IMPORT_TOKEN, PERMISSION_RULE_ID,
+  CHAT_ID, BOT_ID, TAB_ID, ARTIFACT_ID, BOOKMARK_ID, DOWNLOAD_ID,
+  CERTIFICATE_REQUEST_ID, HELP_TOPIC_ID, PERMISSION_RULE_ID,
 });
 
 // A dictation recording: 16 kHz mono samples, at most five minutes.
@@ -100,8 +97,6 @@ const CHECKS = Object.freeze({
   errorReport: value => Boolean(value) && typeof value === 'object' && RENDERER_ERROR_KINDS.includes(value.kind)
     && typeof value.area === 'string' && ERROR_AREA.test(value.area)
     && typeof value.name === 'string' && value.name.length <= 40 && validFrames(value.frames) && validFrames(value.components),
-  scriptImport: value => Boolean(value) && typeof value === 'object' && typeof value.name === 'string' && SCRIPT_NAME.test(value.name)
-    && typeof value.description === 'string' && value.description.length <= 2000,
   botInvites: (ids, max) => Array.isArray(ids) && ids.length <= max && new Set(ids).size === ids.length
     && ids.every(id => id === 'main' || (typeof id === 'string' && BOT_ID.test(id))),
   samples: value => value instanceof Float32Array && value.length > 0 && value.length <= MAX_DICTATION_SAMPLES,
@@ -117,7 +112,6 @@ const SHAPES = Object.freeze({
   bounds: value => (value === null ? null : { x: value.x, y: value.y, width: value.width, height: value.height }),
   credential: value => (value === null ? null : { username: value.username, password: value.password }),
   errorReport: value => ({ kind: value.kind, area: value.area, name: value.name, frames: [...value.frames], components: [...value.components] }),
-  scriptImport: value => ({ name: value.name, description: value.description, overwrite: value.overwrite === true }),
   dictationOptions: value => ({ draft: value?.draft === true }),
   restartRestore: value => (value === null ? null : { chatId: value.chatId, text: value.text }),
   // Text of at most max characters, or null for anything else.
@@ -245,7 +239,6 @@ const METHODS = [
   {"path":"chats.submit","channel":"chats:submit","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"text"},{"name":"attachmentIds","default":[]},{"name":"invitees","check":["botInvites",4],"optional":true,"message":"Check the bots mentioned in your message."}]},
   {"path":"chats.cancel","channel":"chats:cancel","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.setReasoning","channel":"chats:set-reasoning","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"visible","check":["boolean"]}],"invalid":"Invalid reasoning setting."},
-  {"path":"chats.setMode","channel":"chats:set-mode","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"mode","check":["oneOf",["ask","auto","plan"]]}],"invalid":"Invalid mode."},
   {"path":"chats.pickDirectory","channel":"chats:pick-directory","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.clearDirectory","channel":"chats:clear-directory","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.openDirectory","channel":"chats:open-directory","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
@@ -263,15 +256,10 @@ const METHODS = [
   {"path":"chats.removeAttachment","channel":"chats:remove-attachment","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"id"}]},
   {"path":"chats.keep","channel":"chats:keep","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"kept","check":["boolean"]}],"invalid":"Invalid keep request."},
   {"path":"chats.resume","channel":"chats:resume","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"sessionId"},{"name":"here","default":false}]},
-  {"path":"chats.deleteSession","channel":"sessions:delete","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true},{"name":"sessionId"}]},
   {"path":"chats.usage","channel":"chats:usage","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.onEvent","events":true,"params":[{"name":"cb"}]},
   {"path":"chats.routing","channel":"chats:routing","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
   {"path":"chats.context","channel":"chats:context","params":[{"name":"chatId","check":["string",{"pattern":"CHAT_ID"}],"message":"Invalid chat.","last":true}]},
-  {"path":"sessions","channel":"sessions","params":[]},
-  {"path":"searchSessions","channel":"sessions:search","params":[{"name":"query","check":["string",{"nonBlank":true,"max":500}]}],"invalid":"Search for 1 to 500 characters."},
-  {"path":"renameSession","channel":"sessions:rename","params":[{"name":"id","check":["string"]},{"name":"title","check":["string",{"max":200}]}],"invalid":"Invalid name."},
-  {"path":"keepSession","channel":"sessions:keep","params":[{"name":"id","check":["string"]},{"name":"kept","check":["boolean"]}],"invalid":"Invalid keep request."},
   {"path":"historyStorage","channel":"sessions:storage","params":[]},
   {"path":"preferences","channel":"preferences:get","params":[]},
   {"path":"setPreferences","channel":"preferences:set","params":[{"name":"changes","check":["plainObject"],"shape":["copy"]}],"invalid":"Invalid preferences."},
@@ -337,30 +325,23 @@ const METHODS = [
   {"path":"subagents.create","channel":"subagent-create","params":[{"name":"fields"}]},
   {"path":"subagents.remove","channel":"subagent-delete","params":[{"name":"name","check":["string"]}],"invalid":"Invalid subagent."},
   {"path":"customTools","channel":"custom-tools","params":[]},
-  {"path":"memories","channel":"memories","params":[]},
-  {"path":"saveMemory","channel":"memory-save","params":[{"name":"fields","check":["plainObject"]}],"invalid":"Invalid memory."},
-  {"path":"deleteMemory","channel":"memory-delete","params":[{"name":"name","check":["string",{"min":1,"max":64}]},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid memory."},
-  {"path":"undoMemory","channel":"memory-undo","params":[{"name":"name","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid memory."},
-  {"path":"skills","channel":"skills","params":[]},
-  {"path":"learning.view","channel":"learning","params":[]},
-  {"path":"learning.history","channel":"learning-history","params":[{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
-  {"path":"learning.undo","channel":"learning-undo","params":[{"name":"name","check":["string"]},{"name":"version","check":["nullOr",["integer"]],"default":null}],"invalid":"Invalid skill."},
-  {"path":"learning.restore","channel":"learning-restore","params":[{"name":"name","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid version."},
-  {"path":"learning.archive","channel":"learning-archive","params":[{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
-  {"path":"learning.unarchive","channel":"learning-unarchive","params":[{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
-  {"path":"learning.decide","channel":"learning-suggestion","params":[{"name":"suggestionId","check":["string"]},{"name":"decision","check":["oneOf",["approve","reject"]]},{"name":"text","check":["nullOr",["string"]],"default":null}],"invalid":"Invalid suggestion.","rules":[["nullUnless","text","decision","approve"]]},
-  {"path":"learning.source","channel":"learning-source","params":[{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
-  {"path":"learning.edit","channel":"learning-edit","params":[{"name":"name","check":["string"]},{"name":"text","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid skill edit."},
-  {"path":"scripts","channel":"scripts","params":[]},
-  {"path":"script","channel":"script","params":[{"name":"name","check":["string",{"pattern":"SCRIPT_NAME"}]},{"name":"version","check":["integer",{"safe":false}],"optional":true}],"invalid":"Invalid script."},
-  {"path":"deleteScript","channel":"script-delete","params":[{"name":"name","check":["string",{"pattern":"SCRIPT_NAME"}]}],"invalid":"Invalid script."},
-  {"path":"exportScript","channel":"script-export","params":[{"name":"name","check":["string",{"pattern":"SCRIPT_NAME"}]}],"invalid":"Invalid script."},
-  {"path":"chooseScriptImport","channel":"script-import-choose","params":[]},
-  {"path":"importScript","channel":"script-import","params":[{"name":"token","check":["string",{"pattern":"IMPORT_TOKEN"}]},{"name":"fields","check":["scriptImport"],"default":{},"shape":["scriptImport"]}],"invalid":"Invalid import."},
-  {"path":"restoreScript","channel":"script-restore","params":[{"name":"name","check":["string",{"pattern":"SCRIPT_NAME"}]},{"name":"version","check":["integer",{"safe":false,"min":1}]}],"invalid":"Invalid script."},
-  {"path":"changes","channel":"changes","params":[]},
-  {"path":"change","channel":"change","params":[{"name":"id","check":["string",{"pattern":"CHANGE_ID"}]}],"invalid":"Invalid change."},
-  {"path":"openChangeFolder","channel":"change-folder","params":[{"name":"id","check":["string",{"pattern":"CHANGE_ID"}]}],"invalid":"Invalid change."},
+  {"path":"memories","channel":"memories","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."}]},
+  {"path":"saveMemory","channel":"memory-save","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"fields","check":["plainObject"]}],"invalid":"Invalid memory."},
+  {"path":"deleteMemory","channel":"memory-delete","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string",{"min":1,"max":64}]},{"name":"revision","check":["string",{"min":64,"max":64}],"optional":true}],"invalid":"Invalid memory."},
+  {"path":"undoMemory","channel":"memory-undo","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid memory."},
+  {"path":"skills","channel":"skills","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."}]},
+  {"path":"learning.pstackCatalog","channel":"pstack-catalog","params":[]},
+  {"path":"learning.pstackPreview","channel":"pstack-preview","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string",{"min":1,"max":57}]}],"invalid":"Invalid pstack skill."},
+  {"path":"learning.pstackInstall","channel":"pstack-install","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"id","check":["string",{"min":36,"max":36}]}],"invalid":"Invalid pstack review."},
+  {"path":"learning.view","channel":"learning","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."}]},
+  {"path":"learning.history","channel":"learning-history","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
+  {"path":"learning.undo","channel":"learning-undo","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"version","check":["nullOr",["integer"]],"default":null}],"invalid":"Invalid skill."},
+  {"path":"learning.restore","channel":"learning-restore","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid version."},
+  {"path":"learning.archive","channel":"learning-archive","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
+  {"path":"learning.unarchive","channel":"learning-unarchive","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
+  {"path":"learning.decide","channel":"learning-suggestion","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"suggestionId","check":["string"]},{"name":"decision","check":["oneOf",["approve","reject"]]},{"name":"text","check":["nullOr",["string"]],"default":null}],"invalid":"Invalid suggestion.","rules":[["nullUnless","text","decision","approve"]]},
+  {"path":"learning.source","channel":"learning-source","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]}],"invalid":"Invalid skill."},
+  {"path":"learning.edit","channel":"learning-edit","params":[{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"message":"Invalid bot."},{"name":"name","check":["string"]},{"name":"text","check":["string"]},{"name":"version","check":["integer"]}],"invalid":"Invalid skill edit."},
   {"path":"schedule","channel":"schedule","params":[]},
   {"path":"createScheduledTask","channel":"schedule-create","params":[{"name":"fields"}]},
   {"path":"scheduleAction","channel":"schedule-action","params":[{"name":"id","check":["string"]},{"name":"action","check":["string"]},{"name":"payload","default":null}],"invalid":"Invalid scheduled task action."},
@@ -370,12 +351,10 @@ const METHODS = [
   {"path":"bots.action","channel":"bot-action","params":[{"name":"id","check":["string"]},{"name":"action","check":["string"]},{"name":"payload","default":null}],"invalid":"Invalid bot action."},
   {"path":"bots.notebookHistory","channel":"bot-notebook-history","params":[{"name":"id","check":["string",{"pattern":"BOT_ID"}]}],"invalid":"Invalid bot."},
   {"path":"bots.chat","channel":"bot-chat","params":[{"name":"id","check":["string",{"pattern":"BOT_ID"}]}],"invalid":"Invalid bot."},
-  {"path":"autostart.status","channel":"autostart","params":[]},
-  {"path":"autostart.set","channel":"autostart-set","params":[{"name":"enabled","check":["boolean"]}],"invalid":"Invalid setting."},
   {"path":"ready","channel":"ready","params":[]},
   {"path":"forceQuit","channel":"force-quit","params":[]},
   {"path":"debug","channel":"debug","params":[]},
-  {"path":"openFolder","channel":"open-folder","params":[{"name":"name"}]},
+  {"path":"openFolder","channel":"open-folder","params":[{"name":"name","check":["string"]},{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"default":null}],"invalid":"Invalid folder."},
   {"path":"openExternal","channel":"open-external","params":[{"name":"url","check":["string",{"max":2048}]}],"invalid":"Invalid link."},
   {"path":"overview","channel":"overview","params":[{"name":"since","default":null,"shape":["textOrNull",{"max":40}]}]},
   {"path":"help.topics","channel":"help:topics","params":[{"name":"query","check":["string",{"max":100}],"default":""}],"invalid":"Invalid help search."},
@@ -391,6 +370,7 @@ const METHODS = [
   {"path":"uncleanExit.dismiss","channel":"unclean-exit-dismiss","params":[]},
   {"path":"dataExport","channel":"data-export","params":[{"name":"includeKeys","check":["boolean"]}],"invalid":"Invalid export."},
   {"path":"dataImportPreview","channel":"data-import-preview","params":[]},
+  {"path":"dataImport","channel":"data-import","params":[{"name":"id","check":["string",{"min":36,"max":36}]}],"invalid":"Invalid import review."},
   {"path":"tour.status","channel":"tour-status","params":[]},
   {"path":"tour.markSeen","channel":"tour-seen","params":[]},
   {"path":"updates.status","channel":"update-status","params":[]},
@@ -406,6 +386,11 @@ const METHODS = [
   {"path":"connections.cancelSignIn","channel":"connection-cancel","params":[]},
   {"path":"connections.signOut","channel":"connection-sign-out","params":[]},
   {"path":"connections.refresh","channel":"connection-refresh","params":[]},
+  {"path":"connections.github.status","channel":"github-accounts","params":[]},
+  {"path":"connections.github.signIn","channel":"github-sign-in","params":[]},
+  {"path":"connections.github.cancelSignIn","channel":"github-cancel","params":[]},
+  {"path":"connections.github.switchAccount","channel":"github-switch","params":[{"name":"host","check":["string",{"min":1,"max":253}]},{"name":"login","check":["string",{"min":1,"max":39}]}],"invalid":"Invalid GitHub account."},
+  {"path":"connections.github.signOut","channel":"github-sign-out","params":[{"name":"host","check":["string",{"min":1,"max":253}]},{"name":"login","check":["string",{"min":1,"max":39}]}],"invalid":"Invalid GitHub account."},
   {"path":"dictation.status","channel":"dictation-status","params":[]},
   {"path":"dictation.download","channel":"dictation-download","params":[]},
   {"path":"dictation.cancel","channel":"dictation-cancel","params":[]},
