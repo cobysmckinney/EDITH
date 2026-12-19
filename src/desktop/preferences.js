@@ -17,6 +17,8 @@
 //                 applied through nativeTheme.themeSource before it opens.
 //                 Text size is not here: it is the zoom level in
 //                 desktop-zoom.json, which Ctrl+= and Ctrl+- also change.
+//   botLooks      preset or custom avatars, keyed by bot id or "main"
+//   animateBots   avatar motion (the system's reduced motion still wins)
 //
 // The file is written whole on the first start that has none, so an install
 // that is new then stays new; fields it does not know are kept on save.
@@ -24,6 +26,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CONFIG_DIR, CONFIG_PATH, USAGE_PATH, SESSION_DIR, PROVIDERS_PATH } from "../constants.js";
+import { botLooks } from "./renderer/bot-appearance.js";
 
 export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
 // The choices Settings, Bots and tasks offers for automatic Done, in days.
@@ -34,17 +37,27 @@ export const THEMES = Object.freeze(["system", "light", "dark"]);
 // Every preference the file holds. None is a secret, so the file goes into
 // the data export as it is (src/data-transfer.js); test/data-transfer.test.js
 // fails when a name here looks like one.
-export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone", "theme"]);
+export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone", "theme", "botLooks", "animateBots"]);
 
-// The file's text as the data export carries it and an import restores it:
-// checked as the store reads it (throws when it is not a preferences file),
-// fields this release does not know kept.
-export const portablePreferences = jsonObjectParser("Not a preferences file.");
-const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: portablePreferences });
+const parsePreferences = jsonObjectParser("Not a preferences file.");
+const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: parsePreferences });
+
+// Keep unknown top-level fields for other releases. Never copy arbitrary
+// nested data as an avatar, even from a hand-edited import or old storage.
+function portableCopy(value) {
+  const copy = { ...value };
+  if (Object.hasOwn(value, "botLooks")) copy.botLooks = botLooks(value.botLooks);
+  if (typeof copy.animateBots !== "boolean") delete copy.animateBots;
+  return copy;
+}
+
+export function portablePreferences(text) {
+  return portableCopy(parsePreferences(text));
+}
 
 // Writes imported preferences through the store, under its lock.
 export function restorePreferences(value, path = PREFERENCES_PATH) {
-  preferencesStore(path).replace(value);
+  preferencesStore(path).replace(portableCopy(value));
 }
 
 // Whether Orion was used here before this file existed: a setting, a
@@ -61,7 +74,11 @@ export function preferencesView(saved = {}, { fresh = true } = {}) {
   const showUsage = typeof saved.showUsage === "boolean" ? saved.showUsage : !fresh;
   const modelDone = saved.modelDone !== false;
   const theme = THEMES.includes(saved.theme) ? saved.theme : "system";
-  return { autoDoneDays: days, showUsage, modelDone, theme };
+  // null lets the window migrate its old localStorage choices once. An
+  // explicit empty map or false always wins, including after an import.
+  return { autoDoneDays: days, showUsage, modelDone, theme,
+    botLooks: saved.botLooks == null ? null : botLooks(saved.botLooks),
+    animateBots: typeof saved.animateBots === "boolean" ? saved.animateBots : null };
 }
 
 // A change from the renderer, checked whole before anything is saved.
@@ -81,6 +98,11 @@ export function checkPreferenceChanges(changes) {
     } else if (key === "theme") {
       if (!THEMES.includes(value)) throw new Error("Choose System, Light or Dark.");
       checked.theme = value;
+    } else if (key === "botLooks") {
+      checked.botLooks = botLooks(value, { strict: true });
+    } else if (key === "animateBots") {
+      if (typeof value !== "boolean") throw new Error("Invalid avatar motion setting.");
+      checked.animateBots = value;
     } else throw new Error("Unknown preference.");
   }
   return checked;
