@@ -518,6 +518,17 @@ try {
   async function checkBotBoard() {
     const input = "document.getElementById('input')";
     await js(input + ".focus()");
+    await fill('#input', 'Draft @Price-watch-bot actual plan and @Price-watch-bot later.');
+    await js(input + ".setSelectionRange(23, 29, 'backward')");
+    await clickBot('.invited-bots button');
+    await until(`${input}.value === 'Draft actual plan and later.'`);
+    const selection = `[${input}.selectionStart, ${input}.selectionEnd, ${input}.selectionDirection]`;
+    assert.deepEqual(await js(selection), [6, 12, 'backward']);
+    await clickBot('#invite-bot');
+    await until("!!document.querySelector('#suggestions.bot-options')");
+    await key({ key: 'Escape' }, input);
+    await until(`${input}.value === 'Draft actual plan and later.'`);
+    assert.deepEqual(await js(selection), [6, 12, 'backward']);
     await fill('#input', 'Review the price with @pr');
     await until("document.querySelector('#suggestions.bot-options strong')?.textContent === 'Price watch bot'");
     await key({ key: 'Tab' }, input);

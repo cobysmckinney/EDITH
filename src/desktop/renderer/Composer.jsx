@@ -223,7 +223,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   const marker = useRef(null);
   const dismissBots = () => {
     if (marker.current?.text === text) {
-      pendingCaret.current = marker.current.at;
+      pendingCaret.current = marker.current.selection;
       setText(marker.current.before);
     }
     marker.current = null;
@@ -241,7 +241,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // steal focus when a later render restores a different draft.
   useLayoutEffect(() => {
     if (pendingCaret.current === null) return;
-    input.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    input.current?.setSelectionRange(...pendingCaret.current);
     pendingCaret.current = null;
   }, [text, cursor]);
   const insertBot = bot => {
@@ -250,12 +250,22 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     const replacement = insertMention(text, active ?? { start: at, end: at }, bot?.handle);
     if (replacement.text.length > field.maxLength) { onError(new Error('Shorten your message to invite this bot.')); return; }
     field.focus();
-    marker.current = bot ? null : { before: text, text: replacement.text, at };
-    pendingCaret.current = replacement.caret;
+    marker.current = bot ? null : { before: text, text: replacement.text, selection: [at, field.selectionEnd, field.selectionDirection] };
+    pendingCaret.current = [replacement.caret, replacement.caret];
     setText(replacement.text);
     setCursor(bot ? -1 : replacement.caret);
     setSelected(0);
     recalled.current = null;
+  };
+  const removeBot = bot => {
+    const field = input.current;
+    const edit = removeMention(text, bot, field.selectionStart, field.selectionEnd);
+    pendingCaret.current = [edit.start, edit.end, field.selectionDirection];
+    marker.current = null;
+    recalled.current = null;
+    setText(edit.text);
+    setCursor(-1);
+    field.focus();
   };
   const trackCursor = field => {
     setCursor(field.selectionStart === field.selectionEnd ? field.selectionStart : -1);
@@ -392,8 +402,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       else addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files)));
     }}>
     <Suggestions items={suggestions} highlighted={highlighted} choose={choose} />
-    <Invitations invited={invited} attachments={attachments.length} recipient={recipient}
-      onRemove={bot => { setCursor(-1); setText(removeMention(text, bot)); input.current?.focus(); }} />
+    <Invitations invited={invited} attachments={attachments.length} recipient={recipient} onRemove={removeBot} />
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
         onChange={event => { marker.current = null; setText(event.target.value); trackCursor(event.target); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}

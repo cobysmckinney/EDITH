@@ -84,13 +84,34 @@ export function insertMention(text, { start, end }, handle = "") {
   const before = text.slice(0, start), after = text.slice(end);
   const prefix = before && !/[\s(,]$/u.test(before) ? " @" : "@";
   const head = before + prefix + handle;
-  const tail = (handle || after) && !/^[\s,;:!?.)]/u.test(after) ? " " + after : after;
-  return { text: head + tail, caret: head.length + Number(Boolean(handle) && tail.startsWith(" ")) };
+  const tail = (handle || after) && !/^[\s,;:!?)]|^\.(?![\p{L}\p{N}_-])/u.test(after) ? " " + after : after;
+  const next = head + tail;
+  if (!handle) {
+    // The toolbar must not break a fence or unquote a line. If the picker
+    // wouldn't open here, put the invitation above the original message.
+    const line = text.slice(before.lastIndexOf("\n") + 1);
+    if (!/^[^\S\n]*(?:>|\x60{3}|~{3})/.test(line)) {
+      for (const token of tokens(next)) {
+        if (token.end === head.length) return { text: next, caret: head.length };
+        if (token.end > head.length) break;
+      }
+    }
+    return { text: "@\n" + text, caret: 1 };
+  }
+  return { text: next, caret: head.length + Number(tail.startsWith(" ")) };
 }
 
-export function removeMention(text, { tokens }) {
-  for (const { start, end } of tokens.slice().reverse()) {
-    text = text.slice(0, start) + text.slice(text[end] === " " ? end + 1 : end);
+// One pass over the original offsets, even for a long pasted message.
+// A selection endpoint inside a removed handle lands at that handle's start.
+export function removeMention(text, { tokens }, from = 0, to = from) {
+  const parts = [];
+  let offset = 0, left = from, right = to;
+  for (const { start, end } of tokens) {
+    parts.push(text.slice(offset, start));
+    offset = end + Number(text[end] === " ");
+    left -= Math.max(0, Math.min(from, offset) - start);
+    right -= Math.max(0, Math.min(to, offset) - start);
   }
-  return text;
+  parts.push(text.slice(offset));
+  return { text: parts.join(""), start: left, end: right };
 }

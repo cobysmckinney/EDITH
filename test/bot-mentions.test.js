@@ -42,7 +42,7 @@ test("picker follows the caret, skips prior invitations and removes repeated men
   const selection = botMentions(draft, peers, draft.indexOf("@re") + 3);
   assert.equal(draft.slice(selection.active.start, selection.active.end), "@re");
   assert.deepEqual(matchingBots(peers, selection).map(bot => bot.id), [research.id]);
-  assert.equal(removeMention(draft, selection.invited[0]), "🌐 and @re for please");
+  assert.equal(removeMention(draft, selection.invited[0]).text, "🌐 and @re for please");
   assert.equal(botMentions(draft, peers, draft.length).active, null);
   assert.equal(matchingBots(peers, botMentions("@Inbox @", peers, 8)).length, peers.length - 1);
   assert.equal(matchingBots(peers, botMentions("@Inbox", peers, 6))[0].id, inbox.id);
@@ -59,6 +59,35 @@ test("typed prefixes come first and toolbar insertion preserves the suffix and c
   assert.deepEqual(insertMention(marker.text, active, "Inbox"), { text: "Check @Inbox here.", caret: 13 });
   assert.deepEqual(insertMention("Ask @in, please", { start: 4, end: 7 }, "Inbox"), { text: "Ask @Inbox, please", caret: 10 });
   assert.deepEqual(insertMention("Hi", { start: 2, end: 2 }), { text: "Hi @", caret: 4 });
+});
+
+test("a toolbar invite leaves code and quoted examples intact", () => {
+  for (const [text, offset] of [["> @Inbox says this", 0], ["\x60\x60\x60js\n@Inbox\n\x60\x60\x60", 6],
+    ["Use \x60@Inbox\x60", 8], ["   ~~~\n@Inbox\n~~~", 1]]) {
+    const marker = insertMention(text, { start: offset, end: offset });
+    const { active, invited } = botMentions(marker.text, peers, marker.caret);
+    assert.ok(active);
+    assert.deepEqual(invited, [], "a quoted example must never become an invitation");
+    const next = insertMention(marker.text, active, research.name);
+    assert.equal(next.text, "@Research\n" + text);
+    assert.deepEqual(ids(next.text), [research.id]);
+  }
+  const marker = insertMention("Discuss .pdf files", { start: 8, end: 8 });
+  assert.equal(marker.text, "Discuss @ .pdf files");
+  assert.ok(botMentions(marker.text, peers, marker.caret).active);
+});
+
+test("removing all of a bot's mentions maps both ends of a selection to the remaining text", () => {
+  const text = "Hi @Inbox with @Research and @Inbox later";
+  const target = botMentions(text, peers).invited[0];
+  const kept = "Hi with @Research and later";
+  for (const [from, to, start, end] of [[0, 0, 0, 0], [4, 7, 3, 3], [2, 12, 2, 5],
+    [10, 14, 3, 7], [20, 33, 13, 22], [text.length, text.length, kept.length, kept.length]]) {
+    assert.deepEqual(removeMention(text, target, from, to), { text: kept, start, end });
+  }
+  const long = "@Inbox ".repeat(12000) + "👋";
+  const { invited } = botMentions(long, peers);
+  assert.deepEqual(removeMention(long, invited[0], long.length), { text: "👋", start: 2, end: 2 });
 });
 
 test("only distinct, bounded bot ids cross the bridge", () => {
