@@ -80,7 +80,7 @@ Have Orion learn from something and save it as skills: a folder of SOPs or manua
 /learn how I just filed that expense report
 ```
 
-Orion reads the source one document at a time and saves one skill per procedure in ~/.orion/skills, each naming the document it came from. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save follows the chat's approval mode: in ask mode you see every skill first. Skills with passwords or keys, or that tell Orion to skip approvals, are refused. Afterwards Orion follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
+Orion reads the source one document at a time and saves one skill per procedure in ~/.orion/skills, each naming the document it came from. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save follows the current approval mode. In ask mode you see every skill first. Skills with passwords or keys, or that tell Orion to skip approvals, are refused. Afterwards Orion follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
 
 ## `/mode [ask|auto|plan]`
 
@@ -120,7 +120,7 @@ Token counts (and cost estimates when PRICE_* is set) for the last request, this
 
 ## `/context [window <tokens>|window clear]`
 
-The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the window of this chat's model on its provider when Orion cannot detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model.
+The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the current model's window on its provider when Orion cannot detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model.
 
 ## `/debug [save]`
 

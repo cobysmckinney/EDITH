@@ -100,7 +100,7 @@ export function createChatListStore(path) {
       return { activeChatId, chats };
     },
     save(data) {
-      if (state.blocked) throw new Error("Orion couldn’t read the list of open sessions. The saved list is unchanged.");
+      if (state.blocked) throw new Error("The list of open sessions could not be read. The saved list is unchanged.");
       // Keep the selected item and general work in the part older desktops
       // can open. Most lists fit there unchanged.
       const rank = row => row.id === data.activeChatId ? 0 : row.botId ? 2 : 1;
