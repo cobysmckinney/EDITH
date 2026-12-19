@@ -708,13 +708,17 @@ test("useLoader tracks refresh, key and delay without reloading for a new fetche
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["UsageSettings.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
+    ["ScriptsPage.jsx", /useLoader\(\(\) => api\.script\(name, choice\?\.version\), null, choice\?\.version\)/],
+    ["ChangesPage.jsx", /useLoader\(\(\) => api\.change\(id\), null, id\)/],
+    ["HelpPage.jsx", /api\.help\.topics\(words\)[^\n]+\s+null, words, words \? SEARCH_DELAY_MS : 0\)/],
+    ["HelpPage.jsx", /api\.help\.topic\(selected\);\s+\}, null, selected\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
     ["window-store.js", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
   ];
   for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
   // Effects that only report errors do not run again when onError changes.
-  for (const file of ["ScriptsPage.jsx", "ChangesPage.jsx", "ConnectionsSettings.jsx", "Dictation.jsx"]) {
+  for (const file of ["ConnectionsSettings.jsx", "Dictation.jsx"]) {
     const source = await rendererSource(file);
     assert.match(source, /const reportError = useLatest\(onError\);/, file);
     assert.doesNotMatch(source, /\[[^\]\n]*onError\]\)/, `${file}: no effect or callback keyed on onError`);

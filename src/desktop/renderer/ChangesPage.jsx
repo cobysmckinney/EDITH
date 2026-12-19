@@ -1,5 +1,6 @@
-import React, { useEffect, useState, memo } from 'react';
-import { Button, PageHeader, Empty, ExpandableRow, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import React, { useState, memo } from 'react';
+import { LoadError } from './LoadError.jsx';
+import { Button, LineDiff, PageHeader, Empty, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
@@ -26,20 +27,13 @@ function ChangeDiff({ diff }) {
   if (!diff) return <p className="page-note">No before → after diff yet: the change has not been applied with both snapshots.</p>;
   const lines = diffLines(diff);
   if (!diff.count && !lines.some(line => line.kind !== 'hunk')) return <p className="page-note">The after snapshot matches the before snapshot.</p>;
-  return <pre className="script-code script-diff" aria-label="Before and after">
-    {lines.map((line, index) => <span key={index} className={`diff-${line.kind}`}>{line.text}{'\n'}</span>)}
-  </pre>;
+  return <LineDiff lines={lines} className="script-code script-diff" label="Before and after" />;
 }
 
 function ChangeDetail({ id, onCompose, onError }) {
-  const [detail, setDetail] = useState(null);
-  const reportError = useLatest(onError);
-  useEffect(() => {
-    let live = true;
-    api.change(id).then(value => { if (live) setDetail(value); }, error => reportError.current(error));
-    return () => { live = false; };
-  }, [id]);
-  if (!detail) return <p className="page-note">Loading…</p>;
+  const request = useLoader(() => api.change(id), null, id);
+  const detail = request.data;
+  if (!detail) return <LoadError request={request} label="this change" loading />;
   const outcome = outcomeLines(detail);
   return <>
     {detail.reason && <p className="page-note">{detail.reason}</p>}
@@ -76,7 +70,8 @@ function ChangeRow({ change, onCompose, onError }) {
 }
 
 export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompose }) {
-  const { data, error } = useLoader(api.changes, refresh);
+  const records = useLoader(api.changes, refresh);
+  const data = records.data;
   const [query, setQuery] = useState('');
   const changes = data?.changes ?? [];
   const hosts = hostsOf(changes);
@@ -89,7 +84,7 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
     <PageHeader description="Compare changes on this computer and your hosts. Orion asks before rolling back a change.">
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('changes').catch(onError)}> Open folder</Button>
     </PageHeader>
-    {error && <p className="load-error">{error}</p>}
+    <LoadError request={records} label="changes" />
     {data && (changes.length
       ? <>
         <div className="script-filters">

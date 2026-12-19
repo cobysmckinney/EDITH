@@ -1,6 +1,7 @@
 import React, { memo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { useSubmission } from './EditorForm.jsx';
+import { LoadError } from './LoadError.jsx';
 import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
@@ -25,9 +26,9 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
 
 // Opens a personal skill's Markdown and saves the edit as its next version.
 function SkillEditor({ name, onSaved, onCancel }) {
-  const { data, error } = useLoader(() => api.learning.source(name), 0, name);
-  if (error) return <p className="load-error">{error}</p>;
-  if (!data) return <p className="page-note">Loading…</p>;
+  const source = useLoader(() => api.learning.source(name), 0, name);
+  const data = source.data;
+  if (!data) return <LoadError request={source} label="this skill" loading />;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
     note="Saving keeps the current version in History, and Undo brings it back."
     onSave={text => api.learning.edit(name, text, data.version).then(onSaved)} onCancel={onCancel} />;
@@ -36,19 +37,18 @@ function SkillEditor({ name, onSaved, onCancel }) {
 // Versions of a learned skill, each with a plain-text diff against the one
 // it replaced, and a button to bring an earlier version back.
 function History({ name, refresh, onChanged, onError }) {
-  const { data, error } = useLoader(() => api.learning.history(name), refresh, name);
+  const history = useLoader(() => api.learning.history(name), refresh, name);
   const [shown, setShown] = useState(null);
-  if (error) return <p className="load-error">{error}</p>;
-  if (!data) return <p className="page-note">Loading history…</p>;
-  const restore = version => api.learning.restore(name, version).then(onChanged).catch(onError);
+  const { run: restore, saving } = useSubmission(version => api.learning.restore(name, version).then(onChanged), onError);
+  if (!history.data || history.error) return <LoadError request={history} label="skill history" loading />;
   return <div className="skill-history">
-    {data.map(entry => <div key={entry.version} className="history-version">
+    {history.data.map(entry => <div key={entry.version} className="history-version">
       <div className="row-actions">
         <Button variant="text" small aria-expanded={shown === entry.version}
           onClick={() => setShown(value => (value === entry.version ? null : entry.version))}>
           Version {entry.version}{entry.current ? ' (current)' : ''}{entry.updated ? ` · ${new Date(entry.updated).toLocaleString()}` : ''}
         </Button>
-        {!entry.current && <Button small onClick={() => restore(entry.version)}>Restore</Button>}
+        {!entry.current && <Button small disabled={saving} onClick={() => restore(entry.version)}>Restore</Button>}
       </div>
       {shown === entry.version && <LineDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />}
     </div>)}
@@ -158,8 +158,11 @@ function SkippedFiles({ files }) {
 
 export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
-  const { data, error } = useLoader(api.skills, `${refresh}:${version}`);
-  const { data: learning } = useLoader(api.learning.view, `${refresh}:${version}`);
+  const revision = `${refresh}:${version}`;
+  const skills = useLoader(api.skills, revision);
+  const lessons = useLoader(api.learning.view, revision);
+  const data = skills.data;
+  const learning = lessons.data;
   const [query, setQuery] = useState('');
   const changed = () => setVersion(value => value + 1);
   const searching = Boolean(query.trim());
@@ -175,7 +178,8 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
       <Button variant="primary" icon="plus" iconSize={16} onClick={() => onCompose('/author-skill ')}> Teach a new skill</Button>
     </PageHeader>
     {learning && <LearningMode mode={learning.mode} />}
-    {error && <p className="load-error">{error}</p>}
+    <LoadError request={skills} label="skills" />
+    <LoadError request={lessons} label="suggestions" />
     {learning && <Learning view={learning} onChanged={changed} onError={onError} />}
     {data?.length > 0 && <div className="page-toolbar">
       <SearchField value={query} onChange={setQuery} placeholder="Search skills" label="Search skills" />

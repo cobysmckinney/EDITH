@@ -335,11 +335,11 @@ export function SearchField({ value, onChange, label, inputRef, ...input }) {
   </label>;
 }
 
-// A line diff of text the model wrote or influenced (a skill, a bot's
-// notebook): every line is a text node, nothing in it is treated as markup.
-export function LineDiff({ diff, label }) {
-  return <pre className="skill-diff" aria-label={label}>
-    {diffLines(diff).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
+// Changes and scripts supply parsed lines. Skills and notebooks supply
+// plain diffs. Render every line as text, including any embedded markup.
+export function LineDiff({ diff, label, lines = diffLines(diff), className = 'skill-diff' }) {
+  return <pre className={className} aria-label={label}>
+    {lines.map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
   </pre>;
 }
 

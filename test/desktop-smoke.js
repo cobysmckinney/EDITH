@@ -3037,9 +3037,16 @@ try {
     // Restore: the shown earlier version is saved as the next one.
     await js("(() => { const select = document.querySelector('main[aria-label=Scripts] select[aria-label=Version]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '1'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await until("document.querySelector('main[aria-label=Scripts] .script-code')?.getAttribute('aria-label') === 'Get-Smoke version 1'");
-    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Restore this version').click()");
+    const scriptActions = "[...document.querySelectorAll('main[aria-label=Scripts] .row-body button')].map(b => b.textContent)";
+    const earlier = await js(scriptActions);
+    assert.ok(earlier.includes('View current version'));
+    for (const action of ['Ask Orion to run', 'Export…', 'Delete']) assert.ok(!earlier.includes(action), action);
+    await js("(() => { const restore = [...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Restore this version'); restore.click(); restore.click(); })()");
     await until("document.querySelector('main[aria-label=Scripts] .row-body [role=status]')?.textContent === 'Version 1 is current again, saved as version 3.'");
-    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), 'utf8')).versions.at(-1).restored_from, 1);
+    await until(`${scriptActions}.includes('Ask Orion to run')`);
+    const restored = JSON.parse(readFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), 'utf8')).versions;
+    assert.equal(restored.length, 3);
+    assert.equal(restored.at(-1).restored_from, 1);
     // Import: the file comes from the open dialog shown by the main process.
     const importFile = join(fixture, 'Import-Smoke.ps1');
     writeFileSync(importFile, Buffer.from('\ufeffparam([string]$Name = "<i>x</i>")\r\nWrite-Output $Name\r\n', 'utf16le'));
