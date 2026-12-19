@@ -6,6 +6,8 @@ Orion uses the official `openai` JavaScript SDK for OpenAI and OpenAI-compatible
 
 Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, AI model, Add a provider. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.orion/config`) appear as one provider until another is added.
 
+The service menu offers OpenAI, OpenRouter, Anthropic, Google Gemini, Palantir LLM Proxy, Ollama, LM Studio and **Other (OpenAI- or Google-compatible)**, which asks for the server's API format. Azure OpenAI and Envision are no longer offered for a new provider; a provider saved with one keeps it and can still be edited. Once the address and key are in, Orion lists the service's models on its own and offers them in a dropdown; **Enter a model ID** takes one the list leaves out, and a service that lists none (Palantir LLM Proxy, or a server without a model list) takes a typed ID. Choosing a model checks its tool calls.
+
 Choose a service to fill in its address; first-run setup in the terminal takes the same names in place of a base URL:
 
 | Service | Address | Key |
@@ -16,28 +18,28 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 | Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
 | Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
 | Google Gemini (`google`) | `https://generativelanguage.googleapis.com/v1beta` | From Google AI Studio (aistudio.google.com), Get API key. |
-| Palantir LLMs Proxy (`palantir`) | Foundry HTTPS origin or full proxy base | Foundry token without the `Bearer` prefix. |
+| Palantir LLM Proxy (`palantir`) | Foundry HTTPS origin or full proxy base | Foundry token without the `Bearer` prefix. |
 | Envision (Google) (`envision-google`) | `https://envision.af.mil/api/v2/llm/proxy/google/v1` | Foundry token without the `Bearer` prefix. |
 | Envision (`envision`) | Approved Foundry query URL, supplied locally | Envision bearer token, without the `Bearer` prefix. |
 | Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
 | LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
-| Other (Google-compatible) (`google-other`) | The server's Gemini API base address, without `/models` | The server's key. |
+| Other, Google-compatible format (`google-other`) | The server's Gemini API base address, without `/models` | The server's key. |
 
 - **Azure OpenAI** asks for the resource's name and builds the address of its v1 API from it. The model ID is the name of a deployment in that resource, not the model's own name. Choose the Government service for a resource in Azure Government (`openai.azure.us`).
 - **Anthropic** is reached through its OpenAI-compatible endpoint, which takes native tool calls.
 - **Ollama and LM Studio** run on this computer and need no key: leave it blank and Orion sends a placeholder. They start in the text bridge; when one is added with a model, Orion first checks whether native tool calls get through and uses native mode if they do (unless you chose a tool mode yourself).
-- **Other (OpenAI-compatible)** takes any address and key. For a server there that needs no key, enter any placeholder.
-- **Google Gemini** and **Other (Google-compatible)** speak Google's Gemini API instead of OpenAI's; see [Google Gemini API](#google-gemini-api).
+- **Other**, OpenAI-compatible format, takes any address and key. For a server there that needs no key, enter any placeholder.
+- **Google Gemini** and **Other** in the Google-compatible format speak Google's Gemini API instead of OpenAI's; see [Google Gemini API](#google-gemini-api).
 
 ## Google Gemini API
 
-Choose **Google Gemini** under Service to use Google's own API with a key from Google AI Studio, or **Other (Google-compatible)** for any other server that speaks the same API (a company gateway or proxy in front of Gemini), with its base address, which usually ends in `/v1beta`. Orion sends the key in the `x-goog-api-key` header, never in the address, lists the models that offer `generateContent` (with their context windows) from `GET /models`, and streams replies from `streamGenerateContent`. Requests go through the same client as OpenAI's, with the same timeouts, retries and reply checks.
+Choose **Google Gemini** under Service to use Google's own API with a key from Google AI Studio, or **Other** with the Google-compatible API format for any other server that speaks the same API (a company gateway or proxy in front of Gemini), with its base address, which usually ends in `/v1beta`. Orion sends the key in the `x-goog-api-key` header, never in the address, lists the models that offer `generateContent` (with their context windows) from `GET /models`, and streams replies from `streamGenerateContent`. Requests go through the same client as OpenAI's, with the same timeouts, retries and reply checks.
 
 Native tool calls are on by default: Orion sends each tool's JSON Schema as `parametersJsonSchema`, and **Check connection** confirms that a tool call and its result get through. A server that does not take them is switched to the text bridge. Gemini's thought signatures are kept with each reply and sent back with its tool calls, as Gemini 3 models require. Orion ignores thought parts. With a model ID, Check connection verifies streamed text before testing tools. Leave the ID blank to request a model list. Images are sent inline. Temperature, top-p and the output cap apply as set; reasoning effort is sent as Gemini's thinking level, which Gemini 3 models take. Vertex AI, which signs in with Google Cloud credentials instead of a key, is not supported directly; reach it through a gateway that takes a key.
 
-## Palantir LLMs Proxy
+## Palantir LLM Proxy
 
-In Settings → AI model, choose **Palantir LLMs Proxy**. Enter your Foundry URL (for example, `https://foundry.example.com`), a Foundry token, and the full model RID. Orion appends `/api/v2/llm/proxy/google/v1` to an origin. You can also paste the complete base URL ending in `/api/v2/llm/proxy/google/v1`, `/api/v2/llm/proxy/openai/v1` or `/api/v2/llm/proxy/xai/v1`. Orion saves the Google protocol for the first route and Chat Completions for the other two. The model name never selects the protocol. See [Palantir's supported endpoints and usage requirements](https://www.palantir.com/docs/foundry/aip/llm-provider-compatible-apis).
+In Settings → AI model, choose **Palantir LLM Proxy**. Enter your Foundry URL (for example, `https://foundry.example.com`), a Foundry token, and the full model RID. Orion appends `/api/v2/llm/proxy/google/v1` to an origin. You can also paste the complete base URL ending in `/api/v2/llm/proxy/google/v1`, `/api/v2/llm/proxy/openai/v1` or `/api/v2/llm/proxy/xai/v1`. Orion saves the Google protocol for the first route and Chat Completions for the other two. The model name never selects the protocol. See [Palantir's supported endpoints and usage requirements](https://www.palantir.com/docs/foundry/aip/llm-provider-compatible-apis).
 
 **Envision (Google)** fills in the Google proxy and `ri.language-model-service..language-model.gemini-4-neon`. You can change the RID. Orion sends the token as a Bearer credential to the configured base and refuses redirects.
 
