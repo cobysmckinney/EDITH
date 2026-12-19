@@ -16,7 +16,7 @@ export function BotBadge({ bot }) {
 }
 
 export function BotOwner({ bot }) {
-  if (!bot.qualifiedName) return <span>{bot.name}</span>;
+  if (!bot.qualifiedName) return <span className="truncate" title={bot.handle && `@${bot.handle}`}>{bot.name}</span>;
   return <span className="bot-owner inline-row" title={bot.qualifiedName}>
     <span className="truncate">{bot.name}</span> <BotBadge bot={bot} />
   </span>;

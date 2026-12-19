@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icons.jsx';
-import { BotAvatar, SpeakingBot } from './BotAvatar.jsx';
+import { BotAvatar, BotOwner, SpeakingBot } from './BotAvatar.jsx';
 import { botPresence, taskCountText, orion } from './bots-view.js';
 import { SidebarOpener } from './Sidebar.jsx';
 import { Composer } from './Composer.jsx';
@@ -268,7 +268,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
   const status = chatStatusView(summary);
   const actions = useChatActions();
   const subtitle = presence.tone !== 'idle' ? presence.sub : bot ? bot.profileStatus || taskCountText(bot, 'Ready')
-    : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
+    : (summary?.sessionId || summary?.customTitle) && title !== profile.name ? title : 'Main bot';
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
@@ -279,7 +279,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
         title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
         ? <RenameField className="chat-rename header-rename" label="History title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
-        : <div className="bot-title"><h1 id="chat-title" title={profile.name}>{profile.name}</h1>
+        : <div className="bot-title"><h1 id="chat-title" title={profile.qualifiedName ?? profile.name}><BotOwner bot={profile} /></h1>
           {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
       {settled && <span className="status-pill tone-settled" title="Saved in History. Send a message to continue.">Done</span>}
@@ -309,7 +309,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, profiles, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null }) {
   const actions = useChatActions();
   const conversation = useRef(null);
@@ -503,7 +503,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
           onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
           onStop={() => actions.stop(chat.id)} onError={report} draft={draft} attachRequest={attachRequest} inputRef={input}
           mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
-          recipient={bot?.name} botId={summary?.botId} bots={bots} done={settled}
+          recipient={bot?.qualifiedName ? `@${bot.handle}` : bot?.name} botId={summary?.botId} profiles={profiles} done={settled}
           folder={{ directory: chat.meta?.directory, isDefault: chat.meta?.directory === bot?.workspace, ready: Boolean(chat.meta), onPick: () => actions.pickDirectory(chat.id),
             onClear: () => actions.clearDirectory(chat.id), onOpen: () => actions.openDirectory(chat.id) }}
           model={<ComposerModel summary={summary} providers={providers} busy={busy} unknownWindow={chat.unknownWindow} onUse={actions.useModel} onError={report}

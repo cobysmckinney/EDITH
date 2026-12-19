@@ -683,8 +683,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 #composer #suggestions.bot-options { width: min(460px, 100%); justify-self: start; }
 .landing #composer #suggestions.bot-options { justify-self: center; }
 #suggestions.bot-options button { flex-wrap: nowrap; align-items: center; gap: 10px; border-radius: var(--radius); }
-#suggestions.bot-options strong { flex: none; max-width: 46%; }
-#suggestions.bot-options span { min-width: 0; font-size: var(--t-small); }
+#suggestions.bot-options strong:not(:has(+ .main-label)) { flex: none; max-width: 46%; }
+#suggestions.bot-options span { width: auto; min-width: 0; font-size: var(--t-small); }
 .invitation-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
 .invitation-bar p { margin: 0; color: var(--muted); flex: 1 1 236px; }
 .invited-bots { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; overflow: auto; max-height: 96px; padding: 2px; margin: 0; }
@@ -1552,7 +1552,13 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .bot-mission { margin: 0; max-height: 3em; font-size: var(--t-ui); }
   .landing .chat-footer { padding-bottom: 16px; }
   #composer { gap: 6px; padding-block: 8px; }
-  #composer:has(.invitation-bar) #input { max-height: clamp(48px, 100cqh - 330px, 190px); }
+  #composer:has(.invitation-bar, .attachment-chips) #input { max-height: clamp(48px, 100cqh - 330px, 190px); }
+}
+/* Give a draft with both files and recipients the greeting's space. */
+@container landing (max-height: 880px) {
+  .landing:has(.invitation-bar + .attachment-chips) .welcome { display: none; }
+  #composer:has(.invitation-bar + .attachment-chips) #input { max-height: clamp(48px, 100cqh - 400px, 190px); }
+  #composer :is(.invited-bots, .attachment-chips) { max-height: clamp(56px, 50cqh - 132px, 96px); }
 }
 @media (max-height: 370px) {
   .chat-header { min-height: 44px; }

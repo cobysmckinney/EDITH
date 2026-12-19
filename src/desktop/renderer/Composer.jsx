@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon, CloseButton, IconButton } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { BotAvatar } from './BotAvatar.jsx';
-import { MAX_INVITES, ORION_BOT, botRosterHandles, botMentions, insertMention, matchingBots, removeMention } from '../../bot-mentions.js';
+import { BotAvatar, BotBadge, BotOwner } from './BotAvatar.jsx';
+import { MAX_INVITES, ORION_BOT, botMentions, insertMention, matchingBots, removeMention } from '../../bot-mentions.js';
 import { DictationButton } from './Dictation.jsx';
 import { useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { mayTakeFocus } from './focus-policy.js';
@@ -29,20 +29,19 @@ function AttachmentChips({ attachments, note, onRemove }) {
 
 // A selected bot is part of this draft. Removing the chip also removes
 // each occurrence of its handle, so it stays removed after switching bots.
-function Invitations({ invited, attachments, recipient, onRemove }) {
+function Invitations({ invited, attachments, onRemove }) {
   if (!invited.length) return null;
   return <div className="invitation-bar">
     <ul className="invited-bots" aria-label="Invited bots">
       {invited.map(bot => <li key={bot.id} className="inline-row">
         <BotAvatar id={bot.id} size={19} />
-        <span className="truncate" title={`@${bot.handle}`}>{bot.name}</span>
+        <BotOwner bot={bot} />
         <CloseButton label={`Remove @${bot.handle}`} onClick={() => onRemove(bot)} />
       </li>)}
     </ul>
     <p className="caption" id="invite-scope" role="status">{invited.length > MAX_INVITES
       ? `Choose up to ${MAX_INVITES} other bots per message.`
-      : attachments ? `Only ${recipient} gets your files. Invited bots see this message and board posts.`
-        : 'Invited bots see this message and board posts.'}</p>
+      : 'Invited bots see this message and board posts.' + (attachments ? ' They won’t receive attachments.' : '')}</p>
   </div>;
 }
 
@@ -55,7 +54,9 @@ function Suggestions({ items, highlighted, choose }) {
       {bots ? <>
         <BotAvatar id={item.id} size={28} />
         <strong className="truncate">{item.name}</strong>
-        <span className="truncate">{item.name !== item.handle ? '@' + item.handle : item.about}</span>
+        {item.qualifiedName ? <BotBadge bot={item} /> : <span className="truncate">
+          {item.name !== item.handle ? '@' + item.handle : item.id === ORION_BOT.id ? 'Main bot' : item.mission?.slice(0, 100)}
+        </span>}
       </> : <>
         <strong>{item.command}</strong>{item.usage && <code className="suggestion-usage">{item.usage}</code>}<span>{item.description}</span>
       </>}
@@ -144,7 +145,7 @@ function FolderChip({ folder, locked }) {
 // recall; read when an arrow is pressed, not on every streamed frame.
 // onUnsent(text, attachments): a send that failed after this box went away
 // (another chat was shown) hands its message back that way.
-export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND, bots, botId,
+export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND, profiles, botId,
   done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
   // Live words are a preview. Only a finished recording changes the draft
@@ -241,8 +242,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     marker.current = null;
     setCursor(-1);
   };
-  const peers = useMemo(() => botRosterHandles(bots).filter(member => member.id !== (botId ?? ORION_BOT.id))
-    .map(member => ({ ...member, about: member.id === ORION_BOT.id ? 'Main bot' : bots?.find(bot => bot.id === member.id)?.mission?.slice(0, 100) })), [bots, botId]);
+  const peers = useMemo(() => profiles.filter(member => member.id !== (botId ?? ORION_BOT.id)), [profiles, botId]);
   const canInvite = peers.length > 0 && !busy && !waiting && !dictating && !text.trimStart().startsWith('/');
   const mentions = useMemo(() => botMentions(text, canInvite ? peers : [], cursor), [text, peers, canInvite, cursor]);
   const { invited, active } = mentions;
@@ -414,7 +414,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
       else addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files)));
     }}>
     <Suggestions items={suggestions} highlighted={highlighted} choose={choose} />
-    <Invitations invited={invited} attachments={attachments.length} recipient={recipient} onRemove={removeBot} />
+    <Invitations invited={invited} attachments={attachments.length} onRemove={removeBot} />
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <textarea id="input" ref={input} rows={1} maxLength={100000} value={displayedText}
         onChange={event => { marker.current = null; setText(event.target.value); trackCursor(event.target); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}

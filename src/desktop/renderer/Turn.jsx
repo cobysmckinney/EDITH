@@ -69,6 +69,7 @@ const StepRow = memo(function StepRow({ entry, nested = [], elapsed, revealBoard
   // reply shows the whole exchange in one click.
   const [open, setOpen] = useState(Boolean(revealBoard && entry.speaker));
   const { action, target } = stepParts(entry.label);
+  const suffix = entry.speaker && target.endsWith('~' + entry.speaker) ? '~' + entry.speaker : '';
   const running = entry.status === 'running';
   const detailId = `${entry.id}-detail`;
   const agent = Boolean(entry.speaker) || nested.length > 0 || String(entry.label ?? '').startsWith('Subagent ');
@@ -82,7 +83,10 @@ const StepRow = memo(function StepRow({ entry, nested = [], elapsed, revealBoard
         {entry.speaker ? <BotAvatar id={entry.speaker} size={20} state={running ? 'working' : 'still'} />
           : running ? <Spinner /> : STEP_ICONS[entry.status] ?? '•'}
       </span>
-      <span className={entry.speaker ? 'step-speaker truncate' : 'step-action'}>{entry.speaker ? target : action}</span>
+      {entry.speaker ? <>
+        <span className="step-speaker truncate" title={target}>{suffix ? target.slice(0, -suffix.length) : target}</span>
+        {suffix && <span className="main-label">{suffix}</span>}
+      </> : <span className="step-action">{action}</span>}
       {!entry.speaker && target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
       {entry.summary && !running && !(entry.speaker && open && entry.summary === 'Posted') && <span className="step-summary truncate">{entry.summary}</span>}
       {liveLine && <span className="step-summary truncate step-live-line">{liveLine}</span>}

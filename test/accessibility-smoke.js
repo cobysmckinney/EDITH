@@ -473,6 +473,23 @@ async function checkAttachments() {
   await until("!document.querySelector('.load-error') && document.getElementById('input').value.startsWith('Unfinished note')", 'retry kept the draft');
   await select(original);
   await until(`${chips} === 1 && !document.getElementById('input').value && !${files}.sent.length`, 'no lesson lands in the original draft');
+  // Two identical names must remain distinct before and after Tab.
+  const second = await js(`(async () => {
+    const saved = orion.bots.view, view = await saved();
+    const bots = view.bots.slice(0, 2).map(bot => ({ ...bot, name: 'Regional planning team for the quarterly review' }));
+    orion.bots.view = async () => { orion.bots.view = saved; return { ...view, bots }; };
+    a11yDemo.deliver({ type: 'schedule-changed' });
+    document.getElementById('input').focus();
+    return bots[1].id;
+  })()`);
+  await compose('@Regional');
+  await until("document.querySelectorAll('.bot-options .main-label').length === 2", 'each suggestion shows its suffix');
+  await press('ArrowDown', 40);
+  await press('Tab');
+  await until(`document.querySelector('.invited-bots .main-label')?.textContent === '~${second}' &&
+    document.getElementById('invite-scope')?.textContent.includes('attachments')`, 'the chosen bot and sharing scope are explicit');
+  await js("document.querySelector('.invited-bots button').click(); a11yDemo.deliver({ type: 'schedule-changed' })");
+  await until(`${chips} === 1 && !document.getElementById('input').value`, 'removing the invitation leaves the file');
   await send('/mode ask');
   await until(`${files}.sent[0]?.ids.length === 0 && ${chips} === 1`, 'a control command keeps the attachment');
   await check('chat: staged attachment', { keys: false });
