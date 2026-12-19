@@ -397,13 +397,19 @@ function checkBotLimit(jobs, max = MAX_BOTS) {
 
 function addJobPlan(fields) {
   const job = createJob(fields);
+  // Validate a starter task before creating the folder. Store both records
+  // in one change so a failed schedule never leaves a half-created bot.
+  const first = isBotJob(job) && fields.firstTask;
+  const task = first ? createJob({ name: first.name, schedule: first.schedule, prompt: first.prompt,
+    approvalMode: first.approvalMode, workspace: job.workspace }) : null;
   return {
     change: (jobs) => {
-      if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
-      if (jobs.some(item => item.id === job.id)) throw new Error("Could not assign a unique task id. Try again.");
+      if (jobs.length + (task ? 2 : 1) > MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+      if (job.id === task?.id || jobs.some(item => item.id === job.id || item.id === task?.id)) throw new Error("Could not assign a unique task id. Try again.");
       if (isBotJob(job)) {
         checkBotLimit(jobs);
         if (fields.computer !== undefined) Object.assign(job, withComputer(job, fields.computer));
+        if (task) return [...jobs, job, { ...task, ownerBotId: job.id, workspace: job.workspace }];
       }
       if (fields.botId != null) {
         const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);

@@ -99,7 +99,10 @@ A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
 `folderUnavailable: true` means its managed folder cannot be used.
 The user can restore the folder or reapply the settings to create an
 empty one. A link in the path is never replaced.
-`bots.create` can supply those two switches. The `computer` action accepts
+`bots.create` can supply those two switches. An on-demand profile can also
+supply `firstTask` with a name, prompt, schedule and approval mode. The host
+assigns its owner and folder and stores both records in one change. The
+`computer` action accepts
 the same switches when the bot and its tasks are idle. The main process
 chooses the paths and browser session. `bots.openFolder(botId)` opens the
 saved working folder, with null for Orion's workspace. Changing the

@@ -212,12 +212,18 @@ export function scheduleView() {
   return { scheduler: schedulerView(), ...jobs };
 }
 
-export async function createJobFromDesktop(fields, workspace) {
+export function desktopTask(fields) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
+  const { name, schedule, prompt } = fields;
+  return { name, schedule, prompt, approvalMode: editorApprovalMode(fields.approvalMode) };
+}
+
+export async function createJobFromDesktop(fields, workspace) {
+  const task = desktopTask(fields);
   if (fields.botId != null && !isBotId(fields.botId)) throw new Error('Invalid bot for this task.');
-  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, botId: fields.botId, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  await addJobAsync({ ...task, botId: fields.botId, workspace });
   return scheduleView();
 }
 

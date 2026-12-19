@@ -12,7 +12,7 @@ import { ownerOf } from '../bot-tasks.js';
 import { botComputer, checkBotFolder, computerSettings, checkProfileKey } from '../bot-computer.js';
 import { hasBotProfile } from './browser-profiles.js';
 import { listSessions } from '../sessions.js';
-import { schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
+import { desktopTask, schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
 
 export const validBotId = isBotId;
 export const computerFor = id => id == null ? null : botComputer(findBot(id));
@@ -126,7 +126,10 @@ function checkFields(fields) {
 // lock (a run, the scheduler) never holds up the window (#915).
 export async function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, computer: fields.computer, approvalMode: editorApprovalMode(fields.approvalMode) });
+  const firstTask = fields.firstTask == null ? null : desktopTask(fields.firstTask);
+  if (firstTask && (fields.firstTask.botId != null || fields.schedule !== null)) throw new Error('Invalid starter task.');
+  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace,
+    computer: fields.computer, approvalMode: editorApprovalMode(fields.approvalMode), firstTask });
   return { ...botsView(), created: bot.id };
 }
 

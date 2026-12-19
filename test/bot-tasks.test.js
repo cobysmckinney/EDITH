@@ -61,6 +61,28 @@ test("new tasks stay with their own bot even when another process edits its prof
   assert.equal(bots.findBot(a.id).name, "Scout");
 });
 
+test("a starter bot and its first independent task are saved together in the bot's own folder", async () => {
+  const firstTask = { ...fields("Daily brief"), schedule: "45 7 * * *", workspace: home };
+  const entry = { name: "Briefing", mission: "Summarize the day.", approvalMode: "auto", schedule: null,
+    computer: { ownFolder: true, ownBrowser: true }, firstTask };
+  const save = overrides => profiles.createBotFromDesktop({ ...entry, ...overrides }, workspace);
+  await assert.rejects(save({ firstTask: { ...firstTask, schedule: "bad" } }), /cron|every/i);
+  await assert.rejects(save({ firstTask: { ...firstTask, botId: "12345678" } }), /starter task/);
+  await assert.rejects(save({ schedule: firstTask.schedule }), /starter task/);
+  assert.deepEqual(schedule.readJobs(), []);
+  const { created } = await save();
+  const [bot, brief] = schedule.readJobs();
+  assert.equal(bot.id, created);
+  assert.equal(bot.schedule, null);
+  assert.deepEqual([brief.name, brief.schedule, brief.ownerBotId, schedule.jobRunMode(brief)], ["Daily brief", "45 7 * * *", created, "ask"]);
+  assert.equal(brief.workspace, bot.workspace);
+  assert.notEqual(brief.workspace, home);
+  assert.notEqual(brief.id, created);
+  await desktop.jobActionFromDesktop(brief.id, "remove");
+  assert.equal(bots.findBot(created).name, entry.name);
+  assert.deepEqual(bots.tasksOf(created), []);
+});
+
 test("simultaneous profile saves cannot exceed the bot limit", async () => {
   for (let i = 1; i < 40; i++) make("Scout " + i);
   const saves = await Promise.allSettled(["One", "Two"].map(name => bots.createBotAsync({ name, mission: "Review." })));
