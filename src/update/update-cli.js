@@ -16,7 +16,6 @@
 //
 // Turns the update task on (with its inbox, src/update/update-inbox.js) or
 // off, as an administrator, or says how it stands.
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";

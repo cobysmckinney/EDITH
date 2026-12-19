@@ -550,12 +550,14 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   // takes focus only by the typing rule.
   const address = componentBody(panel, "AddressBar");
   assert.match(address, /!tab\.loading && mayTakeFocus\(document\.activeElement, \{ ownField: field\.current \}\)\) field\.current\?\.focus\(\);/);
+  const prompt = componentBody(panel, "BrowserPrompt");
+  assert.match(prompt, /<div ref=\{card\} tabIndex=\{-1\}[^>]*role="alertdialog"/, "the prompt can hold focus");
+  assert.match(prompt, /<form [^}]*event\.preventDefault\(\); if \(armed\) onAccept\(\);/, "Enter answers nothing until armed");
   for (const [name, key] of [["PageDialog", "dialog.id"], ["CertificatePrompt", "certificate.id"]]) {
     const body = componentBody(panel, name);
     assert.doesNotMatch(body, /primary\.current\?\.focus\(\)|field\)\.current\?\.focus\(\)/, `${name} does not focus its button by itself`);
     assert.match(body, new RegExp(`const armed = usePromptFocus\\(\`\\$\\{tab\\.id\\}:\\$\\{${key.replace(".", "\\.")}\\}\`, card, `), name);
-    assert.match(body, /<form ref=\{card\} tabIndex=\{-1\}/, `${name}: the card can hold focus`);
-    assert.match(body, /event\.preventDefault\(\); if \(armed\) answer\(/, `${name}: Enter answers nothing until armed`);
+    assert.match(body, /<BrowserPrompt card=\{card\}[^>]*armed=\{armed\} onAccept=\{\(\) => answer\(/, `${name}: use the guarded form`);
     assert.match(body, /<Button ref=\{primary\} type="submit" variant="primary" small aria-disabled=\{!armed\}/, name);
   }
   // Escape and "Continue without one" are the safe answers and stay immediate.

@@ -1,7 +1,6 @@
 import { fileRevision } from "./file-writes.js";
 import { writeDocumentBytes, writeFileBytesSync } from "./file-destination.js";
 import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
-import { join } from "node:path";
 import {
   SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES,
 } from "./constants.js";

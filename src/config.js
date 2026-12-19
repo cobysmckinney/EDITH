@@ -3,7 +3,7 @@ import { runtimeKind } from "./model-runtimes/common.js";
 import {
   readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
 } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { dirname, relative } from "node:path";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
