@@ -12,7 +12,7 @@ import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { removeTreeSync } from '../src/core/remove-tree.js';
-import { useDesktopFixture } from '../scripts/desktop-fixture.js';
+import { desktopFixtureFolder, useDesktopFixture } from '../scripts/desktop-fixture.js';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -315,7 +315,7 @@ const setupMode = process.argv.includes('--setup');
 const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
-const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
+const { fixture, release: releaseFixture } = desktopFixtureFolder('edith-desktop-smoke-');
 const screenshotDirectory = process.env.ORION_TEST_SCREENSHOT_DIR ||
   (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
 const originalHome = os.homedir;
@@ -3203,8 +3203,7 @@ try {
 finally {
   clearTimeout(timeout); server.closeAllConnections(); server.close();
   os.homedir = originalHome; syncBuiltinESMExports();
-  try { removeTreeSync(fixture); }
-  catch { /* Windows may retain Electron profile locks until process exit. */ }
+  releaseFixture();
   app.exit(result);
 }
 
