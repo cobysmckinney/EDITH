@@ -766,6 +766,17 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   }
 }
 
+// Anthropic lists at most 20 models by default. Its model catalog uses
+// versioned requests, with the same Bearer authentication as the SDK.
+// Do not pass these options to proxies or other compatible services.
+function listSdkModels(client, signal) {
+  if (/^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(client.baseURL)) {
+    return client.models.list({ signal, query: { limit: 1000 }, headers: { "anthropic-version": "2026-10-21" },
+      fetchOptions: { redirect: "error", credentials: "omit" } });
+  }
+  return client.models.list({ signal });
+}
+
 // kind defaults to the configured runtime; explicit endpoint arguments
 // (setup, provider tests) pass kind 'api' or the runtime being set up.
 export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL, apiKey = process.env.API_KEY, timeoutMs = 15000,
@@ -786,7 +797,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
     if (transport === "google") {
       return [...new Set((await googleModels(client, combinedSignal)).map((entry) => entry.id))].sort();
     }
-    const page = await client.models.list({ signal: combinedSignal });
+    const page = await listSdkModels(client, combinedSignal);
     if (!Array.isArray(page.data) || page.data.some(entry => typeof entry?.id !== "string" || !entry.id.trim())) {
       throw new Error('Unexpected /models response: expected {"data":[{"id":"..."}]}. Use /model <model-id> to switch manually.');
     }
@@ -814,7 +825,7 @@ export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000
   await loadModelSdk();
   const client = createClient(apiUrl, apiKey, timeoutMs, dialect);
   if (dialect === "google") return googleModels(client, requestSignal(signal, timeoutMs));
-  const page = await client.models.list({ signal: requestSignal(signal, timeoutMs) });
+  const page = await listSdkModels(client, requestSignal(signal, timeoutMs));
   return Array.isArray(page.data) ? page.data : [];
 }
 
