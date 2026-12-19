@@ -21,7 +21,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     get refusedSteps() { return refusedSteps; },
     // The last reply from Orion in the most recent run.
     get finalReply() {
-      const last = [...transcript].reverse().find((entry) => isReplyRole(entry.role) && entry.text.trim());
+      const last = transcript.findLast((entry) => isReplyRole(entry.role) && entry.text.trim());
       return last?.text.trim() ?? "";
     },
     get errors() { return transcript.filter((entry) => /ERROR/.test(entry.role)).map((entry) => entry.text); },

@@ -330,7 +330,7 @@ export function installScheduledJobFence() {
 }
 
 function parseJobResult(stdout) {
-  const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
+  const line = stdout.split("\n").findLast((entry) => entry.startsWith(RESULT_MARKER));
   try { return line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null; } catch { return null; }
 }
 

@@ -348,28 +348,19 @@ export function createFeatureStates(agentId, { ui } = {}) {
   return states;
 }
 
-export async function disposeFeatureStates(states = {}) {
-  await Promise.allSettled(FEATURES.map((feature) =>
-    Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
+// Start each hook independently. A synchronous failure in one feature must
+// not prevent the others from releasing their resources.
+function runStateHooks(hook, states = {}) {
+  return Promise.allSettled(FEATURES.map(feature =>
+    Promise.resolve().then(() => feature[hook]?.(states[feature.name]))));
 }
 
-// Resolves once every feature's background work for these states has ended.
-export async function settleFeatureStates(states = {}) {
-  await Promise.allSettled(FEATURES.map((feature) =>
-    Promise.resolve().then(() => feature.settle?.(states[feature.name]))));
-}
+export async function disposeFeatureStates(states) { await runStateHooks("disposeState", states); }
+export async function settleFeatureStates(states) { await runStateHooks("settle", states); }
+export async function resetFeatureStates(states) { await runStateHooks("resetState", states); }
 
-export async function resetFeatureStates(states = {}) {
-  await Promise.allSettled(FEATURES.map((feature) =>
-    Promise.resolve().then(() => feature.resetState?.(states[feature.name]))));
-}
-
-// Tells every feature that the chat's working folder changed. Not awaited by
-// callers: a feature's cleanup must not delay or fail the change.
-export function notifyWorkspaceChanged(states = {}) {
-  return Promise.allSettled(FEATURES.map((feature) =>
-    Promise.resolve().then(() => feature.workspaceChanged?.(states[feature.name]))));
-}
+// Changing a bot's folder need not wait for the previous workspace's cleanup.
+export function notifyWorkspaceChanged(states) { return runStateHooks("workspaceChanged", states); }
 
 // Tells every feature that a saved conversation is back on screen. A
 // feature's failure never affects the resume.

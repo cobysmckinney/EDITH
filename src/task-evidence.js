@@ -519,7 +519,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
           if (target && observedRevision) {
             // A current value can attest only the latest eligible write to a target.
             // It cannot prove that earlier writes ever took effect.
-            const action = [...actions].reverse().find(item => item.target === target && !wroteNothing(item));
+            const action = actions.findLast(item => item.target === target && !wroteNothing(item));
             if (action?.state === 'submitted' && action.expectedRevision === observedRevision) {
               action.state = 'verified';
               action.verification = { observation, predicate: 'revision_equal' };
