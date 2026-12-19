@@ -3,7 +3,8 @@
 // its handler and checks at startup that the two lists agree.
 import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
-import { DOCS_DIR, SKILLS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { DOCS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
@@ -253,7 +254,7 @@ export function installCommands(ctx) {
   async function skillsCommand(argument, { raw, offered }) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
-    if (arg === "path") return display("Skills Path", `Built-in skills ship with Orion. User skills: ${SKILLS_DIR}`);
+    if (arg === "path") return display("Skills Path", `Built-in skills ship with Orion. User skills: ${botKnowledge().skills}`);
     if (/^run\s/.test(arg)) return runSkillCommand(argument, offered);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
@@ -269,7 +270,7 @@ export function installCommands(ctx) {
       return display("Skills", `Skill not found: ${argument}. Available: ${ctx.userSkills.map(s => s.name).join(", ")}`);
     }
     const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : s.learned ? `  [${s.learned.origin} v${s.learned.version}]` : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
-    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}${skipped}`);
+    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${botKnowledge().skills}${skipped}`);
   }
 
   async function agentsCommandReportingErrors(argument) {

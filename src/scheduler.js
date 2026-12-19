@@ -1097,7 +1097,7 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   const started = new Date().toISOString();
   const ui = createHeadlessUI();
   // Nobody is at the computer during a run: it never gets the clipboard.
-  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, excludeTools: CLIPBOARD_TOOL_NAMES });
+  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, scheduledBot: ownerOf(job), excludeTools: CLIPBOARD_TOOL_NAMES });
   let sessionId = null;
   let evidence = 'unavailable';
   let coverage = null;

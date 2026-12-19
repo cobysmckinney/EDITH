@@ -9,7 +9,7 @@ import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, s
 import { unreadableSessionsText } from "../unreadable-sessions.js";
 import { notifyConversationRestored, runFeatureAction } from "../features/index.js";
 import {
-  CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
 import { TOOL_DEFINITIONS } from "../tool-definitions.js";
@@ -26,6 +26,7 @@ import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
 import { updateBot } from "../bots.js";
 import { ownerOf } from "../bot-tasks.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "../machine-policy.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
@@ -452,7 +453,7 @@ export function installCommandHandlers(ctx) {
     const description = spaceIndex === -1 ? "" : trimmed.slice(spaceIndex + 1).trim();
 
     if (ui.viewMode === "splash") ui.enterConversation();
-    const skillPath = join(SKILLS_DIR, `${name}.md`);
+    const skillPath = join(botKnowledge().skills, `${name}.md`);
 
     const seedMessage =
       `I want to teach Orion a new reusable skill named "${name}", to be saved at ${skillPath}.` +

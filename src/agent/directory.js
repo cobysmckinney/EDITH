@@ -3,7 +3,8 @@
 // (src/workspace.js). null means that default. Only the user sets it; it is
 // saved with the conversation and kept across /new.
 import { checkDirectory, normalizeDirectory, isExistingDirectory, runInWorkspace } from "../workspace.js";
-import { notifyWorkspaceChanged } from "../features/index.js";
+import { notifyWorkspaceChanged, runFeatureAction } from "../features/index.js";
+import { withBotKnowledge } from "../bot-knowledge.js";
 import { TASK_BUSY } from "../message-input.js";
 
 function changeNote(directory, previous) {
@@ -18,8 +19,12 @@ function changeNote(directory, previous) {
 export function installDirectory(ctx) {
   const { ui } = ctx;
 
-  // Runs agent work with this chat's folder as its workspace.
-  const inWorkspace = (run) => runInWorkspace(ctx.workspace, run);
+  // Capture the owner once per operation. A scheduled task has its own
+  // job id, but learns alongside the other tasks and chat of its bot.
+  function inWorkspace(run) {
+    const id = ctx.dependencies.scheduledBot ?? runFeatureAction(ctx.featureStates, "currentBotId") ?? null;
+    return withBotKnowledge(id, () => runInWorkspace(ctx.workspace, run));
+  }
 
   // Shells that started in the old folder end, so the next command starts in
   // the new one; guidance is re-read from the new folder.

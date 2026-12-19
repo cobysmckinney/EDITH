@@ -12,6 +12,7 @@ import { describeContextBudget } from "../context-window.js";
 import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { featureContextCategories, featureTurnNotes, featureObservationKey } from "../features/index.js";
 import { stubStaleObservations } from "../stale-observations.js";
 import { imageMessagePath } from "../agent-tools.js";
@@ -44,8 +45,9 @@ export function installRequestBuilder(ctx) {
   // different history array) or a compaction (applyCompaction clears it).
   // Memories saved meanwhile are listed at the end of the request instead.
   function conversationMemory() {
-    if (ctx.memorySnapshot?.conversation !== ctx.conversation) {
-      ctx.memorySnapshot = { conversation: ctx.conversation, ...memorySnapshot() };
+    const botId = botKnowledge().id;
+    if (ctx.memorySnapshot?.conversation !== ctx.conversation || ctx.memorySnapshot?.botId !== botId) {
+      ctx.memorySnapshot = { conversation: ctx.conversation, botId, ...memorySnapshot() };
     }
     return { index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot) };
   }
