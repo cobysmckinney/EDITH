@@ -11,7 +11,10 @@ export default [
   method('ready', 'ready'),
   method('forceQuit', 'force-quit'),
   method('debug', 'debug'),
-  method('openFolder', 'open-folder', { params: [arg('name')] }),
+  method('openFolder', 'open-folder', {
+    params: [arg('name', v.string()), arg('botId', v.nullOr(v.string({ pattern: 'BOT_ID' })), { default: null })],
+    invalid: 'Invalid folder.',
+  }),
   // A link from a reply: opened in the system browser (http, https, mailto).
   method('openExternal', 'open-external', {
     params: [arg('url', v.string({ max: 2048 }))],

@@ -34,11 +34,11 @@ test("a refused call shows only Orion's own sentence, without Electron's IPC wra
     if (channel === "orion:sessions") throw new Error("Error invoking remote method 'orion:sessions': Error: History could not be read.");
     throw new Error("Plain refusal.");
   });
-  await assert.rejects(api.learning.edit("x", "", 1), (error) => error.message === "Not saved: it is empty.");
+  await assert.rejects(api.learning.edit(null, "x", "", 1), (error) => error.message === "Not saved: it is empty.");
   await assert.rejects(api.sessions(), (error) => error.message === "History could not be read.");
   await assert.rejects(api.diagnostics(), (error) => error.message === "Plain refusal.");
   // The preload's own refusals are unchanged.
-  await assert.rejects(api.learning.edit(1, "", 1), /Invalid skill edit\./);
+  await assert.rejects(api.learning.edit(null, 1, "", 1), /Invalid skill edit\./);
 });
 
 const STACK = [

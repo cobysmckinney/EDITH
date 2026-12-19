@@ -2,72 +2,76 @@
 import { arg, method, methodsFor, v } from './declare.js';
 
 const learning = methodsFor('learning');
+// Explicit null for the main Orion bot. An omitted owner is a stale or
+// incomplete request and must never save a different bot's knowledge.
+const bot = arg('botId', v.nullOr(v.string({ pattern: 'BOT_ID' })), { message: 'Invalid bot.' });
 
 export default [
-  method('memories', 'memories'),
-  method('saveMemory', 'memory-save', { params: [arg('fields', v.plainObject())], invalid: 'Invalid memory.' }),
+  method('memories', 'memories', { params: [bot] }),
+  method('saveMemory', 'memory-save', { params: [bot, arg('fields', v.plainObject())], invalid: 'Invalid memory.' }),
   method('deleteMemory', 'memory-delete', {
-    params: [arg('name', v.string({ min: 1, max: 64 })), arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],
+    params: [bot, arg('name', v.string({ min: 1, max: 64 })), arg('revision', v.string({ min: 64, max: 64 }), { optional: true })],
     invalid: 'Invalid memory.',
   }),
   // Undo on a "saved a memory" notice; version is the notice's.
   method('undoMemory', 'memory-undo', {
-    params: [arg('name', v.string()), arg('version', v.integer())],
+    params: [bot, arg('name', v.string()), arg('version', v.integer())],
     invalid: 'Invalid memory.',
   }),
-  method('skills', 'skills'),
+  method('skills', 'skills', { params: [bot] }),
   learning('view', 'learning', {
+    params: [bot],
     returns: '`{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }`',
     notes: '`mode`: `auto`, `suggest` or `off` (`LEARNING` in `{dataDir}/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: \'memory\', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `{dataDir}/skills` that did not load (too long, a malformed metadata block, unreadable): the file\'s name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet.',
   }),
   learning('history', 'learning-history', {
-    params: [arg('name', v.string())],
+    params: [bot, arg('name', v.string())],
     invalid: 'Invalid skill.',
     returns: '`[{ version, current, updated, text, diff }]`',
     notes: 'Newest first; `diff` is plain text against the version it replaced.',
   }),
   learning('undo', 'learning-undo', {
-    params: [arg('name', v.string()), arg('version', v.nullOr(v.integer()), { default: null })],
+    params: [bot, arg('name', v.string()), arg('version', v.nullOr(v.integer()), { default: null })],
     invalid: 'Invalid skill.',
     returns: '`{ action, name, version }`',
     notes: 'Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`.',
-    signature: 'undo(name, version?)',
+    signature: 'undo(botId, name, version?)',
   }),
   learning('restore', 'learning-restore', {
-    params: [arg('name', v.string()), arg('version', v.integer())],
+    params: [bot, arg('name', v.string()), arg('version', v.integer())],
     invalid: 'Invalid version.',
     returns: '`{ action, name, version }`',
     notes: 'An earlier version\'s text becomes a new version. Version numbers are never reused and no history file is written over.',
   }),
   learning('archive', 'learning-archive', {
-    params: [arg('name', v.string())],
+    params: [bot, arg('name', v.string())],
     invalid: 'Invalid skill.',
     returns: '`{ action, name }`',
     notes: 'Moves to or from `{dataDir}/skills/.archive`; never deletes. `unarchive` takes a `name` from the view\'s `archived` list: the skill\'s name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`).',
   }),
   learning('unarchive', 'learning-unarchive', {
-    params: [arg('name', v.string())],
+    params: [bot, arg('name', v.string())],
     invalid: 'Invalid skill.',
     joinPrevious: true,
   }),
   // text: a suggested skill as the user edited it before approving.
   learning('decide', 'learning-suggestion', {
-    params: [arg('suggestionId', v.string()), arg('decision', v.oneOf('approve', 'reject')), arg('text', v.nullOr(v.string()), { default: null })],
+    params: [bot, arg('suggestionId', v.string()), arg('decision', v.oneOf('approve', 'reject')), arg('text', v.nullOr(v.string()), { default: null })],
     invalid: 'Invalid suggestion.',
     rules: [['nullUnless', 'text', 'decision', 'approve']],
     returns: 'view',
     notes: '`decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it.',
-    signature: 'decide(suggestionId, decision, text?)',
+    signature: 'decide(botId, suggestionId, decision, text?)',
   }),
   // A personal skill's Markdown for the editor, and saving an edit of it as a new version.
   learning('source', 'learning-source', {
-    params: [arg('name', v.string())],
+    params: [bot, arg('name', v.string())],
     invalid: 'Invalid skill.',
     returns: '`{ name, version, text }`',
     notes: 'A personal skill\'s Markdown for the editor, without the learning front matter. Rejects for built-in skills.',
   }),
   learning('edit', 'learning-edit', {
-    params: [arg('name', v.string()), arg('text', v.string()), arg('version', v.integer())],
+    params: [bot, arg('name', v.string()), arg('text', v.string()), arg('version', v.integer())],
     invalid: 'Invalid skill edit.',
     returns: '`{ action, name, version, previousVersion }`',
     notes: 'Saves the edited Markdown as the skill\'s next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',

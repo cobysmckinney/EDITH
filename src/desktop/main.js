@@ -908,10 +908,10 @@ function installDataHandlers() {
     return path;
   });
   // Only Orion's own folders can be opened, by name.
-  const openFolder = async name => {
-    if (!Object.hasOwn(data.FOLDERS, name)) throw new Error('Unknown folder.');
-    mkdirSync(data.FOLDERS[name], { recursive: true, mode: 0o700 });
-    const problem = await shell.openPath(data.FOLDERS[name]);
+  const openFolder = async (name, botId = null) => {
+    const folder = data.desktopFolder(name, botId);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const problem = await shell.openPath(folder);
     if (problem) throw new Error(problem);
     return true;
   };
@@ -944,12 +944,10 @@ function installDataHandlers() {
     return backgroundStatus({ fresh: true });
   });
   handle('usage-report', period => data.usageReportView(period));
-  // A memory's "learned in" conversation is one History can open: not a bot's.
-  const openableSessions = () => bots.withoutBotSessions(listSessions());
-  handle('memories', () => data.memoriesView(openableSessions()));
-  handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
-  handle('memory-delete', (name, revision) => data.deleteMemoryFromDesktop(name, openableSessions(), revision));
-  handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
+  handle('memories', data.forBot(data.memoriesView));
+  handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
+  handle('memory-delete', data.forBot((name, revision) => data.deleteMemoryFromDesktop(name, undefined, revision)));
+  handle('memory-undo', data.forBot(data.undoLearnedMemoryFromDesktop));
   handle('schedule', () => withBackground(data.scheduleView()));
   handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
   handle('schedule-action', async (id, action, payload = null) => {
@@ -978,17 +976,17 @@ function installDataHandlers() {
   });
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
-  handle('skills', () => data.skillsView());
+  handle('skills', data.forBot(data.skillsView));
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
-  handle('learning', () => learning.learningView());
-  handle('learning-history', name => learning.historyView(name));
-  handle('learning-undo', (name, version = null) => learning.undoFromDesktop(name, version));
-  handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
-  handle('learning-archive', name => learning.archiveFromDesktop(name));
-  handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
-  handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
-  handle('learning-source', name => learning.sourceFromDesktop(name));
-  handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
+  handle('learning', data.forBot(learning.learningView));
+  handle('learning-history', data.forBot(learning.historyView));
+  handle('learning-undo', data.forBot(learning.undoFromDesktop));
+  handle('learning-restore', data.forBot(learning.restoreVersionFromDesktop));
+  handle('learning-archive', data.forBot(learning.archiveFromDesktop));
+  handle('learning-unarchive', data.forBot(learning.unarchiveFromDesktop));
+  handle('learning-suggestion', data.forBot(learning.suggestionFromDesktop));
+  handle('learning-source', data.forBot(learning.sourceFromDesktop));
+  handle('learning-edit', data.forBot(learning.editFromDesktop));
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));

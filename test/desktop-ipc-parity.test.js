@@ -137,7 +137,11 @@ test("main checks every call with the same table before its handler runs", () =>
   assert.throws(check("chats:settle", "chat-x"), /^Error: Invalid chat\.$/);
   assert.throws(check("browser:navigate", "t1", 5), /Invalid address\./);
   assert.throws(check("artifacts:show", "chat-x", "x1"), /Invalid artifact\./);
-  assert.throws(check("learning-suggestion", "s1", "reject", "edited"), /Invalid suggestion\./);
+  assert.throws(check("learning-suggestion", null, "s1", "reject", "edited"), /Invalid suggestion\./);
+  for (const channel of ["memories", "skills", "learning", "memory-save", "memory-delete", "memory-undo", "learning-edit", "learning-source"]) {
+    assert.throws(check(channel), /Invalid bot\./);
+    assert.throws(check(channel, "../other"), /Invalid bot\./);
+  }
 });
 
 test("browser calls reject malformed arguments in main even if the caller skipped the preload", () => {
@@ -172,7 +176,8 @@ test("checks fill defaults, send copies and leave out an optional argument not g
   assert.deepEqual(check("overview", "x".repeat(41)), [null]);
   assert.deepEqual(check("use-model", "openai", "gpt"), ["openai", "gpt"]);
   assert.deepEqual(check("use-model", "openai", "gpt", "chat-0123456789ab"), ["openai", "gpt", "chat-0123456789ab"]);
-  assert.deepEqual(check("learning-suggestion", "s1", "approve", "edited"), ["s1", "approve", "edited"]);
+  assert.deepEqual(check("learning-suggestion", "ab112233", "s1", "approve", "edited"), ["ab112233", "s1", "approve", "edited"]);
+  assert.deepEqual(check("memories", null), [null]);
 });
 
 test("every window.orion method is described in PROTOCOL.md", () => {

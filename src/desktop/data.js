@@ -7,6 +7,8 @@ import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
 import { ownerOf, isBotId } from '../bot-tasks.js';
+import { botKnowledge, withBotKnowledge } from '../bot-knowledge.js';
+import { recallFilter } from '../learning/recall.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
@@ -28,37 +30,62 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy, SCHEDULE_BLOCKED } from '../machine-policy.js';
 import { featureJobKind } from '../features/index.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, TOOLS_DIR, DOWNLOADS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, TOOLS_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { DATA_DIR_LABEL } from '../data-dir.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
 // A string no longer than limit: the check of every text field a page sends.
 export const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
+export const FOLDERS = { debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
   // Documents web_fetch saved, and full outputs of long commands.
   downloads: DOWNLOADS_DIR, outputs: OUTPUT_DIR,
 };
 
-// The conversation a memory was learned in: its newest saved record (the one
-// History lists and resumes) and title, or sessionId null when it is no
-// longer saved. sessions: listSessions() metadata, newest first.
+// Never choose the library from the active chat. The user can change
+// chats, or another window can remove the bot, while an editor is open.
+export function forBot(action) {
+  return (botId, ...args) => {
+    if (botId !== null && (!isBotId(botId) || !isBotJob(findJob(botId)))) throw new Error('That bot is unavailable.');
+    return withBotKnowledge(botId, () => action(...args));
+  };
+}
+
+export function desktopFolder(name, botId = null) {
+  if (name === 'skills' || name === 'memory') return forBot(() => botKnowledge()[name])(botId);
+  if (botId !== null || !Object.hasOwn(FOLDERS, name)) throw new Error('Unknown folder.');
+  return FOLDERS[name];
+}
+
+// The newest saved record of each conversation owned by this bot.
+function memorySources(sessions) {
+  const allowed = recallFilter();
+  const sources = new Map();
+  for (const entry of sessions) {
+    const id = entry.conversationId || entry.id;
+    if (!sources.has(id) && allowed(entry)) sources.set(id, entry);
+  }
+  return sources;
+}
+
 function learnedFromView(id, sessions) {
   if (!id) return null;
-  const session = sessions.find(entry => (entry.conversationId || entry.id) === id);
+  const session = sessions.get(id);
   return { sessionId: session?.id ?? null, title: session ? String(session.title ?? '').slice(0, 120) : '' };
 }
 
 // Each memory with where it came from: who stated it (provenance), where it
 // applies (project, application), whether a newer memory replaced it, and the
-// conversation it was learned in. sessions: the saved conversations the user
-// can open (History's list); main leaves out those that belong to a bot.
-export function memoriesView(sessions = listSessions()) {
-  return listMemories().map(memory => ({
+// conversation it was learned in. Skip scanning sessions when there is
+// no learned memory to attribute.
+export function memoriesView(sessions) {
+  const records = listMemories();
+  const sources = records.some(memory => memory.learned_from) ? memorySources(sessions ?? listSessions()) : null;
+  return records.map(memory => ({
     name: memory.name, description: memory.description, type: memory.type, updated: memory.updated, content: memory.content,
     provenance: memory.provenance, project: memory.project ?? null, application: memory.application ?? null,
     observedAt: memory.observed_at ?? null, status: memory.status, replaces: memory.replaces ?? null, replacedBy: memory.replaced_by ?? null,
-    learnedFrom: learnedFromView(memory.learned_from, sessions), revision: memoryRevision(memory),
+    learnedFrom: learnedFromView(memory.learned_from, sources), revision: memoryRevision(memory),
   })).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
