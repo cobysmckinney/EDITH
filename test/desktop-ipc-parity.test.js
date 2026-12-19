@@ -156,6 +156,12 @@ test("browser calls reject malformed arguments in main even if the caller skippe
   ]) assert.throws(() => check(name, ...args), /Invalid/, name);
 });
 
+test("the desktop bridge exposes no script library or recorded change methods", () => {
+  for (const channel of ["script", "scripts", "script-import", "script-export", "script-delete", "script-restore", "script-import-choose", "change", "changes", "change-folder"]) {
+    assert.throws(() => methodForChannel(channel), /No IPC declaration/, channel);
+  }
+});
+
 test("checks fill defaults, send copies and leave out an optional argument not given", () => {
   const check = (channel, ...args) => contract.checkArguments(methodForChannel(channel), args);
   assert.deepEqual(check("chats:settle", "chat-0123456789ab"), ["chat-0123456789ab", true]);
@@ -166,8 +172,6 @@ test("checks fill defaults, send copies and leave out an optional argument not g
   assert.deepEqual(check("overview", "x".repeat(41)), [null]);
   assert.deepEqual(check("use-model", "openai", "gpt"), ["openai", "gpt"]);
   assert.deepEqual(check("use-model", "openai", "gpt", "chat-0123456789ab"), ["openai", "gpt", "chat-0123456789ab"]);
-  assert.deepEqual(check("script-import", "0".repeat(32), { name: "a", description: "", overwrite: 1, path: "C:/x" }),
-    ["0".repeat(32), { name: "a", description: "", overwrite: false }]);
   assert.deepEqual(check("learning-suggestion", "s1", "approve", "edited"), ["s1", "approve", "edited"]);
 });
 

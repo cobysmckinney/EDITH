@@ -11,7 +11,6 @@ import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
-import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
@@ -151,20 +150,6 @@ function handle(name, handler) {
     }
     return handler(...checkArguments(method, args));
   });
-}
-
-// The Scripts page's data module, imported only where the Windows admin
-// pack (and its script library) is available.
-function scriptsData() {
-  if (!windowsAdminAvailable()) return Promise.reject(new Error('The script library is not available on this platform.'));
-  return import('./scripts-data.js');
-}
-
-// The Changes page's data module (recorded changes), imported only where the
-// Windows admin pack is available. It only reads records.
-function changesData() {
-  if (!windowsAdminAvailable()) return Promise.reject(new Error('Recorded changes are not available on this platform.'));
-  return import('./changes-data.js');
 }
 
 // Sends to the renderer only while the window and its contents are alive.
@@ -1004,41 +989,6 @@ function installDataHandlers() {
   handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
   handle('learning-source', name => learning.sourceFromDesktop(name));
   handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
-  // Script library (Windows admin pack): loaded on first use, refused elsewhere.
-  handle('scripts', async () => (await scriptsData()).scriptsView());
-  handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
-  handle('script-delete', async name => (await scriptsData()).deleteScriptFromDesktop(name));
-  // The export path comes from a save dialog shown here, never from the renderer.
-  handle('script-export', async name => {
-    const scripts = await scriptsData();
-    const detail = scripts.scriptView(name);
-    const { canceled, filePath } = await dialog.showSaveDialog(window, {
-      title: `Export ${detail.name}`, defaultPath: `${detail.name}.ps1`,
-      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
-    });
-    return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
-  });
-  // Import: the file is chosen in an open dialog shown here. The renderer gets
-  // what the file holds and a one-time token; it never supplies a path.
-  handle('script-import-choose', async () => {
-    const scripts = await scriptsData();
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      title: 'Import a PowerShell script', buttonLabel: 'Review', properties: ['openFile'],
-      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
-    });
-    return canceled || !filePaths[0] ? null : scripts.previewScriptImport(filePaths[0]);
-  });
-  handle('script-import', async (token, fields) => (await scriptsData()).importScriptFromDesktop(token, fields));
-  handle('script-restore', async (name, version) => (await scriptsData()).restoreScriptFromDesktop(name, version));
-  // Recorded changes (Windows admin pack): read-only, refused elsewhere.
-  handle('changes', async () => (await changesData()).changesView());
-  handle('change', async id => (await changesData()).changeView(id));
-  // One record's folder; the path comes from the validated id, never the renderer.
-  handle('change-folder', async id => {
-    const problem = await shell.openPath((await changesData()).changeFolder(id));
-    if (problem) throw new Error(problem);
-    return true;
-  });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));

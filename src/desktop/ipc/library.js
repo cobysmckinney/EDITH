@@ -1,11 +1,7 @@
-// What Orion keeps and learns: memories, skills and the learning loop,
-// the script library and recorded changes. Names and ids are re-validated
-// in main.
+// Memories, skills and the learning loop. Main revalidates names and ids.
 import { arg, method, methodsFor, v } from './declare.js';
 
 const learning = methodsFor('learning');
-const scripts = methodsFor('scripts', '');
-const changes = methodsFor('changes', '');
 
 export default [
   method('memories', 'memories'),
@@ -75,64 +71,5 @@ export default [
     invalid: 'Invalid skill edit.',
     returns: '`{ action, name, version, previousVersion }`',
     notes: 'Saves the edited Markdown as the skill\'s next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion\'s settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files.',
-  }),
-  // Script library: list, show (with diff), delete, export (main shows the save dialog).
-  scripts('scripts', 'scripts', {
-    returns: '`{ scripts, total, folder }`',
-    notes: 'Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests.',
-  }),
-  scripts('script', 'script', {
-    params: [arg('name', v.string({ pattern: 'SCRIPT_NAME' })), arg('version', v.integer({ safe: false }), { optional: true })],
-    invalid: 'Invalid script.',
-    returns: 'script detail',
-    notes: 'Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer.',
-  }),
-  scripts('deleteScript', 'script-delete', {
-    params: [arg('name', v.string({ pattern: 'SCRIPT_NAME' }))],
-    invalid: 'Invalid script.',
-    returns: '`scripts()` result',
-    notes: 'Moves the script to `{dataDir}/scripts/.archive`.',
-  }),
-  scripts('exportScript', 'script-export', {
-    params: [arg('name', v.string({ pattern: 'SCRIPT_NAME' }))],
-    invalid: 'Invalid script.',
-    returns: '`{ path, ... }` or `null`',
-    notes: 'The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path.',
-  }),
-  // Import: main shows the open dialog and keeps the path; the form sends back the token it was
-  // given.
-  scripts('chooseScriptImport', 'script-import-choose', {
-    returns: 'import preview or `null`',
-    notes: 'The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Orion may not import (its own files, not UTF-8/UTF-16 text, too large) rejects.',
-  }),
-  scripts('importScript', 'script-import', {
-    params: [arg('token', v.string({ pattern: 'IMPORT_TOKEN' })), arg('fields', v.scriptImport(), { default: {}, shape: ['scriptImport'] })],
-    invalid: 'Invalid import.',
-    returns: '`script_save` result',
-    notes: 'Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved.',
-    signature: 'importScript(token, { name, description, overwrite })',
-  }),
-  scripts('restoreScript', 'script-restore', {
-    params: [arg('name', v.string({ pattern: 'SCRIPT_NAME' })), arg('version', v.integer({ safe: false, min: 1 }))],
-    invalid: 'Invalid script.',
-    returns: 'script detail',
-    notes: 'Saves stored version `version` (earlier than the current one) as the next version; nothing is removed.',
-  }),
-  // Recorded changes: list and show only. Verify and roll back are chat requests.
-  changes('changes', 'changes', {
-    returns: '`{ changes, total, folder }`',
-    notes: 'Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin.',
-  }),
-  changes('change', 'change', {
-    params: [arg('id', v.string({ pattern: 'CHANGE_ID' }))],
-    invalid: 'Invalid change.',
-    returns: 'change detail',
-    notes: 'Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback.',
-  }),
-  changes('openChangeFolder', 'change-folder', {
-    params: [arg('id', v.string({ pattern: 'CHANGE_ID' }))],
-    invalid: 'Invalid change.',
-    returns: '`true`',
-    notes: 'Opens that record\'s folder.',
   }),
 ];

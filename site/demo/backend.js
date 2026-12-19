@@ -462,9 +462,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 }
 
 // Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
-// and what needs the desktop app (its browser, artifacts, folders, dictation,
-// the Windows script library). Every method of window.orion is either
-// answered above or listed here: test/desktop-ipc-parity.test.js fails on
+// and what needs the desktop app (its browser, artifacts, folders and dictation).
+// Every window.orion method is answered above or listed here.
+// test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([
   'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
@@ -476,8 +476,7 @@ export const DEMO_REFUSES = Object.freeze([
   'addPermission', 'removePermission', 'movePermission', 'subagents.save', 'subagents.create', 'subagents.remove',
   'saveMemory', 'deleteMemory', 'undoMemory',
   ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
-  'scripts', 'script', 'deleteScript', 'exportScript', 'chooseScriptImport', 'importScript', 'restoreScript',
-  'changes', 'change', 'openChangeFolder', 'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
+  'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
   ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
   ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),
   ...['download', 'cancel', 'remove', 'prepare', 'transcribe'].map(name => `dictation.${name}`),

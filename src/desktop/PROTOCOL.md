@@ -254,8 +254,8 @@ the process-wide default. `orion.chats.routing(chatId)` and
 its context-window numbers.
 
 `openFolder(name)` opens one of Orion's own folders by name: `skills`,
-`memory`, `debug`, `logs`, `attachments`, `runs`, `scripts`, `subagents`,
-`tools`, `changes` (only with the Windows admin pack), `downloads` (documents
+`memory`, `debug`, `logs`, `attachments`, `runs`, `subagents`,
+`tools`, `downloads` (documents
 `web_fetch` saved) and `outputs` (full outputs of long commands).
 
 `help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
@@ -536,49 +536,6 @@ Settings, Subagents. Overrides live in `~/.orion/subagents/settings.json`
 <!-- END GENERATED ipc -->
 
 `openFolder('subagents')` opens the personal subagents folder.
-
-### Script library (`window.orion`)
-
-Saved PowerShell scripts in `~/.orion/scripts` (see `src/scripts.js`). Names
-match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
-before it reaches the main process, which validates again. The renderer never
-runs a script: "Ask Orion to run" only prefills the composer with a
-`script_run` request, which then goes through the normal approval.
-
-<!-- BEGIN GENERATED ipc scripts: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
-| `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
-| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.orion/scripts/.archive`. |
-| `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
-| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Orion may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
-| `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
-| `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
-<!-- END GENERATED ipc -->
-
-`openFolder('scripts')` opens the library folder.
-
-### Recorded changes (`window.orion`)
-
-The Changes page: Orion's recorded system changes in `~/.orion/changes`
-(see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
-process imports only where the Windows admin pack is available; elsewhere the
-page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
-preload rejects anything else and the main process validates again. The page
-only reads: "Ask Orion to roll back" and "Ask Orion to verify" prefill the
-composer with a `change_rollback` / `change_verify` request, and
-`change_rollback` always asks the user before it changes anything.
-
-<!-- BEGIN GENERATED ipc changes: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `changes()` | `{ changes, total, folder }` | Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin. |
-| `change(id)` | change detail | Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback. |
-| `openChangeFolder(id)` | `true` | Opens that record's folder. |
-<!-- END GENERATED ipc -->
-
-`openFolder('changes')` opens the folder of all records (Windows only).
 
 ### Updates (`window.orion.updates`)
 
