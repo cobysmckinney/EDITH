@@ -2,22 +2,14 @@
 // is defined once, readers take their defaults and ranges from it, a
 // misspelt key is reported once with the likely intended key, and /config
 // shows and changes settings.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-settings-registry-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("settings-registry");
 delete process.env.EDITH_KEEP_AWAKE;
 
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -33,15 +25,8 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => config());
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 function sourceFiles(directory) {

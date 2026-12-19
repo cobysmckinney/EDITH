@@ -2,21 +2,13 @@
 // browser / graph_request calls (src/features/batch-ledger.js). Runs the real
 // agent with a scripted model; the browser exists only in the desktop app,
 // so its links are checked through the same feature hooks the dispatcher calls.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-batch-ledger-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("batch-ledger");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -26,14 +18,7 @@ const { accountBatch, validateBatch, createBatch } = await import("../src/featur
 const ledgerFeature = (await import("../src/features/batch-ledger.js")).default;
 const { pathHasSymlink } = await import("../src/features/batch-ledger.js");
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi() {
   const events = [];

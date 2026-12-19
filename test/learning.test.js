@@ -1,19 +1,11 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
-const fixture = mkdtempSync(join(tmpdir(), "edith-learning-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture, workspace } = agentFixture("learning");
 
 const { CONFIG_PATH, CONFIG_DIR, SKILLS_DIR, SESSION_DIR } = await import("../src/constants.js");
 const { redactText, containsSecret } = await import("../src/learning/redact.js");
@@ -41,19 +33,12 @@ const { skillBadge, skillStatsText } = await import("../src/desktop/renderer/lea
 const { desktopSettingsChanges } = await import("../src/desktop/settings.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 function resetLearningState() {
   for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index"), SESSION_DIR, join(CONFIG_DIR, "memory")]) rmSync(dir, { recursive: true, force: true });
   mkdirSync(SKILLS_DIR, { recursive: true });
 }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; resetLearningState(); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const learningConfig = { minToolCalls: 5, scheduled: false };
 const call = (name, failed = false, args = {}) => ({ name, args, failed, error: failed ? "boom" : "" });

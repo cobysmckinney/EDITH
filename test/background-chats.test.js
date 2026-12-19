@@ -2,21 +2,12 @@
 // an update), and a newer window that shows them and opens each one when it
 // is done. Two chat managers stand in for the two processes: real agents,
 // mock model clients, separate background registries.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-background-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture } = agentFixture("background");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -24,12 +15,6 @@ const { createChatManager, createChatListStore, BACKGROUND_PHASE } = await impor
 const { createBackgroundRegistry } = await import("../src/desktop/background.js");
 mkdirSync(CONFIG_DIR);
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
@@ -300,3 +285,4 @@ function readFileSyncSafe(path) {
   return readFileSyncImpl(path, "utf8");
 }
 import { readFileSync as readFileSyncImpl } from "node:fs";
+import { agentFixture } from "./helpers/fixture-home.js";

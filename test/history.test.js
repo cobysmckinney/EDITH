@@ -2,20 +2,12 @@
 // one through the desktop's IPC handlers, the renderer's grouping and row
 // details, and the launch timings of the desktop (#261). No Electron: the
 // handlers run against an isolated home and a stand-in chat manager.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync, readFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-history-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+const { workspace } = fixtureHome("history", { workspace: true });
 const { SESSION_DIR } = await import("../src/constants.js");
 const sessions = await import("../src/sessions.js");
 const { searchConversations } = await import("../src/learning/session-index.js");
@@ -23,12 +15,6 @@ const { installHistoryHandlers, validSearchQuery } = await import("../src/deskto
 const { createLaunchTimings, launchOrigin, LAUNCHED_AT_ENV } = await import("../src/desktop/launch-timings.js");
 const view = await import("../src/desktop/renderer/history-view.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 beforeEach(() => rmSync(SESSION_DIR, { recursive: true, force: true }));
 
 const conversation = (text, reply = "Done.", extra = {}) => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }], workspace, ...extra });

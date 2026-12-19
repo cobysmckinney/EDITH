@@ -1,19 +1,11 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture } from "./helpers/fixture-home.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
-const fixture = mkdtempSync(join(tmpdir(), "edith-skill-corrections-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("skill-corrections");
 
 const { CONFIG_PATH, CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.js");
 const { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS, bodyDescription, changedLines, lineDiff, renderSkillBody } = await import("../src/learning/skill-file.js");
@@ -42,12 +34,6 @@ beforeEach(() => {
   writeFileSync(CONFIG_PATH, baseConfig);
   for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning")]) rmSync(dir, { recursive: true, force: true });
   mkdirSync(SKILLS_DIR, { recursive: true });
-});
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 const skill = (fields = {}) => ({ name: "send-invoice", description: "Export the monthly invoice and send it to accounting.",

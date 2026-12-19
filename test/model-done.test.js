@@ -3,21 +3,13 @@
 // when it is pinned, a bot's, waiting, working or unread
 // (src/desktop/chats/model-done.js, src/desktop/chats.js). Real agents and
 // the real chat manager, with a scripted model.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-model-done-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture } = agentFixture("model-done");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -27,14 +19,7 @@ const { preferencesView, checkPreferenceChanges } = await import("../src/desktop
 const { rowPlace } = await import("../src/desktop/renderer/history-view.js");
 const { createStore, receiveEvents, undoShowsChat } = await import("../src/desktop/renderer/chat-store.js");
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 let serial = 0;
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");

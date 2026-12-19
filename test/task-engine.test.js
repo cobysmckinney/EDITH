@@ -3,21 +3,13 @@
 // conversation's own limits as a compaction trigger, follow-ups for a task
 // that continued by itself, unattended approval refusals, and the feature
 // flag that keeps a tool out of the task record.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-task-engine-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("task-engine");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -28,15 +20,8 @@ const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { createChatManager } = await import("../src/desktop/chats.js");
 const { FEATURE_UNRECORDED_TOOLS, unrecordedTools } = await import("../src/features/index.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi(extra = {}) {
   const events = [];

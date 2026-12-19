@@ -3,22 +3,13 @@
 // the session rules main.js's handlers call (resumeInto,
 // deleteConversation) and the provider rules (providers-controller.js).
 // No Electron: fakes, or real agents with mock model replies in an isolated home.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { removeTreeSync } from "../src/core/remove-tree.js";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-chats-split-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture } = agentFixture("chats-split");
 const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR } = await import("../src/constants.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
@@ -31,12 +22,6 @@ const { createChatListStore, validSelection } = await import("../src/desktop/cha
 const { createBotReports } = await import("../src/desktop/chats/bot-reports.js");
 const { createBackgroundHandoff, BACKGROUND_NOTES } = await import("../src/desktop/chats/background-handoff.js");
 const { createProvidersController } = await import("../src/desktop/providers-controller.js");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTreeSync(fixture);
-});
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 async function until(condition, label = "condition") {

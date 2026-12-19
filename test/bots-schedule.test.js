@@ -4,21 +4,13 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { removeTreeSync } from "../src/core/remove-tree.js";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-bots-schedule-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("bots-schedule");
 
 const { CONFIG_DIR, CONFIG_PATH, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -33,11 +25,6 @@ const sessions = await import("../src/sessions.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  removeTreeSync(fixture, { maxRetries: 5 });
-});
 
 beforeEach(() => {
   removeTreeSync(CONFIG_DIR);

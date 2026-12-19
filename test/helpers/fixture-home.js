@@ -8,8 +8,7 @@
 // removes the folder with retries.
 //
 // On Windows a child process that has just exited, or one still shutting
-// down, can hold a file in the folder for a moment, and rmSync throws EPERM
-// or EBUSY; maxRetries makes it wait and try again.
+// down, can hold a file open briefly. Retry on EPERM and EBUSY.
 import { after } from "node:test";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +16,19 @@ import { join } from "node:path";
 import { removeTreeSync } from "../../src/core/remove-tree.js";
 
 export const CLEANUP_RETRIES = Object.freeze({ maxRetries: 10, retryDelay: 200 });
+
+// Use the same offline provider whether the test reads the environment or config.
+const modelEnv = {
+  API_URL: "https://fixture.invalid/v1",
+  API_KEY: "fixture-not-a-secret",
+  MODEL: "fixture",
+  TOOL_MODE: "native",
+};
+export const baseConfig = Object.entries(modelEnv).map(([key, value]) => `${key}=${value}\n`).join("");
+
+export function agentFixture(name) {
+  return fixtureHome(name, { workspace: true, env: modelEnv });
+}
 
 // Removes a folder (or file) and everything in it, retrying while Windows
 // still holds it, and read-only files included (removeTreeSync). A path that
@@ -34,14 +46,14 @@ export function temporaryFolder(prefix, t) {
   return path;
 }
 
-// name: a short label for the folder (edith-<name>-XXXXXX).
+// name: a short label for the folder (orion-<name>-XXXXXX).
 // workspace: also make <root>/workspace and change to it.
 // env: more variables to set, restored afterwards with the rest.
 // Returns { root, home, workspace, quitAfter(agent), teardown(fn) }.
 export function fixtureHome(name, { workspace = false, env = {} } = {}) {
   const savedEnv = { ...process.env };
   const savedCwd = process.cwd();
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), `edith-${name}-`)));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), `orion-${name}-`)));
   const home = join(root, "home");
   mkdirSync(home);
   // With USERPROFILE pointing here, Windows PowerShell keeps its module

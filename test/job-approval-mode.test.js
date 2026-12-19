@@ -3,21 +3,13 @@
 // without one (saved before 27.1) works on its own whatever CONFIRM_TOOLS
 // says (owner decision, #825 round 5), what always asks is refused in every
 // mode, and a job made from a chat never works more freely than that chat.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-job-mode-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("job-mode");
 
 const { CONFIG_PATH, CONFIG_DIR, SCHEDULE_RUNS_DIR, SCHEDULE_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
@@ -32,15 +24,8 @@ const { createBotFromDesktop, botActionFromDesktop } = await import("../src/desk
 const { refusedStepsLine, modeName } = await import("../src/approval-wording.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const confirmTools = (on) => writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=${on ? 1 : 0}\n`);
 beforeEach(() => { confirmTools(true); rmSync(SCHEDULE_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 let callId = 0;
 const calls = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) =>

@@ -6,19 +6,10 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "orion-scheduler-limits-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-const originalEnv = { ...process.env };
-const originalCwd = process.cwd();
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("scheduler-limits");
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -30,11 +21,6 @@ const { finishReply } = await import("../src/api.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 beforeEach(() => { rmSync(CONFIG_DIR, { recursive: true, force: true }); mkdirSync(CONFIG_DIR, { recursive: true }); });
 
 const MINUTE = 60_000;
