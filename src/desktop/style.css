@@ -1406,7 +1406,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .chat-heading .status-pill, .model-provider, .composer-tools .folder-chip .folder-name { display: none; }
   .header-button { padding: 0 8px; }
   .mode-chip { padding: 0 6px 0 8px; }
-  .model-picker { max-width: min(150px, 100%); }
+  .model-picker, .model-trigger { max-width: min(150px, 100%); }
+  .model-trigger { padding-inline: 5px; gap: 4px; }
   .composer-tools, .composer-actions { gap: 4px; }
   #conversation { padding: 18px 14px 12px; }
   .chat-body { --gutter: 12px; }
@@ -1637,7 +1638,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .files-empty { gap: 10px; text-align: center; }
 .files-empty p { max-width: 30em; }
 .browser-intro { gap: 12px; align-items: center; margin-bottom: 12px; }
-.browser-intro h2, .files-empty h2 { font: 600 clamp(20px, 5cqi, 26px)/1.25 var(--display); color: var(--ink); letter-spacing: -.035em; overflow-wrap: anywhere; text-align: center; }
+.browser-intro h2, .files-empty h2 { font: 600 var(--t-page)/1.25 var(--display); color: var(--ink); letter-spacing: -.035em; overflow-wrap: anywhere; text-align: center; }
 .browser-launcher { width: min(100%, 480px); gap: 10px; }
 .browser-launcher .browser-address input { padding: 0 48px 0 42px; border-radius: 16px; height: 52px; background: var(--panel); font-size: var(--t-body); box-shadow: 0 3px 12px color-mix(in srgb, var(--shadow) 28%, transparent); }
 .browser-launcher .browser-address > svg { position: absolute; left: 15px; pointer-events: none; }
