@@ -31,17 +31,17 @@ test("the upgrade test runs only on GitHub Actions, in RUNNER_TEMP, on Windows",
   assert.match(refusal({ mode: "both", work, env: ACTIONS, platform: "win32", exists: nothing }), /--mode/);
 });
 
-test("per-machine runs only where the job set WINGMAN_E2E_MACHINE=1, and never over a Wingman under Program Files", () => {
+test("per-machine runs only where the job set ORION_E2E_MACHINE=1, and never over a Wingman under Program Files", () => {
   const work = "D:\\a\\_temp\\upgrade-per-machine";
   const machine = { wingman: "C:\\Program Files\\Wingman", data: "C:\\ProgramData\\Wingman" };
-  assert.match(refusal({ mode: "per-machine", work, env: ACTIONS, platform: "win32", exists: nothing, machine }), /WINGMAN_E2E_MACHINE=1/);
-  const env = { ...ACTIONS, WINGMAN_E2E_MACHINE: "1" };
+  assert.match(refusal({ mode: "per-machine", work, env: ACTIONS, platform: "win32", exists: nothing, machine }), /ORION_E2E_MACHINE=1/);
+  const env = { ...ACTIONS, ORION_E2E_MACHINE: "1" };
   assert.equal(refusal({ mode: "per-machine", work, env, platform: "win32", exists: nothing, machine }), null);
   for (const folder of Object.values(machine)) {
     assert.match(refusal({ mode: "per-machine", work, env, platform: "win32", exists: (path) => path === folder, machine }), /already exists/);
   }
   // The variable alone is not enough off GitHub Actions.
-  assert.match(refusal({ mode: "per-machine", work, env: { WINGMAN_E2E_MACHINE: "1" }, platform: "win32", exists: nothing, machine }), /only on GitHub Actions/);
+  assert.match(refusal({ mode: "per-machine", work, env: { ORION_E2E_MACHINE: "1" }, platform: "win32", exists: nothing, machine }), /only on GitHub Actions/);
 });
 
 test("the probe writes only in the home the upgrade test gave it, and asks for an administrator only in the per-machine job", () => {
@@ -50,13 +50,14 @@ test("the probe writes only in the home the upgrade test gave it, and asks for a
   assert.match(probeRefusal("read", { UPGRADE_E2E_HOME: "D:\\a\\_temp\\elsewhere" }, home), /UPGRADE_E2E_HOME/);
   assert.equal(probeRefusal("seed", { UPGRADE_E2E_HOME: home }, home), null);
   assert.match(probeRefusal("elevated", { UPGRADE_E2E_HOME: home }, home), /administrator/);
-  assert.match(probeRefusal("elevated", { UPGRADE_E2E_HOME: home, WINGMAN_E2E_MACHINE: "1" }, home), /administrator/);
-  assert.equal(probeRefusal("elevated", { UPGRADE_E2E_HOME: home, WINGMAN_E2E_MACHINE: "1", GITHUB_ACTIONS: "true" }, home), null);
+  assert.match(probeRefusal("elevated", { UPGRADE_E2E_HOME: home, ORION_E2E_MACHINE: "1" }, home), /administrator/);
+  assert.equal(probeRefusal("elevated", { UPGRADE_E2E_HOME: home, ORION_E2E_MACHINE: "1", GITHUB_ACTIONS: "true" }, home), null);
 });
 
-test("every Wingman process of the test gets its own home and AppData, and nothing of Wingman's from the job", () => {
+test("every Orion process of the test gets its own home and AppData, and no inherited Orion settings from the job", () => {
   const folders = testFolders("D:\\a\\_temp\\upgrade-per-user");
-  const env = testEnvironment({ PATH: "C:\\Windows", USERPROFILE: "C:\\Users\\runneradmin", WINGMAN_E2E_MACHINE: "1", EDITH_CHANNEL: "beta",
+  const env = testEnvironment({ PATH: "C:\\Windows", USERPROFILE: "C:\\Users\\runneradmin", ORION_E2E_MACHINE: "1", EDITH_CHANNEL: "beta",
+    ORION_HOME: "inherited", WINGMAN_HOME: "inherited", Orion_update_url: "inherited",
     ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", NODE_TEST_CONTEXT: "child", OneDrive: "C:\\Users\\runneradmin\\OneDrive" }, folders, "http://127.0.0.1:5000/");
   assert.equal(env.USERPROFILE, folders.home);
   assert.equal(env.HOME, folders.home);
@@ -65,9 +66,10 @@ test("every Wingman process of the test gets its own home and AppData, and nothi
   assert.equal(env.APPDATA, folders.appData);
   assert.ok(!insideFolder(env.LOCALAPPDATA, folders.home), "AppData is not in the home: an administrator's uninstall keeps what is");
   assert.equal(env.EDITH_UPDATE_URL, "http://127.0.0.1:5000/");
+  assert.equal(env.ORION_UPDATE_URL, "http://127.0.0.1:5000/");
   assert.equal(env.WINGMAN_UPDATE_URL, "http://127.0.0.1:5000/");
   assert.equal(env.PATH, "C:\\Windows");
-  for (const name of ["WINGMAN_E2E_MACHINE", "EDITH_CHANNEL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "OneDrive"]) assert.equal(env[name], undefined, name);
+  for (const name of ["ORION_E2E_MACHINE", "ORION_HOME", "WINGMAN_HOME", "Orion_update_url", "EDITH_CHANNEL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "OneDrive"]) assert.equal(env[name], undefined, name);
   assert.equal(folders.home, "D:\\a\\_temp\\upgrade-per-user\\home");
   assert.equal(folders.legacy, win32.join(folders.home, ".edith"));
   assert.equal(folders.moved, win32.join(folders.home, ".orion"));

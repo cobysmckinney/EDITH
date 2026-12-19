@@ -1,6 +1,6 @@
 name: Release
 
-# Builds, signs and publishes a Wingman release on GitHub Releases
+# Builds, signs and publishes a Orion release on GitHub Releases
 # (docs/github-releases-plan.md, 3.2): a nightly beta from next every night,
 # and stable from master by hand. The scheduled beta follows the nightly
 # (nightly.yml: the whole Windows suite, three runs on each PowerShell edition,
@@ -204,7 +204,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      # The tests run on the desktop runtime's own Node, as Wingman does (#803).
+      # The tests run on the desktop runtime's own Node, as Orion does (#803).
       - name: Restore the desktop runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -216,14 +216,14 @@ jobs:
         run: |
           $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
           if (-not $electron) { throw 'The desktop runtime is not prepared.' }
-          "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+          "ORION_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
       # electron.exe is a Windows GUI program: PowerShell runs one without
       # waiting, and without its exit code, unless its output is piped.
       - name: Tests on the desktop runtime's Node
         env:
           ELECTRON_RUN_AS_NODE: '1'
         run: |
-          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          & $env:ORION_TEST_ELECTRON scripts/run-tests.js | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build:
@@ -507,7 +507,7 @@ jobs:
       - name: Upgrade test
         env:
           # Only this job may install under Program Files (scripts/upgrade-e2e.js refuses otherwise).
-          WINGMAN_E2E_MACHINE: ${{ matrix.mode == 'per-machine' && '1' || '' }}
+          ORION_E2E_MACHINE: ${{ matrix.mode == 'per-machine' && '1' || '' }}
         run: node scripts/upgrade-e2e.js --mode "$MODE" --release release/build/release --deps release/build/deps --runtime "$RUNTIME" --work "$RUNNER_TEMP/upgrade-$MODE" --report "$RUNNER_TEMP/upgrade-$MODE.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -560,7 +560,7 @@ jobs:
         run: |
           node scripts/release-state.js publish --state release/state --release release/build/release
           cd release/state
-          git config user.name "wingman-release"
+          git config user.name "orion-release"
           git config user.email "wingman-release@users.noreply.github.com"
           git add -A
           git commit -m "Publish $TAG to $CHANNEL"

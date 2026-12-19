@@ -18,19 +18,19 @@ import { createDesktopUI } from "../src/desktop/ui.js";
 const manifest = { version: "27.2.0", commit: "b".repeat(40), releasedAt: "2026-12-10T00:00:00Z", channel: "stable" };
 
 function withFolder(run) {
-  const folder = mkdtempSync(join(tmpdir(), "wingman-notes-"));
+  const folder = mkdtempSync(join(tmpdir(), "orion-notes-"));
   try { return run(folder); } finally { removeTreeSync(folder); }
 }
 
 test("a stable's own notes file, without its title line", () => withFolder((folder) => {
   mkdirSync(join(folder, "docs", "releases", "unreleased"), { recursive: true });
-  writeFileSync(join(folder, "docs", "releases", "27.2.md"), "\uFEFF# Wingman 27.2\r\n\r\n- Settings, regrouped.\r\n");
+  writeFileSync(join(folder, "docs", "releases", "27.2.md"), "\uFEFF# Orion 27.2\r\n\r\n- Settings, regrouped.\r\n");
   writeFileSync(join(folder, "docs", "releases", "unreleased", "later.md"), "Something for the next release.\n");
   writeReleaseStamp(folder, { ...manifest, notes: "From the manifest." });
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(folder, "release.json"), "utf8"))), ["version", "commit", "releasedAt", "channel"],
     "release.json keeps the shape 6.4 reads");
   assert.equal(releaseNotesOf(folder), "- Settings, regrouped.");
-  writeFileSync(join(folder, "docs", "releases", "27.2.1.md"), "# Wingman 27.2.1\n\nOne fix.\n");
+  writeFileSync(join(folder, "docs", "releases", "27.2.1.md"), "# Orion 27.2.1\n\nOne fix.\n");
   writeReleaseStamp(folder, { ...manifest, version: "27.2.1" });
   assert.equal(releaseNotesOf(folder), "One fix.");
 }));

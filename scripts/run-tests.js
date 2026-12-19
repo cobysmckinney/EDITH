@@ -13,7 +13,7 @@
 //   npm test -- --report results.json          also write what ran and failed (CI's nightly, #803)
 //   npm test -- --test-name-pattern=PDF        other options go to node --test
 //
-// On Windows, CI runs it on the desktop runtime's Node, as Wingman runs
+// On Windows, CI runs it on the desktop runtime's Node, as Orion runs
 // (.github/workflows/ci.yml). Each lane runs on the same executable
 // (process.execPath), so it starts no other runtime.
 //
@@ -86,7 +86,7 @@ export function parseArguments(args) {
 // given choose their own, then the lane's options, the others and its files.
 export function laneArguments(lane, extra, reportFile) {
   const own = (option) => extra.some((arg) => arg === option || arg.startsWith(`${option}=`));
-  // Every test process is kept away from this computer's own Wingman and
+  // Every test process is kept away from this computer's own Orion and
   // from asking for an administrator (test/helpers/machine-guard.js).
   return ["--test", `--import=${MACHINE_GUARD}`,
     ...(own("--test-timeout") ? [] : [`--test-timeout=${TEST_TIMEOUT_MS}`]),
@@ -153,7 +153,7 @@ async function main(args) {
   try { parsed = parseArguments(args); } catch (error) { console.error(error.message); return 2; }
   const lanes = parsed.lane === "powershell" ? [powershellLane()]
     : testLanes(readdirSync(new URL("../test/", import.meta.url))).filter((lane) => !parsed.lane || lane.name === parsed.lane);
-  const work = mkdtempSync(join(tmpdir(), "wingman-test-report-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-test-report-"));
   try {
     const reportFile = (lane) => join(work, `${lane.name}.json`);
     const passed = await runLanes(lanes, (lane) => runLane(lane, parsed.extra, { prefix: lanes.length > 1, reportFile: reportFile(lane) }));

@@ -23,7 +23,7 @@
 //   - every version is above its channel's live version (semver precedence);
 //   - a beta is above the live stable (a next whose package.json was not
 //     moved on to the following line after a stable is refused).
-// There are no date gates: Wingman 27 ships as 27.1.0 when it is done
+// There are no date gates: Orion 27 ships as 27.1.0 when it is done
 // (owner decision, #825), not on a quarterly train.
 //
 // scripts/release-build.js stamps each release it builds with this; a release
@@ -161,14 +161,14 @@ export function stampForChannel(channel, { fix = false, ...options } = {}) {
   return stampVersion({ kind: channel === "beta" ? "beta" : fix ? "fix" : "stable", ...options });
 }
 
-// The GitHub release's title: "Wingman 27.1", "Wingman 27.1.1",
-// "Wingman 27.2 beta 2027-04-15 (abc1234)"; before 27 as it was:
+// The GitHub release's title: "Orion 27.1", "Orion 27.1.1",
+// "Orion 27.2 beta 2027-04-15 (abc1234)"; before 27 as it was:
 // "Wingman 6.4.0", "Wingman 6.4.0 nightly 2026-12-11 (abc1234)".
 export function releaseTitle(version, channel, { date, commit }) {
   const parsed = parseVersion(version);
   const short = String(commit ?? "").slice(0, 7);
-  if (channel === "stable") return `Wingman ${displayVersion(version)}`;
-  if (parsed && !parsed.legacy && parsed.beta) return `Wingman ${versionLine(version)} beta ${parsed.beta.date ?? date} (${short})`;
+  if (channel === "stable") return `${parsed?.legacy ? "Wingman" : "Orion"} ${displayVersion(version)}`;
+  if (parsed && !parsed.legacy && parsed.beta) return `Orion ${versionLine(version)} beta ${parsed.beta.date ?? date} (${short})`;
   return `Wingman ${version} nightly ${date} (${short})`;
 }
 

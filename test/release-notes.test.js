@@ -26,9 +26,9 @@ test('every release-note fragment in the folder is one', () => {
 // The first fragments, written with #829 before the format was settled, as
 // they are.
 const FIRST_FRAGMENTS = {
-  'node-24.md': 'On macOS and Linux, Wingman now needs Node.js 24 or newer, because Node.js 22 stops getting security fixes on 30 April 2027. The installers stop and say so when an older Node.js is found; install the LTS release from https://nodejs.org first. Windows is not affected: Wingman runs on the Node.js inside its desktop runtime.\n',
-  'provider-presets.md': 'Adding a provider now offers Azure OpenAI, Azure OpenAI (Government) and Anthropic: for Azure, enter the resource\'s name and Wingman builds the address. Ollama and LM Studio now start with native tool calls when a check finds they work.\n',
-  'search-blocked.md': 'When DuckDuckGo blocks a web search (it limits automated searches, and some networks block it), Wingman now says the search was blocked instead of finding "No results", and points to Settings, Web search for another provider.\n',
+  'node-24.md': 'On macOS and Linux, Orion now needs Node.js 24 or newer, because Node.js 22 stops getting security fixes on 30 April 2027. The installers stop and say so when an older Node.js is found; install the LTS release from https://nodejs.org first. Windows is not affected: Orion runs on the Node.js inside its desktop runtime.\n',
+  'provider-presets.md': 'Adding a provider now offers Azure OpenAI, Azure OpenAI (Government) and Anthropic: for Azure, enter the resource\'s name and Orion builds the address. Ollama and LM Studio now start with native tool calls when a check finds they work.\n',
+  'search-blocked.md': 'When DuckDuckGo blocks a web search (it limits automated searches, and some networks block it), Orion now says the search was blocked instead of finding "No results", and points to Settings, Web search for another provider.\n',
 };
 
 test('the first fragments are read as they were written', () => {
@@ -65,20 +65,20 @@ test('a stable\'s notes file is named by its version', () => {
 
 test('assembling lists the fragments under the version, or adds them to the file already there', () => {
   const fragments = [{ slug: 'a', text: 'First.' }, { slug: 'b', text: 'Second.' }];
-  assert.equal(assembleNotes('27.1.0', fragments), '# Wingman 27.1\n\n- First.\n- Second.\n');
-  assert.equal(assembleNotes('27.1.0', fragments.slice(1), '# Wingman 27.1\n\n- First, edited.\n\n'), '# Wingman 27.1\n\n- First, edited.\n- Second.\n');
+  assert.equal(assembleNotes('27.1.0', fragments), '# Orion 27.1\n\n- First.\n- Second.\n');
+  assert.equal(assembleNotes('27.1.0', fragments.slice(1), '# Orion 27.1\n\n- First, edited.\n\n'), '# Orion 27.1\n\n- First, edited.\n- Second.\n');
 });
 
 test('a stable manifest\'s notes are the file without its title, within the limit installed copies accept', () => {
-  assert.equal(manifestNotes('# Wingman 27.1\r\n\r\n- First.\r\n- Second.\r\n', 'f', 8000), '- First.\n- Second.');
-  assert.throws(() => manifestNotes('# Wingman 27.1\n\n', 'f', 8000), /f has no notes/);
+  assert.equal(manifestNotes('# Orion 27.1\r\n\r\n- First.\r\n- Second.\r\n', 'f', 8000), '- First.\n- Second.');
+  assert.throws(() => manifestNotes('# Orion 27.1\n\n', 'f', 8000), /f has no notes/);
   assert.throws(() => manifestNotes(`- ${'x'.repeat(50)}`, 'f', 40), /52 characters; a manifest's notes may have at most 40/);
 });
 
 test('publishing a stable without its notes file is refused', () => {
   const git = (...args) => (args[0] === 'ls-tree' ? '' : assert.fail(`git ${args.join(' ')}`));
   assert.throws(() => stableNotes('27.1.0', git, 8000), /Stable 27\.1\.0 needs its release notes in docs\/releases\/27\.1\.md, committed/);
-  const present = (...args) => (args[0] === 'ls-tree' ? 'docs/releases/27.1.md' : '# Wingman 27.1\n\n- People notice this.\n');
+  const present = (...args) => (args[0] === 'ls-tree' ? 'docs/releases/27.1.md' : '# Orion 27.1\n\n- People notice this.\n');
   assert.equal(stableNotes('27.1.0', present, 8000), '- People notice this.');
   assert.equal(channelNotes({ channel: 'stable', version: '27.1.0', previousCommit: 'abc', git: present, limit: 8000 }), '- People notice this.');
 });
@@ -93,12 +93,12 @@ test('release-build.js refuses a stable whose notes file is not committed, and i
 });
 
 test('the GitHub release body of a stable is its notes file', () => {
-  const file = '﻿# Wingman 27.1\r\n\r\n- People notice this.\r\n- And this.\r\n';
+  const file = '﻿# Orion 27.1\r\n\r\n- People notice this.\r\n- And this.\r\n';
   const git = (...args) => (args[0] === 'ls-tree' ? 'docs/releases/27.1.md' : file);
-  assert.equal(releaseBody({ channel: 'stable', version: '27.1.0', git }), '# Wingman 27.1\n\n- People notice this.\n- And this.\n');
+  assert.equal(releaseBody({ channel: 'stable', version: '27.1.0', git }), '# Orion 27.1\n\n- People notice this.\n- And this.\n');
   const missing = (...args) => (args[0] === 'ls-tree' ? '' : assert.fail(`git ${args.join(' ')}`));
   assert.throws(() => releaseBody({ channel: 'stable', version: '27.1.0', git: missing }), /needs its release notes in docs\/releases\/27\.1\.md/);
-  const empty = (...args) => (args[0] === 'ls-tree' ? 'docs/releases/27.1.md' : '# Wingman 27.1\n');
+  const empty = (...args) => (args[0] === 'ls-tree' ? 'docs/releases/27.1.md' : '# Orion 27.1\n');
   assert.throws(() => releaseBody({ channel: 'stable', version: '27.1.0', git: empty }), /has no notes/);
 });
 
@@ -129,7 +129,7 @@ test('beta notes list the fragments first and leave out Test:, CI:, Merge and Re
 });
 
 test('a beta\'s notes take the fragments added since the channel\'s last release', (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'wingman-notes-test-'));
+  const directory = mkdtempSync(join(tmpdir(), 'orion-notes-test-'));
   t.after(() => removeTree(directory));
   const git = (...args) => execFileSync('git', ['-C', directory, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd();
@@ -161,7 +161,7 @@ test('a beta\'s notes take the fragments added since the channel\'s last release
   for (const name of ['old.md', 'alpha.md', 'zeta.md']) rmSync(join(directory, ...FRAGMENTS_DIRECTORY.split('/'), name));
   git('add', '-A'); git('commit', '--quiet', '-m', 'Release notes for 27.2');
   assert.equal(releaseBody({ channel: 'stable', version: '27.2.0', git }), readFileSync(notesPath, 'utf8'));
-  assert.equal(releaseBody({ channel: 'stable', version: '27.2.0', git }), '# Wingman 27.2\n\n- First by name.\n- Already in the last beta.\n- Second by name.\n');
+  assert.equal(releaseBody({ channel: 'stable', version: '27.2.0', git }), '# Orion 27.2\n\n- First by name.\n- Already in the last beta.\n- Second by name.\n');
   assert.equal(channelNotes({ channel: 'stable', version: '27.2.0', previousCommit: null, git, limit: 8000 }), '- First by name.\n- Already in the last beta.\n- Second by name.');
 });
 

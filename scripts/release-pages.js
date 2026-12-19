@@ -98,7 +98,7 @@ const place = (from, out, path) => {
 // Every file of a format-2 manifest, unpacked from its source archive and
 // checked, as content/objects/<sha256>.
 export async function writeObjects(raw, archive, content, { extract = extractZip } = {}) {
-  const work = mkdtempSync(join(tmpdir(), "wingman-pages-objects-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-pages-objects-"));
   try {
     extract(archive, work);
     for (const [path, hash, size] of raw.files) {

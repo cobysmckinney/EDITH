@@ -1,7 +1,7 @@
 name: Release assets
 
 # Creates the GitHub Releases that hold files which do not change from one
-# Wingman release to the next (docs/github-releases-plan.md, section 2.1):
+# Orion release to the next (docs/github-releases-plan.md, section 2.1):
 #   runtime-electron-v44.4.5-signed-8ea7670d94e5   the signed Electron archive
 #                                                 (src/desktop/electron-runtime.json)
 #   model-parakeet-unified-en-0.6b-int8           the dictation model files

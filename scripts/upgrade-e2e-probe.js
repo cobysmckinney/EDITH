@@ -1,6 +1,6 @@
 // The 6.4 → 27.1 upgrade test's probe (#826; scripts/upgrade-e2e.js). It runs
 // with the desktop runtime as Node and uses the modules of one installed copy
-// of Wingman (the folder given), so what it writes and reads is what that
+// of the app (the folder given), so what it writes and reads is what that
 // release writes and reads. The data folder is the home the test gave it
 // (USERPROFILE), never this computer's own.
 //
@@ -17,7 +17,7 @@
 //
 // It runs only for scripts/upgrade-e2e.js, which names the home it gave it
 // in UPGRADE_E2E_HOME, so it never writes to a real data folder; elevated
-// only on GitHub Actions in the per-machine job (WINGMAN_E2E_MACHINE=1).
+// only on GitHub Actions in the per-machine job (ORION_E2E_MACHINE=1).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -73,7 +73,7 @@ async function read(copy) {
 
 async function elevated(copy, program, updateUrl, args) {
   const { runElevated } = await load(copy, "src/update/elevate.js");
-  const env = { ELECTRON_RUN_AS_NODE: "1", ...(updateUrl ? { EDITH_UPDATE_URL: updateUrl, WINGMAN_UPDATE_URL: updateUrl } : {}) };
+  const env = { ELECTRON_RUN_AS_NODE: "1", ...(updateUrl ? { EDITH_UPDATE_URL: updateUrl, WINGMAN_UPDATE_URL: updateUrl, ORION_UPDATE_URL: updateUrl } : {}) };
   return runElevated({ program, args, env });
 }
 
@@ -82,7 +82,7 @@ export function probeRefusal(action, env = process.env, home = homedir()) {
   if (!env.UPGRADE_E2E_HOME || resolve(env.UPGRADE_E2E_HOME).toLowerCase() !== resolve(home).toLowerCase()) {
     return "The probe runs only for scripts/upgrade-e2e.js, in the home it made (UPGRADE_E2E_HOME).";
   }
-  if (action === "elevated" && (env.GITHUB_ACTIONS !== "true" || env.WINGMAN_E2E_MACHINE !== "1")) {
+  if (action === "elevated" && (env.GITHUB_ACTIONS !== "true" || env.ORION_E2E_MACHINE !== "1")) {
     return "The probe asks for an administrator only in the upgrade test's per-machine job on GitHub Actions.";
   }
   return null;

@@ -17,7 +17,7 @@
 //     prints the base address (and writes it to --base-file), then serves
 //     until stopped. Install from it with
 //       node site/public/install.mjs --dir <folder> --channel <c> --base <base>
-//     or point an installed copy at it with WINGMAN_UPDATE_URL=<base> (6.4:
+//     or point an installed copy at it with ORION_UPDATE_URL=<base> (6.4:
 //     EDITH_UPDATE_URL) and run its update.
 //   node scripts/release-candidate.js check-active --dir <install folder> --channel <c> --commit <commit>
 //     the installed copy's versions/active.json names the commit for the channel
@@ -53,7 +53,7 @@ export function candidateRoutes(release, deps = null, { assetBase = RELEASE_ASSE
   routes.set(`/channels/${channel}.json.sig`, { file: join(release, `${channel}.json.sig`), type: "text/plain" });
   for (const [path, value] of Object.entries(manifest.assets.files)) {
     const reference = assetReference(value, manifest.assets.tag);
-    if (!reference) throw new Error(`The envelope names ${path} outside Wingman's releases.`);
+    if (!reference) throw new Error(`The envelope names ${path} outside Orion's releases.`);
     const folder = reference.tag === tag ? release : deps;
     const local = folder ? join(folder, reference.name) : null;
     const route = local && existsSync(local) ? { file: local, type: "application/zip" } : { redirect: assetUrl(reference.tag, reference.name, assetBase) };
@@ -124,7 +124,7 @@ export function bridgeTest({ state, channel, base, commit, work, bridgeBase = nu
   log(`Installed ${installed.version} (${installed.commit}) the way copies on the bridge were installed.`);
   // Its own update code, pointed at the candidate. Copies up to 6.4 read EDITH_UPDATE_URL.
   step("The bridge copy's update", process.execPath, [join(copy, "src", "main.js"), "update", "--channel", channel],
-    { cwd: copy, env: { ...process.env, EDITH_UPDATE_URL: base, WINGMAN_UPDATE_URL: base } });
+    { cwd: copy, env: { ...process.env, EDITH_UPDATE_URL: base, WINGMAN_UPDATE_URL: base, ORION_UPDATE_URL: base } });
   const named = checkActive(copy, channel, commit);
   log(`${installed.version} (${installed.commit}) updated itself to the candidate ${named}.`);
   return named;

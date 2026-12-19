@@ -58,7 +58,7 @@
 //   EDITH_UPDATE_URL      where the published release is read back from
 //                         without --state (notes, files already published);
 //                         default the public server
-//   WINGMAN_RELEASE_MANIFESTS  the kept manifests without --state (default
+//   ORION_RELEASE_MANIFESTS  the kept manifests without --state (default
 //                         release/manifests; scripts/release-manifests.js)
 // A dependencies archive a published manifest lists for the same lockfile
 // and platform is reused, not built again (publishedModules).
@@ -93,7 +93,7 @@ const modulesCache = join(root, "release", "cache", "modules");
 // the recipe is in the name of the dependencies release too (depsTag).
 export const MODULES_RECIPE = "r3";
 const signedScriptsCache = join(root, "release", "cache", "signed");
-const historyDirectory = process.env.WINGMAN_RELEASE_MANIFESTS || join(root, "release", "manifests");
+const historyDirectory = process.env.ORION_RELEASE_MANIFESTS || process.env.WINGMAN_RELEASE_MANIFESTS || join(root, "release", "manifests");
 
 function argument(name, argv = process.argv) {
   const index = argv.indexOf(name);
@@ -265,7 +265,7 @@ export function isZipFile(path) {
 // exclude: paths inside the folder to leave out (zip only). A build for
 // another platform leaves out node_modules/.bin: its command shims are made
 // for the computer that ran npm (symlinks here, .cmd files on Windows), and
-// Wingman runs none of them. archive must end in .zip: Windows' tar.exe -a
+// Orion runs none of them. archive must end in .zip: Windows' tar.exe -a
 // picks the format from the name, and writes a tar under any other.
 export function zipDirectory(parent, name, archive, exclude = []) {
   const tar = windowsSystemTool("tar.exe");
@@ -278,7 +278,7 @@ export function zipDirectory(parent, name, archive, exclude = []) {
 // The fingerprint of HEAD's lockfile (lockFingerprint: its version left out).
 function modulesFingerprint(files) {
   const lock = files.find((file) => file.path === "package-lock.json");
-  const work = mkdtempSync(join(tmpdir(), "wingman-lock-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-lock-"));
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     return lockFingerprint(join(work, "package-lock.json"));
@@ -289,7 +289,7 @@ function modulesFingerprint(files) {
 function buildModules(files, fingerprint, platform) {
   const lock = files.find((file) => file.path === "package-lock.json");
   const manifest = files.find((file) => file.path === "package.json");
-  const work = mkdtempSync(join(tmpdir(), "wingman-modules-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-modules-"));
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     writeFileSync(join(work, "package.json"), manifest.content);
@@ -543,7 +543,7 @@ export function releaseNodeFloor(files) {
 export function unsignedRelease(stage, files, source) {
   const minimumNode = releaseNodeFloor(files);
   const manifest = {
-    // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
+    // name "EDITH": what every installed copy checks for (releases before 5.5 used this name).
     format: CHANNEL_FORMAT, name: "EDITH", channel: stage.channel, version: stage.version, commit: stage.commit,
     notes: stage.notes,
     // Read by 27.1 and later, which do not stage a release their Node.js cannot start; older copies ignore it.

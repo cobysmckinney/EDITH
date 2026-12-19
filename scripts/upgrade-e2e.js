@@ -4,7 +4,7 @@
 //   1. install Wingman 6.4.0 with 6.4's own install.ps1 and install.mjs;
 //   2. stand-in data written by 6.4 (settings, chats, a skill, a sign-in record);
 //   3. 6.4's own update brings it to the candidate (this checkout's release);
-//   4. the candidate starts: ~/.edith moves to ~/.wingman, which has its
+//   4. the candidate starts: ~/.edith moves to ~/.orion, which has its
 //      marker, ~/.edith is a junction to it, and every file is still there;
 //      per-machine, the one administrator step turns on automatic updates;
 //   5. a failed start of the candidate (its src/cli.js no longer loads, in
@@ -29,15 +29,15 @@
 // (src/desktop/launch.js --check); it is copied to where 6.4's installer
 // looks for an unpacked runtime, so nothing downloads it again.
 //
-// It changes this computer: it installs, starts and removes Wingman, makes
+// It changes this computer: it installs Wingman, upgrades it to Orion and removes Orion, makes
 // shortcuts in this account's Desktop and Start Menu and, per-machine, writes
 // Program Files\Wingman, ProgramData\Wingman, HKLM\SOFTWARE\Wingman and the
 // \Wingman\Update task. So it runs only on GitHub Actions (GITHUB_ACTIONS=true,
-// work folder inside RUNNER_TEMP), per-machine only with WINGMAN_E2E_MACHINE=1
+// work folder inside RUNNER_TEMP), per-machine only with ORION_E2E_MACHINE=1
 // (set by the workflow job alone) and on a computer without Wingman under
-// Program Files. Every Wingman process gets a home of its own in the work
+// Program Files. Every Orion process gets a home of its own in the work
 // folder (USERPROFILE, HOME, HOMEDRIVE, HOMEPATH) and its own AppData, so the
-// account's own ~/.edith and ~/.wingman are never read or written. AppData is
+// account's own ~/.edith, ~/.wingman and ~/.orion are never read or written. AppData is
 // beside that home, not in it: the job runs as an administrator, and an
 // uninstall run as one never removes anything in the user's own folders.
 //
@@ -93,11 +93,11 @@ export function refusal({ mode, work, env = process.env, platform = process.plat
   if (!MODES.includes(mode)) return `--mode must be ${MODES.join(" or ")}.`;
   if (platform !== "win32") return "The upgrade test is for Windows.";
   if (env.GITHUB_ACTIONS !== "true" || !env.RUNNER_TEMP || !win32.isAbsolute(env.RUNNER_TEMP)) {
-    return "The upgrade test runs only on GitHub Actions (GITHUB_ACTIONS=true and RUNNER_TEMP): it installs and removes Wingman and changes this computer's shortcuts.";
+    return "The upgrade test runs only on GitHub Actions (GITHUB_ACTIONS=true and RUNNER_TEMP): it installs and removes both Wingman and Orion and changes this computer's shortcuts.";
   }
   if (!work || !insideFolder(work, env.RUNNER_TEMP) || lower(work) === lower(env.RUNNER_TEMP)) return "--work must be a folder inside RUNNER_TEMP.";
   if (mode === "per-machine") {
-    if (env.WINGMAN_E2E_MACHINE !== "1") return "per-machine runs only where WINGMAN_E2E_MACHINE=1 (the workflow job sets it).";
+    if (env.ORION_E2E_MACHINE !== "1") return "per-machine runs only where ORION_E2E_MACHINE=1 (the workflow job sets it).";
     const folders = machine ?? { wingman: join(programFilesFolder(), "Wingman"), data: join(programDataFolder(), "Wingman") };
     for (const folder of [folders.wingman, folders.data]) if (exists(folder)) return `${folder} already exists: per-machine runs only on a computer without Wingman.`;
   }
@@ -312,14 +312,14 @@ export function testFolders(work) {
       at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"), at("appdata", "Local", "Microsoft", "WindowsApps")] };
 }
 
-// The environment every Wingman process of the test gets: its own home and
-// AppData, the test server, and nothing of Wingman's from this process.
+// The environment every Orion process of the test gets: its own home and
+// AppData, the test server, and no inherited Orion settings from this process.
 export function testEnvironment(env, folders, base) {
-  const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(WINGMAN_|EDITH_)/i.test(name) &&
+  const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(ORION_|WINGMAN_|EDITH_)/i.test(name) &&
     !["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "ONEDRIVE", "ONEDRIVECONSUMER", "ONEDRIVECOMMERCIAL"].includes(name.toUpperCase())));
   const home = win32.resolve(folders.home);
   return { ...clean, USERPROFILE: home, HOME: home, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2), APPDATA: folders.appData,
-    LOCALAPPDATA: folders.localAppData, TEMP: folders.temp, TMP: folders.temp, EDITH_UPDATE_URL: base, WINGMAN_UPDATE_URL: base };
+    LOCALAPPDATA: folders.localAppData, TEMP: folders.temp, TMP: folders.temp, EDITH_UPDATE_URL: base, WINGMAN_UPDATE_URL: base, ORION_UPDATE_URL: base };
 }
 
 async function runTest({ mode, sealed, deps, runtime, work, log = console.log }) {
@@ -361,10 +361,10 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
     for (const [path, route] of candidateRoutes(join(folders.releases, which), deps)) routes.set(path, route);
   };
   const env = testEnvironment(process.env, folders, base);
-  const wingman = (args, options = {}) => run(electron, [join(installRoot, "src", "main.js"), ...args],
-    { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, cwd: folders.work, label: `wingman ${args[0] ?? ""}`.trim(), ...options });
+  const runCopy = (args, options = {}) => run(electron, [join(installRoot, "src", "main.js"), ...args],
+    { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, cwd: folders.work, label: `installed copy ${args[0] ?? ""}`.trim(), ...options });
   const probe = (args, options = {}) => run(electron, [PROBE, ...args], { env: { ...env, ELECTRON_RUN_AS_NODE: "1", UPGRADE_E2E_HOME: folders.home,
-    ...(args[0] === "elevated" ? { WINGMAN_E2E_MACHINE: process.env.WINGMAN_E2E_MACHINE } : {}) }, cwd: folders.work, label: `probe ${args[0]}`, ...options });
+    ...(args[0] === "elevated" ? { ORION_E2E_MACHINE: process.env.ORION_E2E_MACHINE } : {}) }, cwd: folders.work, label: `probe ${args[0]}`, ...options });
   const probeJson = async (args) => {
     const result = await probe(args);
     if (result.code !== 0) throw new Error(`The probe (${args[0]}) failed: ${lastLine(result.stderr || result.stdout)}`);
@@ -372,7 +372,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
   };
   const powerShell = powerShellHost(process.env);
   const readTaskStatus = async () => {
-    const result = await wingman(["update-task", "status"]);
+    const result = await runCopy(["update-task", "status"]);
     try { return JSON.parse(result.stdout); } catch { throw new Error(`update-task status did not answer in JSON (exit code ${result.code}).`); }
   };
   const seeded = new Map();
@@ -388,11 +388,11 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
   const shortcuts = () => {
     const script = "foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'), " +
       "[Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))) { " +
-      "foreach ($name in @('Wingman.lnk', 'EDITH.lnk', 'Wingman.cmd', 'EDITH.cmd')) { $path = Join-Path $folder $name; if (Test-Path -LiteralPath $path) { $path } } }";
+      "foreach ($name in @('Orion.lnk', 'Wingman.lnk', 'EDITH.lnk', 'Orion.cmd', 'Wingman.cmd', 'EDITH.cmd')) { $path = Join-Path $folder $name; if (Test-Path -LiteralPath $path) { $path } } }";
     const result = spawnSync(powerShell.path, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, env: powerShellChildEnv(powerShell, env) });
     return String(result.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   };
-  const terminalCommands = () => ["edith.cmd", "wingman.cmd"].map((name) => join(folders.localAppData, "Microsoft", "WindowsApps", name)).filter((path) => existsSync(path));
+  const terminalCommands = () => ["orion.cmd", "wingman.cmd", "edith.cmd"].map((name) => join(folders.localAppData, "Microsoft", "WindowsApps", name)).filter((path) => existsSync(path));
 
   let failed = null;
   const step = async (name, body) => {
@@ -430,7 +430,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
       const release = readInstalledRelease(installRoot);
       check.ok(release.version === sixFour.version && sameCommit(release.commit, sixFour.commit), `${installRoot} holds ${release.version} (${release.commit})`);
       check.ok(existsSync(electron), `the desktop runtime is at ${electron}`);
-      const version = await wingman(["--version"]);
+      const version = await runCopy(["--version"]);
       check.ok(version.code === 0 && version.stdout.includes(`Wingman ${sixFour.version}`), `wingman --version says Wingman ${sixFour.version}`);
       const made = shortcuts().filter((path) => !shortcutsBefore.includes(path));
       check.ok(made.length > 0, `6.4's setup made its shortcuts: ${made.join(", ")}`);
@@ -459,7 +459,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
         check.ok(result.approved && result.exitCode === 0, `6.4's elevated update finished (exit code ${result.exitCode})`);
         for (const line of String(result.output).split(/\r?\n/).filter(Boolean).slice(-4)) check.note(`update: ${line.trim()}`);
       } else {
-        const result = await wingman(["update", "--channel", CHANNEL]);
+        const result = await runCopy(["update", "--channel", CHANNEL]);
         check.ok(result.code === 0, `wingman update finished (exit code ${result.code})`);
       }
       check.ok(checkActive(installRoot, CHANNEL, candidate.commit), `versions/active.json names the candidate ${candidate.commit}`);
@@ -471,17 +471,17 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
     });
 
     await step(`Start the candidate: the data folder moves to ${DATA_FOLDER_NAME}`, async (check) => {
-      const started = await wingman([], { input: "/exit\n", timeoutMs: 180_000 });
+      const started = await runCopy([], { input: "/exit\n", timeoutMs: 180_000 });
       check.ok(started.code === 0, `the terminal interface started and quit (exit code ${started.code})`);
       check.ok(!/did not start/.test(started.stderr + started.stdout), "no fallback");
       junctionIntact(check);
       dataIntact(check, folders.moved, "after the move");
-      const version = await wingman(["--version"]);
-      check.ok(version.code === 0 && version.stdout.includes(candidate.commit), `wingman --version names the candidate ${candidate.commit}`);
+      const version = await runCopy(["--version"]);
+      check.ok(version.code === 0 && version.stdout.includes("Orion ") && version.stdout.includes(candidate.commit), `orion --version names the candidate ${candidate.commit}`);
       if (machine) {
         // The one administrator approval: "Turn on automatic updates" in
         // Settings, Updates runs this as an administrator (src/desktop/updates.js).
-        const on = await wingman(["update-task", "on", "--runtime-dir", runtimes]);
+        const on = await runCopy(["update-task", "on", "--runtime-dir", runtimes]);
         check.ok(on.code === 0, `update-task on finished (exit code ${on.code})`);
         const status = await readTaskStatus();
         check.ok(status.task?.exists === true && status.task.enabled !== false, `the ${UPDATE_TASK_NAME} task is registered`);
@@ -495,7 +495,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
       writeFileSync(cli, `throw new Error(${JSON.stringify(FORCED_FAILURE)});\n`);
       check.note("the candidate's src/cli.js now throws when it loads (this test's copy only)");
       const exported = join(folders.exports, "by-six-four");
-      const result = await wingman(["export", exported]);
+      const result = await runCopy(["export", exported]);
       check.ok(result.code === 0, `wingman export finished (exit code ${result.code})`);
       check.ok(/did not start/.test(result.stderr), `the boot guard says so: ${lastLine(result.stderr.split(/\r?\n/).filter((line) => /did not start/.test(line)).join("\n"))}`);
       const decision = JSON.parse(readFileSync(join(folders.moved, "run", "fallback.json"), "utf8"));
@@ -509,7 +509,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
         if (path.startsWith("graph/")) continue; // A sign-in never leaves this computer in an export.
         check.ok(exportedFiles.includes(path), `6.4 found ${path} through the junction`);
       }
-      const again = await wingman(["--version"]);
+      const again = await runCopy(["--version"]);
       check.ok(again.code === 0 && again.stdout.includes(`Wingman ${sixFour.version}`), `the next start runs ${sixFour.version} too (the decision is kept)`);
       const found = await probeJson(["read", fallbackRoot]);
       check.ok(lower(found.dataDir) === lower(folders.legacy), `6.4 reads ${LEGACY_DATA_FOLDER_NAME}`);
@@ -523,11 +523,11 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
       writeFileSync(join(importing, "edith-data", "notes.md"), note);
       writeFileSync(join(importing, "edith-export.json"), `${JSON.stringify({ format: "edith-export", version: 1, edith: sixFour.version, created_at: new Date().toISOString(),
         keys_included: false, categories: [{ id: "notes", path: "notes.md", files: 1, bytes: note.length }], not_moved: [] }, null, 2)}\n`);
-      const imported = await wingman(["import", importing]);
+      const imported = await runCopy(["import", importing]);
       check.ok(imported.code === 0, `6.4's import finished (exit code ${imported.code})`);
       check.ok(readFileSync(join(folders.moved, "notes.md"), "utf8") === note, `6.4's write is in ${DATA_FOLDER_NAME}/notes.md`);
       seeded.set("notes.md", fileHash(join(folders.moved, "notes.md")));
-      const terminal = await wingman([], { input: "/exit\n", timeoutMs: 180_000 });
+      const terminal = await runCopy([], { input: "/exit\n", timeoutMs: 180_000 });
       check.ok(terminal.code === 0, `6.4's terminal interface started and quit (exit code ${terminal.code})`);
       junctionIntact(check);
       dataIntact(check, folders.moved, "after 6.4 ran");
@@ -541,16 +541,16 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
         const args = [join(installRoot, "src", "main.js"), "update", "--channel", CHANNEL, ...(fallbackRoot === installRoot ? [] : ["--keep", running]), "--runtime-dir", runtimes];
         const result = await probeJson(["elevated", installRoot, electron, base, ...args]);
         check.ok(result.approved && result.exitCode === 0, `6.4's elevated update finished (exit code ${result.exitCode})`);
-        for (const line of `${result.errors}\n${result.output}`.split(/\r?\n/).filter((line) => /Wingman:|Updated/.test(line)).slice(-4)) check.note(`update: ${line.trim()}`);
+        for (const line of `${result.errors}\n${result.output}`.split(/\r?\n/).filter((line) => /Orion:|Wingman:|Updated/.test(line)).slice(-4)) check.note(`update: ${line.trim()}`);
       } else {
-        const result = await wingman(["update", "--channel", CHANNEL]);
+        const result = await runCopy(["update", "--channel", CHANNEL]);
         check.ok(result.code === 0, `wingman update finished (exit code ${result.code})`);
         check.ok(/could not start|trying/.test(result.stderr), `the candidate's boot guard handed the update to 6.4: ${lastLine(result.stderr.split(/\r?\n/).filter((line) => /could not start|trying/.test(line)).join("\n"))}`);
       }
       check.ok(checkActive(installRoot, CHANNEL, forward.commit), `versions/active.json names ${forward.commit}`);
-      const version = await wingman(["--version"]);
-      check.ok(version.code === 0 && version.stdout.includes(forward.commit), `wingman --version names ${forward.commit}`);
-      const started = await wingman([], { input: "/exit\n", timeoutMs: 180_000 });
+      const version = await runCopy(["--version"]);
+      check.ok(version.code === 0 && version.stdout.includes("Orion ") && version.stdout.includes(forward.commit), `orion --version names ${forward.commit}`);
+      const started = await runCopy([], { input: "/exit\n", timeoutMs: 180_000 });
       check.ok(started.code === 0 && !/did not start/.test(started.stderr + started.stdout), `the newer candidate starts (exit code ${started.code})`);
       junctionIntact(check);
       dataIntact(check, folders.moved, "after the update");
@@ -561,16 +561,16 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
     });
 
     await step("Uninstall", async (check) => {
-      const removed = await wingman(["uninstall", "--yes"]);
-      check.ok(removed.code === 0, `wingman uninstall finished (exit code ${removed.code})`);
+      const removed = await runCopy(["uninstall", "--yes"]);
+      check.ok(removed.code === 0, `orion uninstall finished (exit code ${removed.code})`);
       // The administrator's steps it started (a PowerShell of their own), seen at once.
       const admins = machine ? adminStepProcesses() : [];
       if (machine) check.note(`administrator's steps running after the uninstall ended: ${admins.length ? admins.join("; ") : "none"}`);
       const gone = (path) => () => !existsSync(path);
       check.ok(await waitFor(gone(installRoot)), `${installRoot} is removed`);
-      check.ok(await waitFor(() => terminalCommands().length === 0, { timeoutMs: 60_000 }), "the edith and wingman commands are removed");
+      check.ok(await waitFor(() => terminalCommands().length === 0, { timeoutMs: 60_000 }), "orion and its earlier commands are removed");
       const left = shortcuts().filter((path) => !shortcutsBefore.includes(path));
-      check.ok(left.length === 0, `no Wingman shortcut is left${left.length ? `: ${left.join(", ")}` : ""}`);
+      check.ok(left.length === 0, `no Orion or legacy shortcut is left${left.length ? `: ${left.join(", ")}` : ""}`);
       if (machine) {
         // The administrator's steps run once the uninstall has ended; each
         // part is checked, and what is left is named, before any fails.

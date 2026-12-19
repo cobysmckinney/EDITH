@@ -111,7 +111,7 @@ export function sourceUrl(state, commit, path, { assetBase = RELEASE_ASSET_URL }
   const address = assetAddress(assets, path, assetBase);
   if (address) return address;
   if (assets?.files && Object.hasOwn(assets.files, path)) {
-    throw new Error(`assets/${commit}.json names ${path} outside Wingman's releases.`);
+    throw new Error(`assets/${commit}.json names ${path} outside Orion's releases.`);
   }
   if (typeof assets?.mirror === "string" && /^https:\/\/[^/]+\/(.+\/)?$/.test(assets.mirror)) return `${assets.mirror}${path}`;
   throw new Error(`The release state does not say where ${path} of ${commit} is (assets/${commit}.json).`);

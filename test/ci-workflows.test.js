@@ -97,8 +97,8 @@ test("ci.yml: Windows runs on the desktop runtime's Node, and only what the chan
   const ci = read("ci.yml");
   assert.match(ci, /needs: \[changes, test-linux\]\n\s+if: needs\.changes\.outputs\.windows == 'true'/);
   assert.match(ci, /node scripts\/ci-changes\.js --files "\$RUNNER_TEMP\/changed\.txt" --labels "\$labels"/);
-  assert.match(ci, /ELECTRON_RUN_AS_NODE: '1'\n\s+run: \|\n\s+& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
-  assert.match(ci, /if: needs\.changes\.outputs\.powershell == 'true'\n\s+env:\n\s+ELECTRON_RUN_AS_NODE: '1'\n\s+ProgramW6432: .*\n\s+run: \|\n.*\n\s+& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js --lane powershell \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(ci, /ELECTRON_RUN_AS_NODE: '1'\n\s+run: \|\n\s+& \$env:ORION_TEST_ELECTRON scripts\/run-tests\.js \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(ci, /if: needs\.changes\.outputs\.powershell == 'true'\n\s+env:\n\s+ELECTRON_RUN_AS_NODE: '1'\n\s+ProgramW6432: .*\n\s+run: \|\n.*\n\s+& \$env:ORION_TEST_ELECTRON scripts\/run-tests\.js --lane powershell \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\)/);
   assert.doesNotMatch(ci.slice(ci.indexOf("  test-windows:")), /- run: npm test\n/, "Windows does not run the tests on setup-node's Node");
 });
 
@@ -108,7 +108,7 @@ test("ci.yml: Windows runs on the desktop runtime's Node, and only what the chan
 test("every workflow pipes electron.exe, so PowerShell waits for the tests and reads their exit code", () => {
   let steps = 0;
   for (const file of ["ci.yml", "nightly.yml", "release.yml"]) {
-    for (const line of read(file).split("\n").filter((text) => /^\s*(run: '?)?& \$env:WINGMAN_TEST_ELECTRON\b/.test(text))) {
+    for (const line of read(file).split("\n").filter((text) => /^\s*(run: '?)?& \$env:ORION_TEST_ELECTRON\b/.test(text))) {
       steps += 1;
       assert.match(line, /\| Out-Host'?$/, `${file}: ${line.trim()}`);
     }
