@@ -4,11 +4,11 @@ Orion works on this computer with your account. It sees what a task needs, when 
 
 ## What it can see
 
-- **Files**: what you send to a bot, the folder you choose for it, and other files a task reads with your account's permissions. In **Asks first**, every change to a file asks first.
+- **Files** include attachments, files in the working folder and other files the bot can access under your account. Set approval rules for changes you want to review.
 - **Its own browser**: the pages it opens in the Browser panel. It does not see your other browsers, their tabs or their sign-ins.
 - **The clipboard**: in the desktop app, when a task reads or writes it.
 - **Microsoft 365**: your mail, calendar, contacts, To Do and OneDrive, only after you sign in.
-- **What it remembers**: the memories on the Memory page, and your saved conversations in History.
+- Each bot can recall its own saved conversations and scheduled work. Right-click it in the sidebar and choose **Memory** to review what it remembers.
 
 ## What it cannot see
 

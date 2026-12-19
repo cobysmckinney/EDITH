@@ -94,6 +94,7 @@ Each scheduled task runs in a separate process in its working folder. If the fol
 Orion works on its own. An unattended task skips any step that requires approval and reports it. This includes Administrator actions, commands that need review and Microsoft 365 changes such as sending a message. Your [approval rules](approvals.md#approval-rules) still apply.
 
 Older tasks that required approval for changes keep that restriction, even if you edit the task or convert it to a bot. You can ask the bot to complete a skipped step while you’re there to review it.
+
 After a task finishes, Orion sends a notification with the outcome and up to 200 characters from the report. If a task times out, crashes, fails to start or is interrupted, the scheduler records what happened and what to check. Orion keeps the five newest scheduled sessions per task and stores reports under `~/.orion/schedule-runs/<id>`.
 
 ## Working with a specialist

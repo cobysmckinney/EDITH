@@ -27,6 +27,6 @@ Documents are saved in Orion's data folder, unless you name a place ("save it to
 
 ## Working with your own files
 
-Attach files with the clip below the message box, or choose **Work in a folder…** under it so Orion reads and saves files there. Orion reads Word, Excel, PowerPoint and PDF files, and in **Asks first** it asks before it changes or saves anything.
+Attach files with the paperclip below the message box, or choose **Work in a folder…** to set the bot’s working folder. Orion can read Word, Excel, PowerPoint and PDF files. It saves routine edits automatically. Use **Settings → Rules** to require approval for particular changes.
 
 The reference is in [Desktop app](../desktop.md#files).
