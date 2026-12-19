@@ -6,7 +6,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { renameWithRetry } from "./store-file.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, jsonObjectParser } from "./core/store.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
@@ -512,11 +512,7 @@ export function pruneScheduledSessions(jobId, keep, newestId) {
 // not damaged (a newer release may have written it): it is left in place
 // and only skipped, as before. Sessions are up to MAX_SESSION_BYTES, so they
 // are set aside, never copied.
-function parseSessionFile(text) {
-  const payload = JSON.parse(text);
-  if (!record(payload)) throw new Error("Not a session file.");
-  return payload;
-}
+const parseSessionFile = jsonObjectParser("Not a session file.");
 
 const sessionStore = (file) => defineStore({ name: "session", path: file, kind: "session", parse: parseSessionFile, empty: () => null });
 

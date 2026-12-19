@@ -15,9 +15,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, jsonObjectParser } from "./core/store.js";
 import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
-import { isRecord } from "./is-record.js";
 import { isLocalHostName } from "./hosts.js";
 import { stateName, targetType } from "./change-targets.js";
 
@@ -58,11 +57,7 @@ export function reserveId(now = new Date()) {
 // A change's change.json through the store layer (src/core/store.js): what
 // a rollback needs, so a damaged one is set aside and its last good copy
 // restored. changes.js holds the change's own lock around every change.
-function parseRecord(text) {
-  const record = JSON.parse(text);
-  if (!isRecord(record)) throw new Error("Not a change record.");
-  return record;
-}
+const parseRecord = jsonObjectParser("Not a change record.");
 
 const recordStore = (id) => defineStore({ name: "change-record", path: join(recordDir(id), "change.json"), parse: parseRecord, empty: () => null });
 

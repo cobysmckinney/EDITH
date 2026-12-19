@@ -21,7 +21,7 @@
 // the window, the chats, the scheduler and the updater.
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { workInProgress } from "./close-prompt.js";
 
 const TRAY_PLATFORMS = new Set(["win32", "darwin"]);
@@ -164,11 +164,7 @@ export function trayExplanation(platform = process.platform) {
 // Whether the explanation was shown: ~/.edith/desktop-tray.json
 // { explained: <ISO time> }. A file of its own, which no older release reads.
 const trayStore = (path) => defineStore({ name: "desktop-tray", path, kind: "record", empty: () => ({}),
-  parse: (text) => {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a desktop-tray record.");
-    return value;
-  } });
+  parse: jsonObjectParser("Not a desktop-tray record.") });
 export const TRAY_STATE_PATH = join(CONFIG_DIR, "desktop-tray.json");
 
 // True the first time: the caller shows the explanation. Recorded before it

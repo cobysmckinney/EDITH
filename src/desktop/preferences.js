@@ -22,7 +22,7 @@
 // that is new then stays new; fields it does not know are kept on save.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CONFIG_DIR, CONFIG_PATH, USAGE_PATH, SESSION_DIR, PROVIDERS_PATH } from "../constants.js";
 
 export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
@@ -36,18 +36,11 @@ export const THEMES = Object.freeze(["system", "light", "dark"]);
 // fails when a name here looks like one.
 export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone", "theme"]);
 
-function parsePreferences(text) {
-  const value = JSON.parse(text);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a preferences file.");
-  return value;
-}
-
-const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: parsePreferences });
-
 // The file's text as the data export carries it and an import restores it:
 // checked as the store reads it (throws when it is not a preferences file),
 // fields this release does not know kept.
-export const portablePreferences = (text) => parsePreferences(text);
+export const portablePreferences = jsonObjectParser("Not a preferences file.");
+const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: portablePreferences });
 
 // Writes imported preferences through the store, under its lock.
 export function restorePreferences(value, path = PREFERENCES_PATH) {

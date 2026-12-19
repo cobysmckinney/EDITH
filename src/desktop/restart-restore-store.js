@@ -10,7 +10,7 @@
 // which no older release reads.
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CHAT_ID_PATTERN } from "./ids.js";
 import { workInProgress } from "./close-prompt.js";
 import { MAX_RESTORE_TEXT } from "./ipc/contract.js";
@@ -30,11 +30,7 @@ export function restartRestoreOf(value) {
 }
 
 const restoreStore = (path) => defineStore({ name: "desktop-restart", path, kind: "record", empty: () => null,
-  parse: (text) => {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a desktop-restart record.");
-    return value;
-  } });
+  parse: jsonObjectParser("Not a desktop-restart record.") });
 
 // Saves what the next window brings back; resolves once it is written.
 export async function saveRestartRestore(restore, { path = RESTART_RESTORE_PATH, now = Date.now() } = {}) {

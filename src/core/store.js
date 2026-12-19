@@ -32,6 +32,7 @@
 import { copyFileSync, readdirSync, renameSync, rmSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordDiagnostic } from "../diagnostics.js";
+import { isRecord } from "../is-record.js";
 import { readJsonOr, replaceStoreFile, retryWhileBusy, withStoreLock, withStoreLockAsync } from "../store-file.js";
 
 export { readJsonOr };
@@ -53,6 +54,16 @@ const incidents = [];
 // checks it in its own parse and throws when the file is not one.
 export function parseJson(text) {
   return JSON.parse(text);
+}
+
+// Accept any JSON object, including fields from a newer version. A scalar,
+// array or null is damage, so reject it before an update can overwrite it.
+export function jsonObjectParser(message) {
+  return text => {
+    const value = JSON.parse(text);
+    if (!isRecord(value)) throw new Error(message);
+    return value;
+  };
 }
 
 export function formatJson(value) {

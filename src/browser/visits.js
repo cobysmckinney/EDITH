@@ -12,8 +12,7 @@
 // a scheduled or bot run's browsing is not recorded. 6.4 does not know the
 // file and never reads it (#826). Independent of Electron.
 import { join } from "node:path";
-import { defineStore } from "../core/store.js";
-import { isRecord } from "../is-record.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { CONFIG_DIR } from "../constants.js";
 import { isWebUrl, MAX_URL_CHARS } from "./operations.js";
 
@@ -66,11 +65,7 @@ export function visitMatches(visit, query) {
   return String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
 }
 
-function parseVisits(text) {
-  const saved = JSON.parse(text);
-  if (!isRecord(saved)) throw new Error("Not a list of visits.");
-  return saved;
-}
+const parseVisits = jsonObjectParser("Not a list of visits.");
 
 // A record: the list can be lost without harm, so no .bak copy is kept
 // (one copy fewer of the user's browsing on disk).

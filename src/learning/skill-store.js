@@ -5,7 +5,7 @@
 // Nothing here deletes a skill's content: undo and archive move files.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { defineStore, writeWholeFile } from "../core/store.js";
+import { defineStore, jsonObjectParser, writeWholeFile } from "../core/store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 import { holdsControlCharacters } from "../plain-text.js";
@@ -308,11 +308,7 @@ export function restoreArchivedSkill(id) {
 
 // Usage counts of built-in and hand-written skills, on the store layer: a
 // damaged file is set aside and its last good copy put back.
-function parseStats(text) {
-  const data = JSON.parse(text);
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Not a skill statistics file.");
-  return data;
-}
+const parseStats = jsonObjectParser("Not a skill statistics file.");
 const statsStore = () => defineStore({ name: "skill-stats", path: STATS_PATH, parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
 
 function readStats() {

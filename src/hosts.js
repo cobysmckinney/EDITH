@@ -7,7 +7,7 @@ import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, jsonObjectParser } from "./core/store.js";
 import { isRecord } from "./is-record.js";
 
 export const HOSTS_PATH = join(CONFIG_DIR, "hosts.json");
@@ -283,11 +283,7 @@ export function factsPath(name, root = HOST_FACTS_DIR) {
 }
 
 // A host's facts.json: observations and the user's notes about the host.
-function parseFacts(text) {
-  const data = JSON.parse(text);
-  if (!isRecord(data)) throw new Error("Not a host record.");
-  return data;
-}
+const parseFacts = jsonObjectParser("Not a host record.");
 
 const factsStore = (name, root) => defineStore({ name: "host-facts", path: factsPath(name, root), parse: parseFacts, empty: () => null });
 const factsRecord = (name, data) => (data ? { host: name, facts: {}, notes: [], history: [], ...data } : null);

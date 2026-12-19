@@ -15,8 +15,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
-import { defineStore, readJsonOr } from "./core/store.js";
-import { isRecord } from "./is-record.js";
+import { defineStore, jsonObjectParser, readJsonOr } from "./core/store.js";
 import { HOST_NAME_PATTERN } from "./hosts.js";
 import { mapLimit } from "./map-limit.js";
 import { runPowerShellJson } from "./powershell-json.js";
@@ -499,11 +498,7 @@ export function evaluateExpectation(expect, { exit_code: exitCode, output = "" }
 // their lock, and a damaged one set aside. Custom checks and baselines are
 // the user's own choices and keep a last good copy to restore; a day's
 // history is a record, read as empty once set aside.
-function parseObject(text) {
-  const value = JSON.parse(text);
-  if (!isRecord(value)) throw new Error("Not a health record.");
-  return value;
-}
+const parseObject = jsonObjectParser("Not a health record.");
 
 const checksStore = (path) => defineStore({ name: "health-checks", path, parse: parseObject, empty: () => ({ checks: [] }) });
 const baselineStore = (path) => defineStore({ name: "health-baseline", path, parse: parseObject, empty: () => null });
