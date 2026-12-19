@@ -257,7 +257,7 @@ test("only a shortcut that runs node with this install's src/main.js desktop is 
 });
 
 test("a shortcut gets the ID, the icon, --detach and the Wingman description, and still starts node with this install", () => {
-  const icon = join(root, "wingman.ico");
+  const icon = join(root, "orion.ico");
   const update = shortcutUpdate({ target: node, args: `"${mainJs}" desktop`, icon: node, description: "EDITH desktop (runs from source with Node.js)" }, { launcherRoot: root, icon });
   assert.deepEqual(update, { description: SHORTCUT_DESCRIPTION, args: `${quoteWindowsArgument(mainJs)} desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0 });
   assert.equal(update.target, undefined, "the target is never changed");
@@ -272,7 +272,7 @@ test("an icon reached through the ~/.edith link the data folder's move leaves is
   symlinkSync(join(home, ".wingman"), join(home, ".edith"), process.platform === "win32" ? "junction" : "dir");
   const icon = stableIconPath({ configDir: join(home, ".wingman") });
   const link = { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION };
-  assert.deepEqual(shortcutUpdate({ ...link, icon: join(home, ".edith", "wingman.ico") }, { launcherRoot: root, icon }), { icon, iconIndex: 0 });
+  assert.deepEqual(shortcutUpdate({ ...link, icon: join(home, ".edith", "orion.ico") }, { launcherRoot: root, icon }), { icon, iconIndex: 0 });
   assert.equal(shortcutUpdate({ ...link, icon }, { launcherRoot: root, icon }), null);
 });
 
@@ -301,7 +301,7 @@ test("refreshing shortcuts renames this install's EDITH.lnk to Wingman.lnk, upda
   writeLink(join(menu, "EDITH.lnk"), old);
   const writes = [];
   const shell = fileShell(writes);
-  const icon = join(base, "config", "wingman.ico");
+  const icon = join(base, "config", "orion.ico");
   const result = refreshShortcuts({ shell, folders: [desktop, menu], startMenuFolders: [menu], otherFolders: [common], launcherRoot: root, icon });
   assert.deepEqual(result, { registered: true, updated: 4 }, "two renames and two updates");
   for (const directory of [desktop, menu]) {
@@ -342,7 +342,7 @@ test("a taskbar pin keeps its name and gets the new icon and ID", (t) => {
   const pins = join(folder(t), "TaskBar");
   mkdirSync(pins);
   writeLink(join(pins, "EDITH.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, description: "EDITH desktop" });
-  const icon = join(pins, "..", "wingman.ico");
+  const icon = join(pins, "..", "orion.ico");
   const result = refreshShortcuts({ shell: fileShell(), folders: [], startMenuFolders: [], pinFolders: [pins], launcherRoot: root, icon });
   assert.equal(result.updated, 1);
   const pin = readLink(join(pins, "EDITH.lnk"));
@@ -358,10 +358,10 @@ test("a Linux menu entry for this install is renamed to Wingman with the new ico
   const path = join(base, "edith.desktop"), foreign = join(base, "foreign.desktop");
   writeFileSync(path, entry(mainJs));
   writeFileSync(foreign, entry(join(base, "elsewhere", "src", "main.js")));
-  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/wingman.png" }), true);
+  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/orion.png" }), true);
   assert.match(readFileSync(path, "utf8"), /^Name=Wingman$/m);
-  assert.match(readFileSync(path, "utf8"), /^Icon=\/home\/me\/\.edith\/wingman\.png$/m);
-  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/wingman.png" }), false, "nothing left to change");
+  assert.match(readFileSync(path, "utf8"), /^Icon=\/home\/me\/\.edith\/orion\.png$/m);
+  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/orion.png" }), false, "nothing left to change");
   assert.equal(refreshMenuEntry({ path: foreign, launcherRoot: root, icon: "/x.png" }), false);
   assert.match(readFileSync(foreign, "utf8"), /^Name=EDITH$/m);
 });
@@ -382,7 +382,7 @@ test("node shortcuts, pins and old runtimes are moved to the runtime this deskto
   const base = folder(t);
   const desktop = join(base, "Desktop"), menu = join(base, "Programs"), pins = join(base, "TaskBar");
   for (const directory of [desktop, menu, pins]) mkdirSync(directory);
-  const icon = join(base, "wingman.ico");
+  const icon = join(base, "orion.ico");
   writeLink(join(desktop, "Wingman.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, cwd: "C:\\Users\\me", windowStyle: 7, description: "Wingman desktop (runs from source with Node.js)", icon, iconIndex: 0, appUserModelId: APP_USER_MODEL_ID });
   writeLink(join(menu, "Wingman.lnk"), { target: join("C:", "old", "electron.exe"), args: `"${mainJs}" desktop`, cwd: "C:\\Users\\me", icon, iconIndex: 0, appUserModelId: APP_USER_MODEL_ID });
   writeLink(join(pins, "EDITH.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0, windowStyle: 1 });
@@ -418,7 +418,7 @@ test("node shortcuts, pins and old runtimes are moved to the runtime this deskto
 test("a taskbar pin named Wingman.lnk follows the runtime too, and keeps its file", (t) => {
   const pins = join(folder(t), "TaskBar");
   mkdirSync(pins);
-  const icon = join(pins, "..", "wingman.ico");
+  const icon = join(pins, "..", "orion.ico");
   const removed = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v43.0.0-000000000000", "electron.exe");
   const pinned = { target: removed, args: `"${mainJs}" desktop`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0, description: "Wingman" };
   writeLink(join(pins, "Wingman.lnk"), pinned);
@@ -499,7 +499,7 @@ test("the shortcut icon is a copy of this release's icon in ~/.edith, refreshed 
   const configDir = join(base, "config");
   mkdirSync(configDir);
   const copy = stableIconPath({ configDir });
-  assert.equal(copy, join(configDir, "wingman.ico"), "not edith.ico: Windows caches an icon by its path");
+  assert.equal(copy, join(configDir, "orion.ico"), "not edith.ico: Windows caches an icon by its path");
   assert.deepEqual(readFileSync(copy), readFileSync(ICON_ICO));
   const next = join(base, "next.ico");
   const changed = Buffer.from(readFileSync(ICON_ICO));
@@ -513,9 +513,21 @@ test("the shortcut icon is a copy of this release's icon in ~/.edith, refreshed 
 test("the icon files are a real ICO and PNG", () => {
   const ico = readFileSync(ICON_ICO);
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1]);
-  assert.ok(ico.readUInt16LE(4) >= 4, "several sizes");
-  const png = readFileSync(new URL("../src/desktop/icons/wingman.png", import.meta.url));
-  assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
+  const checkPng = (png, size) => {
+    assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [size, size]);
+  };
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+  assert.equal(ico.readUInt16LE(4), sizes.length);
+  sizes.forEach((size, index) => {
+    const entry = 6 + index * 16;
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.equal(ico[entry] || 256, size);
+    checkPng(ico.subarray(offset, offset + ico.readUInt32LE(entry + 8)), size);
+  });
+  checkPng(readFileSync(new URL("../src/desktop/icons/orion.png", import.meta.url)), 512);
+  checkPng(readFileSync(new URL("../src/desktop/icons/orion-mark.png", import.meta.url)), 192);
+  checkPng(readFileSync(new URL("../site/public/favicon.png", import.meta.url)), 96);
 });
 
 test("a detached launch that fails leaves its explanation in a file opened for the user", (t) => {

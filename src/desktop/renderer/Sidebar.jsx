@@ -127,7 +127,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
   };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}${rail ? ' compact' : ''}`} aria-label="Bots and places" onKeyDown={overlay ? overlayKey : undefined}>
     <div className="sidebar-top hstack">
-      {!rail && <span className="brand inline-row"><LogoMark size={26} small={false} />Bots</span>}
+      {!rail && <span className="brand inline-row"><LogoMark size={27} />Bots</span>}
       {!overlay && <IconButton icon="panel" size={18} label={rail ? 'Expand bot list' : 'Compact bot list'} onClick={() => { clear(); onCompact(!compact); }} />}
       {!rail && <IconButton ref={hide} icon="back" size={17} label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')} onClick={onToggle} />}
     </div>

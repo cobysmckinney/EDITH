@@ -825,7 +825,7 @@ if (-not $SkipRuntimeCheck) {
 if ($ForAllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.Path), (Split-Path -Parent $launcher) | Select-Object -Unique) }
 
 $mainJs = Join-Path $root 'src\main.js'
-$iconPath = Join-Path $root 'src\desktop\icons\wingman.ico'
+$iconPath = Join-Path $root 'src\desktop\icons\orion.ico'
 foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-WingmanShortcut $folder $launcher $mainJs $iconPath) }
 $commands = @{}
 if (-not $ShortcutDirectories -or (Get-WingmanSetting 'BIN_DIR')) {

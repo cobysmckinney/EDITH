@@ -1858,6 +1858,7 @@ try {
     await until("!document.querySelector('.first-run') && !!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
+  await until("document.querySelector('.sidebar-top .logo-mark')?.naturalWidth === 192");
   // The fixture's provider: 'default' when migrated from the config file
   // above, a new id when first-run setup added it in Settings.
   const fixtureProvider = await js('window.wingman.providers().then(view => view.active)');

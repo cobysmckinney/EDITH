@@ -80,7 +80,7 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath, terminalCommandText, addWingmanCommand, posixCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_ICO, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath, terminalCommandText, addWingmanCommand, posixCommandPath } from './app-identity.js';
 import { readEnv } from '../env-names.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
@@ -106,7 +106,7 @@ const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
-const appIcon = fileURLToPath(new URL(`./icons/wingman.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
+const appIcon = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
 // inBackground: the window closed while chats were working; they finish
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).

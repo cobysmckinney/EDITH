@@ -1,14 +1,6 @@
-// Draws the Wingman app icon from the logo's SVG masters and writes
-// src/desktop/icons/wingman.ico (Windows shortcut and window) and wingman.png
-// (Linux menu entry, window and macOS dock). The file names stay as they
-// were so installers and shortcuts made by earlier versions find them.
-// It runs in the desktop runtime so Chromium rasterises the SVG:
-//
-//   node src/desktop/launch.js scripts/make-icon.js
-//
-// The mark is an attitude indicator banked into a climb, its aircraft symbol
-// (the "waterline") a W. At 24 px and below the dial ring would be noise, so
-// those sizes use wingman-small.svg: no ring and a heavier W.
+// Package the supplied Orion artwork for Windows, the app and the web.
+// From the source checkout: node src/desktop/launch.js scripts/make-icon.js
+// The original stays in design/, outside the release archive.
 import { app, BrowserWindow } from 'electron';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,24 +10,28 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const iconDir = join(root, 'src', 'desktop', 'icons');
 // Every size Windows asks a shortcut or taskbar button for, at 100-200% scaling.
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
-const PNG_SIZE = 512;
-const SMALL_UP_TO = 24;
+const original = readFileSync(join(root, 'design', 'orion.png')).toString('base64');
 
-const svgUrl = (name) => `data:image/svg+xml;base64,${readFileSync(join(iconDir, name)).toString('base64')}`;
-
-// Runs in the hidden page: draws one size and returns it as a PNG data URL.
-// From 48 px up the tile keeps a small margin, as Windows' own icons do.
-async function drawIcon(size, url) {
+// The app tile occupies this square inside the original black canvas.
+// Use the same rounded frame at every size, with a small desktop margin
+// from 48 px up. The renderer and site handle their own spacing.
+async function drawAssets(source, sizes) {
   const image = new Image();
-  image.src = url;
+  image.src = 'data:image/png;base64,' + source;
   await image.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext('2d');
-  g.imageSmoothingQuality = 'high';
-  const inset = size >= 48 ? Math.round(size / 32) : 0;
-  g.drawImage(image, inset, inset, size - inset * 2, size - inset * 2);
-  return canvas.toDataURL('image/png');
+  if (image.width !== 1241 || image.height !== 1268) throw new Error('Check the Orion tile bounds for this artwork.');
+  return sizes.map(([size, desktop]) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const g = canvas.getContext('2d');
+    const inset = desktop && size >= 48 ? Math.round(size / 32) : 0;
+    const edge = size - 2 * inset;
+    g.imageSmoothingQuality = 'high';
+    g.roundRect(inset, inset, edge, edge, edge * .264);
+    g.clip();
+    g.drawImage(image, 85, 97, 1073, 1070, inset, inset, edge, edge);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
 }
 
 // An .ico whose entries are PNG images (Windows Vista and later).
@@ -58,22 +54,22 @@ function packIco(pngs) {
   return Buffer.concat([header, ...pngs.map(({ data }) => data)]);
 }
 
-async function render(page, size) {
-  const url = svgUrl(size <= SMALL_UP_TO ? 'wingman-small.svg' : 'wingman.svg');
-  const png = await page.webContents.executeJavaScript(`(${drawIcon})(${size}, ${JSON.stringify(url)})`);
-  return Buffer.from(png.slice(png.indexOf(',') + 1), 'base64');
-}
-
 async function main() {
   await app.whenReady();
   const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
   await page.loadURL('data:text/html,<meta charset="utf-8">');
-  const pngs = [];
-  for (const size of ICO_SIZES) pngs.push({ size, data: await render(page, size) });
+  const outputs = [
+    [join(iconDir, 'orion.png'), 512, true],
+    [join(iconDir, 'orion-mark.png'), 192, false],
+    [join(root, 'site', 'public', 'favicon.png'), 96, false],
+  ];
+  const sizes = [...ICO_SIZES.map(size => [size, true]), ...outputs.map(([, size, desktop]) => [size, desktop])];
+  const data = await page.webContents.executeJavaScript(`(${drawAssets})('${original}', ${JSON.stringify(sizes)})`);
+  const pngs = data.map(base64 => Buffer.from(base64, 'base64'));
   mkdirSync(iconDir, { recursive: true });
-  writeFileSync(join(iconDir, 'wingman.ico'), packIco(pngs));
-  writeFileSync(join(iconDir, 'wingman.png'), await render(page, PNG_SIZE));
-  console.log(`Wrote ${join(iconDir, 'wingman.ico')} (${ICO_SIZES.join(', ')} px) and wingman.png (${PNG_SIZE} px)`);
+  writeFileSync(join(iconDir, 'orion.ico'), packIco(ICO_SIZES.map((size, i) => ({ size, data: pngs[i] }))));
+  outputs.forEach(([path], i) => writeFileSync(path, pngs[ICO_SIZES.length + i]));
+  console.log('Wrote the Orion desktop icons, app mark and favicon.');
 }
 
 main().then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });

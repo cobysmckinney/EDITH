@@ -13,7 +13,7 @@ const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 // Custom properties the renderer sets on an element itself (style={{ ... }}),
 // always read with a fallback.
-const INLINE = new Set(["--height", "--logo-cut"]);
+const INLINE = new Set(["--height"]);
 
 test("every var(--name) in style.css is defined there, or set inline and read with a fallback", () => {
   const defined = new Set([...rules.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));

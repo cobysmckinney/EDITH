@@ -85,7 +85,7 @@ export function Splash({ ready, version, onGone }) {
   if (phase === 'gone') return null;
   return <div className={`splash${phase === 'leaving' ? ' splash-leaving' : ''}`} aria-hidden="true" onPointerDown={() => setSkipped(true)}>
     <div className="splash-mark">
-      <div className="splash-logo"><LogoMark size={88} small={false} /></div>
+      <div className="splash-logo"><LogoMark size={88} /></div>
       <h1 className="splash-word">{BRAND}</h1>
     </div>
   </div>;

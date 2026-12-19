@@ -37,8 +37,9 @@ The page uses the Wingman brand: solid white (black on a dark system), near-
 black (near-white) text, hairline rules and the system UI typeface, with no
 web fonts. The one colour is the soft gradient glow behind the demo frame and
 the install command; buttons are solid ink. The colours are the custom
-properties at the top of `styles.css`. The logo is `favicon.svg`, the
-small-size variant of `src/desktop/icons/wingman.svg`.
+properties at the top of `styles.css`. The desktop and website use the artwork in
+`design/orion.png`. Run `node src/desktop/launch.js scripts/make-icon.js`
+to produce the app icons and `favicon.png`, then `npm run build`.
 
 ## Deploying the site
 

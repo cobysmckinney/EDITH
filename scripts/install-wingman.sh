@@ -206,8 +206,8 @@ node_native=$(to_native "$node")
 main_native=$(to_native "$repo/src/main.js")
 # Wingman's own icon, not node's: the .ico for a Windows shortcut, the PNG for
 # a Linux menu entry.
-icon_ico_native=$(to_native "$repo/src/desktop/icons/wingman.ico")
-icon_png=$repo/src/desktop/icons/wingman.png
+icon_ico_native=$(to_native "$repo/src/desktop/icons/orion.ico")
+icon_png=$repo/src/desktop/icons/orion.png
 # Start in the home folder so shell commands and scratch files don't land in
 # the source tree.
 home_native=$(to_native "${HOME:?HOME must be set}")

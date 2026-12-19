@@ -195,7 +195,7 @@ test("the tray icon: shown once, a click opens Wingman on Windows, the explanati
   const { made, electron } = fakeElectron();
   const opened = [];
   let paused = false;
-  const icon = tray.createTrayIcon({ electron, iconPath: "wingman.ico", platform: "win32", open: () => opened.push(1),
+  const icon = tray.createTrayIcon({ electron, iconPath: "orion.ico", platform: "win32", open: () => opened.push(1),
     menu: () => tray.trayMenuTemplate({ paused, open() {}, togglePause() {}, quit() {} }) });
   assert.equal(icon.shown, false);
   icon.explain(tray.trayExplanation("win32"));
@@ -253,7 +253,7 @@ test("the resident claim: one claim at a time, released even while still being t
 test("the tray icon on macOS: a menu-bar sized image, a click shows the menu, the explanation as a notification", () => {
   const { made, electron } = fakeElectron();
   const notices = [];
-  const icon = tray.createTrayIcon({ electron, iconPath: "wingman.png", platform: "darwin", open: () => assert.fail("a click shows the menu"),
+  const icon = tray.createTrayIcon({ electron, iconPath: "orion.png", platform: "darwin", open: () => assert.fail("a click shows the menu"),
     menu: () => [], notify: (notice) => notices.push(notice) });
   icon.show();
   assert.deepEqual(made[0].image, { resized: { width: 18, height: 18 } });

@@ -13,7 +13,7 @@
   --wash: #f6f6f7;        /* a hairline-strength fill: code, the data folder */
   --button: #0a0a0a;
   --button-ink: #fff;
-  --glow: linear-gradient(90deg, #ff9f7a, #e58bd6 35%, #a98bff 60%, #6fb4ff);
+  --glow: linear-gradient(90deg, #7494f6, #d6e0ff 48%, #94a0e8);
   --glow-opacity: .55;
   --text: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -76,7 +76,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* --- Top ------------------------------------------------------------------------- */
 .top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px var(--pad); background: var(--paper); border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
-.mark { display: block; flex: none; border-radius: 7px; }
+.mark { display: block; flex: none; }
 .wordmark { font-family: var(--display); font-size: 19px; font-weight: 600; letter-spacing: -.03em; line-height: 1; }
 .top nav, .footer nav { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 15px; }
 .top nav a, .footer nav a { color: var(--muted); text-decoration: none; }
@@ -174,7 +174,6 @@ main > .get { padding-bottom: var(--section); }
 .footer { padding: 0 var(--pad) 40px; }
 .footer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 32px; padding-top: 24px; border-top: 1px solid var(--line); }
 .footer .wordmark { font-size: 16px; }
-.footer .mark { border-radius: 5px; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

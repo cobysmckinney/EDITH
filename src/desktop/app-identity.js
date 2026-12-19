@@ -26,8 +26,8 @@ import { isElectronExecutable, samePath } from "../launcher-executable.js";
 import { readEnv } from "../env-names.js";
 
 export const APP_USER_MODEL_ID = "EDITH.Desktop";
-export const ICON_ICO = fileURLToPath(new URL("./icons/wingman.ico", import.meta.url));
-export const ICON_PNG = fileURLToPath(new URL("./icons/wingman.png", import.meta.url));
+export const ICON_ICO = fileURLToPath(new URL("./icons/orion.ico", import.meta.url));
+export const ICON_PNG = fileURLToPath(new URL("./icons/orion.png", import.meta.url));
 const SHORTCUT = "Wingman.lnk";
 // The name versions before 5.5 gave their shortcuts.
 const OLD_SHORTCUT = "EDITH.lnk";
@@ -35,8 +35,8 @@ export const SHORTCUT_DESCRIPTION = "Wingman desktop";
 // The copies in ~/.edith that shortcuts and menu entries point at. A new
 // name, not the one earlier versions used: Windows caches a shortcut's icon
 // by path, so the old path would keep showing the old icon.
-const STABLE_ICON_NAME = "wingman.ico";
-export const STABLE_PNG_NAME = "wingman.png";
+const STABLE_ICON_NAME = "orion.ico";
+export const STABLE_PNG_NAME = "orion.png";
 
 const sameSize = (a, b) => { try { return statSync(a).size === statSync(b).size; } catch { return false; } };
 
