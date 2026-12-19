@@ -299,7 +299,7 @@ test("a chat that chose its own provider is not sent to the default endpoint whe
   const hosts = [];
   globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return sse("ok"); };
   await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "local", model: "llama" } }, { env, read }),
-    /not valid JSON.*This chat uses its own provider, so the request was not sent to the default one/s);
+    /not valid JSON.*You selected a specific provider.*Orion did not send the request to the default one/s);
   assert.deepEqual(hosts, []);
   // Without a selection the default endpoint is still used.
   process.env.API_URL = env.API_URL; process.env.API_KEY = env.API_KEY; process.env.MODEL = env.MODEL; process.env.MODEL_RUNTIME = "api";
@@ -339,7 +339,7 @@ test("a request built for a runtime reaches the API provider in its place withou
   const state = runtimeOff();
   const bodies = [];
   globalThis.fetch = async (url, init) => { bodies.push({ host: new URL(url).host, body: JSON.parse(init.body) }); return sse("From OpenRouter"); };
-  const messages = [{ role: "system", content: "Wingman instructions" },
+  const messages = [{ role: "system", content: "Orion instructions" },
     { role: "user", content: [{ type: "text", text: "Read notes.txt" }, { type: "text", text: "TURN CONTEXT", [TURN_TAIL]: true }] }];
   const reply = await balancedLlmCall(messages, () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, balancer: createBalancer(), affinity: {} },
     { env: runtimeEnv, read: () => state, record: () => null });

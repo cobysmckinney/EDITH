@@ -88,17 +88,20 @@ export function installToolGroups(ctx) {
   // The conversation's own toolset. Rebuilt when the loaded-group Set is
   // replaced (setToolGroups on resume or /new).
   let root = null;
-  function rootToolset() {
-    if (root?.groups !== ctx.activeToolGroups) {
-      root = createToolset({
-        // Plan mode adds propose_plan (src/agent/modes.js).
-        getDefinitions: () => ctx.modeDefinitions(ctx.combinedToolDefinitions),
-        getRegistry: () => ctx.combinedToolRegistry,
-        groups: ctx.activeToolGroups,
-        onLoaded: (added) => ui.activity(`Tool groups loaded: ${added.join(", ")}`),
-      });
-    }
-    return root;
+  function rootToolset(extra) {
+    if (!extra && root?.groups === ctx.activeToolGroups) return root;
+    // An invitation adds ask_bot for this turn only. Both forms see mode
+    // changes (including propose_plan) and share the loaded groups.
+    const name = extra?.definition.function.name;
+    const invited = extra && [...ctx.combinedToolDefinitions.filter(tool => tool.function.name !== name), extra.definition];
+    const tools = createToolset({
+      getDefinitions: () => ctx.modeDefinitions(invited ?? ctx.combinedToolDefinitions),
+      getRegistry: () => extra ? { ...ctx.combinedToolRegistry, [name]: extra.handler } : ctx.combinedToolRegistry,
+      groups: ctx.activeToolGroups,
+      onLoaded: added => ui.activity(`Tool groups loaded: ${added.join(", ")}`),
+    });
+    if (!extra) root = tools;
+    return tools;
   }
 
   function setToolGroups(ids) {

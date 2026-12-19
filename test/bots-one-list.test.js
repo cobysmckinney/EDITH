@@ -3,9 +3,9 @@
 // schedule.json with its own view and actions.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, taskSidebarView, botsPageNotice, botChatAfterSave }
+import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, botStatus, botChatAfterSave }
   from "../src/desktop/renderer/bots-view.js";
-import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL } from "../src/desktop/renderer/schedule-view.js";
+import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL, newResultsText } from "../src/desktop/renderer/schedule-view.js";
 
 const bot = (id, over = {}) => ({ id, name: `Bot ${id}`, mission: "Do it", schedule: null, enabled: true, nextRunAt: null, runs: 0, recentRuns: [], ...over });
 const task = (id, over = {}) => ({ id, name: `Task ${id}`, prompt: "Do it", schedule: "0 8 * * *", enabled: true, nextRunAt: null, runs: 0, newResults: 0, ...over });
@@ -57,31 +57,35 @@ test("Upcoming lists what is on and has a next run, soonest first, by day", () =
   assert.equal(first.name, "Task t1");
   assert.equal(first.at, at(12, 15));
   assert.equal(first.time, new Date(2026, 11, 12, 15, 0).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+  const [morning] = upcomingDays(entries, new Date(2026, 11, 13, 0, 1).getTime());
+  assert.equal(morning.date, days[1].date, "the group keeps its identity across midnight");
+  assert.equal(morning.day, "Today");
+  assert.deepEqual(morning.entries.map(entry => entry.id), ["t1", "t2", "b1"], "overdue work joins today's group");
   assert.deepEqual(upcomingDays([], now), []);
 });
 
-test("a task's sidebar row is toned like a bot's, with its new results", () => {
-  const when = iso => `at ${iso}`;
-  assert.deepEqual(taskSidebarView(task("t", { nextRunAt: "N" }), when), { tone: "idle", sub: "Next at N" });
-  assert.deepEqual(taskSidebarView(task("t", { lastStatus: "running" }), when), { tone: "working", sub: "Running" });
-  assert.deepEqual(taskSidebarView(task("t", { enabled: false }), when), { tone: "paused", sub: "Paused" });
-  assert.deepEqual(taskSidebarView(task("t", { enabled: false, newResults: 1 }), when), { tone: "unread", sub: "New result" });
-  assert.deepEqual(taskSidebarView(task("t", { newResults: 3, nextRunAt: "N" }), when), { tone: "unread", sub: "3 new results" });
-  assert.equal(taskSidebarView(task("t", { waitingForNetwork: true }), when).sub, NETWORK_WAIT_LABEL);
-  assert.equal(taskSidebarView(task("t", { lastStatus: "failed", lastError: "boom" }), when).tone, "error");
-  assert.deepEqual(taskSidebarView(task("t", { lastRunAt: "L" }), when), { tone: "idle", sub: "Last ran at L" });
-  assert.deepEqual(taskSidebarView(task("t"), when), { tone: "idle", sub: "Not run yet" });
+test("Manage bots shows task status and results independently, including paused and failed runs", () => {
+  const status = data => botStatus(task("t", data));
+  assert.equal(status({ nextRunAt: "N" }), null);
+  assert.equal(status({ lastStatus: "running" }).label, "Running");
+  assert.equal(status({ enabled: false }).label, "Paused");
+  assert.equal(status({ waitingForNetwork: true }).label, NETWORK_WAIT_LABEL);
+  assert.equal(status({ lastStatus: "failed", lastError: "boom" }).error, "boom");
+  assert.equal(status({ lastRunAt: "L" }), null);
+  assert.equal(newResultsText(task("t", { enabled: false, newResults: 1 })), "New result");
+  assert.equal(newResultsText(task("t", { newResults: 3, nextRunAt: "N" })), "3 new results");
+  assert.equal(newResultsText(task("t")), "");
 });
 
-test("the Bots page's one footnote names bots and scheduled tasks, and keeps the Settings group's name", () => {
+test("scheduling status is scoped to tasks, including legacy bot schedules", () => {
   const tray = { supported: true, enabled: false, tray: "the notification area" };
-  const running = botsPageNotice(schedulerNotice({ enabled: true, running: true, here: true }, tray).text);
-  assert.match(running, /^This window runs bots and scheduled tasks while it is open\. Closing the window keeps Wingman running in the notification area while one is scheduled\./);
-  assert.equal(botsPageNotice(schedulerNotice({ enabled: false }).text), "Bots and scheduled tasks are turned off (Settings, General, Scheduled tasks).");
-  assert.match(botsPageNotice(schedulerNotice({ blocked: true, reason: "locked" }).text), /^Bots and scheduled tasks can't run right now: locked$/);
-  assert.match(botsPageNotice(schedulerNotice({ enabled: true, running: false }, tray).text), /^Bots and scheduled tasks run while Wingman is open\./);
-  assert.match(botsPageNotice(backgroundOfferText({})), /^Run bots and scheduled tasks when Wingman is closed\?/);
-  assert.equal(botsPageNotice("Run scheduled tasks and bots when Wingman is closed"), "Run scheduled tasks and bots when Wingman is closed");
+  const running = schedulerNotice({ enabled: true, running: true, here: true }, tray);
+  assert.equal(running.text, "This window runs scheduled tasks.");
+  assert.match(running.details, /With active schedules, Orion stays in the notification area when you close the window\./);
+  assert.equal(schedulerNotice({ enabled: false }).text, "Scheduled tasks are paused. You can still message your bots.");
+  assert.match(schedulerNotice({ blocked: true, reason: "locked" }).text, /^Scheduled tasks can't run right now: locked$/);
+  assert.match(schedulerNotice({ enabled: true, running: false }, tray).text, /^Scheduled tasks run while Orion is open\./);
+  assert.match(backgroundOfferText({}), /^Run scheduled tasks when Orion is closed\?/);
 });
 
 test("Create bot and Save as a bot open the new bot's chat; every other save stays on the Bots page", () => {

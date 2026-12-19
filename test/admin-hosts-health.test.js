@@ -2,31 +2,21 @@
 // unattended runs, custom health checks) and health_check_run's assessment
 // of the hosts it targets. Nothing here reaches a remote host: commands are
 // only parsed, and the inventories are lists in memory.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-admin-hosts-health-"));
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root, teardown } = fixtureHome("admin-hosts-health");
 const { parsedReadOnlyProblem, readOnlyCommandProblem, powerShellReadOnlyProblem } = await import("../src/read-only-commands.js");
-const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
+const { disposeScriptCheck } = await import("../src/script-check.js");
 const hosts = await import("../src/hosts.js");
 const health = await import("../src/health.js");
 const { assessHealthRun } = await import("../src/features/health.js");
 const healthFeature = (await import("../src/features/health.js")).default;
 const { decideApproval, parseRules } = await import("../src/approvals.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-
-after(() => {
-  disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
-});
+teardown(disposeScriptCheck);
 
 // A parsed command as script-check.js reports it: "-x" is a parameter,
 // "@x" a splatted variable, "$x" an argument that is not a constant.
@@ -200,7 +190,7 @@ const assess = (args, extra = {}) => assessHealthRun(args, { hosts: inventory, c
 test("health_check_run on this machine, or with built-in checks only, needs no assessment", async () => {
   assert.equal(await assess({}), null);
   assert.equal(await assess({ host: "localhost" }), null);
-  assert.equal(await assess({ host: "web02", checks: ["disk_space", "uptime_reboot"] }), null, "built-in checks are Wingman's own read-only scripts");
+  assert.equal(await assess({ host: "web02", checks: ["disk_space", "uptime_reboot"] }), null, "built-in checks are Orion's own read-only scripts");
   assert.equal(await assess({ host: "web02" }, { customChecks: [] }), null);
   assert.equal(await assess({ host: "lin01" }), null, "checks run on WinRM hosts only");
 });

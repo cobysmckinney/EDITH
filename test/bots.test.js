@@ -1,18 +1,12 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-bots-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = fixtureHome("bots", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
+} });
 
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -21,6 +15,7 @@ const { default: botsFeature } = await import("../src/features/bots.js");
 const { startScheduler, runJobHere } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { availableToSubagents } = await import("../src/agent/subagents.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
@@ -30,18 +25,11 @@ const { botStatus, runTone, botScheduleText, botSidebarView, botChatOf, chatsWit
 const sessions = await import("../src/sessions.js");
 const { reviewPrompt, parseReview, createChatReviewer, botChatReviewsIdle, reviewBotChat } = await import("../src/bot-chat-review.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
-
 beforeEach(() => {
-  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  removeTree(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, args) => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id: `call-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 
@@ -218,17 +206,57 @@ test("tool handlers create, list, update, run and delete bots", () => {
   const { handlers } = botsFeature;
   const created = handlers.bot_create({ name: "Portal", mission: "Check the supplier portal for new orders.", schedule: "0 9 * * 1-5" });
   assert.equal(created.action, "bot_created");
+  assert.equal(created.browser_profile, "separate");
+  assert.equal(created.task_count, 1);
+  assert.match(created.note, /sign in from that bot/);
+  const portal = bots.findBot(created.id);
+  assert.match(bots.botRunPrompt(portal), /separate browser sign-ins/);
+  assert.match(bots.botChatBrief(portal), /separate browser sign-ins/);
   assert.equal(created.schedule, "0 9 * * 1-5");
   assert.equal(handlers.bot_list().count, 1);
   assert.match(handlers.bot_create({ name: "Bad", mission: "x", schedule: "whenever" }).error, /cron|every/i);
-  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual" }).schedule, "manual");
+  const manual = handlers.bot_update({ id: created.id, schedule: "manual" });
+  assert.equal(manual.schedule, "manual");
+  assert.equal(manual.task_count, 0);
   assert.equal(handlers.bot_run({ id: created.id }).action, "bot_queued");
   assert.match(handlers.bot_get({ id: "nope" }).error, /Invalid bot id/);
   const job = schedule.addJob({ name: "Plain", schedule: "every 1h", prompt: "x" });
   assert.match(handlers.bot_get({ id: job.id }).error, /No bot/);
-  assert.equal(handlers.bot_delete({ id: created.id }).action, "bot_deleted");
+  const args = { id: created.id };
+  const review = TOOL_DEFINITIONS.find(def => def.function.name === "bot_delete").approvalDetail;
+  assert.equal(handlers.bot_delete(args).not_executed, true);
+  assert.match(review(args).approval_text, /Portal/);
+  assert.equal(handlers.bot_delete(args).action, "bot_deleted");
   assert.equal(handlers.bot_list().count, 0);
   assert.equal(botsFeature.context().text, "");
+});
+
+test("bot deletion through a message protects the task list shown at approval", async t => {
+  const bot = bots.createBot({ name: "Price watch", mission: "Report the widget price.", schedule: "every 2h" });
+  const add = () => schedule.addJob({ name: "Evening", botId: bot.id, prompt: "Read prices.", schedule: "every 1d" });
+  const first = add();
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  const ui = createDesktopUI(() => {});
+  const prompts = [];
+  ui.confirmTool = async request => {
+    prompts.push(request.approval_text);
+    if (prompts.length === 1) { schedule.removeJob(first.id); add(); }
+    return true;
+  };
+  let deleting = false;
+  const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [],
+    executeLlmCall: async () => (deleting = !deleting) ? call("bot_delete", { id: bot.id }) : final("Reviewed.") });
+  t.after(() => agent.quit());
+  await agent.start();
+  agent.featureAction("bindBotChat", bot.id);
+  await agent.submit("Delete this bot.");
+  assert.match(prompts[0], /Price watch and its 2 scheduled tasks/);
+  assert.ok(bots.findBot(bot.id));
+  assert.equal(bots.tasksOf(bot.id).length, 1);
+  await agent.submit("Delete the bot and the new task.");
+  assert.equal(prompts.length, 2);
+  assert.equal(bots.findBot(bot.id), null);
+  assert.equal(bots.tasksOf(bot.id).length, 0);
 });
 
 test("the BOTS context lists bots for the model", () => {
@@ -269,7 +297,7 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.deepEqual(withoutBotSessions(listSessions()).filter((entry) => /BOT RUN/.test(entry.title)), []);
   assert.deepEqual(listSessions().filter((entry) => entry.recovery && /BOT RUN/.test(entry.title)), []);
   assert.equal(bots.recentRuns(bot.id)[0].report, "Widgets cost $4.");
-  assert.deepEqual(notifications, [{ title: "Wingman · Price watch", message: "Widgets cost $4." }]);
+  assert.deepEqual(notifications, [{ title: "Orion · Price watch", message: "Widgets cost $4." }]);
 });
 
 test("desktop bot data validates input and reports bots with their notebook and runs", async () => {
@@ -441,7 +469,7 @@ test("a bot's chat is owed the report of every run it has not been given", async
 test("a run report is written for the user, with a note that tells the model what it is", () => {
   const post = bots.runReportPost({ started: "2026-03-02T08:00:00.000Z", outcome: "Finished", report: "  Two new orders.  " });
   assert.match(post.text, /^\*\*Unattended run: Finished\*\* · .*2026.*\n\nTwo new orders\.$/);
-  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. Wingman placed the report/);
+  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. Orion placed the report/);
   const bare = bots.runReportPost({ outcome: "Crashed", report: "" });
   assert.equal(bare.text, "**Unattended run: Crashed**\n\nThe run left no report.");
   assert.match(bare.note, /^Your unattended run ended: Crashed\./);
@@ -457,7 +485,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(postedLabel({ role: "assistant", content: note }), null);
   assert.deepEqual(historyEntries([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" },
     { role: "user", content: note }, { role: "assistant", content: "Two orders." }]),
-  [{ role: "HISTORY", text: "hi" }, { role: "WINGMAN", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
+  [{ role: "HISTORY", text: "hi" }, { role: "ORION", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
 
   const requests = [];
   const events = [];
@@ -473,11 +501,11 @@ test("a posted message joins the conversation: saved, resumed under its label an
   assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
   // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
   await agent.submit("Who are they from?");
-  // Wingman's instructions lead as a system message (#791); the conversation follows.
+  // Orion's instructions lead as a system message (#791); the conversation follows.
   const [instructions, ...sent] = requests.at(-1);
   assert.equal(instructions.role, "system");
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
-  assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
+  assert.match(sent[0].content, /MESSAGE PLACED BY ORION, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
   // The note is not something the user typed: it never names the conversation.
   assert.equal(sessions.sessionTitle(agent.conversation), "Who are they from?");
@@ -488,7 +516,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
   events.length = 0;
   await agent.submit(`/resume ${manual.id}`);
-  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "WINGMAN"]);
+  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "ORION"]);
   await agent.quit();
 });
 
@@ -516,7 +544,7 @@ test("a bot's row says when a report waits for its chat", () => {
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "running" }, when), { tone: "working", sub: "Running" });
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "Failed" }, when), { tone: "error", sub: "Failed" });
   // What the open chat needs comes first.
-  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working in chat" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working" });
   assert.equal(waitingReportsText({ unreadReports: 0 }), "");
   assert.equal(waitingReportsText({}), "");
   assert.equal(waitingReportsText({ unreadReports: 2 }), "2 new reports");
@@ -840,19 +868,19 @@ test("a bot's chat stays out of the chat sections and shows on the bot's row", (
   assert.deepEqual(botSidebarView(bot, when, { status: "idle" }), { tone: "idle", sub: "Next at 9" });
   assert.deepEqual(botSidebarView(bot, when, { status: "awaiting_approval", promptKind: "confirm" }), { tone: "attention", sub: "Needs approval" });
   assert.deepEqual(botSidebarView(bot, when, { status: "awaiting_approval", promptKind: "input" }), { tone: "attention", sub: "Needs your answer" });
-  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working in chat" });
-  assert.deepEqual(botSidebarView(bot, when, { status: "done" }), { tone: "unread", sub: "New in chat" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working" });
+  assert.deepEqual(botSidebarView(bot, when, { status: "done" }), { tone: "unread", sub: "New reply" });
   assert.deepEqual(botSidebarView(bot, when, { status: "error" }), { tone: "error", sub: "Needs attention" });
   // An unattended run in progress shows before something unread in the chat.
   assert.deepEqual(botSidebarView({ ...bot, lastStatus: "running" }, when, { status: "done" }), { tone: "working", sub: "Running" });
 });
 
-test("an empty chat with a bot offers ways in that fit the bot", () => {
+test("bot suggestions follow its instructions and offer to teach without scheduling", () => {
   const fresh = botChatStarters({ runs: 0, notebook: "", teachPrompt: "Carry out your mission now with me watching." });
-  assert.deepEqual(fresh.map((item) => item.label), ["Do your task now", "Change how you work"]);
+  assert.deepEqual(fresh.map((item) => item.label), ["Work with me", "Set a preference"]);
   assert.equal(fresh[0].text, "Carry out your mission now with me watching.");
   const seasoned = botChatStarters({ runs: 3, notebook: "- a lesson" });
-  assert.deepEqual(seasoned.map((item) => item.label), ["What did you find last run?", "Do your task now", "Change how you work", "What have you learned?"]);
+  assert.deepEqual(seasoned.map((item) => item.label), ["Last report", "Work with me", "Set a preference", "What you learned"]);
   assert.equal(latestReport({ recentRuns: [{ outcome: "Crashed", report: "" }, { outcome: "Finished", report: "Found two." }] }).report, "Found two.");
   assert.equal(latestReport({ recentRuns: [] }), null);
   assert.equal(latestReport(null), null);

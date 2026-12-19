@@ -7,6 +7,8 @@ import { dirname } from "node:path";
 import { USAGE_PATH } from "./constants.js";
 import { defineStore } from "./core/store.js";
 import { isRecord as isBucketMap } from "./is-record.js";
+import { cachedPercent, formatCost, formatTokens } from "./usage-format.js";
+export { formatTokens };
 
 const LEDGER_DAYS = 400;
 const LEDGER_HOURS = 96;
@@ -20,7 +22,7 @@ export const USAGE_PERIODS = Object.freeze({
   "30d": { label: "Last 30 days", unit: "day", count: 30 },
   "90d": { label: "Last 90 days", unit: "day", count: 90 },
 });
-// estimated: the requests whose tokens Wingman estimated because the
+// estimated: the requests whose tokens Orion estimated because the
 // provider reports none (Envision). Releases up to 6.4 do not keep it in a
 // bucket they add to, so a total may count fewer estimated requests.
 const EMPTY = { requests: 0, input: 0, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, estimated: 0 };
@@ -69,20 +71,14 @@ function add(total, usage, cost) {
   };
 }
 
-export function formatTokens(count) {
-  if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
-}
-
 export function formatUsage(total) {
   if (!total?.requests) return "";
   // Estimated counts are marked: "~" when some are, "(estimated)" when all are.
   const estimated = count(total.estimated);
   const all = estimated >= total.requests;
   const parts = [`${estimated ? "~" : ""}${formatTokens(total.input + total.output)} tokens${all && estimated ? " (estimated)" : ""}`];
-  if (total.cached) parts.push(`${Math.round((total.cached / Math.max(1, total.input)) * 100)}% cached`);
-  if (total.priced && total.cost > 0) parts.push(`$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`);
+  if (total.cached && total.input) parts.push(`${cachedPercent(total)}% cached`);
+  if (total.priced && total.cost > 0) parts.push(formatCost(total));
   return parts.join(" · ");
 }
 
@@ -122,7 +118,7 @@ function keepNewest(buckets, limit) {
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
 }
 
-// How long a write waits for another Wingman process to finish its own, which
+// How long a write waits for another Orion process to finish its own, which
 // takes that process a few milliseconds.
 const LEDGER_LOCK_WAIT_MS = 1_000;
 // At exit nothing can try again later, so a write waits longer.
@@ -132,7 +128,7 @@ const LEDGER_EXIT_WAIT_MS = 5_000;
 // together shortly after the first one (LEDGER_FLUSH_MS), before the ledger
 // is read, and when the process exits, instead of reading and rewriting the
 // file for every reply. Each write still starts from the file as it is then,
-// so replies other Wingman processes recorded meanwhile are kept.
+// so replies other Orion processes recorded meanwhile are kept.
 const LEDGER_FLUSH_MS = 2_000;
 const pendingReplies = new Map();
 let ledgerTimer = null;

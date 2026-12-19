@@ -7,7 +7,7 @@
 // taskbar pin and the sign-in entry, which cannot set a variable; see
 // src/desktop/electron-launcher.js). On macOS and Linux it is Node.js.
 //
-// WINGMAN_NODE (or EDITH_NODE, the name an older release reads and sets;
+// ORION_NODE (or EDITH_NODE, the name an older release reads and sets;
 // src/env-names.js) names this program for the desktop: the desktop starts the launcher
 // with it again for "Restart to update", the taskbar pin and the sign-in
 // entry. Node built-ins only.

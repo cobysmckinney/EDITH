@@ -1,4 +1,4 @@
-// npm run install:windows [-- -PerUser ...]: runs scripts/install-wingman.ps1 in
+// npm run install:windows [-- -PerUser ...]: runs scripts/install-orion.ps1 in
 // PowerShell 7 when it is installed, else Windows PowerShell 5.1, by full path
 // (src/windows-system.js), never by bare name: some organizations block 5.1,
 // and Windows looks for a bare name in the current folder first. It runs from
@@ -17,7 +17,7 @@ if (!host.installed) {
   console.error(`Neither ${powerShell7({}, { programFiles: machineFolders().programFiles })} nor ${host.path} is there. Install PowerShell 7 (winget install Microsoft.PowerShell) and run this again.`);
   process.exit(1);
 }
-const script = fileURLToPath(new URL("install-wingman.ps1", import.meta.url));
+const script = fileURLToPath(new URL("install-orion.ps1", import.meta.url));
 const result = spawnSync(host.path, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...process.argv.slice(2)],
   { stdio: "inherit", env: powerShellChildEnv(host) });
 if (result.error) {

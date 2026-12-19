@@ -28,7 +28,7 @@ const textOf = (content) => typeof content === "string" ? content
 const toolText = (text) => redactText(text).slice(0, MAX_TOOL_TEXT);
 
 // The text of each searchable message as it was saved, not yet redacted:
-// what the user and Wingman wrote, plus tool results. Images and internal
+// what the user and Orion wrote, plus tool results. Images and internal
 // notes are skipped.
 function rawMessageTexts(messages = []) {
   const out = [];
@@ -138,7 +138,7 @@ function snippets(id, query, limit = 3) {
   try { texts = rawMessageTexts(loadSession(id).messages); } catch { return []; }
   const found = [];
   const mentions = (text) => { const lower = text.toLowerCase(); return terms.some((term) => lower.includes(term)); };
-  // What the user and Wingman said first; tool output only if nothing else matches.
+  // What the user and Orion said first; tool output only if nothing else matches.
   for (const roles of [["user", "assistant"], ["tool"]]) {
     for (const entry of texts) {
       if (found.length >= limit || !roles.includes(entry.role) || !mentions(entry.text)) continue;

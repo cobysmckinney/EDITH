@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
@@ -9,11 +8,11 @@ import { xlsxZip } from './fixtures/xlsx-package.js';
 import { readFileSync } from 'node:fs';
 import { zipParts } from '../src/ooxml-package.js';
 import { docxZip } from './fixtures/docx-package.js';
-const root = mkdtempSync(join(tmpdir(), 'edith-xlsx-'));
+import { temporaryFolder, fileWriter } from './helpers/fixture-home.js';
+const root = temporaryFolder('orion-xlsx-');
 // The moved tests name this folder workspace (file()) or fixture.
 const workspace = root;
 const fixture = root;
-test.after(() => rmSync(root, { recursive: true, force: true }));
 const XML = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PKGREL = 'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -178,11 +177,7 @@ const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationship
 
 const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
 function excelLikeWorkbook({ drawing = false } = {}) {
   const types = `<Types xmlns="${CONTENT_TYPES}"><Default Extension="xml" ContentType="application/xml"/>` +

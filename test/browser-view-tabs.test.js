@@ -1,103 +1,25 @@
-// Wingman's browser manager (src/desktop/browser-view.js): which tabs, windows
+// Orion's browser manager (src/desktop/browser-view.js): which tabs, windows
 // and downloads belong to whom, and tabs that end without being closed here.
 // The manager runs on a stand-in for Electron, just enough for its tabs to
 // exist; pages themselves are exercised in the real app by test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import module from "node:module";
-import { tmpdir } from "node:os";
+import { standInBrowser } from "./helpers/browser-stand-in.js";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-browser-tabs-"));
-const originalEnv = { ...process.env };
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
+const { home: fixture } = fixtureHome("browser-tabs");
 
-// A tab's webContents: no page, a DevTools connection that answers {} (or
-// what onCommand says), and the window-open handler the manager sets.
-class StandInContents extends EventEmitter {
-  static next = 1;
-  constructor() {
-    super();
-    this.id = StandInContents.next++;
-    this.url = "about:blank";
-    this.destroyed = false;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
-    this.onCommand = async () => ({});
-    this.debugger = { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: (method, params) => this.onCommand(method, params) };
-    // An address that never finishes loading.
-    this.slow = new Set();
-  }
-  once(name, handler) { if (name === "dom-ready") { setImmediate(handler); return this; } return super.once(name, handler); }
-  loadURL(url) { this.url = url; return this.slow.has(url) ? new Promise(() => {}) : Promise.resolve(); }
-  stop() {}
-  setWindowOpenHandler(handler) { this.openHandler = handler; }
-  setBackgroundThrottling() {}
-  setAudioMuted(muted) { this.muted = muted; }
-  isDestroyed() { return this.destroyed; }
-  close() { this.destroyed = true; this.emit("destroyed"); }
-  getURL() { return this.url; }
-  getTitle() { return "Page"; }
-  isLoadingMainFrame() { return false; }
-  focus() {}
-}
-const removed = [];
-class StandInWindow extends EventEmitter {
-  contentView = { addChildView() {}, removeChildView(view) { removed.push(view); } };
-  isDestroyed() { return false; }
-  destroy() {}
-}
-const sessionEvents = new EventEmitter();
-const standInSession = {
-  getUserAgent: () => "Mozilla/5.0 Electron/1.0", setUserAgent() {},
-  setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
-  on: (name, handler) => sessionEvents.on(name, handler), off: (name, handler) => sessionEvents.off(name, handler),
-  webRequest: { onBeforeRequest() {} },
-};
-const created = [];
-const app = Object.assign(new EventEmitter(), { getPath: () => fixture });
-globalThis.__wingmanStandInElectron = {
-  app, BrowserWindow: StandInWindow, dialog: {}, shell: {},
-  WebContentsView: class {
-    constructor() {
-      this.webContents = new StandInContents();
-      created.push(this.webContents);
-      // Electron drops the view's reference when the page goes away.
-      this.webContents.once("destroyed", () => { this.webContents = undefined; });
-    }
-    setBounds() {}
-  },
-  session: { fromPath: () => standInSession },
-};
-
-const canStandIn = typeof module.registerHooks === "function";
-if (canStandIn) {
-  const ELECTRON_URL = "edith-test:electron";
-  module.registerHooks({
-    resolve: (specifier, context, next) => (specifier === "electron" ? { url: ELECTRON_URL, shortCircuit: true } : next(specifier, context)),
-    load: (url, context, next) => (url === ELECTRON_URL
-      ? { format: "module", shortCircuit: true, source: "export const { app, BrowserWindow, WebContentsView, Menu, clipboard, dialog, session, shell } = globalThis.__wingmanStandInElectron;" }
-      : next(url, context)),
-  });
-}
-const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-const skip = !canStandIn && "needs module.registerHooks";
+const { createBrowserManager, contentsOf, created, removed, holdNextLoad, app, sessionEvents, settle, skip } = await standInBrowser();
 const tabCount = (browser) => browser.view().tabs.length;
-const contentsOf = (url) => created.findLast((each) => each.getURL() === url);
 
 // What a page's window.open gets, for the window Electron would create.
 async function pageOpens(contents, url) {
   const answer = contents.openHandler({ url });
   assert.equal(answer.action, "allow");
   const opened = answer.createWindow({});
-  await settle(); await settle();
+  await settle(2);
   return opened;
 }
 
@@ -119,7 +41,7 @@ test("closing a tab before its first document is ready cancels pending navigatio
     page.close = () => {}; // The tab closes before Chromium finishes destroying the page.
     browser.user.navigate(second, "https://late.example/");
     browser.user.close(second);
-    await settle(); await settle();
+    await settle(2);
     finish();
     assert.equal(page.getURL(), "about:blank");
     assert.equal(tabCount(browser), 0);
@@ -134,7 +56,7 @@ test("Reopen keeps a pending address even if the first attempt hits the loaded t
     assert.throws(() => browser.user.reopen(), /Close a tab first/);
     browser.user.close(blank);
     assert.ok(browser.user.reopen());
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "https://reopen.example/");
     assert.equal(browser.user.reopen(), null);
   } finally { browser.dispose(); }
@@ -145,7 +67,7 @@ test("Stop cancels even a navigation still waiting for its first document", { sk
   try {
     const tab = browser.user.open("https://stopped.example/");
     browser.user.stop(tab);
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "about:blank");
     assert.equal(browser.view().tabs[0].loading, false);
     browser.user.navigate(tab, "https://later.example/");
@@ -162,14 +84,14 @@ test("unloading a tab before its first document is ready keeps its address for t
     const page = created.at(-1);
     browser.showChat("chat-bbbbbbbbbbbb");
     const other = browser.user.open("https://other.example/");
-    await settle(); await settle();
+    await settle(2);
     assert.equal(page.isDestroyed(), true);
     assert.equal(downloadFrom(page, "late.csv").prevented, true);
     browser.showChat("chat-aaaaaaaaaaaa");
-    await settle(); await settle();
+    await settle(2);
     assert.equal(browser.view().tabs[0].url, "https://early.example/");
     browser.showChat("chat-bbbbbbbbbbbb");
-    await settle(); await settle();
+    await settle(2);
     browser.endChat("chat-aaaaaaaaaaaa");
     assert.equal(browser.view().activeTabId, other);
     assert.equal(browser.view().tabs[0].url, "https://other.example/");
@@ -180,7 +102,7 @@ test("a window a run's page opens long after its last action is still the run's 
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-515") });
   try {
     const userTab = browser.user.open("https://news.example/");
-    await settle(); await settle();
+    await settle(2);
     const run = "run-515";
     const opened = await browser.run("open", { url: "https://sso.example/start" }, { run });
     assert.equal(opened.ok, true);
@@ -188,13 +110,13 @@ test("a window a run's page opens long after its last action is still the run's 
     const popup = await later(60_000, () => pageOpens(contentsOf("https://sso.example/start"), "https://sso.example/popup"));
     const popupTab = (await browser.run("tabs", {}, { run })).tabs.find((tab) => tab.tab !== opened.tab);
     assert.ok(popupTab, "the run sees the popup");
-    assert.equal(popupTab.opened_by, "Wingman");
+    assert.equal(popupTab.opened_by, "Orion");
     assert.equal(browser.view().activeTabId, userTab, "the popup does not take the user's panel");
     assert.deepEqual((await browser.run("tabs", {})).tabs.map((tab) => tab.tab), [userTab], "the chats do not see the run's tabs");
     browser.endRun(run);
     assert.equal(popup.isDestroyed(), true, "it closes with the run");
     assert.equal(tabCount(browser), 1);
-    // The user's own tab: what its page opens long after Wingman acted there is the user's.
+    // The user's own tab: what its page opens long after Orion acted there is the user's.
     await browser.run("press", { tab: userTab, key: "Tab" }, {});
     await later(60_000, () => pageOpens(contentsOf("https://news.example/"), "https://news.example/story"));
     const story = (await browser.run("tabs", {})).tabs.find((tab) => tab.tab !== userTab);
@@ -217,20 +139,20 @@ test("only downloads from the operation's own tab, or a tab it opened, are its o
   try {
     const mine = (await browser.run("open", { url: "https://bank.example/" }, {})).tab;
     const users = browser.user.open("https://payroll.example/");
-    await settle(); await settle();
+    await settle(2);
     const own = contentsOf("https://bank.example/");
-    // The user's download in their own tab, while Wingman presses a key in its tab.
+    // The user's download in their own tab, while Orion presses a key in its tab.
     const once = (start) => { let started = false; return async (method) => { if (method === "Input.dispatchKeyEvent" && !started) { started = true; start(); } return {}; }; };
     own.onCommand = once(() => downloadFrom(contentsOf("https://payroll.example/"), "payslip.pdf"));
     const pressed = await browser.run("press", { tab: mine, key: "Enter" }, {});
     assert.equal(pressed.ok, true);
-    assert.equal(pressed.downloads, undefined, "the user's download is not Wingman's result");
+    assert.equal(pressed.downloads, undefined, "the user's download is not Orion's result");
     assert.equal(JSON.stringify(pressed).includes("payslip"), false);
-    // A download from Wingman's own tab is.
+    // A download from Orion's own tab is.
     own.onCommand = once(() => downloadFrom(own, "statement.pdf").emit("done", {}, "completed"));
     const second = await browser.run("press", { tab: mine, key: "Enter" }, {});
     assert.deepEqual(second.downloads.map((entry) => entry.name), ["statement.pdf"]);
-    // wait_for download in Wingman's tab does not wait on the user's download.
+    // wait_for download in Orion's tab does not wait on the user's download.
     const waited = await browser.run("wait_for", { tab: mine, download: true, timeout_ms: 300 }, {});
     assert.equal(waited.download.name, "statement.pdf");
     assert.ok(users);
@@ -285,6 +207,8 @@ test("closing a chat or ending a run stops only its unfinished downloads, includ
     assert.equal(first.cancels, 0, "Done chats can reopen");
     browser.endChat("a");
     assert.deepEqual([first.cancels, second.cancels, finished.cancels], [1, 0, 0]);
+    assert.deepEqual((await browser.run("downloads", {}, { chat: "a" })).downloads, [], "a new profile starts with an empty list");
+    assert.equal(downloadFrom(undefined, "unowned.pdf").prevented, true);
     browser.endChat("b");
     assert.equal(second.cancels, 1);
   } finally { browser.dispose(); }
@@ -295,12 +219,9 @@ test("a cancelled open leaves no tab, and a tab its page closes leaves the windo
   try {
     const before = tabCount(browser);
     const controller = new AbortController();
-    const original = StandInContents.prototype.loadURL;
-    StandInContents.prototype.loadURL = function loadURL(url) { if (url === "https://slow.example/") this.slow.add(url); return original.call(this, url); };
-    let pending;
-    try { pending = browser.run("open", { url: "https://slow.example/" }, { signal: controller.signal }); }
-    finally { StandInContents.prototype.loadURL = original; }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const loading = holdNextLoad("https://slow.example/");
+    const pending = browser.run("open", { url: "https://slow.example/" }, { signal: controller.signal });
+    await loading;
     controller.abort(new Error("Stopped."));
     await assert.rejects(pending, /Stopped/);
     assert.equal(tabCount(browser), before, "the half-opened tab is closed");
@@ -387,7 +308,7 @@ test("two chats each see, list and act on only their own tabs; the other's id is
     assert.equal(bank.isDestroyed(), false);
     // An approval prompt in chat B never names chat A's page.
     assert.equal(await browser.describe("click", { tab: tabA, ref: "e1" }, b), "Click e1 (not on the page now)");
-    assert.match(await browser.describe("close_tab", { tab: tabA }, a), /Page: Page — https:\/\/bank\.example\//);
+    assert.match(await browser.describe("close_tab", { tab: tabA }, a), /Page: Page at bank\.example — https:\/\/bank\.example\//);
     // Runs still see only their own tabs, and close them when they end.
     const runTab = (await browser.run("open", { url: "https://run.example/" }, { run: "run-808" })).tab;
     assert.deepEqual((await browser.run("tabs", {}, { run: "run-808" })).tabs.map((tab) => tab.tab), [runTab]);
@@ -420,7 +341,7 @@ test("a page's popup belongs to its opener's chat, and an open in a chat out of 
     assert.deepEqual(browser.view().tabs.map((tab) => tab.id).sort(), listedA.map((tab) => tab.tab).sort());
     const shown = await browser.run("show", { tab: opened.tab }, b);
     assert.equal(shown.ok, true);
-    assert.match(shown.note, /when the user views this chat/);
+    assert.match(shown.note, /when they return to this bot/);
     assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "show does not take the panel from chat A");
     // The user switches to chat B: the panel has chat B's tab, shown.
     browser.showChat(b.chat);
@@ -441,8 +362,8 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
     browser.showChat(b.chat);
     assert.deepEqual(browser.view().tabs, [], "chat B's panel is empty");
     assert.equal(browser.view().activeTabId, null);
-    for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open in this chat/, action);
-    assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open in this chat/);
+    for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open for this bot/, action);
+    assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open for this bot/);
     assert.equal(contentsOf("https://news-808.example/").isDestroyed(), false);
     // A tab closed in chat A is not reopened in chat B.
     browser.showChat(a.chat);
@@ -481,11 +402,11 @@ test("a chat out of view whose browser needs the user is listed as waiting, the 
     assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
     assert.deepEqual(requests[1], { chatId: b.chat, kind: "certificate" }, "no site, certificate or prompt details");
     // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
-    assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
-    assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);
-    assert.throws(() => browser.user.handBack(tabB, ""), /not open in this chat/);
-    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open in this chat/);
-    await assert.rejects(browser.user.answerDialog(tabB, true), /not open in this chat/);
+    assert.throws(() => browser.user.handoff(tabB, true), /not open for this bot/);
+    assert.throws(() => browser.user.takeOver(tabB), /not open for this bot/);
+    assert.throws(() => browser.user.handBack(tabB, ""), /not open for this bot/);
+    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open for this bot/);
+    await assert.rejects(browser.user.answerDialog(tabB, true), /not open for this bot/);
     assert.equal(answered, null, "no certificate was chosen for the user");
     // The user views chat B: its tab is the panel's, with the request; they answer there.
     browser.showChat(b.chat);
@@ -509,7 +430,7 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const before = created.length;
     const refused = await browser.run("open", { url: "https://three.example/" }, a);
     assert.equal(refused.not_executed, true);
-    assert.match(refused.error, /Wingman has 2 tabs open in this chat, the most allowed\..*close_tab.*Nothing was opened/);
+    assert.match(refused.error, /Orion has 2 tabs open for this bot, the most allowed\..*close_tab.*Nothing was opened/);
     assert.deepEqual(refused.tabs.map((tab) => tab.tab), [first, second]);
     assert.equal(created.length, before, "no page was made");
     assert.equal((await browser.run("status", {}, a)).max_tabs, 2);
@@ -519,11 +440,11 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const answer = contentsOf("https://one.example/").openHandler({ url: "https://popup.example/" });
     assert.equal(answer.action, "deny");
     const next = await browser.run("press", { tab: first, key: "Tab" }, a);
-    assert.match(next.page_requests_refused.join(" "), /Wingman already has 2 tabs open in this chat/);
+    assert.match(next.page_requests_refused.join(" "), /Orion already has 2 tabs open here/);
   } finally { browser.dispose(); }
 });
 
-test("the user's own tabs are never refused by the chat's limit and do not count toward Wingman's (#810)", { skip }, async () => {
+test("the user's own tabs are never refused by the chat's limit and do not count toward Orion's (#810)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-user-cap") });
   try {
     const a = { chat: "chat-aaaaaaaaaaaa" };
@@ -532,17 +453,17 @@ test("the user's own tabs are never refused by the chat's limit and do not count
     const users = Array.from({ length: 9 }, (_, index) => browser.user.open(`https://user-${index}.example/`));
     assert.equal(new Set(users).size, 9);
     let status = await browser.run("status", {}, a);
-    assert.deepEqual([status.tabs, status.opened_by_wingman, status.max_tabs], [9, 0, 8]);
-    // Wingman still opens its own 8 beside them; its 9th is refused, with every tab of the chat listed.
-    for (let index = 0; index < 8; index++) assert.equal((await browser.run("open", { url: `https://agent-${index}.example/` }, a)).ok, true, `Wingman's tab ${index + 1}`);
+    assert.deepEqual([status.tabs, status.opened_by_orion, status.max_tabs], [9, 0, 8]);
+    // Orion still opens its own 8 beside them; its 9th is refused, with every tab of the chat listed.
+    for (let index = 0; index < 8; index++) assert.equal((await browser.run("open", { url: `https://agent-${index}.example/` }, a)).ok, true, `Orion's tab ${index + 1}`);
     const refused = await browser.run("open", { url: "https://agent-8.example/" }, a);
     assert.equal(refused.not_executed, true);
-    assert.match(refused.error, /Wingman has 8 tabs open in this chat/);
+    assert.match(refused.error, /Orion has 8 tabs open for this bot/);
     assert.equal(refused.tabs.length, 17);
     // The user can still open a tab of their own.
     assert.ok(browser.user.open("https://user-9.example/"));
     status = await browser.run("status", {}, a);
-    assert.deepEqual([status.tabs, status.opened_by_wingman], [18, 8]);
+    assert.deepEqual([status.tabs, status.opened_by_orion], [18, 8]);
   } finally { browser.dispose(); }
 });
 
@@ -568,7 +489,7 @@ test("past the loaded limit an idle chat's least recently used tab out of view i
     assert.equal((await browser.run("status", {}, idle)).tabs, 2);
     // Viewing the idle chat loads it again at its address.
     browser.showChat(idle.chat);
-    await settle(); await settle();
+    await settle(2);
     const reloaded = contentsOf("https://old.example/");
     assert.notEqual(reloaded, oldPage);
     assert.equal(reloaded.isDestroyed(), false);
@@ -635,7 +556,7 @@ test("showing an unloaded tab waits for its page before saying where it is (#995
     await later(3_000, () => browser.run("open", { url: "https://c-995.example/" }, b));
     assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
     const handOff = later(4_000, () => browser.run("show", { tab, reason: "Sign in", wait: true }, a));
-    await settle(); await settle(); await settle();
+    await settle(3);
     browser.showChat(a.chat);
     assert.equal(browser.user.handoff(tab, true), true);
     const back = await handOff;
@@ -648,9 +569,9 @@ test("showing an unloaded tab waits for its page before saying where it is (#995
     await later(5_000, () => browser.run("open", { url: "https://d-995.example/" }, b));
     assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
     const controller = new AbortController();
+    const loading = holdNextLoad("https://a-995.example/show");
     const stopped = browser.run("show", { tab }, { ...a, signal: controller.signal });
-    created.at(-1).slow.add("https://a-995.example/show");
-    await settle(); await settle();
+    await loading;
     controller.abort(new Error("stopped"));
     await assert.rejects(stopped, /stopped/);
   } finally { browser.dispose(); }
@@ -703,7 +624,7 @@ test("a certificate request from anything but a live tab gets no certificate, al
     assert.deepEqual(ask(closing), none, "a tab just closed");
     assert.deepEqual(ask({}), none, "contents that are not the browser's");
     browser.dispose();
-    assert.deepEqual(ask(open), none, "while Wingman quits");
+    assert.deepEqual(ask(open), none, "while Orion quits");
     finish.shift()();
     assert.deepEqual(ask(open), none, "a page is still closing");
     finish.shift()();

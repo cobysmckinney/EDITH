@@ -1,51 +1,30 @@
 // Usage limits during a task: the task pauses and continues by itself when
 // the quota resets; and earlier turns' tool results are sent shortened so
 // long tasks spend fewer tokens.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-quota-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("quota");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { RESUME_TEXT } = await import("../src/agent/quota-pause.js");
 const { shortenEarlierResults } = await import("../src/context.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi(extra = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash", ...extra };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ also: ["beginRun", "endRun"], ...extra });
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 // A usage limit whose provider is back almost at once (the pause adds a
 // minute of grace to the reset, so this one waits about a second).
-const exhausted = () => Object.assign(new Error("Provider A reached its usage limit, so Wingman switched it off until 1:38 PM."),
+const exhausted = () => Object.assign(new Error("Provider A reached its usage limit, so Orion switched it off until 1:38 PM."),
   { usageLimit: true, resumeAt: new Date(Date.now() - 59_500) });
 const outcomes = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);
 const messages = (ui, role) => ui.events.filter((event) => event[0] === "message" && event[1] === role).map((event) => String(event[2]));

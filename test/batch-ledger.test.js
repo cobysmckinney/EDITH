@@ -2,56 +2,31 @@
 // browser / graph_request calls (src/features/batch-ledger.js). Runs the real
 // agent with a scripted model; the browser exists only in the desktop app,
 // so its links are checked through the same feature hooks the dispatcher calls.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-batch-ledger-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("batch-ledger");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
 const features = await import("../src/features/index.js");
 const { accountBatch, validateBatch, createBatch } = await import("../src/features/batch-accounting.js");
 const ledgerFeature = (await import("../src/features/batch-ledger.js")).default;
 const { pathHasSymlink } = await import("../src/features/batch-ledger.js");
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
-
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 
 // Runs one turn whose model makes the calls `next(state)` returns, one per
 // round, until it returns null. Returns the agent and every tool result.
 async function scripted(next) {
   let step = 0, agent;
-  agent = createAgent(mockUi(), { executeLlmCall: async () => {
+  agent = createAgent(approvingUi(), { executeLlmCall: async () => {
     const call = next(agent.sessionSnapshot().taskBatch, step);
     if (!call) return final();
     step++;

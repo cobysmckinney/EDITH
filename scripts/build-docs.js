@@ -62,14 +62,14 @@ export function commandsMarkdown(commands = COMMANDS) {
   ].join("\n\n") + "\n";
 }
 
-// The command line's modes: what `wingman --help` prints, and the data
+// The command line's modes: what `orion --help` prints, and the data
 // folder's support command.
 export function commandLineMarkdown(usage = USAGE) {
   return [
     "# Command line",
-    "The `wingman` command (and `edith`, its name before) runs Wingman from a terminal; in a checkout, `node src/main.js` does the same. `wingman --help` prints:",
+    "The `orion` command (and `edith`, its name before) runs Orion from a terminal; in a checkout, `node src/main.js` does the same. `orion --help` prints:",
     ["```", usage, "```"].join("\n"),
-    "## `wingman data-folder [--revert | --move]`",
+    "## `orion data-folder [--revert | --move]`",
     dataFolderHelp(),
   ].join("\n\n");
 }

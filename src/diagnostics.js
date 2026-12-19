@@ -39,7 +39,7 @@ export function failureKind(error) {
     ["uia_failure", /UI Automation failed for this window/i],
     ["stale_target", /unknown or expired window handle/i],
     ["control_missing", /no visible control|not found/i],
-    ["protocol_error", /malformed (?:edith|wingman) host request|unknown host tool|too many host requests/i],
+    ["protocol_error", /malformed (?:orion|wingman|edith) host request|unknown host tool|too many host requests/i],
     ["context_budget", /MAX_CONTEXT_CHARS/i],
     ["tool_round_limit", /tool rounds/i],
     ["no_progress", /identical .* operations/i],

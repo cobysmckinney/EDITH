@@ -2,13 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { removeTree } from './helpers/fixture-home.js';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { temporaryFolder } from './helpers/fixture-home.js';
 import { ensureElectronArchive } from '../scripts/bundle.js';
 import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ARCHIVE = 'electron-v44.4.5-win32-x64.zip';
@@ -23,8 +22,7 @@ function electronManifest(bytes = ARCHIVE_BYTES) {
 // The Electron archive is already in the ignored download cache, so the
 // bundle script never goes to the network.
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'edith-release-'));
-  t.after(() => removeTree(root));
+  const root = temporaryFolder('edith-release-', t);
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'src/desktop'), { recursive: true });
   mkdirSync(join(root, 'release/cache/electron'), { recursive: true });
@@ -49,19 +47,19 @@ test('vendored release contains committed source and runtime, never untracked lo
   assert.equal(result.status, 0, result.stderr);
   const directory = join(root, 'release/vendored');
   const [name] = readdirSync(directory);
-  assert.match(name, /^Wingman-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
+  assert.match(name, /^Orion-1\.2\.3-vendored-[a-f0-9]+\.zip$/);
   const archive = readFileSync(join(directory, name));
   assert.ok(archive.includes(Buffer.from('committed-source-fixture')));
   assert.ok(archive.includes(Buffer.from('vendored-electron-fixture')));
-  assert.ok(archive.includes(Buffer.from(`Wingman/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
-  assert.ok(archive.includes(Buffer.from('Wingman/src/desktop/electron-runtime.json')));
-  assert.ok(!archive.includes(Buffer.from('Wingman/release/')), 'the download cache itself is not bundled');
+  assert.ok(archive.includes(Buffer.from(`Orion/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
+  assert.ok(archive.includes(Buffer.from('Orion/src/desktop/electron-runtime.json')));
+  assert.ok(!archive.includes(Buffer.from('Orion/release/')), 'the download cache itself is not bundled');
   assert.ok(!archive.includes(Buffer.from('untracked-secret-fixture')));
   assert.match(result.stdout, /SHA-256: [a-f0-9]{64}/);
   // The commands it prints can be pasted into PowerShell as they are.
   assert.ok(result.stdout.includes(`(Get-FileHash .\\${name} -Algorithm SHA256).Hash`), result.stdout);
   assert.ok(result.stdout.includes(`Expand-Archive .\\${name} -DestinationPath .`), result.stdout);
-  assert.ok(result.stdout.includes('.\\Wingman\\scripts\\install-wingman.cmd'), result.stdout);
+  assert.ok(result.stdout.includes('.\\Orion\\scripts\\install-orion.cmd'), result.stdout);
 });
 
 test('vendored release rejects edits that would be silently omitted', t => {
@@ -73,8 +71,7 @@ test('vendored release rejects edits that would be silently omitted', t => {
 });
 
 test('the vendored release downloads the Electron archive into its cache only when it is missing or wrong', async t => {
-  const cacheDirectory = mkdtempSync(join(tmpdir(), 'edith-electron-cache-'));
-  t.after(() => rmSync(cacheDirectory, { recursive: true, force: true }));
+  const cacheDirectory = temporaryFolder('edith-electron-cache-', t);
   const manifest = electronManifest();
   let downloads = 0;
   const download = async (m, path) => { downloads++; assert.equal(m.url, manifest.url); writeFileSync(path, ARCHIVE_BYTES); };
@@ -93,8 +90,7 @@ test('the vendored release downloads the Electron archive into its cache only wh
 });
 
 test('the channel release reads every file from git archive, long paths and CRLF endings included', t => {
-  const root = mkdtempSync(join(tmpdir(), 'edith-release-tar-'));
-  t.after(() => removeTree(root));
+  const root = temporaryFolder('edith-release-tar-', t);
   const long = `${'nested-directory-name/'.repeat(6)}file-with-a-long-name.js`;
   mkdirSync(join(root, long, '..'), { recursive: true });
   writeFileSync(join(root, long), 'long\n');
@@ -129,21 +125,20 @@ test('a release checks the desktop runtime it names is on the server, whole, bef
 // Windows script needs it.
 test("a release does not depend on the clone's line endings", () => {
   const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
-    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-wingman.ps1', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-orion.ps1', 'scripts/install-wingman.ps1', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
   const crlf = archived('true'), lf = archived('false');
   for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
     assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
     assert.ok(crlf.get(path).equals(lf.get(path)), path);
   }
-  for (const script of ['scripts/install-wingman.ps1', 'scripts/install-edith.ps1']) assert.match(crlf.get(script).toString(), /^<#\r\n/, script);
+  for (const script of ['scripts/install-orion.ps1', 'scripts/install-wingman.ps1', 'scripts/install-edith.ps1']) assert.match(crlf.get(script).toString(), /^<#\r\n/, script);
   assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
 });
 
 // Installed copies never run the tests, and network filters refuse to deliver
 // the ones that quote malicious commands (test/command-safety.test.js). The
-// design boards (design/, mostly screenshots) are not read by an installed
-// copy either: shipped, they made the source archive about ten times larger.
-test('a release holds every tracked file except the tests and the design boards', () => {
+// gallery and original artwork under design/ are for development only.
+test('a release holds every tracked file except the tests and design files', () => {
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD'], { encoding: 'utf8', maxBuffer: 100_000_000 }).split('\0').filter(Boolean);
   const released = releaseFiles().map(file => file.path);
   const left = (path) => path.startsWith('test/') || path.startsWith('design/');
@@ -168,8 +163,7 @@ test('the dependencies archive is named by its content', () => {
 // only tar.exe unpacks; it is built under a name that ends in .zip, and
 // checked before it is used.
 test('a dependencies archive is used only when it is a zip', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'edith-modules-zip-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder('edith-modules-zip-', t);
   const zip = join(directory, 'deps.zip'), tar = join(directory, 'tar.zip'), short = join(directory, 'short.zip');
   writeFileSync(zip, zipFiles([{ path: 'node_modules/dep/index.js', content: Buffer.from('export default 1;') }]));
   // A pax tar starts with its first entry's name.
@@ -189,8 +183,7 @@ test('a dependencies archive is used only when it is a zip', t => {
 // tar.exe -a on Windows.
 test('the tool that builds the dependencies archive writes a zip the installs unpack', t => {
   if (process.platform !== 'win32' && spawnSync('zip', ['-v']).error) return t.skip('no zip tool on this computer');
-  const directory = mkdtempSync(join(tmpdir(), 'edith-modules-zip-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder('edith-modules-zip-', t);
   mkdirSync(join(directory, 'work', 'node_modules', 'dep'), { recursive: true });
   mkdirSync(join(directory, 'work', 'node_modules', '.bin'));
   writeFileSync(join(directory, 'work', 'node_modules', 'dep', 'index.js'), 'export default 1;');
@@ -227,8 +220,7 @@ test('the source archive holds every release file, byte for byte, and the same t
   assert.deepEqual([archive.bytes.readUInt16LE(10), archive.bytes.readUInt16LE(12)], [time, date], 'the first entry carries the constant time');
   const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
   assert.equal(script.includes('sourceArchive(files, '), false, 'nothing passes a release time to the archive');
-  const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder('edith-source-archive-', t);
   writeFileSync(join(directory, 'source.zip'), archive.bytes);
   extractZip(join(directory, 'source.zip'), join(directory, 'release'));
   const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');

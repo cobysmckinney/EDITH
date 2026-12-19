@@ -4,21 +4,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
-} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.
-const home = mkdtempSync(join(tmpdir(), "edith shell "));
-process.env.HOME = home; process.env.USERPROFILE = home;
-const workspace = join(home, "workspace");
-mkdirSync(workspace);
-process.chdir(workspace);
+fixtureHome("test shell", { workspace: true });
 const constants = await import("../src/constants.js");
 const { runShellTool, buildPowerShellScript, createOutputBuffer, SHELL_HEAD_CHARS, cleanStderr } = await import("../src/shell.js");
 const { boundToolResult } = await import("../src/tool-results.js");
-test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 const windows = process.platform === "win32";
 
 // 1. Native exit codes survive the PowerShell wrapper.

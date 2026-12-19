@@ -50,14 +50,14 @@ function clockTime(iso) {
   return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-// What the sign-in lets Wingman do, in plain words: "Wingman can read your mail;
+// What the sign-in lets Orion do, in plain words: "Orion can read your mail;
 // send mail as you." Falls back to the permission names, and to nothing when
 // neither is known.
 export function abilitiesNote(account) {
   const list = value => (Array.isArray(value) ? value.map(text).filter(Boolean) : []);
   const abilities = list(account?.abilities);
   const phrases = abilities.length ? abilities : list(account?.permissions);
-  return phrases.length ? `Wingman can ${phrases.join('; ')}.` : '';
+  return phrases.length ? `Orion can ${phrases.join('; ')}.` : '';
 }
 
 // One sentence about the periodic refresh and when it last worked.
@@ -65,16 +65,16 @@ export function refreshNote(view) {
   const hours = Number(view?.refreshHours);
   const every = Number.isFinite(hours) && hours > 0 ? `every ${hours === 1 ? 'hour' : `${hours} hours`}` : 'regularly';
   const last = clockTime(view?.refreshedAt);
-  return `Wingman renews this sign-in ${every} while it is running${last ? `. Last renewed ${last}.` : ' and before each use.'}`;
+  return `Orion renews this sign-in ${every} while it is running${last ? `. Last renewed ${last}.` : ' and before each use.'}`;
 }
 
 // What to tell the user while a sign-in waits.
 export function waitingText(view) {
-  if (view?.phase === 'signing-in-chat') return 'A sign-in started in a chat is waiting in your browser. Finish it there, or stop that chat.';
+  if (view?.phase === 'signing-in-chat') return 'A bot started a sign-in. Finish it in your browser or stop the bot’s task.';
   if (view?.method === 'device_code') return view.code?.userCode ? 'Enter this code on the Microsoft sign-in page, on any device:' : 'Getting a code from Microsoft…';
-  return 'Finish signing in in your browser. Wingman is waiting.';
+  return 'Finish signing in in your browser. Orion is waiting.';
 }
 
 export const storageNote = view => (view?.saved
   ? 'The sign-in is saved encrypted for your account on this computer and stays after a restart.'
-  : 'On this computer the sign-in is kept only until Wingman closes.');
+  : 'On this computer the sign-in is kept only until Orion closes.');

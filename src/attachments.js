@@ -117,7 +117,7 @@ function storeCopy(name, source) {
 
 export function storeAttachmentFromPath(sourcePath) {
   const source = resolveAbsPath(sourcePath);
-  if (isPrivateConfigFile(source)) throw new Error("Wingman private configuration cannot be attached.");
+  if (isPrivateConfigFile(source)) throw new Error("Orion private configuration cannot be attached.");
   const stats = statSync(source);
   if (!stats.isFile()) throw new Error(`${basename(source)} is not a file.`);
   if (stats.size > MAX_ATTACHMENT_BYTES) throw new Error(`${basename(source)} is larger than ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
@@ -198,7 +198,7 @@ export function checkAttachmentFiles(attachments) {
 // small text files inline, and a note for images (sent as image parts).
 export function describeAttachments(attachments) {
   if (!attachments.length) return "";
-  const lines = ["", "", "ATTACHED FILES (copies saved by Wingman)"];
+  const lines = ["", "", "ATTACHED FILES (copies saved by Orion)"];
   const inline = [];
   for (const attachment of attachments) {
     lines.push(`- ${attachment.name} (${attachment.mime}, ${sizeLabel(attachment.size)}): ${attachment.path}`);

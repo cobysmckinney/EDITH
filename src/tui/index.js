@@ -1,6 +1,6 @@
 // The full-screen terminal interface (Ink). It speaks the same UI contract
 // as the readline REPL (src/repl.js), which stays the interface for piped
-// input, dumb terminals and WINGMAN_CLASSIC_CLI=1. src/cli.js picks one.
+// input, dumb terminals and ORION_CLASSIC_CLI=1. src/cli.js picks one.
 import { readEnv } from "../env-names.js";
 import React from "react";
 import { render } from "ink";

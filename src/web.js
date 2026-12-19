@@ -1,7 +1,7 @@
 // Direct web access: web_fetch reads a page as text, web_search queries a
 // configured search backend. Both are read-only and much cheaper than driving
 // a browser through screenshots. Pages that need a login or interaction go to
-// Wingman's own browser in the desktop app; elsewhere they cannot be read
+// Orion's own browser in the desktop app; elsewhere they cannot be read
 // (src/web-routing.js). web_fetch says so when a page comes back unreadable.
 import { readFileSync } from "node:fs";
 import { TextDecoder } from "node:util";
@@ -17,6 +17,7 @@ import { documentExtension, saveDocument } from "./web-downloads.js";
 import { MAX_DOCUMENT_BYTES } from "./constants.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { rankDocuments, tokenize } from "./search-terms.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -34,9 +35,9 @@ const MAX_PASSAGES = 8;
 const PASSAGE_MIN_SHARE = 0.4;
 const MAX_QUERY_CHARS = 300;
 const MAX_REDIRECTS = 5;
-// Wingman/<release>, from package.json: the release that makes the request.
+// Orion/<release>, from package.json: the release that makes the request.
 export function userAgent(version = packageVersion()) {
-  const product = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/.test(String(version)) ? `Wingman/${version}` : "Wingman";
+  const product = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/.test(String(version)) ? `Orion/${version}` : "Orion";
   return `Mozilla/5.0 (compatible; ${product}; personal agent)`;
 }
 function packageVersion() {
@@ -774,38 +775,18 @@ export async function webSearchTool(args = {}, context = {}) {
 // Built when the tool list is (src/tool-definitions.js), once the features
 // have said which tool interactive pages go to in this process.
 export const webToolDefinitions = (route = interactiveWebRoute()) => [
-  {
-    type: "function",
-    function: {
-      name: "web_search",
-      description: "Search the web and return result titles, URLs and snippets. Use it to find sources for research, news, documentation, prices, or anything that needs current information. Snippets are leads; read the pages that matter with web_fetch.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Search query, as you would type it into a search engine." },
-          max_results: { type: "integer", minimum: 1, description: "Number of results, default 8, at most 20." },
-        },
-        required: ["query"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "web_fetch",
-      description: `Fetch a public web page or text/JSON URL and return its readable text as Markdown, with source metadata (dates, author, site) when declared. PDF, Office and CSV/TSV files are saved instead and return saved_path for extract_document. ${route ? `Much faster than ${route.label}. ` : ""}Long pages are paged: pass start from next_start (5-minute cache); to find something in a long page, pass query. Local and private-network addresses are refused. ${route ? `Use ${route.label} instead for pages behind a login or that need interaction.` : "It cannot read pages behind a login or that need interaction."}`,
-      parameters: {
-        type: "object",
-        properties: {
-          url: { type: "string", description: "Absolute http(s) URL." },
-          start: { type: "integer", minimum: 0, description: "Character offset; pass next_start to continue." },
-          max_chars: { type: "integer", minimum: 500, description: "Characters to return, default 10000, at most 40000." },
-          query: { type: "string", description: "Words to look for: returns the page's best matching passages, with where each is, instead of the page from start." },
-        },
-        required: ["url"],
-        additionalProperties: false,
-      },
-    },
-  },
+  toolDefinition("web_search",
+    "Search the web and return result titles, URLs and snippets. Use it to find sources for research, news, documentation, prices, or anything that needs current information. Snippets are leads; read the pages that matter with web_fetch.",
+    {
+      query: param.string("Search query, as you would type it into a search engine."),
+      max_results: param.integer("Number of results, default 8, at most 20.", { minimum: 1 }),
+    }, ["query"]),
+  toolDefinition("web_fetch",
+    `Fetch a public web page or text/JSON URL and return its readable text as Markdown, with source metadata (dates, author, site) when declared. PDF, Office and CSV/TSV files are saved instead and return saved_path for extract_document. ${route ? `Much faster than ${route.label}. ` : ""}Long pages are paged: pass start from next_start (5-minute cache); to find something in a long page, pass query. Local and private-network addresses are refused. ${route ? `Use ${route.label} instead for pages behind a login or that need interaction.` : "It cannot read pages behind a login or that need interaction."}`,
+    {
+      url: param.string("Absolute http(s) URL."),
+      start: param.integer("Character offset; pass next_start to continue.", { minimum: 0 }),
+      max_chars: param.integer("Characters to return, default 10000, at most 40000.", { minimum: 500 }),
+      query: param.string("Words to look for: returns the page's best matching passages, with where each is, instead of the page from start."),
+    }, ["url"]),
 ];

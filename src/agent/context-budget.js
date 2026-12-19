@@ -35,7 +35,7 @@ export function adoptStatedLimit(error) {
     if (!provider || (provider.kind ?? "api") !== "api" || providerWindow(provider, endpoint.model) === error.statedLimit) return error;
     setProviderWindow(provider.id, endpoint.model, error.statedLimit);
   } catch { return error; }
-  error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; Wingman now uses it. Send the message again.`;
+  error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; Orion now uses it. Send the message again.`;
   return error;
 }
 
@@ -105,7 +105,7 @@ export function installContextBudget(ctx) {
     refusedInstructions.add(planKey(planFor(selection)));
     turn.modelProfile = null;
     recordDiagnostic("instruction_role_refused", { mode: role });
-    turn.sink.activity(`The provider refused Wingman's ${role} message, so its instructions go as user text from now on.`, "warning");
+    turn.sink.activity(`The provider refused Orion's ${role} message, so its instructions go as user text from now on.`, "warning");
     return true;
   }
 

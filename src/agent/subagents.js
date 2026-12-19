@@ -6,7 +6,7 @@
 //
 // What a child shares with the conversation, on purpose:
 //   - the task evidence: its changes are effects on the user's world, so an
-//     unknown effect blocks a matching retry anywhere, and Wingman's outcome
+//     unknown effect blocks a matching retry anywhere, and Orion's outcome
 //     reflects them;
 //   - the approval prompt (labelled with the subagent's name), the request
 //     deadline and cancellation, and /update (a correction stops every child).
@@ -14,7 +14,7 @@
 //     saved, so a crash leaves both the delegation and the child's in-flight
 //     actions recorded as outcome unknown.
 // What it does not: the conversation history, the plan, loaded workflows,
-// memory writes, Wingman's own configuration, the persistent shell session
+// memory writes, Orion's own configuration, the persistent shell session
 // (its run_shell calls are one-off processes), or further delegation.
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
@@ -38,7 +38,7 @@ import { unresolvedStepNotes } from "./unresolved-steps.js";
 // Subagents cannot start subagents of their own.
 export const MAX_SUBAGENT_DEPTH = 1;
 
-// Subagents work on the task, never on Wingman itself: no changes to Wingman's
+// Subagents work on the task, never on Orion itself: no changes to Orion's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task). A built-in or
@@ -94,9 +94,9 @@ export function resolveSubagentModel(model, read = readProviders) {
 // brief (src/subagents/brief.js).
 function briefing(profile, brief, { mode }) {
   return [
-    `WINGMAN SUBAGENT: ${profile.name}`,
-    `You are the ${profile.name} subagent. Wingman, the user's personal assistant, delegated one task to you. You work on your own:`,
-    "you cannot ask questions or talk to the user, and nobody reads your replies except Wingman's host, which takes only your final report.",
+    `ORION SUBAGENT: ${profile.name}`,
+    `You are the ${profile.name} subagent. Orion, the user's personal assistant, delegated one task to you. You work on your own:`,
+    "you cannot ask questions or talk to the user, and nobody reads your replies except Orion's host, which takes only your final report.",
     "",
     "YOUR ROLE",
     profile.instructions,
@@ -110,7 +110,7 @@ function briefing(profile, brief, { mode }) {
     ...(process.platform === "win32" ? ["- run_shell runs each command in a fresh PowerShell process: nothing carries over between calls."] : []),
     `- Finish by calling ${SUBMIT_REPORT_NAME} once, alone in its reply: status, a short summary, findings (key, value, and refs: the exact`,
     "  file paths or URLs you read that show it) and gaps (anything unfinished, uncertain, or needing the user).",
-    ...(mode === "bridge" ? [`  In this protocol that is one line: wingman: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
+    ...(mode === "bridge" ? [`  In this protocol that is one line: orion: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
     "",
     ...briefSections(brief),
   ].join("\n");
@@ -118,7 +118,7 @@ function briefing(profile, brief, { mode }) {
 
 function stopOnUpdate(turn) {
   if (turn.current.pendingUpdate) {
-    throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
+    throw Object.assign(new Error("A task update arrived for Orion, so this subagent stopped before its next step."), { subagentStop: true });
   }
 }
 
@@ -250,7 +250,7 @@ export function installSubagents(ctx) {
         if (ctx.clarifyLocalAccess(turn, reply, round)) return { continue: true };
         if (!turn.askedForReport && round < turn.maxRounds()) {
           turn.askedForReport = true;
-          turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nFinish by calling ${SUBMIT_REPORT_NAME} with your status, summary, findings (with the exact sources you read) and gaps. Nothing else is passed to Wingman.` });
+          turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nFinish by calling ${SUBMIT_REPORT_NAME} with your status, summary, findings (with the exact sources you read) and gaps. Nothing else is passed to Orion.` });
           return { continue: true };
         }
         return { done: true, value: { prose: reply.text } };
@@ -300,7 +300,7 @@ export function installSubagents(ctx) {
   }
 
   // Builds the child frame for one delegate_task call.
-  function createChildTurn(profile, args, parent, parentTool, signal) {
+  function createChildTurn(profile, args, parent, parentTool, signal, boardMessage) {
     const label = profile.name;
     const model = resolveSubagentModel(profile.model);
     const sink = childSink(label, parentTool);
@@ -308,14 +308,17 @@ export function installSubagents(ctx) {
     const mode = model?.mode ?? parent.mode;
     const { definitions, groups, missing } = subagentDefinitions(profile, parent.toolset.definitions);
     if (missing.length) sink.activity(`Tools not available to this subagent: ${missing.join(", ")}`, "warning");
-    const brief = briefFields(args);
+    const brief = boardMessage ? null : briefFields(args);
     const child = {
       ...frameState(),
       current: parent.current,
       depth: parent.depth + 1,
       agent: { name: profile.name, label, readOnly: profile.readOnly, maxRounds: profile.maxRounds, maxToolCalls: profile.maxToolCalls },
-      history: [{ role: "user", content: briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
-      guidance: sendsGuidance(profile, brief),
+      history: [{ role: "user", content: boardMessage ?? briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
+      // Invited bots get their own brief, never the lead's guidance or
+      // the machine-wide directory of schedules, hosts and connections.
+      guidance: !boardMessage && sendsGuidance(profile, brief),
+      ...(boardMessage && { featureContext: {} }),
       mode,
       signal,
       // A subagent on its own model gets that model's budget (runSubagent).
@@ -335,7 +338,7 @@ export function installSubagents(ctx) {
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the task's record now holds the
       // child's own in-flight actions. A failed save refuses the child's
-      // changes, exactly as it would Wingman's. Only a batch that began an
+      // changes, exactly as it would Orion's. Only a batch that began an
       // action changes what the record holds: it is saved before the batch
       // and once after (its outcome); read-only rounds save nothing (#531).
       checkpointTools: () => childCheckpoint(child, parent),
@@ -351,7 +354,7 @@ export function installSubagents(ctx) {
     const registry = childRegistry(definitions, toolset, child);
     Object.assign(child, {
       toolset,
-      views: childViews(sink),
+      views: childViews(boardMessage ? { activity() {} } : sink),
       requestContext: () => childRequestContext(child),
       compact: (build, measuredTools) => compactSubagentHistory(child, build, measuredTools),
       policy: childPolicy(child),
@@ -361,6 +364,11 @@ export function installSubagents(ctx) {
         if (!failed) for (const ref of readSources(tool, result, child.downloads)) child.observed.add(ref);
         if (result?.blocked_by_unknown) child.blockedRetries++;
       },
+    });
+    // The visible text of the final answer is a valid board post. A bot
+    // may also use submit_report for host-checked source references.
+    if (boardMessage) child.policy.onFinal = (_turn, reply) => ({
+      value: { submission: { status: "complete", summary: reply.text } },
     });
     return child;
   }
@@ -375,18 +383,30 @@ export function installSubagents(ctx) {
     if (parent.current.deadline?.expired) return { error: "Not executed: the request has used its time budget. Report what is done and what remains.", not_executed: true };
     const profile = findProfile(profiles(), args.agent);
     if (!profile) return { error: `No subagent named ${args.agent}. Use one listed in delegate_task.`, not_executed: true };
+    return runChild(profile, args, parent, parentTool);
+  }
+
+  function runBoardMember(parent, parentTool, member, boardMessage, signal) {
+    const tools = ["web_search", "web_fetch", "graph_status", "graph_request"];
+    const offered = parent.toolset.definitions.filter(availableToSubagents).map(nameOf);
+    const profile = { name: "@" + member.handle, readOnly: true, maxRounds: 4, maxToolCalls: 6,
+      tools: tools.filter(name => offered.includes(name)) };
+    return runChild(profile, {}, parent, parentTool, boardMessage, signal);
+  }
+
+  async function runChild(profile, args, parent, parentTool, boardMessage, requestSignal = parent.signal) {
     const controller = new AbortController();
-    const signal = AbortSignal.any([parent.signal, controller.signal]);
-    const child = createChildTurn(profile, args, parent, parentTool, signal);
+    const signal = AbortSignal.any([parent.signal, requestSignal, controller.signal]);
+    const child = createChildTurn(profile, args, parent, parentTool, signal, boardMessage);
     const started = Date.now();
-    child.sink.activity(`Started: ${String(args.task).replace(/\s+/g, " ").slice(0, 120)}`);
+    if (!boardMessage) child.sink.activity(`Started: ${String(args.task).replace(/\s+/g, " ").slice(0, 120)}`);
     let outcome;
     try {
       if (child.apiOverrides?.selection) await ctx.refreshContextBudget(child, child.apiOverrides.selection);
       const result = await ctx.runRounds(child);
       outcome = result ?? { failed: "The subagent ended without a result." };
     } catch (error) {
-      if (parent.signal.aborted || !ctx.isCurrent(parent.current)) throw error;
+      if (signal.aborted || !ctx.isCurrent(parent.current)) throw error;
       outcome = error?.subagentStop ? { stopped: error.message } : { failed: error?.message ?? String(error) };
     } finally {
       controller.abort();
@@ -397,9 +417,9 @@ export function installSubagents(ctx) {
       blockedRetries: child.blockedRetries, stats });
     recordDiagnostic("subagent_finished", { kind: profile.builtIn ? profile.name : "custom", outcome: report.status,
       rounds: stats.rounds, tool_calls: stats.tool_calls, duration_ms: stats.duration_ms, depth: child.depth });
-    child.sink.activity(`Finished (${report.status}) after ${stats.rounds} replies and ${stats.tool_calls} tool calls`);
+    if (!boardMessage) child.sink.activity(`Finished (${report.status}) after ${stats.rounds} replies and ${stats.tool_calls} tool calls`);
     return report;
   }
 
-  return { runSubagent };
+  return { runSubagent, runBoardMember };
 }

@@ -4,8 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { elevatedPowerShellHost, knownMachineFolders, machineFolders, powerShellHost, powerShellPath, powerShell7, readMachineFolders, readWindowsFolder, standardMachineFolders,
@@ -83,8 +83,7 @@ test("the installer finds System32 the same way", () => {
 });
 
 test("%SystemRoot% and %windir% do not move System32, in Wingman or the installer", (t) => {
-  const planted = mkdtempSync(join(tmpdir(), "wingman-systemroot-"));
-  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  const planted = temporaryFolder("wingman-systemroot-", t);
   const script = `
     const system = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src", "windows-system.js")).href)});
     const installer = await import(${JSON.stringify(pathToFileURL(join(ROOT, "site", "public", "install.mjs")).href)});
@@ -107,10 +106,10 @@ test("on Windows the folder read from the kernel holds the system's own files", 
 });
 
 // Code that starts a Windows program never builds its path from an
-// environment variable (install-wingman.cmd has no other way and runs only from
+// environment variable (install-orion.cmd has no other way and runs only from
 // the user's own prompt; command-safety reads the names, it starts nothing).
 test("no code builds a System32 path from %SystemRoot%, %windir% or %ComSpec%", () => {
-  const allowed = new Set(["scripts/install-wingman.cmd", "src/command-safety.js"]);
+  const allowed = new Set(["scripts/install-orion.cmd", "src/command-safety.js"]);
   const files = [];
   const walk = (folder) => {
     for (const entry of readdirSync(join(ROOT, folder), { withFileTypes: true })) {
@@ -180,8 +179,7 @@ test("on Windows the folders read from the registry are the system's own, whatev
   assert.ok(read.programFiles && read.programData, "Windows says where they are");
   assert.deepEqual(machineFolders(), read);
   assert.ok(statSync(read.programFiles).isDirectory() && statSync(read.programData).isDirectory());
-  const planted = mkdtempSync(join(tmpdir(), "wingman-programfiles-"));
-  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  const planted = temporaryFolder("wingman-programfiles-", t);
   const script = `
     const system = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src", "windows-system.js")).href)});
     console.log(JSON.stringify(system.machineFolders()));`;
@@ -197,7 +195,7 @@ test("on Windows the folders read from the registry are the system's own, whatev
 // Find-Node runs as the user, for a release's setup from before #565.
 test("no update, uninstall or installer code finds Program Files or ProgramData through the environment", () => {
   const files = readdirSync(join(ROOT, "src", "update")).filter((name) => name.endsWith(".js")).map((name) => `src/update/${name}`);
-  files.push("src/desktop/launch.js", "site/public/install.mjs", "site/public/install.ps1", "scripts/install-wingman.ps1");
+  files.push("src/desktop/launch.js", "site/public/install.mjs", "site/public/install.ps1", "scripts/install-orion.ps1");
   const pattern = /(?:env\.|env\[["']|\$env:|readEnv\([^)]*["'])(?:ProgramFiles|ProgramW6432|ProgramData|ALLUSERSPROFILE)\b/i;
   const found = [];
   for (const file of files) {
@@ -220,15 +218,15 @@ test("the admin session and the administrator-prompt installers choose PowerShel
     assert.doesNotMatch(code, /\b(?:powerShellHost|powerShellPath)\(/, file);
     assert.doesNotMatch(code, /\bpowerShell7\(\)/, file);
   }
-  const cmd = readFileSync(join(ROOT, "scripts", "install-wingman.cmd"), "utf8").split(/\r?\n/);
+  const cmd = readFileSync(join(ROOT, "scripts", "install-orion.cmd"), "utf8").split(/\r?\n/);
   const commands = cmd.filter((line) => line.trim() && !/^\s*rem\b/i.test(line));
   assert.deepEqual(commands.filter((line) => /%(?:ProgramFiles|ProgramW6432|ProgramFiles\(x86\))%/i.test(line)), []);
   // Program Files is ProgramFilesDir in HKLM's 64-bit view, as machineFolders reads it.
   const query = commands.find((line) => /reg\.exe" query /i.test(line));
-  assert.ok(query, "install-wingman.cmd reads Program Files from the registry");
+  assert.ok(query, "install-orion.cmd reads Program Files from the registry");
   assert.match(query, /"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion" \/v ProgramFilesDir \/reg:64/);
-  assert.match(query, /set "WINGMAN_PROGRAM_FILES=%%B"/);
-  const unread = commands.findIndex((line) => /^if not defined WINGMAN_PROGRAM_FILES/i.test(line));
+  assert.match(query, /set "ORION_PROGRAM_FILES=%%B"/);
+  const unread = commands.findIndex((line) => /^if not defined ORION_PROGRAM_FILES/i.test(line));
   assert.ok(unread > commands.indexOf(query) && commands.slice(unread).some((line) => /exit \/b 1/i.test(line)), "an unreadable registry stops the install");
-  assert.ok(commands.findIndex((line) => line.includes("%WINGMAN_PROGRAM_FILES%\\PowerShell\\7\\pwsh.exe")) > unread);
+  assert.ok(commands.findIndex((line) => line.includes("%ORION_PROGRAM_FILES%\\PowerShell\\7\\pwsh.exe")) > unread);
 });

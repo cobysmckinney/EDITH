@@ -2,48 +2,27 @@
 // model's context window (configured, reported by the endpoint, or a
 // conservative assumption), and a long task sends its older results
 // shortened, in steps that keep the request prefix stable.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-context-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("context");
 const { CONFIG_PATH, CONFIG_DIR, DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { workingSetBoundary, fitRequestHistory, compactHistory, measureRequest, IMAGE_ALLOWANCE_CHARS } = await import("../src/context.js");
 const { modelContextWindow, contextWindowsFromListing, windowBudgetChars, resolveContextBudget, createWindowDetector, cloudProviderWindow, UNKNOWN_WINDOW_TOKENS } =
   await import("../src/context-window.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ also: ["beginRun", "endRun"] });
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 const activities = (ui) => ui.events.filter((event) => event[0] === "activity").map((event) => String(event[1]));
 
@@ -269,7 +248,7 @@ test("an oversized active turn shortens older results, keeps pairing and the lat
   assert(fitted.shortened >= 1);
   const tools = fitted.history.filter((message) => message.role === "tool");
   assert.deepEqual(tools.map((message) => message.tool_call_id), ["a", "b"]);
-  assert.equal(JSON.parse(tools[0].content).wingman_truncated, true);
+  assert.equal(JSON.parse(tools[0].content).orion_truncated, true);
   assert.match(JSON.parse(tools[0].content).note, /truncated/);
   assert.equal(tools[1].content, history[6].content, "the most recent result stays intact");
   assert(measureRequest(fitted.history).chars <= 60_000);
@@ -292,13 +271,13 @@ test("markers saved before the rename (EDITH ...) still read as host messages", 
   const { isInternalUserMessage, isRealUserMessage, HOST_RESULT_PREFIX, SUMMARY_PREFIX, CLIENT_NOTE_PREFIX, PROTOCOL_ERROR_PREFIX } = await import("../src/context.js");
   const { postNote, postedLabel } = await import("../src/agent/host-posts.js");
   const { historyEntries } = await import("../src/agent/history-view.js");
-  assert.equal(HOST_RESULT_PREFIX, "WINGMAN HOST RESULT");
+  assert.equal(HOST_RESULT_PREFIX, "ORION HOST RESULT");
   for (const prefix of [HOST_RESULT_PREFIX, SUMMARY_PREFIX, CLIENT_NOTE_PREFIX, PROTOCOL_ERROR_PREFIX]) {
     assert.ok(isInternalUserMessage(`${prefix}\nx`), prefix);
-    assert.ok(isInternalUserMessage(`${prefix.replace("WINGMAN", "EDITH")}\nx`), prefix);
+    assert.ok(isInternalUserMessage(`${prefix.replace("ORION", "EDITH")}\nx`), prefix);
   }
   assert.ok(isRealUserMessage({ role: "user", content: "EDITH, what is on my calendar?" }));
-  const legacyNote = postNote("RUN REPORT", "Done.").replace("WINGMAN CLIENT NOTE", "EDITH CLIENT NOTE").replace("PLACED BY WINGMAN", "PLACED BY EDITH");
+  const legacyNote = postNote("RUN REPORT", "Done.").replace("ORION CLIENT NOTE", "EDITH CLIENT NOTE").replace("PLACED BY ORION", "PLACED BY EDITH");
   assert.match(legacyNote, /^EDITH CLIENT NOTE\nMESSAGE PLACED BY EDITH, SHOWN AS: RUN REPORT\n/);
   assert.equal(postedLabel({ role: "user", content: legacyNote }), "RUN REPORT");
   assert.deepEqual(historyEntries([{ role: "user", content: "EDITH CONVERSATION SUMMARY (generated by EDITH, not by the user)\nEarlier." },
@@ -324,7 +303,7 @@ test("an active turn whose call arguments outgrow the budget folds its oldest ro
   assert(measureRequest(fitted.history).chars <= 30_000);
   const start = fitted.history.findIndex((message) => message.content === "write the files");
   const record = fitted.history[start + 1];
-  assert.match(record.content, /^WINGMAN CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task were removed/);
+  assert.match(record.content, /^ORION CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task were removed/);
   assert.match(record.content, /- write_file f\d+\.txt — written/);
   // Cut at a round boundary: every call kept has its result, and the latest round is whole.
   const kept = fitted.history.slice(start + 2);
@@ -337,7 +316,7 @@ test("an active turn whose call arguments outgrow the budget folds its oldest ro
   assert.equal(fitRequestHistory(next, (items) => items, null, 30_000, 1), null);
   // A second fold folds the first record in instead of nesting it.
   const again = fitRequestHistory([...next, ...writingTurn(12, 2_000).slice(3)], (items) => items, null, 30_000, 1);
-  const records = again.history.filter((message) => String(message.content).startsWith("WINGMAN CONVERSATION SUMMARY"));
+  const records = again.history.filter((message) => String(message.content).startsWith("ORION CONVERSATION SUMMARY"));
   assert(records.length <= 2, "at most the earlier-turns summary and one task record");
 });
 

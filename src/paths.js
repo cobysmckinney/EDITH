@@ -77,7 +77,7 @@ function ancestors(path) {
 }
 
 // Identity of each anchor folder → its local path. Rebuilt when the folders
-// Wingman protects change (a chat choosing another folder).
+// Orion protects change (a chat choosing another folder).
 let anchorCache = { key: "", map: new Map() };
 function localAnchors() {
   const roots = [CONFIG_DIR, homedir(), workspaceDirectory(), process.cwd()];
@@ -121,7 +121,7 @@ function localPathOfShare(path) {
   return local ?? path;
 }
 
-// Canonical forms of fixed locations (Wingman's own directories, the home
+// Canonical forms of fixed locations (Orion's own directories, the home
 // directory, the workspace) computed once per input string. Only the path
 // being checked is resolved on every call.
 const rootCanonicals = new Map();
@@ -151,9 +151,9 @@ export function sameFile(pathA, pathB) {
   return a !== null && a === fileIdentity(statOrNull(pathB));
 }
 
-// Every folder that is, or on a later start could be, Wingman's data folder
+// Every folder that is, or on a later start could be, Orion's data folder
 // (src/data-dir.js): the one in use and the others by name. Writing
-// ~/.wingman's marker, config or tools/ while this copy runs on ~/.edith
+// ~/.orion's marker, config or tools/ while this copy runs on ~/.edith
 // changes what the next start reads, and an older data folder left behind
 // still holds keys, so each gets the same protection.
 const dataFolders = () => dataDirCandidates({ current: CONFIG_DIR });
@@ -222,7 +222,7 @@ function copyOwners(path) {
 // A private file's final path, and the entry's own path with its folder
 // resolved: when the file is a link, its copies may be beside either (the
 // config store writes beside the file it points to, src/config.js). The
-// file itself is resolved on every check: a link made after Wingman started
+// file itself is resolved on every check: a link made after Orion started
 // still leads to its target.
 function privateFileForms(file) {
   const name = basename(file);
@@ -293,7 +293,7 @@ export function isPrivateConfigFile(path) {
 // folder it works in (readAgentsContext in src/config.js) and follows what
 // they say, so it must not be able to write any of them. The folder is the
 // chat's own when the user chose one, which is why these are worked out when
-// they are asked for and not once when Wingman starts.
+// they are asked for and not once when Orion starts.
 
 // AGENTS.md of a folder and of every folder above it, outermost first.
 export function agentsPathChain(startDirectory = workspaceDirectory()) {
@@ -306,7 +306,7 @@ export function workspaceAgentsPath() {
   return join(workspaceDirectory(), AGENTS_FILENAME);
 }
 
-// Guidance of this chat's folder, and of the directory Wingman was started from,
+// Guidance of this chat's folder, and of the directory Orion was started from,
 // which chats without a folder of their own read.
 function guidanceFiles() {
   const folders = new Set([workspaceDirectory(), process.cwd()]);
@@ -344,7 +344,7 @@ function containsPath(parent, child) {
 
 // A canonical path saved before the data folder moved (#765) spells it by
 // ~/.edith's own real path. After the move ~/.edith is a link, and the same
-// file's canonical path is under ~/.wingman, so a saved path compared with a
+// file's canonical path is under ~/.orion, so a saved path compared with a
 // new one (src/task-evidence.js) is first brought to today's spelling. Any
 // other path is returned as it is.
 export function currentCanonicalPath(saved) {
@@ -356,7 +356,7 @@ export function currentCanonicalPath(saved) {
   } catch { return saved; }
 }
 
-// Whether a folder is, or holds, Wingman's own directory or another data
+// Whether a folder is, or holds, Orion's own directory or another data
 // folder that exists: a copy of it would take the private files along to a
 // place where they are no longer private.
 export function holdsConfigDirectory(path) {
@@ -368,7 +368,7 @@ export function holdsConfigDirectory(path) {
 // not the entry itself. A link inside a protected folder (a skill linked
 // from a dotfiles repository, or the whole skills folder linked) is that
 // folder's own entry wherever it points: deleting, moving or editing it
-// changes what Wingman reads, so these forms are protected like the target.
+// changes what Orion reads, so these forms are protected like the target.
 function entryForms(absolute) {
   const fold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
   const parent = dirname(absolute);
@@ -398,7 +398,7 @@ export function describeDestructivePath(path) {
   if (protection) return protection;
   const target = canonicalPath(resolveAbsPath(path));
   if (protectedRoots().some((root) => containsPath(target, canonicalRoot(root)))) {
-    return "Refusing to remove or move a directory containing Wingman user-managed files.";
+    return "Refusing to remove or move a directory containing Orion user-managed files.";
   }
   return describeDeletionHazard(path);
 }
@@ -424,11 +424,11 @@ export function isOtherConversationResultPath(path) {
 export function describeProtection(path) {
   if (isPrivateConfigFile(path)) {
     return isOtherConversationResultPath(path) ? "Saved tool results are readable only from their own chat: this is another chat's, or the folder of every chat's."
-      : "Wingman private configuration is not exposed to the model.";
+      : "Orion private configuration is not exposed to the model.";
   }
-  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. Wingman's file tools do not write, move or delete streams.";
-  if (isSettingsFile(path)) return "Wingman settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
-  if (isProtectedPath(path)) return "Wingman's own configuration, skills, tools, and session files are user-managed.";
+  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. Orion's file tools do not write, move or delete streams.";
+  if (isSettingsFile(path)) return "Orion settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
+  if (isProtectedPath(path)) return "Orion's own configuration, skills, tools, and session files are user-managed.";
   return "";
 }
 
@@ -436,7 +436,7 @@ export function describeProtection(path) {
 // or a filesystem root: a mistaken recursive delete there would be unrecoverable.
 export function describeDeletionHazard(path) {
   const target = canonicalPath(resolveAbsPath(path));
-  // The chat's chosen folder and the directory Wingman was started from.
+  // The chat's chosen folder and the directory Orion was started from.
   const forbidden = [[workspaceDirectory(), "current workspace"], [process.cwd(), "current workspace"], [homedir(), "home directory"]];
   for (const [candidate, label] of forbidden) {
     const canonical = canonicalRoot(candidate);

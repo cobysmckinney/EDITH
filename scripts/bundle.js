@@ -1,4 +1,4 @@
-// Builds one zip of the last commit for moving Wingman to another computer
+// Builds one zip of the last commit for moving Orion to another computer
 // (for example through OneDrive). The zip holds the tracked source and the
 // official Electron archive once, at vendor/electron/, so the destination
 // needs no download: no .git history and no node_modules. Run `npm ci` on
@@ -39,7 +39,7 @@ export function committedElectronManifest() {
 
 // The zip's name and its top folder. Bundles before 27.1 were
 // EDITH-<version>-vendored-<commit>.zip with an EDITH folder.
-const BUNDLE_FOLDER = "Wingman";
+const BUNDLE_FOLDER = "Orion";
 
 function bundlePath() {
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -55,7 +55,7 @@ export function releaseStamp() {
 
 // Level 0 stores entries without recompressing: the Electron archive is
 // already a zip, so compressing it again only costs time. electronArchive,
-// when given, is added as Wingman/vendor/electron/<its name>.
+// when given, is added as Orion/vendor/electron/<its name>.
 export function writeArchive(path, stamp = releaseStamp(), { electronArchive = null } = {}) {
   mkdirSync(dirname(path), { recursive: true });
   // --prefix does not apply to a virtual file, so its path names the folder.
@@ -111,7 +111,7 @@ function printSummary(path, digest, manifest) {
   console.log("On the Windows computer, after copying the zip from OneDrive:");
   console.log(`  (Get-FileHash .\\${name} -Algorithm SHA256).Hash   # must match the SHA-256 above`);
   console.log(`  Expand-Archive .\\${name} -DestinationPath .`);
-  console.log(`  .\\${BUNDLE_FOLDER}\\scripts\\install-wingman.cmd   # runtime check and shortcuts for every user: as an administrator, with the folder under Program Files (add -PerUser for you alone, anywhere)`);
+  console.log(`  .\\${BUNDLE_FOLDER}\\scripts\\install-orion.cmd   # runtime check and shortcuts for every user: as an administrator, with the folder under Program Files (add -PerUser for you alone, anywhere)`);
 }
 
 async function main() {

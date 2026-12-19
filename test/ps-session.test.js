@@ -179,7 +179,7 @@ test("state persists: variables, functions, location and imported modules", { sk
   assert.match(status.ps_version, POWERSHELL_HOST.edition === "core" ? /^7\./ : /^5\.1\./);
 });
 
-test("the session host starts without Wingman's API key in its environment", { skip: !windows }, async () => {
+test("the session host starts without Orion's API key in its environment", { skip: !windows }, async () => {
   const saved = process.env.API_KEY;
   process.env.API_KEY = "sk-fixture-not-a-secret";
   try {
@@ -326,7 +326,7 @@ test("a session left idle past its limit ends, and the next command says so", { 
   const next = await session.run({ command: "if ($keep) { 'still' } else { 'fresh' }" });
   assert.equal(next.stdout.trim(), "fresh");
   assert.equal(next.session_reset, true);
-  assert.match(next.note, /had not been used for less than a minute, so Wingman ended it/);
+  assert.match(next.note, /had not been used for less than a minute, so Orion ended it/);
   const after = await session.run({ command: "'again'" });
   assert.equal(after.session_reset, undefined, "said once");
 });

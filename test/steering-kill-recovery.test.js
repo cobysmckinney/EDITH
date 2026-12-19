@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { removeTree } from './helpers/fixture-home.js';
 const fixture = new URL('./fixtures/steering-kill-child.js', import.meta.url);
 function childRun(phase, root, recoveryId = '') {
   const child = fork(fixture, [phase, root, recoveryId], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], execArgv: [] });
@@ -59,7 +60,7 @@ for (const state of ['queued', 'applied']) {
       assert.equal(readFileSync(join(root, 'corrected_action-dispatches'), 'utf8'), 'one\n');
     } finally {
       first?.child.kill('SIGKILL'); second?.child.kill('SIGKILL');
-      rmSync(root, { recursive: true, force: true });
+      removeTree(root);
     }
   });
 }

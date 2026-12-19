@@ -65,13 +65,13 @@ async function listStep(endpoint, { listModels, signal }) {
   }
 }
 
-// What the probe sends where Wingman's requests carry their instructions.
-const CHECK_INSTRUCTIONS = "You are Wingman, a general-purpose AI agent. This request checks the connection to this provider.";
+// What the probe sends where Orion's requests carry their instructions.
+const CHECK_INSTRUCTIONS = "You are Orion, a general-purpose AI agent. This request checks the connection to this provider.";
 
 // The native tool-call step: { nativeTools, kind, message, auth?,
 // instructionRole? }. The probe carries a system (or developer) message, as
 // native requests do (#791); a provider that refuses it is probed again
-// without, and instructionRole "user" says Wingman should send its
+// without, and instructionRole "user" says Orion should send its
 // instructions as user text ("" when the message was taken).
 async function toolStep(endpoint, { callModel, signal }) {
   const { role } = modelProfile({ kind: "api", dialect: endpoint.dialect, apiUrl: endpoint.apiUrl, model: endpoint.model }, { toolMode: "native" }).layout;
@@ -83,7 +83,7 @@ async function toolStep(endpoint, { callModel, signal }) {
     if (signal?.aborted) throw signal.reason ?? error;
     const step = await probeStep(endpoint, { callModel, signal, instructions: [] });
     return step.nativeTools === "unknown" ? step
-      : { ...step, instructionRole: "user", message: `${step.message} ${providerLabel(endpoint)} refuses a ${role} message, so Wingman sends its instructions as user text.` };
+      : { ...step, instructionRole: "user", message: `${step.message} ${providerLabel(endpoint)} refuses a ${role} message, so Orion sends its instructions as user text.` };
   }
 }
 
@@ -98,15 +98,15 @@ async function probeStep(endpoint, { callModel, signal, instructions, rethrowRef
     const probe = await probeToolCalls({ mode: "native", send, execute: () => FIXTURE_LISTING });
     if (probe.ok) return { nativeTools: "pass", kind: "", message: `${endpoint.model} returned a native tool call and took its result back.` };
     return { nativeTools: "fail", kind: "", message: probe.step === "call"
-      ? `${endpoint.model} did not return a native tool call through this address, so Wingman uses the text bridge.`
-      : `${endpoint.model} returned a tool call but did not answer after its result, so Wingman uses the text bridge.` };
+      ? `${endpoint.model} did not return a native tool call through this address, so Orion uses the text bridge.`
+      : `${endpoint.model} returned a tool call but did not answer after its result, so Orion uses the text bridge.` };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
     if (rethrowRefusal && refusesInstructionRole(error)) throw error;
     const failure = failureOf(error);
     const described = describe(failure, error, endpoint);
     if (failure.kind === "bad_request") {
-      return { nativeTools: "fail", kind: failure.kind, message: `${providerLabel(endpoint)} refused a request with tools (HTTP ${failure.status}), so Wingman uses the text bridge.` };
+      return { nativeTools: "fail", kind: failure.kind, message: `${providerLabel(endpoint)} refused a request with tools (HTTP ${failure.status}), so Orion uses the text bridge.` };
     }
     return { nativeTools: "unknown", kind: failure.kind, message: described, ...(REJECTED.has(failure.kind) ? { auth: "rejected" } : {}) };
   }

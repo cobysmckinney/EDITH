@@ -1,16 +1,14 @@
 // The tray host (src/desktop/tray-host.js, #775, #776): what closing the
 // window does, the hidden host's idle rule on a fake clock, the tray menu,
 // the one-time explanation and the icon itself (with a fake Electron).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-tray-host-"));
-process.env.HOME = fixture; process.env.USERPROFILE = fixture;
-after(() => rmSync(fixture, { recursive: true, force: true }));
+const { home: fixture } = fixtureHome("tray-host");
 const tray = await import("../src/desktop/tray-host.js");
 const { closePromptOptions } = await import("../src/desktop/close-prompt.js");
 const { trackQuitRequests } = await import("../src/desktop/quit-teardown.js");
@@ -24,7 +22,7 @@ test("only Windows and macOS have the tray; the sign-in entry's --hidden starts 
   assert.equal(tray.startsHidden(undefined), false);
 });
 
-test("a task or bot keeps Wingman in the tray only while it will run by itself", () => {
+test("a task or bot keeps Orion in the tray only while it will run by itself", () => {
   const due = "2099-01-01T08:00:00.000Z";
   assert.equal(tray.hasScheduledWork([{ id: "a", enabled: true, next_run_at: due }]), true);
   assert.equal(tray.hasScheduledWork([{ id: "a", enabled: false, next_run_at: null }]), false, "paused");
@@ -38,7 +36,7 @@ test("closing the window: the tray while there is work, otherwise as before (D4)
   assert.equal(outcome({ scheduledWork: true }), "tray");
   assert.equal(outcome({ tasksRunning: true }), "tray");
   assert.equal(outcome({}), "quit", "no task, bot or working chat: quits");
-  assert.equal(outcome({ choice: "stop", tasksRunning: true, scheduledWork: true }), "quit", "Stop them and quit");
+  assert.equal(outcome({ choice: "stop", tasksRunning: true, scheduledWork: true }), "quit", "Stop work and quit");
   // Restart to update: the new window takes over; chats finish in the background.
   assert.equal(outcome({ relaunching: true, tasksRunning: true, scheduledWork: true }), "background");
   assert.equal(outcome({ relaunching: true, scheduledWork: true }), "quit");
@@ -139,20 +137,20 @@ test("the tray menu is Open, Pause scheduling and Quit; Quit asks only about wor
   assert.deepEqual(clicked, ["open", "pause", "quit"]);
   assert.equal(tray.trayMenuTemplate({ open() {}, togglePause() {}, quit() {} })[1].checked, false);
   const asked = tray.quitPromptOptions(2);
-  assert.equal(asked.message, "2 chats are still working.");
-  assert.match(asked.detail, /stops them/);
+  assert.equal(asked.message, "2 tasks are still in progress.");
+  assert.match(asked.detail, /stops all work in progress, including scheduled tasks/);
   assert.deepEqual([asked.buttons[asked.cancelId], asked.defaultId], ["Cancel", 1]);
-  assert.equal(tray.quitPromptOptions(1).message, "A chat is still working.");
+  assert.equal(tray.quitPromptOptions(1).message, "One task is still in progress.");
 });
 
-test("the close question says where Wingman waits where it has a tray, and that a waiting chat waits", () => {
+test("the close question says where Orion waits where it has a tray, and that a waiting chat waits", () => {
   const tasks = [{ title: "Report", waiting: false }, { title: "Inbox", waiting: true }];
   const withTray = closePromptOptions(tasks, { trayPlace: "the notification area" }).detail;
-  assert.match(withTray, /keep working while Wingman waits in the notification area/);
-  assert.match(withTray, /it waits until you open Wingman:\n  • Inbox/);
+  assert.match(withTray, /keeps working in the notification area/);
+  assert.match(withTray, /Reopen Orion to answer pending requests\.\n  • Inbox/);
   const without = closePromptOptions(tasks).detail;
-  assert.match(without, /Wingman closes when the last one ends/);
-  assert.match(without, /so it stops instead of continuing/);
+  assert.match(without, /finishes running tasks in the background, then closes/);
+  assert.match(without, /stops work that needs your approval or answer/);
 });
 
 test("the first close to the tray is explained once, and the record is a file of its own", () => {
@@ -191,18 +189,18 @@ function fakeElectron() {
   return { made, electron: { Tray, Menu: { buildFromTemplate: (template) => ({ template }) }, nativeImage: { createFromPath: () => image } } };
 }
 
-test("the tray icon: shown once, a click opens Wingman on Windows, the explanation as a balloon, gone on destroy", () => {
+test("the tray icon: shown once, a click opens Orion on Windows, the explanation as a balloon, gone on destroy", () => {
   const { made, electron } = fakeElectron();
   const opened = [];
   let paused = false;
-  const icon = tray.createTrayIcon({ electron, iconPath: "wingman.ico", platform: "win32", open: () => opened.push(1),
+  const icon = tray.createTrayIcon({ electron, iconPath: "orion.ico", platform: "win32", open: () => opened.push(1),
     menu: () => tray.trayMenuTemplate({ paused, open() {}, togglePause() {}, quit() {} }) });
   assert.equal(icon.shown, false);
   icon.explain(tray.trayExplanation("win32"));
   icon.show();
   icon.show();
   assert.equal(made.length, 1);
-  assert.equal(made[0].tooltip, "Wingman");
+  assert.equal(made[0].tooltip, "Orion");
   made[0].emit("click");
   assert.equal(opened.length, 1);
   paused = true;
@@ -210,7 +208,7 @@ test("the tray icon: shown once, a click opens Wingman on Windows, the explanati
   assert.equal(made[0].menu.template[1].checked, true, "the menu is built afresh");
   icon.explain(tray.trayExplanation("win32"));
   assert.equal(made[0].balloons.length, 1);
-  assert.equal(made[0].balloons[0].title, "Wingman is still running");
+  assert.equal(made[0].balloons[0].title, "Orion is still running");
   icon.destroy();
   assert.equal(icon.shown, false);
   icon.show();
@@ -253,7 +251,7 @@ test("the resident claim: one claim at a time, released even while still being t
 test("the tray icon on macOS: a menu-bar sized image, a click shows the menu, the explanation as a notification", () => {
   const { made, electron } = fakeElectron();
   const notices = [];
-  const icon = tray.createTrayIcon({ electron, iconPath: "wingman.png", platform: "darwin", open: () => assert.fail("a click shows the menu"),
+  const icon = tray.createTrayIcon({ electron, iconPath: "orion.png", platform: "darwin", open: () => assert.fail("a click shows the menu"),
     menu: () => [], notify: (notice) => notices.push(notice) });
   icon.show();
   assert.deepEqual(made[0].image, { resized: { width: 18, height: 18 } });

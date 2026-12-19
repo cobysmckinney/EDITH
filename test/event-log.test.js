@@ -1,20 +1,16 @@
 // The diagnostics event log (src/event-log.js).
 
 process.env.TZ = 'America/New_York';
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-event-log-'));
-const home = join(fixture, 'home');
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
+import { fixtureHome } from './helpers/fixture-home.js';
+const { root: fixture } = fixtureHome('event-log', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, LOG_DIR } = await import('../src/constants.js');
 const { appendEventLine, readRecentEvents, eventLogPath } = await import('../src/event-log.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
 test('readRecentEvents reads only the tail of a heavy log file', () => {
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -94,8 +90,8 @@ test('a failed write is retried after a backoff, and debug packs count the failu
 test('a line recorded just before a short-lived process exits is written, even with no logs folder yet (#1017)', async () => {
   const { spawnSync } = await import('node:child_process');
   const place = fs.mkdtempSync(join(fixture, 'exit-'));
-  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
-  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const env = { ...process.env, HOME: place, USERPROFILE: place, ORION_LOG: '1', EDITH_LOG: '1' };
+  delete env.ORION_HOME; delete env.EDITH_HOME;
   const script = `const { CONFIG_DIR, LOG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
 const fs = await import('node:fs');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
@@ -113,14 +109,15 @@ process.exit(0);`;
 test('a data folder removed before exit is not created again by the last flush', async () => {
   const { spawnSync } = await import('node:child_process');
   const place = fs.mkdtempSync(join(fixture, 'gone-'));
-  const env = { ...process.env, HOME: place, USERPROFILE: place, WINGMAN_LOG: '1', EDITH_LOG: '1' };
-  delete env.WINGMAN_HOME; delete env.EDITH_HOME;
+  const env = { ...process.env, HOME: place, USERPROFILE: place, ORION_LOG: '1', EDITH_LOG: '1' };
+  delete env.ORION_HOME; delete env.EDITH_HOME;
   const script = `const { CONFIG_DIR } = await import(${JSON.stringify(new URL('../src/constants.js', import.meta.url).href)});
 const fs = await import('node:fs');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 const { appendEventLine } = await import(${JSON.stringify(new URL('../src/event-log.js', import.meta.url).href)});
 appendEventLine({ event: 'orphan' });
-fs.rmSync(CONFIG_DIR, { recursive: true, force: true });
+const { removeTreeSync } = await import(${JSON.stringify(new URL('../src/core/remove-tree.js', import.meta.url).href)});
+removeTreeSync(CONFIG_DIR);
 console.log(CONFIG_DIR);
 process.exit(0);`;
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8', timeout: 30_000 });

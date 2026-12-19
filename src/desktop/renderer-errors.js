@@ -58,7 +58,7 @@ export function createReportGate({ limit = 10, windowMs = 60_000, now = Date.now
 
 // "reload" or "quit" for a link on the crash page, else null. Only while the
 // crash page is what the window shows: the app's own page cannot quit
-// Wingman by linking to it.
+// Orion by linking to it.
 export function crashPageAction(target, shown, crashPage) {
   let to, from, page;
   try { to = new URL(target); from = new URL(shown); page = new URL(crashPage); } catch { return null; }

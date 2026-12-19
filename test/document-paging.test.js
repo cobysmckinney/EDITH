@@ -2,9 +2,7 @@
 // page says comes next must end up with every item exactly once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { boundToolResult } from '../src/tool-results.js';
@@ -14,11 +12,11 @@ import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pptxZip, slide, shape } from './fixtures/pptx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
+import { temporaryFolder, fileWriter, spyOnFs } from './helpers/fixture-home.js';
 
-const root = mkdtempSync(join(tmpdir(), 'edith-paging-'));
+const root = temporaryFolder('orion-paging-');
 // file() writes the documents of the tests that name their folder workspace.
 const workspace = root;
-test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 
 // Reads a document the way a model does: the first call, then whatever each
@@ -275,23 +273,14 @@ test('the data-entry skill reads spreadsheets with extract_document, not a shell
   assert.doesNotMatch(skill.content, /available converter/);
 });
 
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
+const file = fileWriter(workspace);
 
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
 
 // 15. Parsed documents are cached by content hash for excerpt paging.
 test("read_document_excerpt reuses the parsed document for the same content", (t) => {
   const path = file("paged.docx", basicDocx(Array.from({ length: 30 }, (_, i) => paragraph(`P${i}`)).join("")));
   const first = TOOL_REGISTRY.extract_document({ path, max_items: 5 });
-  const inflate = spyOn(t, "readFileSync");
+  const inflate = spyOnFs(t, "readFileSync");
   try {
     const next = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: 6, max_items: 5 });
     assert.deepEqual(next.items.map((item) => item.text), ["P5", "P6", "P7", "P8", "P9"]);

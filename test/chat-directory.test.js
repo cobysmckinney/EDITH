@@ -1,30 +1,24 @@
 // A chat's working folder: chosen by the user, used by that chat's tools,
 // shell, approvals and model context, saved with the open-chat list and the
-// conversation. Without one a chat works where Wingman was started, as before.
-import test, { after, beforeEach } from "node:test";
+// conversation. Without one a chat works where Orion was started, as before.
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-chat-directory-")));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
+const { root: fixture, workspace } = agentFixture("chat-directory");
 const folderA = join(fixture, "project-a");
 const folderB = join(fixture, "project-b");
-for (const directory of [home, workspace, folderA, folderB]) mkdirSync(directory);
+for (const directory of [folderA, folderB]) mkdirSync(directory);
 writeFileSync(join(workspace, "note.txt"), "from the default workspace");
 writeFileSync(join(folderA, "note.txt"), "from project a");
 writeFileSync(join(folderB, "note.txt"), "from project b");
 writeFileSync(join(folderA, "AGENTS.md"), "Project A guidance: answer in haiku.");
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
 const { workspaceDirectory, hasChosenDirectory, runInWorkspace, normalizeDirectory, checkDirectory } = await import("../src/workspace.js");
 const { resolveAbsPath, describeDeletionHazard } = await import("../src/paths.js");
@@ -33,19 +27,11 @@ const { serializeSession } = await import("../src/sessions.js");
 const { createFeatureStates, disposeFeatureStates, notifyWorkspaceChanged } = await import("../src/features/index.js");
 const { runShellInSession } = await import("../src/features/shell-session.js");
 mkdirSync(CONFIG_DIR);
-const config = () => writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
+const config = () => writeFileSync(CONFIG_PATH, baseConfig);
 beforeEach(() => { config(); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, args, id = "call-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 async function until(condition, label = "condition") {
   for (let i = 0; i < 400; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
   throw new Error(`Timed out waiting for ${label}`);
@@ -72,7 +58,7 @@ const lastMeta = (events, id) => events.findLast((event) => event.chatId === id 
 // Reads note.txt by its relative name, then answers with what the tool returned.
 const readsNote = (messages) => (messages.at(-1)?.role === "tool" ? final(`read: ${messages.at(-1).content}`) : call("read_file", { path: "note.txt" }));
 
-test("without a chosen folder the workspace is where Wingman was started", () => {
+test("without a chosen folder the workspace is where Orion was started", () => {
   assert.equal(workspaceDirectory(), process.cwd());
   assert.equal(hasChosenDirectory(), false);
   assert.equal(resolveAbsPath("note.txt"), join(workspace, "note.txt"));
@@ -88,7 +74,7 @@ test("inside a chat's scope paths, the shell and delete protection use its folde
     assert.equal(resolveShellCwd(), folderA);
     assert.equal(resolveShellCwd("."), folderA);
     assert.match(describeDeletionHazard(folderA), /current workspace/);
-    assert.match(describeDeletionHazard(workspace), /current workspace/, "the directory Wingman started in stays protected");
+    assert.match(describeDeletionHazard(workspace), /current workspace/, "the directory Orion started in stays protected");
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(workspaceDirectory(), folderA, "the folder follows asynchronous work");
     // The holder is read at call time: a change applies to work already under way.
@@ -113,7 +99,7 @@ test("folder paths are validated", () => {
 });
 
 test("two chats working at once each read from their own folder", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const requests = new Map();
   const { manager, events, first } = await managerWith(async (messages) => {
     const name = said(messages, "chat one") ? "one" : "two";
@@ -159,7 +145,7 @@ test("changing the folder mid-conversation tells the model once and clearing ret
 });
 
 test("a folder cannot change while the chat works, and must exist", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async () => { await gate.promise; return final("done"); });
   assert.throws(() => manager.setDirectory(first, join(fixture, "missing")), /does not exist/);
   assert.throws(() => manager.setDirectory(first, "project-a"), /full path/);
@@ -256,7 +242,7 @@ test("a conversation whose folder is gone continues in the default workspace", a
   manager.setDirectory(chat, gone);
   await manager.submit(chat, "hello").done;
   const { sessionId } = await manager.close(chat);
-  rmSync(gone, { recursive: true });
+  removeTree(gone);
   const reopened = await manager.openSession(sessionId);
   assert.equal(manager.get(reopened.id).agent.directory, null);
   assert.ok(events.some((event) => event.chatId === reopened.id && event.type === "message" && /no longer exists/.test(event.entry.text)));
@@ -286,5 +272,5 @@ test("sessions record a chosen folder and drop an invalid one", () => {
   assert.ok(!("directory" in serializeSession({ messages })));
   assert.ok(!("directory" in serializeSession({ messages, directory: "relative" })));
   assert.ok(!("directory" in serializeSession({ messages, directory: { path: folderA } })));
-  assert.equal(serializeSession({ messages, directory: folderA }).workspace, process.cwd(), "workspace stays the directory Wingman started in");
+  assert.equal(serializeSession({ messages, directory: folderA }).workspace, process.cwd(), "workspace stays the directory Orion started in");
 });

@@ -3,24 +3,17 @@
 // violating native calls, verification rounds, cancelled tools, recovery
 // saves and approvals asked one at a time.
 
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const fixture = mkdtempSync(join(tmpdir(), "edith-turn-loop-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { agentFixture } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
+agentFixture("turn-loop");
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { stripStoredReasoning } = await import("../src/protocol.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 // LEARNING=off: these tests count model calls; a background learning review would add one.
@@ -30,22 +23,6 @@ beforeEach(() => {
   config(); process.env.TOOL_MODE = "native"; process.env.MODEL = "fixture"; process.env.API_KEY = "fixture-not-a-secret";
   rmSync(APPROVALS_PATH, { force: true }); rmSync(PROVIDERS_PATH, { force: true });
 });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
 function custom(name, execute, effect, parameters = { type: "object", properties: {}, additionalProperties: false }) {
   return { name, execute, definition: { type: "function", ...(effect ? { effect } : {}), function: { name, description: "Fixture operation", parameters } } };
 }
@@ -54,8 +31,7 @@ function callsWith(...entries) {
     id: `call-${Math.random().toString(36).slice(2)}-${index}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args ?? {}) } })) }, "tool_calls");
 }
 const calls = (...names) => callsWith(...names.map((name) => [name, {}]));
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
-async function agentWith(api, tools = [], ui = mockUi(), extra = {}) {
+async function agentWith(api, tools = [], ui = approvingUi(), extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start();
   return { agent, ui };
@@ -75,7 +51,7 @@ test("stored reasoning is stripped from finished turns", async () => {
   assert(!agent.conversation.some((message) => "reasoning_details" in message));
 });
 
-// #791: a provider that refuses Wingman's system message gets the
+// #791: a provider that refuses Orion's system message gets the
 // instructions as user text: the request is built again and sent once more,
 // and later requests in this process start that way.
 test("a refused system message is sent again as user text, once, and remembered for the endpoint", async () => {
@@ -91,7 +67,7 @@ test("a refused system message is sent again as user text, once, and remembered 
   });
   await agent.submit("hello");
   assert.deepEqual(sent, [["system", "user"], ["user"]]);
-  assert.ok(ui.events.some(([name, text, tone]) => name === "activity" && /refused Wingman's system message/.test(text) && tone === "warning"));
+  assert.ok(ui.events.some(([name, text, tone]) => name === "activity" && /refused Orion's system message/.test(text) && tone === "warning"));
   assert.equal(agent.conversation.at(-1).content, "Hello.");
   await agent.submit("again");
   assert.deepEqual(sent.at(-1), ["user", "assistant", "user"]);
@@ -177,7 +153,7 @@ test("a custom mutating tool without a verification path gets no follow-up round
 
 // 10. Steps are always closed, also after /stop.
 test("toolFinished is reported for a tool cancelled mid-flight", async () => {
-  const ui = mockUi(); const finished = [];
+  const ui = approvingUi(); const finished = [];
   ui.toolFinished = (tool, result) => finished.push([tool.name, result]);
   let entered;
   const started = new Promise((resolve) => { entered = resolve; });
@@ -202,7 +178,7 @@ test("/stop ends the request while a call's approval detail never settles, and n
   const tool = custom("stuck_detail", () => { runs++; return { ok: true }; }, "mutating");
   // A detail that waits on something that stopped answering (a hung page).
   tool.definition.approvalDetail = () => { entered(); return new Promise(() => {}); };
-  const ui = mockUi(); let asked = 0;
+  const ui = approvingUi(); let asked = 0;
   ui.confirmTool = async () => { asked++; return true; };
   const { agent } = await agentWith(async () => calls("stuck_detail"), [tool], ui);
   const run = agent.submit("change it");
@@ -218,7 +194,7 @@ test("/stop ends the request while a call's approval detail never settles, and n
 // 11 and 19. Recovery saves: /continue turns are saved; one save per batch.
 test("/continue turns are saved to recovery when they finish", async () => {
   const saves = [];
-  const { agent } = await agentWith(async () => final("ok"), [], mockUi(), { saveRecovery: (state) => saves.push(state.messages.length) });
+  const { agent } = await agentWith(async () => final("ok"), [], approvingUi(), { saveRecovery: (state) => saves.push(state.messages.length) });
   await agent.submit("first");
   const taskId = agent.sessionSnapshot().taskEvidence.taskId;
   const before = saves.length;
@@ -230,7 +206,7 @@ test("/continue turns are saved to recovery when they finish", async () => {
 test("tool batches save recovery once before each dispatch and once after the reply", async () => {
   let saves = 0, requests = 0;
   const tools = [custom("reader", () => ({ ok: true }), "read-only"), custom("writer", () => ({ ok: true }), "mutating")];
-  const { agent } = await agentWith(async () => (++requests === 1 ? calls("reader", "writer", "reader") : final()), tools, mockUi(),
+  const { agent } = await agentWith(async () => (++requests === 1 ? calls("reader", "writer", "reader") : final()), tools, approvingUi(),
     { saveRecovery: () => { saves++; } });
   await agent.submit("read, write, read");
   // Three batches: three pre-dispatch saves, one after the reply's last
@@ -241,7 +217,7 @@ test("tool batches save recovery once before each dispatch and once after the re
 // 16. Approval prompts never overlap.
 test("concurrent read-only tools that need approval are asked one at a time", async () => {
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "reader_a", decision: "ask" }, { tool: "reader_b", decision: "ask" }] }));
-  const ui = mockUi();
+  const ui = approvingUi();
   let open = 0, maxOpen = 0, asked = 0;
   ui.confirmTool = async () => {
     asked++; open++; maxOpen = Math.max(maxOpen, open);

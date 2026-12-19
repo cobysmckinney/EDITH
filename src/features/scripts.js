@@ -19,13 +19,11 @@ import { resolveTargets } from "../hosts.js";
 import { checkRemoteCall } from "../remote-approval.js";
 import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 
-const definition = toolDefinition;
-
-const NAME = { type: "string", description: "Script name, e.g. Get-DiskReport (letters, digits, - and _)." };
+const NAME = param.string("Script name, e.g. Get-DiskReport (letters, digits, - and _).");
 
 const definitions = [
   definition("script_save",
@@ -37,23 +35,23 @@ const definitions = [
       + "disk pass its path, never read it and retype it as text.",
     {
       name: NAME,
-      text: { type: "string", description: "The full script text. Use a param() block for inputs instead of hard-coded values." },
-      path: { type: "string", description: "Instead of text: a .ps1 file to import exactly as it is (UTF-8 or UTF-16). The user is shown the file; origin defaults to user." },
-      description: { type: "string", maxLength: 2000, description: "What the script does; the first line becomes the help synopsis." },
-      tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Short lowercase tags, e.g. [\"ad\", \"users\"]." },
-      overwrite: { type: "boolean", description: "Save as the next version of an existing script." },
-      origin: { type: "string", enum: SHOWN_SCRIPT_ORIGINS, description: "Who wrote it: user, wingman (default) or learned." },
+      text: param.string("The full script text. Use a param() block for inputs instead of hard-coded values."),
+      path: param.string("Instead of text: a .ps1 file to import exactly as it is (UTF-8 or UTF-16). The user is shown the file; origin defaults to user."),
+      description: param.string("What the script does; the first line becomes the help synopsis.", { maxLength: 2000 }),
+      tags: param.stringList("Short lowercase tags, e.g. [\"ad\", \"users\"].", { maxItems: 20 }),
+      overwrite: param.boolean("Save as the next version of an existing script."),
+      origin: param.string("Who wrote it: user, orion (default) or learned.", { enum: SHOWN_SCRIPT_ORIGINS }),
     }, ["name", "description"]),
   definition("script_list",
     "List saved scripts in the script library, optionally filtered by words or a tag: name, description, tags, version, parameters, "
       + "admin/risk flags and run stats. Check here before writing a new script. Read-only.",
-    { query: { type: "string", description: "Words that must all appear in the name, description, tags or parameter names." },
-      tag: { type: "string", description: "Only scripts with this tag." } }),
+    { query: param.string("Words that must all appear in the name, description, tags or parameter names."),
+      tag: param.string("Only scripts with this tag.") }),
   definition("script_show",
     "Show one saved script: its text, parameters, requirements, recorded risks, version history and run stats. diff: true adds a "
       + "line diff against the previous version. Read-only.",
-    { name: NAME, version: { type: "integer", minimum: 1, description: "Version to show (default: current)." },
-      diff: { type: "boolean", description: "Include a diff against the previous version." } }, ["name"]),
+    { name: NAME, version: param.integer("Version to show (default: current).", { minimum: 1 }),
+      diff: param.boolean("Include a diff against the previous version.") }, ["name"]),
   definition("script_run",
     "Run a saved script with named parameters, in this chat's PowerShell session (fresh: true for a one-off process). Parameter names "
       + "and types are checked against the script's param() block first; values are passed as data (never pasted into code). The user "
@@ -62,9 +60,9 @@ const definitions = [
     {
       name: NAME,
       parameters: { type: "object", description: "Parameter values by name, e.g. {\"ComputerName\": \"srv01\", \"Days\": 7, \"Force\": true}. Lists for [string[]] parameters; true/false for switches." },
-      fresh: { type: "boolean", description: "Run in a new one-off PowerShell process instead of the chat's session." },
-      timeout_ms: { type: "integer", minimum: 1000, maximum: 300000, description: "Timeout (default 60000, max 300000)." },
-      host: { type: "string", description: "Run on a WinRM inventory host (or tag:<tag> for several) instead of this machine; per-host results like run_remote. Read-only hosts refuse scripts that are not read-only; production hosts always ask." },
+      fresh: param.boolean("Run in a new one-off PowerShell process instead of the chat's session."),
+      timeout_ms: param.integer("Timeout (default 60000, max 300000).", { minimum: 1000, maximum: 300000 }),
+      host: param.string("Run on a WinRM inventory host (or tag:<tag> for several) instead of this machine; per-host results like run_remote. Read-only hosts refuse scripts that are not read-only; production hosts always ask."),
     }, ["name"]),
   definition("script_test",
     "Test a saved script without installing anything: runs its Pester tests (tests/<name>.Tests.ps1) when a Pester that runs here is installed (PowerShell 7 needs Pester 4 or later), "
@@ -73,14 +71,14 @@ const definitions = [
   definition("script_generate_tests",
     "Write a starter Pester tests file for a saved script (parse, help and parameter checks; it does not run the script), "
       + "in the syntax of the installed Pester version. Refuses to replace an existing file unless overwrite is true.",
-    { name: NAME, overwrite: { type: "boolean", description: "Replace an existing tests file." } }, ["name"]),
+    { name: NAME, overwrite: param.boolean("Replace an existing tests file.") }, ["name"]),
   definition("script_delete",
     `Delete a saved script from the library. An archive copy (all versions, tests and stats) is kept in ${DATA_DIR_LABEL}/scripts/.archive.`,
     { name: NAME }, ["name"]),
   definition("script_export",
     "Copy the current version of a saved script (with its help) to a .ps1 file or into an existing folder, e.g. to share or deploy it.",
-    { name: NAME, path: { type: "string", description: "Target .ps1 path or an existing folder." },
-      overwrite: { type: "boolean", description: "Replace an existing file." } }, ["name", "path"]),
+    { name: NAME, path: param.string("Target .ps1 path or an existing folder."),
+      overwrite: param.boolean("Replace an existing file.") }, ["name", "path"]),
 ];
 
 // script_run / script_test: tool.details comes from the preflight below
@@ -103,7 +101,7 @@ function formatScriptApproval(tool, color) {
   }
   if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
   if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
-  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside Wingman after it was saved")));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside Orion after it was saved")));
   return lines.join("\n");
 }
 
@@ -329,7 +327,7 @@ async function handleRun(args = {}, context = {}) {
   } catch { /* the run itself is what matters */ }
   return {
     script: plan.name, version: plan.meta.version, parameters: plan.values, ok, ...rest,
-    ...(plan.modified ? { warning: "script.ps1 was changed outside Wingman after it was saved; save it again with script_save to record the change." } : {}),
+    ...(plan.modified ? { warning: "script.ps1 was changed outside Orion after it was saved; save it again with script_save to record the change." } : {}),
     ...(stats ? { stats } : {}),
   };
 }

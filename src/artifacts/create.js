@@ -90,8 +90,8 @@ const inside = (folder, path) => { const rest = relative(canonicalPath(folder), 
 const statOrNull = (path) => { try { return statSync(path); } catch { return null; } };
 const linkStatOrNull = (path) => { try { return lstatSync(path); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
 
-// Wingman's own artifacts folder is where files go by default; elsewhere the
-// usual protection of Wingman's configuration applies.
+// Orion's own artifacts folder is where files go by default; elsewhere the
+// usual protection of Orion's configuration applies.
 function protectionOf(path) {
   return inside(ARTIFACTS_DIR, path) ? "" : describeProtection(path);
 }
@@ -114,7 +114,7 @@ export function resolveTarget(request) {
     const named = { folder, name: fileNameFor(request.title, extension) };
     const path = uniqueIn(named.folder, named.name);
     const protection = protectionOf(path);
-    if (protection) refuse(`${protection} Pass a path outside Wingman's own folders.`);
+    if (protection) refuse(`${protection} Pass a path outside Orion's own folders.`);
     return { path, replaces: false, writePath: path, previous: null, named };
   }
   let path = resolveAbsPath(request.path);
@@ -140,13 +140,13 @@ function writeFailure(error, target) {
 }
 
 async function writeBytes(target, bytes, signal) {
-  // Wingman's own folder is made on first use; any other folder must exist.
+  // Orion's own folder is made on first use; any other folder must exist.
   if (inside(ARTIFACTS_DIR, target.writePath)) mkdirSync(dirname(target.writePath), { recursive: true, mode: 0o700 });
   try { await writeDocumentBytes(target.writePath, bytes, target.previous, signal); }
   catch (error) { throw new Error(writeFailure(error, target), { cause: error }); }
 }
 
-// Writes the bytes and returns the target written. A name Wingman chose from
+// Writes the bytes and returns the target written. A name Orion chose from
 // the title (no file path given) may be taken while the file was built, by
 // another create_artifact with the same title: the next free name is taken
 // then. A path the caller named is never changed.
@@ -194,7 +194,7 @@ function loadDeckImages(deck) {
   let total = 0;
   for (const given of deck.imagePaths) {
     const path = resolveAbsPath(given);
-    if (isPrivateConfigFile(path)) refuse(`${given}: Wingman private configuration is not exposed.`);
+    if (isPrivateConfigFile(path)) refuse(`${given}: Orion private configuration is not exposed.`);
     const stats = statOrNull(path);
     if (!stats?.isFile()) refuse(`Image not found: ${given}. Give the path of an existing PNG, JPEG or GIF file.`);
     if (stats.size > PPTX_LIMITS.imageBytes) refuse(`${given} is larger than ${Math.round(PPTX_LIMITS.imageBytes / 1024 / 1024)} MB. Use a smaller image.`);
@@ -240,8 +240,8 @@ export function checkShowRequest(args = {}) {
   if (typeof args?.path !== "string" || !args.path.trim()) refuse("show_artifact needs the path of a file.");
   const path = resolveAbsPath(args.path.trim());
   const kind = artifactKindOf(path);
-  if (!kind) refuse(`Wingman shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its Files panel; ${basename(path)} is not one of them.`);
-  if (isPrivateConfigFile(path)) refuse("Wingman private configuration is not shown.");
+  if (!kind) refuse(`Orion shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its Files panel; ${basename(path)} is not one of them.`);
+  if (isPrivateConfigFile(path)) refuse("Orion private configuration is not shown.");
   const stats = statOrNull(path);
   if (!stats?.isFile()) refuse(`File not found: ${path}`);
   if (stats.size > MAX_VIEW_BYTES) refuse(`${basename(path)} is larger than ${Math.round(MAX_VIEW_BYTES / 1024 / 1024)} MB, too large to show.`);

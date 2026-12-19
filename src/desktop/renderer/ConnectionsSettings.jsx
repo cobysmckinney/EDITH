@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
+import { Button, FormError, SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 const POLL_MS = 700;
 
 // The choices for a new sign-in: which cloud, and the rarely needed extras.
@@ -20,23 +20,20 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
   const change = (key, value) => onOptions(previous => ({ ...previous, [key]: value }));
   const start = method => onSignIn(signInRequest(cloud, method, options));
   return <>
-    <SettingRow label="Cloud" setting="GRAPH_CLOUD" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud.">
-      <select value={cloud} onChange={event => setCloud(event.target.value)} aria-label="Cloud">
-        {view.clouds.map(name => <option key={name} value={name}>{CLOUD_LABELS[name] ?? name}</option>)}
-      </select>
-    </SettingRow>
+    <SettingSelect label="Cloud" setting="GRAPH_CLOUD" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud."
+      value={cloud} onChange={setCloud} choices={view.clouds.map(name => [name, CLOUD_LABELS[name] ?? name])} />
     <details className="connection-options" open={optionsOpen}>
       <summary>More options</summary>
       <SettingRow label="Organization (tenant)" setting="GRAPH_TENANT" description="Only for a guest account in another organization: its tenant ID or domain.">
         <input value={options.tenant} onChange={event => change('tenant', event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Organization (tenant)" autoComplete="off" />
       </SettingRow>
-      <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Wingman can use."
+      <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Orion can use."
         checked={options.grantedOnly} onChange={value => change('grantedOnly', value)} />
     </details>
     <div className="connection-block">
       <div className="update-row">
-        <button type="button" className="primary-button small-button connection-sign-in" onClick={() => start('browser')}>{expired ? 'Sign in again' : 'Sign in'}</button>
-        <button type="button" className="text-button small-button" onClick={() => start('device_code')}>Sign in with a code instead</button>
+        <Button variant="primary" small className="connection-sign-in" onClick={() => start('browser')}>{expired ? 'Sign in again' : 'Sign in'}</Button>
+        <Button variant="text" small onClick={() => start('device_code')}>Sign in with a code instead</Button>
       </div>
       <p className="settings-empty">Sign-in opens Microsoft's page in your browser, so your password, smart card and verification stay there.</p>
     </div>
@@ -47,14 +44,13 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
 function Waiting({ view, onCancel, onError }) {
   const code = view.method === 'device_code' ? view.code : null;
   return <div className="connection-block" role="status">
-    <p className="update-progress"><span className="spinner" /> {waitingText(view)}</p>
+    <p className="update-progress inline-row subtext"><span className="spinner" /> {waitingText(view)}</p>
     {code?.userCode && <div className="update-row">
       <code className="connection-code">{code.userCode}</code>
       <CopyButton text={code.userCode} label="Copy code" className="outline-button small-button" onError={onError} resetMs={null} />
-      {code.verificationUri && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(code.verificationUri).catch(onError)}>
-        <Icon name="arrow" size={14} /> Open the sign-in page</button>}
+      {code.verificationUri && <Button small icon="arrow" onClick={() => api.openExternal(code.verificationUri).catch(onError)}> Open the sign-in page</Button>}
     </div>}
-    {view.phase === 'signing-in' && <div className="update-row"><button type="button" className="text-button small-button" onClick={onCancel}>Cancel</button></div>}
+    {view.phase === 'signing-in' && <div className="update-row"><Button variant="text" small onClick={onCancel}>Cancel</Button></div>}
   </div>;
 }
 
@@ -74,9 +70,9 @@ function Connected({ view, onRefresh, onSignOut }) {
     </div>
     <div className="connection-block">
       <div className="update-row">
-        <button type="button" className="outline-button small-button" onClick={onRefresh} disabled={view.phase === 'refreshing'}>
+        <Button small onClick={onRefresh} disabled={view.phase === 'refreshing'}>
           {view.phase === 'refreshing' ? <><span className="spinner" /> Checking…</> : <><Icon name="arrow" size={14} /> Check now</>}
-        </button>
+        </Button>
         <small className="settings-empty">{refreshNote(view)}</small>
       </div>
       {view.refreshError && <p className="form-error" role="alert">The last check could not reach Microsoft: {view.refreshError}</p>}
@@ -103,7 +99,7 @@ export function ConnectionsSettings({ onError }) {
   const state = connectionState(view);
 
   return <SettingsGroup id="settings-connection-microsoft" title="Microsoft 365"
-    description="Lets Wingman read and work with your mail, calendar, contacts, To Do tasks and OneDrive. Sending, deleting and sharing always ask you first.">
+    description="Your bots share this Microsoft 365 connection for mail, calendar, contacts, To Do and OneDrive. Sending, deleting and sharing always ask you first.">
     {state === 'waiting' && <Waiting view={view} onCancel={() => act(api.connections.cancelSignIn())} onError={onError} />}
     {state === 'connected' && <Connected view={view} onRefresh={() => act(api.connections.refresh())} onSignOut={() => act(api.connections.signOut())} />}
     {state === 'expired' && <div className="connection-block">
@@ -118,6 +114,6 @@ export function ConnectionsSettings({ onError }) {
     {state === 'expired' && <div className="update-row">
       <ConfirmButton className="text-button small-button" confirmLabel="Confirm sign out" onConfirm={() => act(api.connections.signOut())}>Remove this sign-in</ConfirmButton>
     </div>}
-    {view.error && <p className="form-error" role="alert">{view.error}</p>}
+    <FormError>{view.error}</FormError>
   </SettingsGroup>;
 }

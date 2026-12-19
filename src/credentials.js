@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "./constants.js";
 import { CREDENTIAL_REF_PATTERN } from "./hosts.js";
-import { ACL_FUNCTION, asciiJson, runWithStdin } from "./protected-store.js";
+import { STORED_MARKER, writeSecretScript, asciiJson, runWithStdin } from "./protected-store.js";
 
 export const CREDENTIALS_DIR = join(CONFIG_DIR, "credentials");
 const MAX_USERNAME_CHARS = 256;
@@ -57,30 +57,16 @@ export function validateCredentialAnswer(value) {
 }
 
 // Reads { path, directory, username, password } as JSON from stdin.
-const STORE_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${ACL_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$temporary = $null
-try {
-  if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
-  Protect-EdithPath $request.directory $true
+const STORE_SCRIPT = writeSecretScript(String.raw`
   $secure = ConvertTo-SecureString -String ([string]$request.password) -AsPlainText -Force
   $request.password = $null
   $credential = New-Object System.Management.Automation.PSCredential([string]$request.username, $secure)
   $temporary = $request.path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
   $credential | Export-Clixml -LiteralPath $temporary -Force
-  Protect-EdithPath $temporary $false
+  Protect-StorePath $temporary $false
   Move-Item -LiteralPath $temporary -Destination $request.path -Force
-  Protect-EdithPath $request.path $false
-  [Console]::Out.Write('edith-stored')
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  if ($temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
-  exit 1
-}
-`;
+  Protect-StorePath $request.path $false
+`, { credential: true });
 
 // Stores { username, password } under `ref`. Resolves { stored: true, ref }
 // or { error }. The error never contains the password or user name.
@@ -93,7 +79,7 @@ export async function storeCredential(ref, answer, { directory = CREDENTIALS_DIR
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const input = asciiJson({ path, directory, username: credential.username, password: credential.password });
   const result = await runWithStdin(STORE_SCRIPT, input, { spawnProcess });
-  if (result.code !== 0 || !result.stdout.includes("edith-stored") || !existsSync(path)) {
+  if (result.code !== 0 || !result.stdout.includes(STORED_MARKER) || !existsSync(path)) {
     const detail = String(result.stderr || "").replaceAll(credential.password, "[redacted]").replace(/\s+/g, " ").trim().slice(0, 300);
     return { error: `The credential could not be stored${detail ? `: ${detail}` : "."}` };
   }

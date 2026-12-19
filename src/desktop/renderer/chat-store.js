@@ -5,6 +5,8 @@
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed, replyFlow } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
+import { isBotId } from '../../bot-tasks.js';
+import { ORION_BOT } from '../../bot-mentions.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
@@ -31,7 +33,7 @@ export function createChat(id) {
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '', unknownWindow: null,
     activity: [], reasoning: false,
-    // A follow-up sent while the task runs, until Wingman reads it: { text }.
+    // A follow-up sent while the task runs, until Orion reads it: { text }.
     followUp: null,
     // The unfinished task the next message continues: { objective, outcome }.
     continuation: null,
@@ -46,7 +48,7 @@ export function createChat(id) {
     conversation: 0,
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
-    // Wingman asks to bring an artifact into view: { id, nonce }.
+    // Orion asks to bring an artifact into view: { id, nonce }.
     artifactRequest: null,
   };
 }
@@ -55,22 +57,32 @@ export function createStore() {
   return {
     chats: {},            // chatId -> chat state
     list: [],             // ChatSummary[] from chats:status, in order
+    draftRevision: 0,     // unsent input can arrive after switching bots
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
-    doneByWingman: null,  // { chatId, title, serial }: Wingman marked that chat Done (offer Undo)
+    doneByOrion: null,  // { chatId, title, serial }: Orion marked that chat Done (offer Undo)
   };
 }
 
-const withGroups = (chat, entries) => ({ ...chat, entries, groups: groupByTurn(entries, chat.groups) });
+// A snapshot and queued events build a private chat in hydrateChat. Until
+// it is published, no view can read its groups or share its turn index.
+const BUILDING = Symbol('building history');
+const withGroups = (chat, entries) => ({ ...chat, entries,
+  groups: chat.groups === BUILDING ? BUILDING : groupByTurn(entries, chat.groups) });
+
+function withTurn(chat, id, turn) {
+  const turns = chat.groups === BUILDING ? chat.turns : { ...chat.turns };
+  turns[id] = turn;
+  return turns;
+}
 
 // Index of the entry with this id, searching from the end (streams append to
 // the latest entries).
 function entryIndex(entries, id) {
-  for (let index = entries.length - 1; index >= 0; index--) if (entries[index].id === id) return index;
-  return -1;
+  return entries.findLastIndex(entry => entry.id === id);
 }
 
 function replaceEntry(chat, index, entry) {
@@ -133,12 +145,12 @@ function addMessage(chat, event, now) {
   return addOutsideRun(chat, entry);
 }
 
-// A notice from the learning loop ("Wingman learned a new skill: X"), shown as
+// A notice from the learning loop ("Orion learned a new skill: X"), shown as
 // its own row with View and Undo. Fields are copied as plain, bounded values.
 function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
-    text: boundedText(source.text, 300) || 'Wingman learned something from this task.',
+    text: boundedText(source.text, 300) || 'Orion learned something from this task.',
     learned: { kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: boundedText(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
@@ -153,7 +165,7 @@ function addLearned(chat, event, now) {
   return addOutsideRun(chat, entry);
 }
 
-// A document Wingman created or showed. It joins the chat's artifacts (a new
+// A document Orion created or showed. It joins the chat's artifacts (a new
 // version replaces the one listed), gets a card in the reply being written,
 // and, when it just happened, asks the view to show it.
 function addArtifact(chat, event, now, replay) {
@@ -202,6 +214,7 @@ export function unknownWindows(chats) {
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
     ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    ...(event.speaker === ORION_BOT.id || isBotId(event.speaker) ? { speaker: event.speaker } : {}),
     // The whole path or address, when the row shows only its file name (#742).
     ...(typeof event.target === 'string' && event.target ? { target: event.target.slice(0, 2000) } : {}),
     ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };
@@ -231,14 +244,14 @@ function finishStep(chat, event, now) {
 
 function startTurn(chat, event, now, replay) {
   const id = `turn-${event.seq ?? chat.seq}`;
-  return { ...chat, currentTurn: id, turns: { ...chat.turns, [id]: { id, startedAt: now, replayed: Boolean(replay) } } };
+  return { ...chat, currentTurn: id, turns: withTurn(chat, id, { id, startedAt: now, replayed: Boolean(replay) }) };
 }
 
 function finishTurn(chat, event, now) {
   const id = chat.currentTurn;
   let next = { ...chat, currentTurn: null, busy: false };
   if (!id) return next;
-  next.turns = { ...chat.turns, [id]: { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' } };
+  next.turns = withTurn(chat, id, { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' });
   // Steps whose result never arrived (a stop) must not keep spinning.
   const settled = settleRunningSteps(chat.entries, id);
   return releaseHeld(settled === chat.entries ? next : withGroups(next, settled));
@@ -255,7 +268,7 @@ function releaseFollowUp(chat, nonce, replay) {
   return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
 }
 
-// 'queued': waiting for Wingman to read it. 'applied': it was read and follows
+// 'queued': waiting for Orion to read it. 'applied': it was read and follows
 // as the user's own message. 'cancelled': the task stopped first.
 function applyFollowUp(chat, event, now, replay) {
   if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? ''), ...(event.next === true ? { next: true } : {}) } };
@@ -296,13 +309,13 @@ function setTurnFiles(chat, event) {
   if (!id) return chat;
   const view = turnFilesView(event);
   if (!view.files.length) return chat;
-  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], files: view } } };
+  return { ...chat, turns: withTurn(chat, id, { ...chat.turns[id], files: view }) };
 }
 
 function setTurnUsage(chat, text) {
   const id = chat.currentTurn;
   if (!id || !text) return chat;
-  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], usage: String(text) } } };
+  return { ...chat, turns: withTurn(chat, id, { ...chat.turns[id], usage: String(text) }) };
 }
 
 // A conversation was replaced (/new, /resume): keep what describes the
@@ -310,6 +323,7 @@ function setTurnUsage(chat, text) {
 // follow-up and a side answer with it).
 function resetChat(chat) {
   return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
+    groups: chat.groups === BUILDING ? BUILDING : [],
     commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
     focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1, conversation: chat.conversation + 1 };
 }
@@ -382,10 +396,10 @@ function beginsInsideRun(events) {
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
-  let next = { ...createChat(chat.id), reasoning: chat.reasoning, conversation: chat.conversation };
+  let next = { ...createChat(chat.id), groups: BUILDING, reasoning: chat.reasoning, conversation: chat.conversation };
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
-    next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+    next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages are hidden.', at: now }]);
     // What is left of that run is still one turn: its steps belong to it
     // and its end settles them.
     if (beginsInsideRun(events)) next = startTurn(next, { seq: 'trimmed' }, now, true);
@@ -396,6 +410,7 @@ export function hydrateChat(chat, snapshot, now = Date.now()) {
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
   next = { ...next, seq, hydrated: true, queue: [] };
   for (const event of chat.queue) next = receiveChatEvent(next, event, now);
+  next.groups = groupByTurn(next.entries);
   // Text handed back to the message box before the snapshot came (the
   // draft a restart brings back, #736) is the window's, not the snapshot's.
   if (chat.restoreInput && !next.restoreInput) next = { ...next, restoreInput: chat.restoreInput };
@@ -431,10 +446,12 @@ function addGlobalActivity(store, event, now) {
 function updateChat(store, chatId, update) {
   const chat = store.chats[chatId] ?? createChat(chatId);
   const next = update(chat);
-  return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
+  if (next === chat) return store;
+  const draftRevision = store.draftRevision + Number(chat.restoreInput !== next.restoreInput);
+  return { ...store, draftRevision, chats: { ...store.chats, [chatId]: next } };
 }
 
-// Routes one event from window.wingman.chats.onEvent.
+// Routes one event from window.orion.chats.onEvent.
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {
@@ -459,9 +476,9 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'activity': return addGlobalActivity(store, event, now);
     // A notification about this chat was clicked.
     case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
-    // Wingman marked a chat Done once it had been seen and left (#748).
-    case 'done-by-wingman': return typeof event.id === 'string'
-      ? { ...store, doneByWingman: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByWingman?.serial ?? 0) + 1 } } : store;
+    // Orion marked a chat Done once it had been seen and left (#748).
+    case 'done-by-orion': return typeof event.id === 'string'
+      ? { ...store, doneByOrion: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByOrion?.serial ?? 0) + 1 } } : store;
     default: return store;
   }
 }
@@ -503,7 +520,7 @@ export function localError(store, chatId, text, now = Date.now()) {
 // pane has the whole place: solo), or a run is writing its reply there
 // (localError keeps it out of the conversation then).
 export function errorNeedsToast(store, chatId, { page, solo = false }) {
-  return solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
+  return !chatId || solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
 }
 
 // The side panel was closed. id: only when it still shows that question.
@@ -589,26 +606,6 @@ export function chatStatusView(summary) {
   return view;
 }
 
-// A sidebar row's second line: what it is doing (or Pinned), then its age;
-// 'Idle' when it has neither. view: chatStatusView.
-export function chatRowLine(summary, view, time = '') {
-  const doing = view.detail || view.label || (summary?.kept === true ? 'Pinned' : '');
-  return doing || time ? { doing, time } : { doing: 'Idle', time: '' };
-}
-
-// A sidebar row's accessible name (#759): its title and line in the order
-// they show ("Inbox digest, needs your answer, 5m"), then what only its icon
-// says (its status beside a step it is on, or that it is pinned), so the
-// status is not only a mark that a screen reader skips.
-export function chatRowName(summary, view, time = '') {
-  const lower = text => (text ? text.charAt(0).toLowerCase() + text.slice(1) : '');
-  const line = chatRowLine(summary, view, time);
-  const parts = [chatTitle(summary), view.detail ? line.doing : lower(line.doing), line.time];
-  if (view.detail) parts.push(lower(view.label));
-  if (summary?.kept === true && line.doing !== 'Pinned') parts.push('pinned');
-  return parts.filter(Boolean).join(', ');
-}
-
 // What a working chat says while the user has one of its browser tabs
 // (Take over, #848), in its status line and its sidebar row; the Browser
 // panel says the same in its own words under the page.
@@ -621,13 +618,13 @@ export function livePhase(phase, summary, busy) {
 }
 
 // Whether Undo on a "… is Done" notice shows the chat it brings back: after
-// the user's own Done, yes (they were in that chat); after Wingman marked it
+// the user's own Done, yes (they were in that chat); after Orion marked it
 // Done, no: the user has moved on and stays where they are (#825 round 5).
-export const undoShowsChat = notice => !notice?.byWingman;
+export const undoShowsChat = notice => !notice?.byOrion;
 
 export function chatTitle(summary) {
   const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
-  return (title || 'New chat').slice(0, MAX_TITLE);
+  return (title || 'Orion').slice(0, MAX_TITLE);
 }
 
 // "now", "5m", "3h", "Yesterday", or a short date.
@@ -661,7 +658,7 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-// showUsage: its tokens and cost too (Settings, General; off for new installs).
+// showUsage: its tokens and cost too (Settings, Bots and tasks; off for new installs).
 export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.
@@ -682,7 +679,7 @@ export function foldSummary(entries, turn, { showUsage = true } = {}) {
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
-// The live status line of a running turn: what Wingman is doing right now.
+// The live status line of a running turn: what Orion is doing right now.
 export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;
@@ -785,18 +782,7 @@ export function approvalView(prompt) {
   };
 }
 
-// Chats that wait on the user, most urgent first: an approval or question,
-// then a problem, then a finished result not looked at yet.
-// What waits on the user: an approval or answer, then a problem. A result
-// not yet read (done) is not waiting: it shows its check in Chats.
-// A chat whose browser waits on the user (a hand-off, a page's dialog, a
-// certificate to choose: withBrowserWaits) waits like an approval.
-const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
-const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status) || Boolean(summary.browserWait);
-const urgency = (summary) => (summary.browserWait ? 0 : ATTENTION_ORDER[summary.status]);
-// Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
 
 // The chats' summaries with what each one's browser waits on the user for
 // (browserWait), from the browser's state (browser-panel-view.js:
@@ -813,21 +799,10 @@ export function withBrowserWaits(list, waiting, paused = []) {
   });
 }
 
-// How many open chats wait on the user (the sidebar's Needs you, and bots'
-// chats that wait), for the "Show sidebar" buttons.
-export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
-
-// The sidebar's chat bands (boards M1, M2): Needs you (waiting on the user,
-// most urgent first) and Chats (every other chat, pinned first, then newest;
-// a working chat shows its spinner and an unread result its check there).
-// A Done chat is in neither: it is in History (#748).
-const byPinnedThenNewest = (a, b) => (Number(b.kept === true) - Number(a.kept === true)) || byNewest(a, b);
-export function sidebarSections(list) {
-  const inChats = list.filter(summary => !summary.settled);
-  const attention = inChats.filter(needsAttention).sort(byUrgency);
-  const chats = inChats.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
-  return { attention, chats };
-}
+// All requests for the sidebar opener, including browser handoffs.
+// Unread results have their own indicator.
+export const waitingOnUser = list => list.filter(item => !item.settled &&
+  (item.status === 'awaiting_approval' || item.status === 'error' || item.browserWait)).length;
 
 // A chat that waits for the user's approval or answer, said in one line for
 // a place where the chats are out of sight (the browser has the whole pane):
@@ -838,9 +813,9 @@ export function awaitingUserNotice(list, selectedChatId, bots = null) {
   const summary = waiting.find(item => item.id === selectedChatId) ?? waiting[0];
   if (!summary) return null;
   const wants = summary.promptKind && summary.promptKind !== 'confirm' ? 'your answer' : 'your approval';
-  if (summary.id === selectedChatId) return { chatId: summary.id, text: `This chat is waiting for ${wants}.` };
+  if (summary.id === selectedChatId) return { chatId: summary.id, text: `Waiting for ${wants}.` };
   const bot = summary.botId && Array.isArray(bots) ? bots.find(item => item.id === summary.botId) : null;
-  return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
+  return { chatId: summary.id, text: `${bot?.name || chatTitle(summary)} needs ${wants}.` };
 }
 
 // A chat can be marked Done once it has a conversation and is not working

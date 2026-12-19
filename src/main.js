@@ -1,4 +1,4 @@
-// Wingman's entry point and launcher: node src/main.js [mode] (the modes are in
+// Orion's entry point and launcher: node src/main.js [mode] (the modes are in
 // src/cli.js; --help lists them).
 //
 // In an installed copy, updates live side by side under versions/ (see
@@ -32,13 +32,13 @@ export async function run(argv = process.argv) {
     } });
 }
 
-// The data folder's move to ~/.wingman (#765, src/data-folder-move.js), at
+// The data folder's move to ~/.orion (#765, src/data-folder-move.js), at
 // the start of a host, before anything opens a file in the folder: the
 // modules that read it (src/constants.js and the rest) load only after this.
 // Once per process (a release the boot guard hands over to runs this
 // again), and never in the way of a start: code that does not load, or any
 // failure, leaves the folder where it is until the next start.
-const DATA_FOLDER_SETTLED = Symbol.for("wingman.dataFolderSettled");
+const DATA_FOLDER_SETTLED = Symbol.for("orion.dataFolderSettled");
 
 async function settleDataFolder(argv) {
   if (globalThis[DATA_FOLDER_SETTLED]) return;
@@ -96,7 +96,7 @@ async function launch(argv) {
     // release before it runs (or this copy), and Settings, Updates can
     // install a working release.
     const target = fallbackTarget(root, commit);
-    console.error(`Wingman: the installed update could not load (${error.message}); starting ${target?.commit ? `Wingman ${target.version ?? target.commit}` : "the original copy"}.`);
+    console.error(`Orion: the installed update could not load (${error.message}); starting ${target?.commit ? `Orion ${target.version ?? target.commit}` : "the original copy"}.`);
     if (!target?.commit) return run(argv);
     try { release = await import(pathToFileURL(target.entry).href); }
     catch { return run(argv); }
@@ -109,7 +109,7 @@ async function launch(argv) {
 
 if (isEntryPoint(import.meta.url)) {
   const started = launch(process.argv).catch(async (error) => {
-    console.error(`Wingman: ${error.message}`);
+    console.error(`Orion: ${error.message}`);
     process.exitCode = 1;
     // Electron's main process does not end by itself.
     if (process.type === "browser") (await import("electron")).app.exit(1);

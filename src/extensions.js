@@ -12,7 +12,7 @@ import { readSkillText } from "./learning/skill-store.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 import { machinePolicy } from "./machine-policy.js";
 
-// Skills that ship with Wingman. Always active; no install step.
+// Skills that ship with Orion. Always active; no install step.
 export { readBuiltInSkills };
 
 // computer-use was built in until 27.1, when desktop control was removed: a
@@ -22,7 +22,7 @@ const BUILT_IN_SKILL_NAMES = new Set([
 ]);
 
 // ES module imports are cached by URL, so editing a file in ~/.edith/tools used
-// to have no effect until Wingman restarted. Each module is imported with its
+// to have no effect until Orion restarted. Each module is imported with its
 // modification time in the query string, which reloads it exactly once per
 // change instead of accumulating a new module instance on every request.
 const toolModuleCache = new Map();

@@ -1,4 +1,4 @@
-// The watchdog of a long-running Wingman process: the desktop, the
+// The watchdog of a long-running Orion process: the desktop, the
 // scheduler daemon and a scheduled run. Everything there runs on one
 // thread, so a block (a synchronous call, a huge parse) freezes it all.
 //

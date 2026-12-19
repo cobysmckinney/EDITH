@@ -1,6 +1,6 @@
 import { recordDiagnostic } from "./diagnostics.js";
 import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
 import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
@@ -10,12 +10,12 @@ import { outcomeTone } from "./outcomes.js";
 import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
+  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalLines, terminalPrompts, editGuidanceExternally, problemText,
 } from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
-  WINGMAN: "cyan",
+  ORION: "cyan",
   ERROR: "red",
   CANCELLED: "red",
   SYSTEM: "yellow",
@@ -39,6 +39,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   const writeDisplay = (text) => screen ? screen.write(text) : stdout.write(text);
   let responseRenderer = null;
   let secretInput = false;
+  let hiddenEditor = null;
   let rl;
   function refreshInput() {
     if (rl) screen?.setInput(rl.getPrompt() || "  › ", secretInput ? "" : rl.line, secretInput ? 0 : rl.cursor);
@@ -64,8 +65,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   const color = createColorizer(stdout);
 
   const entries = [];
-  const waiters = [];
-  const lineBuffer = [];
+  const lineInput = terminalLines({ typed, closed: () => closed, show: showPrompt, finish: finishPrompt });
+  const lineBuffer = lineInput.lines;
   let closed = false;
   let collapsed = true;
   let activityVisible = false;
@@ -83,7 +84,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   const activityEntries = [];
   let skillCount = 0;
   let lastInput = "";
-  if (interactive) commandPicker = createCommandPicker({ rl, stdout, color, screen, onInput: refreshInput });
+  if (interactive) commandPicker = createCommandPicker({
+    rl, stdout, color, screen, onInput: refreshInput,
+    intercept(text, key) {
+      if (discardPaste) return true;
+      if (!hiddenEditor) return false;
+      hiddenEditor.write(text, key);
+      return true;
+    },
+  });
   const onResize = () => {
     commandPicker?.clear();
     inputOutput.emit("resize");
@@ -104,7 +113,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       screen.setStatus(text + statusDetail());
       return;
     }
-    if (!interactive || closed || streaming || waiters.length || rl.line?.length) return;
+    if (!interactive || closed || streaming || lineInput.current || rl.line?.length) return;
     const spinner = ["◐", "◓", "◑", "◒"][frame++ % 4];
     const detail = statusDetail();
     stdout.write(`\r\x1b[K  ${color.cyan(spinner)} ${color.dim(compactLine(text + detail, (stdout.columns || 80) - 5))}`);
@@ -129,62 +138,55 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     writeDisplay(`${terminalText(text)}\n`);
   }
 
-  // fresh: only a line typed after the prompt appears may answer (approvals,
-  // secrets). Lines a person entered earlier stay queued for the next task.
-  // Piped input has no "earlier": it is always read in order.
-  function readLine(promptText, { signal, secret = false, commands = promptText === undefined, fresh = false } = {}) {
+  function readLine(prompt, options) {
     flushResponse();
-    promptText ??= color.cyan("  › ");
-    // Lines typed (or piped) before a prompt was shown are kept, not dropped,
-    // and survive the input stream ending right after them.
-    const buffered = fresh && typed ? undefined : lineBuffer.shift();
-    if (buffered !== undefined) return Promise.resolve(buffered);
-    if (closed) return Promise.resolve(null);
-    if (signal?.aborted) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      clearStatusLine();
-      if (streaming) { writeDisplay("\n"); streaming = false; }
-      commandPicker?.setEnabled(commands && !secret);
-      const history = secret ? [...(rl.history || [])] : null;
-      if (secret) secretInput = true;
-      function finish(value) {
-        commandPicker?.setEnabled(false);
-        const index = waiters.indexOf(finish);
-        if (index !== -1) waiters.splice(index, 1);
-        signal?.removeEventListener("abort", cancelRead);
-        if (secret) {
-          secretInput = false;
-          rl.history?.splice(0, rl.history.length, ...history);
-          if (!screen) writeDisplay("\n");
-        }
-        else if (value !== null) lastInput = value;
-        rl.setPrompt("");
-        resolve(value);
-      }
-      function cancelRead() {
-        discardTypedLine();
-        finish(null);
-      }
-      waiters.push(finish);
-      signal?.addEventListener("abort", cancelRead, { once: true });
-      if (!screen && (secret || !interactive)) stdout.write(promptText);
-      rl.setPrompt(promptText);
-      // true: the cursor stays at the end of a line typed before the prompt.
-      if (interactive) rl.prompt(true);
-    });
+    return lineInput.readLine(prompt, options);
   }
 
-  // What was typed into a cancelled prompt is not the next line: a secret
-  // would be drawn in clear at the next prompt and sent on Enter. Ctrl+U
-  // only deletes up to the cursor, so the cursor goes to the end first.
-  function discardTypedLine() {
-    if (!interactive) return;
-    rl.write(null, { ctrl: true, name: "e" });
-    rl.write(null, { ctrl: true, name: "u" });
+  // A readline editor keeps undo and cut buffers even with history disabled.
+  // Give each hidden answer a temporary editor with no output. The ordinary
+  // editor keeps only its own history, draft, and keyboard shortcuts.
+  function showPrompt({ prompt = color.cyan("  › "), commands, secret, abort }) {
+    clearStatusLine();
+    if (streaming) { writeDisplay("\n"); streaming = false; }
+    commandPicker?.setEnabled(commands);
+    secretInput = secret;
+    if (secret && interactive) {
+      hiddenEditor = createInterface({ input: new PassThrough(), terminal: true, historySize: 0 });
+      hiddenEditor.on("line", receiveLine).on("SIGINT", interrupt).once("close", abort);
+    }
+    if (!screen && (secret || !interactive)) stdout.write(prompt);
+    rl.setPrompt(prompt);
+    if (interactive) rl.prompt(true);
+  }
+
+  function finishPrompt({ secret, abort }, value) {
+    commandPicker?.setEnabled(false);
+    if (value === null) {
+      discardPaste = pasting;
+      pastedLines.length = 0;
+      if (!interactive && secret && !closed) {
+        // Flush a partial line in the stream decoder without submitting it.
+        rl.off("line", receiveLine);
+        try { rl.write(Buffer.from("\n")); }
+        finally { rl.on("line", receiveLine); }
+      } else if (interactive && !secret && !closed) {
+        // Ctrl+U only clears to the left of the cursor.
+        rl.write(null, { ctrl: true, name: "e" });
+        rl.write(null, { ctrl: true, name: "u" });
+      }
+    }
+    if (secret) {
+      hiddenEditor?.off("close", abort).close();
+      hiddenEditor = null;
+      secretInput = false;
+      if (!screen) writeDisplay("\n");
+    } else if (value !== null) lastInput = value;
+    rl.setPrompt("");
   }
 
   // A line still being typed when a fresh prompt opens is not its answer
-  // either: Enter queues it like any line entered while Wingman works, and
+  // either: Enter queues it like any line entered while Orion works, and
   // only then does the prompt read. Resolves false when that wait is cancelled.
   const hasDraft = () => interactive && Boolean(rl.line || pastedLines.length);
   async function settleDraft(signal) {
@@ -198,9 +200,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   }
 
   // With no line in progress the prompt opens before this returns.
-  function readFresh(promptText, options = {}) {
-    const read = () => readLine(promptText, { ...options, fresh: true });
-    if (!hasDraft()) return read();
+  function readPrompt(label, options) {
+    const read = () => readLine(`  ${label}: `, options);
+    if (!options.fresh || !hasDraft()) return read();
     return settleDraft(options.signal).then((settled) => settled ? read() : null);
   }
 
@@ -208,6 +210,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   // paste-end keys and becomes one submission rather than one per line.
   // Piped (non-TTY) input keeps one submission per line.
   let pasting = false;
+  let discardPaste = false;
   const pastedLines = [];
   if (interactive) {
     stdout.write("\x1b[?2004h");
@@ -217,18 +220,20 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     if (key?.name === "paste-start") pasting = true;
     else if (key?.name === "paste-end") {
       pasting = false;
+      discardPaste = false;
       // A paste that ended with a newline is complete; otherwise the pasted
       // lines are sent with the line being edited when Enter is pressed.
-      if (pastedLines.length && !rl.line) handleLine(pastedLines.splice(0).join("\n"));
+      if (pastedLines.length && !(hiddenEditor ?? rl).line) handleLine(pastedLines.splice(0).join("\n"));
       else if (pastedLines.length) screen?.setStatus(`${pastedLines.length} pasted ${pastedLines.length === 1 ? "line" : "lines"} will be sent with this one · Ctrl+C discards`);
     }
   }
 
-  rl.on("line", (line) => {
+  rl.on("line", receiveLine);
+  function receiveLine(line) {
     if (pasting) { pastedLines.push(line); return; }
     if (pastedLines.length) line = [...pastedLines.splice(0), line].join("\n");
     handleLine(line);
-  });
+  }
 
   function handleLine(line) {
     const command = busy && !secretInput ? busyCommand(line) : null;
@@ -239,34 +244,30 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     if (command === "steer") {
       // Do not feed steering (or a side question) into an approval prompt or the next task's input.
       ui.onSubmit(line);
-      if (waiters.length && interactive) rl.prompt();
+      if (lineInput.current && interactive) rl.prompt();
       return;
     }
     if (command) {
       runViewCommand(ui, command);
-      if (waiters.length && interactive) rl.prompt();
+      if (lineInput.current && interactive) rl.prompt();
       return;
     }
-    const waiter = waiters.shift();
-    if (waiter) waiter(line);
+    if (lineInput.current) lineInput.answer(line);
     else lineBuffer.push(line);
   }
 
-  rl.on("SIGINT", () => {
+  rl.on("SIGINT", interrupt);
+  function interrupt() {
     pastedLines.length = 0;
-    // A second Ctrl+C while a stop is still in progress quits: cancellation
-    // can hang in a tool or request that ignores it.
+    // A second Ctrl+C while a stop is still in progress quits.
     if (busy && phase === "Stopping") {
-      out(color.yellow("  Still stopping; quitting Wingman."));
+      out(color.yellow("  Still stopping; quitting Orion."));
       try { ui.onExit(); } catch {}
       return;
     }
-    // Ctrl+C cancels the active request, or quits when idle. The pending read
-    // resolves to null so no prompt is left dangling; the main loop re-prompts.
-    const waiter = waiters.shift();
-    if (waiter) { discardTypedLine(); waiter(null); }
+    lineInput.answer(null);
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
-  });
+  }
 
   // Gives the terminal back as the shell left it: bracketed paste off and the
   // alternate screen closed. Synchronous, so it also runs as the process ends.
@@ -295,7 +296,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     stdout.removeListener("resize", onResize);
     clearInterval(statusTimer);
     clearStatusLine();
-    for (const waiter of waiters.splice(0)) waiter(null);
+    lineInput.cancelAll();
     return true;
   }
 
@@ -380,13 +381,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     },
 
     toolFinished(tool, result, nested) {
-      if (run) run.steps++;
-      const { error, lines } = toolFinishedOutput(tool, result, nested, { activityVisible });
-      if (error) {
-        if (run) run.errors++;
-        ui.message("ERROR", error);
-      }
-      for (const line of lines) out(color[line.tone](line.text));
+      showToolOutput(toolFinishedOutput(tool, result, nested, { activityVisible }), { run, ui, out, color });
     },
 
     showStatus() {
@@ -466,7 +461,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     follow() {},
     focusInput() {},
-    cancelModal() { for (const waiter of waiters.splice(0)) waiter(null); },
+    cancelModal() { lineInput.cancelAll(); },
 
     restoreInput(_text) {},
 
@@ -498,16 +493,17 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     // Resolves true (once), "always" (and remember a rule) or false.
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
-    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+    async confirmTool(tool, options = {}) {
+      const { signal } = options;
       // readLine is the single gatekeeper: piped input is honored even
       // after EOF, and null (closed, drained) denies. At a keyboard only
       // what is typed after the request is shown can answer it.
       if (signal?.aborted) return false;
       // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
       // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
-      const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const approval = approvalText(tool, options);
       const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
-      // What, Where, Undo and Why first, when Wingman can say them; then the request itself.
+      // What, Where, Undo and Why first, when Orion can say them; then the request itself.
       const effect = approval.effect ? `${terminalText(approval.effect)}\n\n` : "";
       out(`\n${heading}\n${effect}${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
       if (approval.always) out(color.dim(`  a = always: ${approval.alwaysText}`));
@@ -515,9 +511,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (hasDraft() && !await settleDraft(signal)) return false;
       for (;;) {
         const shownAt = now();
-        const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
+        const answer = await readLine(approval.always ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
         const choice = answer?.trim().toLowerCase();
-        const approves = choice === "y" || (allowAlways && choice === "a");
+        const approves = choice === "y" || (approval.always && choice === "a");
         if (approves && typed && now() - shownAt < APPROVAL_ARM_DELAY_MS) {
           out(color.yellow(`  ${TOO_SOON_TEXT}`));
           continue;
@@ -527,22 +523,14 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       }
     },
 
-    async ask(label, secret = false, options = {}) {
-      const initial = !secret && typeof options.initial === "string" && options.initial
-        ? ` [default: ${options.initial}]`
-        : "";
-      const promptText = `  ${terminalText(label)}${terminalText(initial)}: `;
-      const answer = await (secret ? readFresh(promptText, { secret }) : readLine(promptText));
-      if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
-      return answer || (secret ? options.initial || "" : "");
-    },
+    ...terminalPrompts({ read: readPrompt, announce: ({ title, note }) => out(`\n${color.bold(title)}\n${note}`) }),
 
     // ask_user (src/agent/ask-user.js): the question, its numbered choices,
     // then one line: a number picks a choice, other text is the answer, and
     // an empty line leaves it unanswered. Resolves the answer or null.
     async askUser({ question, options = [], signal } = {}) {
       if (signal?.aborted) return null;
-      out(`\n${color.bold("Wingman asks:")} ${terminalText(question)}`);
+      out(`\n${color.bold("Orion asks:")} ${terminalText(question)}`);
       options.forEach((option, index) => out(`  ${index + 1}. ${terminalText(option)}`));
       if (hasDraft() && !await settleDraft(signal)) return null;
       const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",
@@ -554,20 +542,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     setContinuation(value) {
       const text = continuationText(value);
       if (text) out(color.dim(`  ${text}`));
-    },
-
-    // Secure credential prompt for a remote host: the password is read with
-    // hidden input and never echoed or kept in history. Resolves
-    // { username, password } or null (cancelled).
-    async requestCredential({ host, address, signal } = {}) {
-      if (signal?.aborted) return null;
-      const prompt = credentialPrompt({ host, address });
-      out(`\n${color.bold(prompt.title)}\n${prompt.note}`);
-      const username = await readFresh("  User name (DOMAIN\\user): ", { signal, commands: false });
-      if (username === null || !username.trim()) return null;
-      const password = await readFresh("  Password: ", { signal, secret: true });
-      if (password === null || !password) return null;
-      return { username: username.trim(), password };
     },
 
     async pickModel(models, total) {

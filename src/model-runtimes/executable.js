@@ -38,7 +38,7 @@ function launchInWorker(path, timeoutMs) {
 // (C:\...) or a UNC share, elsewhere one that starts at /. An empty entry (a
 // doubled or trailing separator), "." or any other relative one would be
 // looked up in the current folder, so a codex or claude file in whatever
-// folder Wingman started in would run as the user (#906).
+// folder Orion started in would run as the user (#906).
 const FULLY_QUALIFIED_WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/;
 export function isFullyQualifiedPath(path, platform = 'win32') {
   return typeof path === 'string' && (platform === 'win32' ? FULLY_QUALIFIED_WINDOWS_PATH.test(path) : path.startsWith('/'));
@@ -62,9 +62,9 @@ export function isProgram(path, platform = process.platform) {
 // A relative path would name a file in the current folder too, so it is refused.
 function posixCodexCommand(value, env) {
   if (posix.isAbsolute(value)) return { file: value, args: ['app-server'] };
-  if (value.includes('/')) throw new Error('WINGMAN_CODEX_PATH must be the full path of the codex program.');
+  if (value.includes('/')) throw new Error('ORION_CODEX_PATH must be the full path of the codex program.');
   const path = searchablePathEntries(env.PATH || '', 'posix').map(folder => posix.join(folder, value)).find(candidate => isProgram(candidate, 'posix'));
-  if (!path) throw new Error('Cannot find Codex. Install it or set WINGMAN_CODEX_PATH to its executable.');
+  if (!path) throw new Error('Cannot find Codex. Install it or set ORION_CODEX_PATH to its executable.');
   return { file: path, args: ['app-server'] };
 }
 
@@ -75,14 +75,14 @@ export function codexCommand(value = 'codex', platform = process.platform, env =
   const candidates = isAbsolute(value) ? [value] : searchablePathEntries(env.PATH || '')
     .flatMap(directory => [join(directory, value), join(directory, value + '.exe'), join(directory, value + '.cmd')]);
   const path = candidates.find(candidate => existsSync(candidate));
-  if (!path) throw new Error('Cannot find Codex. Install it or set WINGMAN_CODEX_PATH to its executable.');
+  if (!path) throw new Error('Cannot find Codex. Install it or set ORION_CODEX_PATH to its executable.');
   const extension = extname(path).toLowerCase();
   if (extension === '.cmd' || !extension) {
     const entry = join(dirname(path), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-    if (!existsSync(entry)) throw new Error('Set WINGMAN_CODEX_PATH to codex.exe or the official codex.js entry point.');
+    if (!existsSync(entry)) throw new Error('Set ORION_CODEX_PATH to codex.exe or the official codex.js entry point.');
     return { file: process.execPath, args: [entry, 'app-server'] };
   }
   if (extension === '.js' || extension === '.mjs') return { file: process.execPath, args: [path, 'app-server'] };
-  if (extension !== '.exe') throw new Error('WINGMAN_CODEX_PATH must point to codex.exe or codex.js.');
+  if (extension !== '.exe') throw new Error('ORION_CODEX_PATH must point to codex.exe or codex.js.');
   return { file: path, args: ['app-server'] };
 }

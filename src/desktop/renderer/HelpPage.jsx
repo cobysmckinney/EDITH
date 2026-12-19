@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Icon } from './Icons.jsx';
-import { PageHeader, SearchField } from './ui.jsx';
+import { LoadError } from './LoadError.jsx';
+import { Button, SearchField, useLoader } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic, helpHome, topicGroups } from './help-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 const SEARCH_DELAY_MS = 150;
 
 // A list of topics to open, each with its first headings as a hint.
@@ -28,7 +29,7 @@ function HelpHome({ topics, onOpen }) {
     {home.cards.length > 0 && <section className="help-section" aria-labelledby="help-how-title">
       <h2 id="help-how-title">How do I…</h2>
       <div className="help-cards">
-        {home.cards.map(card => <button key={card.id} type="button" className="help-card" data-topic={card.id} onClick={() => onOpen(card.id)}>
+        {home.cards.map(card => <button key={card.id} type="button" className="help-card vstack" data-topic={card.id} onClick={() => onOpen(card.id)}>
           <Icon name={card.icon} size={20} /><strong>{card.title}</strong><small>{card.text}</small>
         </button>)}
       </div>
@@ -54,10 +55,10 @@ function TopicList({ topics, selected, searching, query, onOpen }) {
   return <nav className="help-topics" aria-label="Help topics">
     {topics && !topics.length && <p className="settings-empty">Nothing in Help mentions “{query.trim()}”.</p>}
     {topicGroups(topics).map(group => <div key={group.section} className="help-group">
-      <h2 className="help-group-title">{group.title}</h2>
+      <h2 className="help-group-title caption">{group.title}</h2>
       <ul>
         {group.topics.map(item => <li key={item.id}>
-          <button type="button" className="help-topic" aria-current={item.id === selected ? 'page' : undefined} onClick={() => onOpen(item.id)}>{item.title}</button>
+          <button type="button" className="help-topic subtext" aria-current={item.id === selected ? 'page' : undefined} onClick={() => onOpen(item.id)}>{item.title}</button>
           {searching && item.headings?.length > 0 && <ul className="help-headings">
             {item.headings.slice(0, 8).map(heading => <li key={heading}>
               <button type="button" onClick={() => onOpen(item.id, heading)}>{heading}</button>
@@ -76,11 +77,9 @@ function TopicList({ topics, selected, searching, query, onOpen }) {
 // docs folder, so Help works offline; nothing here goes to the model.
 // request: { topic, query, nonce } from /help, /docs or Ctrl+/; each new
 // nonce shows that topic or search (no topic: the home).
-export const HelpPage = memo(function HelpPage({ request, onError }) {
+export const HelpPage = memo(function HelpPage({ request }) {
   const [query, setQuery] = useState(request?.query ?? '');
-  const [topics, setTopics] = useState(null);
   const [selected, setSelected] = useState(request?.topic ?? null);
-  const [topic, setTopic] = useState(null);
   const [jump, setJump] = useState(null); // { heading, nonce }: scroll to it
   const search = useRef(null);
   const article = useRef(null);
@@ -90,21 +89,14 @@ export const HelpPage = memo(function HelpPage({ request, onError }) {
     setSelected(request.topic ?? null); setJump(null);
     if (request.query || !request.topic) search.current?.focus();
   }, [request?.nonce]);
-  useEffect(() => {
-    let live = true;
-    const words = query.trim();
-    const timer = setTimeout(() => api.help.topics(words).then(
-      list => { if (live) setTopics(withShortcutsTopic(list, words, { mac: IS_MAC })); },
-      error => { if (live) { setTopics([]); onError(error); } }), words ? SEARCH_DELAY_MS : 0);
-    return () => { live = false; clearTimeout(timer); };
-  }, [query]);
-  useEffect(() => {
-    if (!selected) { setTopic(null); return undefined; }
-    if (selected === SHORTCUTS_TOPIC_ID) { setTopic(shortcutsTopic({ mac: IS_MAC })); return undefined; }
-    let live = true;
-    api.help.topic(selected).then(value => { if (live) setTopic(value); }, error => { if (live) { setTopic(null); onError(error); } });
-    return () => { live = false; };
-  }, [selected]);
+  const words = query.trim();
+  const matches = useLoader(async () => withShortcutsTopic(await api.help.topics(words), words, { mac: IS_MAC }),
+    null, words, words ? SEARCH_DELAY_MS : 0);
+  const content = useLoader(() => {
+    if (!selected) return null;
+    return selected === SHORTCUTS_TOPIC_ID ? shortcutsTopic({ mac: IS_MAC }) : api.help.topic(selected);
+  }, null, selected);
+  const topic = content.data;
   // Shows the heading that was picked from the list, once its topic is drawn.
   useLayoutEffect(() => {
     const root = article.current;
@@ -115,22 +107,22 @@ export const HelpPage = memo(function HelpPage({ request, onError }) {
   }, [topic, jump]);
   const open = (id, heading = null) => { setSelected(id); setJump(heading ? { heading, nonce: Date.now() } : null); };
   const home = () => { setSelected(null); setQuery(''); setJump(null); };
-  const searching = Boolean(query.trim());
+  const searching = Boolean(words);
   const showHome = !selected && !searching;
   return <main className="page help-page" aria-label="Help">
-    <PageHeader title="Help" description="How to get things done with Wingman, and the manual. Type to find a topic." />
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} maxLength={100} placeholder="Search Help (for example: schedule)" label="Search Help" />
     </div>
+    <LoadError request={matches} label="Help topics" loading={showHome} />
     {showHome
-      ? (topics ? <HelpHome topics={topics} onOpen={open} /> : <p className="page-note">Loading…</p>)
+      ? matches.data && <HelpHome topics={matches.data} onOpen={open} />
       : <>
-        <button id="help-home-button" type="button" className="text-button small-button help-back" onClick={home}><Icon name="back" size={14} /> Help home</button>
+        <Button id="help-home-button" variant="text" small className="help-back" icon="back" onClick={home}> Help home</Button>
         <div className="help-layout">
-          <TopicList topics={topics} selected={selected} searching={searching} query={query} onOpen={open} />
+          <TopicList topics={matches.data} selected={selected} searching={searching} query={query} onOpen={open} />
           <article className="help-article" ref={article} aria-label={topic?.title ?? 'Help topic'} tabIndex={-1}>
             {topic ? <><h2 className="help-title">{topic.title}</h2><Markdown key={topic.id} text={topic.markdown} /></>
-              : <p className="page-note">{selected ? 'Loading…' : 'Choose a topic.'}</p>}
+              : selected ? <LoadError request={content} label="this Help topic" loading /> : <p className="page-note">Choose a topic.</p>}
           </article>
         </div>
       </>}

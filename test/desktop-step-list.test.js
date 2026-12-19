@@ -3,14 +3,11 @@
 // with its whole path in the details.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Nothing here may touch the real data folder: the desktop UI module records diagnostics.
-const home = mkdtempSync(join(tmpdir(), "wingman-step-list-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
-test.after(() => rmSync(home, { recursive: true, force: true }));
+fixtureHome("step-list");
 const { markup } = await import("./fixtures/renderer-components.js");
 
 const { Turn } = await import("../src/desktop/renderer/Turn.jsx");
@@ -37,6 +34,18 @@ test("reasoning gets no rows without Show reasoning: the live status line is the
   const onlyThought = markup(Turn, { entries: [think(0), answer(5_000)], turn: finished, showReasoning: false });
   assert.match(onlyThought, /<p class="work-summary">Thought · 9s<\/p>/);
   assert.doesNotMatch(onlyThought, /aria-expanded/);
+});
+
+test("a matching live phase shares the running step and timer, while a hand-off stays visible", () => {
+  const entry = step(1_000, { status: "running" });
+  const render = (phase, entries = [entry]) => markup(Turn, { entries, turn: running, phase, phaseSince: Date.now() - 2_000 });
+  const merged = render(entry.label);
+  assert.equal(merged.match(/notes\.md/g)?.length, 1);
+  assert.equal(merged.match(/class="spinner"/g)?.length, 1);
+  assert.match(merged, /class="step-duration live-time">\d+s/);
+  assert.match(merged, /class="step-head" aria-expanded="false"/, "output can still be opened");
+  assert.match(render("Paused: you have the browser"), /class="live-status".*Paused: you have the browser/);
+  assert.match(render(entry.label, [entry, step(2_000, { status: "running" })]), /Running 2 steps/);
 });
 
 test("a step under a second shows no time; from a second it does", () => {

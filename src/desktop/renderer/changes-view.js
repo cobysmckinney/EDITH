@@ -1,5 +1,5 @@
 // Pure helpers for the Changes page (kept apart from React so they can be
-// tested directly). The page shows Wingman's recorded changes; it never applies,
+// tested directly). The page shows Orion's recorded changes; it never applies,
 // verifies or rolls one back itself.
 import { filterByWords } from './search-view.js';
 
@@ -54,7 +54,7 @@ const CHANGE_ID = /^CHG-\d{8}-\d{3,}$/;
 const checkedId = change => (CHANGE_ID.test(text(change?.id)) ? change.id : '');
 const where = change => (text(change?.host) && change.host !== 'localhost' ? ` on ${change.host}` : '');
 
-// The composer text for "Ask Wingman to roll back": a request, not a rollback.
+// The composer text for "Ask Orion to roll back": a request, not a rollback.
 // change_rollback always asks the user before it changes anything.
 export function rollbackRequestText(change) {
   const id = checkedId(change);

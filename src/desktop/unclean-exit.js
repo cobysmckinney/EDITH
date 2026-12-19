@@ -1,4 +1,4 @@
-// "Wingman closed unexpectedly" (#774). The boot guard's launch record
+// "Orion closed unexpectedly" (#774). The boot guard's launch record
 // (src/update/boot-guard.js) tells the next launch that the run before it
 // ended without a clean quit: killed, crashed hard, or the computer lost
 // power. The desktop then reports it once, as a previous_run_unclean event

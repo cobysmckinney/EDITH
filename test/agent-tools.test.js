@@ -2,30 +2,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs, {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
-} from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureHome, fileWriter, spyOnFs } from "./helpers/fixture-home.js";
 // A home directory with spaces gets its own 8.3 short name on Windows.
-const home = mkdtempSync(join(tmpdir(), "edith agent-tools "));
-process.env.HOME = home; process.env.USERPROFILE = home;
-const workspace = join(home, "workspace");
-mkdirSync(workspace);
-process.chdir(workspace);
+const { workspace } = fixtureHome("test agent-tools", { workspace: true });
 const { createAgentToolHandlers } = await import("../src/agent-tools.js");
-test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
-function file(name, content) {
-  const path = join(workspace, name);
-  writeFileSync(path, content);
-  return path;
-}
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
+const file = fileWriter(workspace);
 
 test("view_image reads the image file once", (t) => {
   const png = Buffer.alloc(33);
@@ -34,7 +15,7 @@ test("view_image reads the image file once", (t) => {
   const path = file("tiny.png", png);
   const queued = [];
   const handlers = createAgentToolHandlers({ setPlan() {}, findSkill() {}, activateSkill() {}, queueImage: (message) => queued.push(message), delegate() {} });
-  const reads = spyOn(t, "readFileSync");
+  const reads = spyOnFs(t, "readFileSync");
   let result;
   try { result = handlers.view_image({ path }); } finally { reads.restore(); }
   assert.equal(result.action, "image_queued", JSON.stringify(result));

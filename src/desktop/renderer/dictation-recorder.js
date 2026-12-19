@@ -45,7 +45,7 @@ export function levelHeight(loudness) {
 function microphoneProblem(error) {
   const name = error?.name;
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Wingman may not use the microphone. Check that apps may use it in your system privacy settings.';
+    return 'Orion may not use the microphone. Check that apps may use it in your system privacy settings.';
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found. Connect one and try again.';
   if (name === 'NotReadableError') return 'The microphone is in use by another app or could not be started.';

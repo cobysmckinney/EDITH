@@ -8,16 +8,14 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, basename, dirname } from "node:path";
 import { createServer } from "node:http";
+import { fixtureHome, spyOnFs } from "./helpers/fixture-home.js";
 
-const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { home } = fixtureHome("web-memory");
 const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody, pagePassages } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
-test.after(() => removeTreeSync(home, { maxRetries: 5 }));
-
 const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
 function withFetch(handler, run) {
@@ -764,13 +762,7 @@ test("model text cannot invalidate a memory without exact host source and value 
   assert.equal(memorySearchTool({ name: 'hand-status' }).memories[0].status, 'active');
 });
 
-const windows = process.platform === "win32";
 
-function spyOn(t, name) {
-  const spy = t.mock.method(fs, name);
-  syncBuiltinESMExports();
-  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
-}
 
 test("web_fetch caps a page below the result budget and pages without gaps", async () => {
   const text = Array.from({ length: 100_000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join("");
@@ -827,7 +819,7 @@ test("memory_search caps its own output and marks previews", () => {
 test("listMemories reuses parsed files until a memory changes", (t) => {
   memorySaveTool({ name: "cache-one", description: "First", type: "fact", content: "one" });
   listMemories();
-  const reads = spyOn(t, "readFileSync");
+  const reads = spyOnFs(t, "readFileSync");
   try {
     listMemories();
     listMemories();

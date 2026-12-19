@@ -2,20 +2,12 @@
 // one through the desktop's IPC handlers, the renderer's grouping and row
 // details, and the launch timings of the desktop (#261). No Electron: the
 // handlers run against an isolated home and a stand-in chat manager.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-history-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+const { workspace } = fixtureHome("history", { workspace: true });
 const { SESSION_DIR } = await import("../src/constants.js");
 const sessions = await import("../src/sessions.js");
 const { searchConversations } = await import("../src/learning/session-index.js");
@@ -23,13 +15,7 @@ const { installHistoryHandlers, validSearchQuery } = await import("../src/deskto
 const { createLaunchTimings, launchOrigin, LAUNCHED_AT_ENV } = await import("../src/desktop/launch-timings.js");
 const view = await import("../src/desktop/renderer/history-view.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
-beforeEach(() => rmSync(SESSION_DIR, { recursive: true, force: true }));
+beforeEach(() => removeTree(SESSION_DIR));
 
 const conversation = (text, reply = "Done.", extra = {}) => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }], workspace, ...extra });
 
@@ -125,9 +111,9 @@ test("Keep in History marks every record; letting go clears them, and a record h
   call("sessions:keep", later, true);
   assert.equal(row().kept, true);
   assert.throws(() => call("sessions:keep", later, "yes"), /Invalid keep/);
-  // A conversation another Wingman process is working in.
+  // A conversation another Orion process is working in.
   sessions.saveRecovery(conversation("Held"), "recovery-held-elsewhere", "another-process");
-  assert.throws(() => call("sessions:rename", "recovery-held-elsewhere", "Mine"), /open in another Wingman/);
+  assert.throws(() => call("sessions:rename", "recovery-held-elsewhere", "Mine"), /open in another Orion/);
 });
 
 test("Settings shows History's budget and what it holds (#210)", () => {
@@ -175,14 +161,14 @@ test("History groups pinned conversations first, then by period (#748)", () => {
   assert.match(view.rowDate(at(2025, 9, 20, 9), now), /2025/);
   assert.doesNotMatch(view.rowDate(at(2026, 9, 20, 9), now), /2026/);
   // A row still in Chats says so; one Done by itself after idle days says that.
-  assert.equal(view.rowPlace({ done: false }), "In Chats");
+  assert.equal(view.rowPlace({ done: false }), "Open");
   assert.equal(view.rowPlace({ done: true, auto: true }), "Done automatically after idle days");
   assert.equal(view.rowPlace({ done: true }), "");
   assert.equal(view.rowPlace(undefined), "", "a conversation in no open chat");
 });
 
 test("History rows show folder, model and length; a search adds content matches with their snippet", () => {
-  assert.deepEqual(view.rowDetails({ directory: "C:\\Work\\Contoso\\", workspace: "C:\\Wingman", model: "gpt-5", messageCount: 12 }), ["Contoso", "gpt-5", "12 messages"]);
+  assert.deepEqual(view.rowDetails({ directory: "C:\\Work\\Contoso\\", workspace: "C:\\Orion", model: "gpt-5", messageCount: 12 }), ["Contoso", "gpt-5", "12 messages"]);
   assert.deepEqual(view.rowDetails({ workspace: "/home/me/edith", messageCount: 1 }), ["edith", "1 message"]);
   const items = [{ id: "a", title: "VPN fix" }, { id: "b", title: "can you help me" }, { id: "c", title: "Offsite" }];
   assert.deepEqual(view.searchRows(items, "vpn").map((item) => item.id), ["a"], "titles match at once");

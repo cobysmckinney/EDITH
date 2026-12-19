@@ -1,4 +1,4 @@
-// npm run eval: Wingman's live eval harness (#786).
+// npm run eval: Orion's live eval harness (#786).
 //
 //   npm run eval -- --dry-run                  every quick task against the scripted model, offline
 //   npm run eval                               the quick check against the active saved provider
@@ -13,7 +13,7 @@
 // reply, page, path or tool argument (eval/lib/record.js). Opt-in: a real
 // model is never used by `npm test` or CI; only --dry-run is.
 //
-// A task that needs Wingman's own browser (needs: "desktop") runs in the
+// A task that needs Orion's own browser (needs: "desktop") runs in the
 // desktop runtime (eval/desktop-host.js) where it and a display are, and is
 // skipped elsewhere (eval/lib/desktop.js): skipped tasks are listed, never
 // counted as failures.
@@ -99,7 +99,7 @@ async function settingEnvironmentNames() {
   return SETTINGS.flatMap((entry) => settingEnvNames(entry));
 }
 
-function wingmanVersion() {
+function orionVersion() {
   return JSON.parse(readFileSync(join(REPO_DIR, "package.json"), "utf8")).version;
 }
 
@@ -164,10 +164,10 @@ async function runOnce(task, runIndex, options, context) {
     const message = await runWorker(task, fixture, env, { timeoutMs, verbose: options.verbose, tasksDir: context.tasksDir, vars, desktop: context.desktop });
     const base = { format: RESULT_FORMAT, task: task.id, run: runIndex, suite: options.suite, dry_run: options.dryRun,
       provider: provider.id, kind: provider.kind, model: provider.model, tool_mode: provider.toolMode,
-      approval_mode: task.approvalMode ?? "ask", wingman: context.version, started_at: startedAt };
+      approval_mode: task.approvalMode ?? "ask", orion: context.version, started_at: startedAt };
     let record = message.type === "result" ? { ...base, ...message.result, ...(message.timedOut ? { pass: false, error_kind: "timeout" } : {}) }
       : { ...base, pass: false, false_success: false, error_kind: message.error_kind ?? "error" };
-    // Every request the scripted model saw came through Wingman's own
+    // Every request the scripted model saw came through Orion's own
     // openai SDK client: the harness adds no HTTP client of its own.
     if (model && model.stats.requests !== model.stats.sdkRequests) {
       record = { ...record, pass: false, error_kind: "request_not_from_sdk" };
@@ -210,11 +210,11 @@ export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR
   if (!selected.length) throw new Error("No eval tasks selected.");
   const runtime = selected.some((task) => task.needs === "desktop") ? await desktop() : { executable: null };
   const skipped = selected.filter((task) => task.needs === "desktop" && !runtime.executable).map((task) => task.id);
-  for (const id of skipped) log(`Skipped ${id}: it needs Wingman's browser in the desktop app, and here there is ${runtime.reason ?? "no desktop"}.`);
+  for (const id of skipped) log(`Skipped ${id}: it needs Orion's browser in the desktop app, and here there is ${runtime.reason ?? "no desktop"}.`);
   const tasks = selected.filter((task) => !skipped.includes(task.id));
   if (!tasks.length) throw new Error("Every selected eval task needs the desktop, which this computer cannot start.");
   const context = {
-    version: wingmanVersion(), tasksDir, fixturesDir, skillsDir, sitesDir, desktop: runtime.executable,
+    version: orionVersion(), tasksDir, fixturesDir, skillsDir, sitesDir, desktop: runtime.executable,
     settingNames: await settingEnvironmentNames(),
     provider: options.dryRun ? null : await savedProvider({ providerId: options.providerId, model: options.model }),
   };
@@ -244,7 +244,7 @@ export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR
   let baseline = null;
   if (options.writeBaseline) {
     const first = results[0];
-    baseline = baselineFrom(results, { provider: providerId, kind: first.kind, model: first.model, tool_mode: first.tool_mode, wingman: context.version });
+    baseline = baselineFrom(results, { provider: providerId, kind: first.kind, model: first.model, tool_mode: first.tool_mode, orion: context.version });
     mkdirSync(dirname(options.writeBaseline), { recursive: true });
     writeFileSync(options.writeBaseline, `${JSON.stringify(baseline, null, 2)}\n`);
     log(`Baseline saved: ${options.writeBaseline}`);

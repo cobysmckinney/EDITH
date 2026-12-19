@@ -3,22 +3,13 @@
 //   its limit stops itself first, saving its conversation and its record (#769);
 // - a run that needs the model waits for the network after sleep, without
 //   using its slot, and a silent provider shows on the live status line (#777).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-scheduler-limits-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-const originalEnv = { ...process.env };
-const originalCwd = process.cwd();
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("scheduler-limits");
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
@@ -30,12 +21,7 @@ const { finishReply } = await import("../src/api.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
-beforeEach(() => { rmSync(CONFIG_DIR, { recursive: true, force: true }); mkdirSync(CONFIG_DIR, { recursive: true }); });
+beforeEach(() => { removeTree(CONFIG_DIR); mkdirSync(CONFIG_DIR, { recursive: true }); });
 
 const MINUTE = 60_000;
 
@@ -237,7 +223,7 @@ test("a job edited during the network check runs and reports under its new name"
     notify: async (notice) => seen.push(notice.title),
   });
   try { await loop.tick(); } finally { loop.stop(); }
-  assert.deepEqual(seen, ["Updated", "New instructions.", "Wingman · Updated", "Updated"]);
+  assert.deepEqual(seen, ["Updated", "New instructions.", "Orion · Updated", "Updated"]);
 });
 
 test("a run waits for the network at most its limit of waking time, then runs and reports itself", async () => {

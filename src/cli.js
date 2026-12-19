@@ -1,6 +1,7 @@
 // The modes behind src/main.js (the launcher): the terminal interface, the
 // scheduler daemon, one scheduled job, the desktop app, and the commands for
 // troubleshooting (check, debug, --version, --help; src/cli-usage.js).
+import { settlesWithin } from "./core/wait.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
@@ -16,27 +17,15 @@ trustSystemCertificates();
 // exiting anyway, so a stuck backend cannot hang the terminal.
 const QUIT_DEADLINE_MS = 5_000;
 
-// Resolves true when quit finished in time, false when the deadline passed.
-// A quit failure still rejects, so it is reported like before.
-async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), deadlineMs); });
-  try {
-    return await Promise.race([agent.quit().then(() => true), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function main() {
   // Raised to 24 in the release after 27.1, which 27.1 holds on Node.js 22 (#833).
   if (nodeMajor(process.versions.node) < MINIMUM_NODE_MAJOR) {
-    throw new Error(`Wingman requires Node.js ${MINIMUM_NODE_MAJOR} or newer.`);
+    throw new Error(`Orion requires Node.js ${MINIMUM_NODE_MAJOR} or newer.`);
   }
 
   // Loaded here so `npm start desktop` does not pull in a terminal UI. A
   // person at a terminal gets the Ink interface; piped input, dumb terminals
-  // and WINGMAN_CLASSIC_CLI=1 keep the readline REPL.
+  // and ORION_CLASSIC_CLI=1 keep the readline REPL.
   const [tui, { createAgent }] = await Promise.all([
     import("./tui/index.js"),
     import("./agent.js"),
@@ -54,7 +43,7 @@ async function main() {
   // A signal handler has no caller to hand a failure to, so it is reported here.
   const terminate = () => agent.quit().catch((error) => {
     recordDiagnostic("shutdown_failure", { error });
-    console.error(`Wingman: ${error.message}`);
+    console.error(`Orion: ${error.message}`);
     process.exitCode = 1;
   });
   process.once("SIGTERM", terminate);
@@ -83,12 +72,12 @@ async function main() {
   } finally {
     scheduler.stop();
     stopBackground();
-    const clean = await quitWithinDeadline(agent);
+    const clean = await settlesWithin(agent.quit(), QUIT_DEADLINE_MS);
     process.removeListener("SIGTERM", terminate);
     process.removeListener("SIGHUP", terminate);
     releaseTerminalInput(stdin);
     if (!clean) {
-      console.error(`Wingman: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
+      console.error(`Orion: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
       process.exit(process.exitCode ?? 0);
     }
   }
@@ -98,7 +87,7 @@ export function start() {
   return main().catch((err) => {
     recordDiagnostic("startup_failure", { error: err });
     reportIncident("startup_failure", { error: err, phase: "terminal" });
-    console.error(`Wingman: ${err.message}`);
+    console.error(`Orion: ${err.message}`);
     process.exitCode = 1;
   });
 }
@@ -109,7 +98,7 @@ async function startProcessWatchdog(phase) {
   startWatchdog({ phase, facts: () => ({ shell_hosts: livePowerShellHosts() }) });
 }
 
-// How often a background scheduler started by "Run when Wingman is closed"
+// How often a background scheduler started by "Run when Orion is closed"
 // checks that the switch is still on.
 const SIGN_IN_CHECK_MS = 30_000;
 
@@ -131,7 +120,7 @@ async function detachScheduler(options) {
 }
 
 // Headless scheduler: runs scheduled tasks until stopped. Started by the
-// desktop's "Run when Wingman is closed" switch (with --sign-in), or by hand
+// desktop's "Run when Orion is closed" switch (with --sign-in), or by hand
 // (npm start scheduler, a systemd user service). options: argv after the mode.
 async function runSchedulerDaemon(options = []) {
   const { machinePolicy, SCHEDULE_BLOCKED } = await import("./machine-policy.js");
@@ -144,11 +133,11 @@ async function runSchedulerDaemon(options = []) {
   // An error nothing caught is recorded; the scheduler keeps running.
   daemon.keepDaemonRunning({ log });
   // The switch was turned off since this entry was written: nothing to run.
-  if (signIn && !daemon.backgroundWanted()) { log("Run when Wingman is closed is off; exiting."); return; }
+  if (signIn && !daemon.backgroundWanted()) { log("Run when Orion is closed is off; exiting."); return; }
   // The claim is kept fresh from here on, so other processes see this one running.
   const releaseDaemon = await daemon.holdDaemon();
   if (!releaseDaemon) {
-    log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
+    log(`Another Orion background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
   await startProcessWatchdog("scheduler");
@@ -157,15 +146,15 @@ async function runSchedulerDaemon(options = []) {
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();
-  log(status.self ? "Wingman scheduler running. Ctrl+C stops it." : status.blocked
-    ? `Wingman scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
-    : `Another Wingman process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
+  log(status.self ? "Orion scheduler running. Ctrl+C stops it." : status.blocked
+    ? `Orion scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
+    : `Another Orion process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
   const stop = () => { scheduler.stop(); stopBackground(); releaseDaemon(); process.exit(0); };
   // Turned off from Settings: stop between runs, never in the middle of one.
   if (signIn) {
     setInterval(() => {
-      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when Wingman is closed was turned off; exiting."); stop(); }
+      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when Orion is closed was turned off; exiting."); stop(); }
     }, SIGN_IN_CHECK_MS);
   }
   process.once("SIGINT", stop);
@@ -173,7 +162,7 @@ async function runSchedulerDaemon(options = []) {
 }
 
 function failed(error) {
-  console.error(`Wingman: ${error.message}`);
+  console.error(`Orion: ${error.message}`);
   process.exitCode = 1;
 }
 
@@ -185,7 +174,7 @@ function runJob(argv) {
     process.exitCode = isSuccess(result.outcome) ? 0 : 1;
   }).catch((error) => {
     reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
-    console.error(`Wingman job: ${error.message}`);
+    console.error(`Orion job: ${error.message}`);
     process.exitCode = 1;
   }).finally(() => {
     // The result is already reported; a leftover handle must not hold the
@@ -211,7 +200,7 @@ const TERMINAL_MODULES = ["./tui/index.js", "./agent.js", "./repl.js", "./schedu
 const MODES = {
   // node src/main.js scheduler [--detach] [--sign-in]
   scheduler: (argv) => loading(argv.includes("--detach") ? [] : ["./scheduler-daemon.js", "./scheduler.js", "./features/index.js"],
-    () => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Wingman scheduler: ${error.message}`); process.exitCode = 1; }))(argv),
+    () => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Orion scheduler: ${error.message}`); process.exitCode = 1; }))(argv),
   "run-job": loading(["./scheduler.js"], runJob),
   desktop: loading(["./desktop/launch.js"], () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed)),
   // node src/main.js check [--runtime-dir <folder>] [--every-percent]
@@ -240,7 +229,7 @@ const MODES = {
 // interface (and, on a computer not set up yet, its setup questions).
 function unknownMode(mode) {
   return import("./cli-usage.js").then(({ USAGE }) => {
-    console.error(`Wingman: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
+    console.error(`Orion: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
     process.exitCode = 2;
   }).catch(failed);
 }
@@ -255,9 +244,9 @@ export function runCli(argv = process.argv, hooks = {}) {
   if (insideElectronMain()) {
     return import("./desktop/electron-launcher.js").then(({ runInElectronMain }) => runInElectronMain(argv, { onStartFailure: hooks.onStartFailure ?? null }));
   }
-  // Read once, when the desktop runtime started as Node. Programs Wingman
+  // Read once, when the desktop runtime started as Node. Programs Orion
   // starts must not inherit it: another Electron app (an editor, a chat app)
-  // would start as Node too. Code that starts Wingman again as Node sets it
+  // would start as Node too. Code that starts Orion again as Node sets it
   // itself (src/launcher-executable.js).
   delete process.env.ELECTRON_RUN_AS_NODE;
   const mode = argv[2];

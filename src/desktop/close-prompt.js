@@ -1,7 +1,7 @@
 // What closing the window does while chats are working: ON_CLOSE in
 // ~/.edith/config (Settings, General).
 //   ask         ask each time (the default)
-//   background  keep them working without a window; Wingman exits when they end
+//   background  keep them working without a window; Orion exits when they end
 //               (on Windows and macOS it waits in the tray instead, while it
 //               has work: src/desktop/tray-host.js)
 //   stop        stop them and quit
@@ -13,7 +13,9 @@ export function onCloseSetting(saved = {}) {
   return readSetting("ON_CLOSE", saved);
 }
 
-const BUTTONS = ["Keep them working in the background", "Stop them and quit", "Cancel"];
+export const workInProgress = count => count === 1 ? "One task is still in progress." : `${count} tasks are still in progress.`;
+
+const BUTTONS = ["Keep working in the background", "Stop work and quit", "Cancel"];
 const RESPONSES = ["background", "stop", null];
 const MAX_NAMED = 5;
 
@@ -25,24 +27,25 @@ const named = (tasks) => {
 
 // The native message box's options. tasks: the chat manager's runningTasks()
 // ({ title, waiting }); only chat titles are shown, never conversation text.
-// trayPlace: where Wingman waits when the window closes ("the notification
+// trayPlace: where Orion waits when the window closes ("the notification
 // area", src/desktop/tray-host.js), or null where it has no tray.
 export function closePromptOptions(tasks, { trayPlace = null } = {}) {
   const count = tasks.length;
   const waiting = tasks.filter((task) => task.waiting);
   const detail = [trayPlace
-    ? `In the background they keep working while Wingman waits in ${trayPlace}. Opening Wingman again shows them.`
-    : "In the background they finish without a window, and Wingman closes when the last one ends. Opening Wingman again shows them.",
+    ? `Orion keeps working in ${trayPlace}. Reopen Orion to check progress.`
+    : "Orion finishes running tasks in the background, then closes.",
   ];
   if (waiting.length) {
-    const one = waiting.length === 1;
-    // In the tray the window is only hidden: the question waits for the user.
-    const outcome = trayPlace ? `${one ? "it waits" : "they wait"} until you open Wingman` : `so ${one ? "it stops" : "they stop"} instead of continuing`;
-    detail.push(`${one ? "This chat is" : "These chats are"} waiting for your approval or answer, ${outcome}:\n${named(waiting)}`);
+    // A hidden window can keep a question waiting. A closed window cannot.
+    const outcome = trayPlace
+      ? "Reopen Orion to answer pending requests."
+      : "Closing the window stops work that needs your approval or answer.";
+    detail.push(`${outcome}\n${named(waiting)}`);
   }
   return {
-    type: "question", title: "Wingman",
-    message: count === 1 ? "A chat is still working." : `${count} chats are still working.`,
+    type: "question", title: "Orion",
+    message: workInProgress(count),
     detail: detail.join("\n\n"),
     buttons: BUTTONS, defaultId: 0, cancelId: 2, noLink: true,
     checkboxLabel: "Don't ask again (Settings, General can change this)", checkboxChecked: false,

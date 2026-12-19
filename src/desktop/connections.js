@@ -22,12 +22,12 @@ function failureText(problem, { grantedOnly = false } = {}) {
   const message = problem?.message || 'The sign-in did not finish.';
   if (!isAdminConsentError({ code: problem?.code, message })) return message;
   return grantedOnly
-    ? `${message} Your organization's administrator needs to approve Wingman before it can sign in.`
+    ? `${message} Your organization's administrator needs to approve Orion before it can sign in.`
     : `${message} If your organization requires an administrator's approval, try again with "Only permissions already approved" under More options.`;
 }
 
 // What the page needs to know about the account, as plain data. `abilities`
-// says in plain words what each granted permission lets Wingman do; it is for
+// says in plain words what each granted permission lets Orion do; it is for
 // display only, and the page never chooses permissions.
 function accountView(account) {
   if (!account) return null;
@@ -91,7 +91,7 @@ export function createConnectionsController({ connection = sharedGraphConnection
       current.code = { userCode: text(step.userCode, 40), verificationUri: httpsAddress(step.verificationUri) };
     };
     connection.signIn({ ...checked, signal: current.controller.signal, announce }, 'settings').then(outcome => {
-      if (outcome.saveError) error = `You are signed in, but the sign-in could not be saved and ends when Wingman closes: ${outcome.saveError}`;
+      if (outcome.saveError) error = `You are signed in, but the sign-in could not be saved and ends when Orion closes: ${outcome.saveError}`;
     }, problem => {
       if (!current.controller.signal.aborted) error = failureText(problem, checked);
     }).finally(() => { if (attempt === current) attempt = null; });

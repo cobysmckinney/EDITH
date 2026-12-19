@@ -1,21 +1,15 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig, temporaryFolder } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-agent-features-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { home, workspace } = agentFixture("agent-features");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final, recordingProvider } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalRules } = await import("../src/approvals.js");
 const { canonicalPath } = await import("../src/paths.js");
 // The folder an "always allow" rule for a shell command is tied to.
@@ -23,24 +17,12 @@ const ruleFolder = canonicalPath(workspace).replace(/\\/g, "/");
 // The local day a rule saved now is dated with.
 const today = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
+  const ui = recordingUi({ recordReset: true });
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return true; };
   return ui;
 }
 function custom(name, execute, effect) {
@@ -49,16 +31,10 @@ function custom(name, execute, effect) {
 function callsWith(...specs) {
   return finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}], index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 }
-function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
 async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
   await agent.start();
   return { agent, ui };
-}
-function scripted(...replies) {
-  const sent = [];
-  const api = async (messages, _onText, _signal, options) => { sent.push({ messages, options }); return replies[Math.min(sent.length - 1, replies.length - 1)]; };
-  return { api, sent };
 }
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
@@ -90,7 +66,7 @@ test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal to
 test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a narrow allow rule", async () => {
   let ran = 0;
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "wipe", decision: "deny" }] }));
-  const blocked = scripted(callsWith(["wipe"]), final());
+  const blocked = recordingProvider(callsWith(["wipe"]), final());
   const { agent } = await agentWith(blocked.api, [custom("wipe", () => { ran++; return { ok: true }; })]);
   await agent.submit("clean up");
   assert.equal(ran, 0);
@@ -101,7 +77,7 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   config("CONFIRM_TOOLS=1\n");
   const ui = mockUi();
   ui.confirmTool = async (tool, context) => { ui.events.push(["approval", tool.name, context.allowAlways]); return "always"; };
-  const flow = scripted(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
+  const flow = recordingProvider(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
   const { agent: second } = await agentWith(flow.api, [], ui);
   await second.submit("say hi");
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
@@ -119,7 +95,7 @@ test("a tool with several operations can say which of them never ask", async () 
   const shelf = custom("shelf", (args) => { ran.push(args.operation); return { ok: true }; });
   // Putting something on the shelf is the tool's own note; a faulty rule asks.
   shelf.definition.approval = (args) => { if (args.operation === "broken") throw new Error("no rule"); return args.operation === "add" ? "never" : undefined; };
-  const flow = scripted(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
+  const flow = recordingProvider(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
   const { agent, ui } = await agentWith(flow.api, [shelf]);
   await agent.submit("tidy the shelf");
   assert.deepEqual(ran, ["add", "clear", "broken"]);
@@ -131,7 +107,7 @@ test("update_plan shows a checklist, repeats it in turn context, and persists wi
   const ui = mockUi();
   const plans = [];
   ui.setPlan = (plan) => plans.push(plan);
-  const flow = scripted(
+  const flow = recordingProvider(
     callsWith(["update_plan", { items: [{ text: "Find flights", status: "in_progress" }, { text: "Book hotel", status: "pending" }] }]),
     final("Working on it."),
   );
@@ -157,7 +133,7 @@ test("use_skill brings a personal workflow into the conversation once, until the
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "expense-report.md"), "# Expense report\n\nFile receipts monthly.\n\nSECRET-STEP: attach the PDF receipts.");
-  const flow = scripted(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
+  const flow = recordingProvider(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
   const { agent } = await agentWith(flow.api);
   await agent.submit("Help with my receipts");
   const steps = (messages) => JSON.stringify(messages).split("SECRET-STEP").length - 1;
@@ -180,7 +156,7 @@ test("plan and loaded method input/receipt remain bound to their task across new
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "task-method.md"), "# Task method\n\nPrivate fixture workflow.");
-  const flow = scripted(
+  const flow = recordingProvider(
     callsWith(["update_plan", { items: [{ text: "Old task step", status: "in_progress" }] }]),
     callsWith(["use_skill", { name: "task-method" }]), final("Old task ready"), final("New task"), final("Resumed"),
   );
@@ -212,7 +188,7 @@ test("bridge task plan and loaded method receipt do not leak to a new objective"
   const { SKILLS_DIR } = await import('../src/constants.js');
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, 'bridge-method.md'), '# Bridge method\n\nBOUND-WORKFLOW');
-  const flow = scripted(final('edith: update_plan({"items":[{"text":"Old bridge step","status":"pending"}]})'),
+  const flow = recordingProvider(final('edith: update_plan({"items":[{"text":"Old bridge step","status":"pending"}]})'),
     final('edith: use_skill({"name":"bridge-method"})'), final('ready'), final('new task'));
   const { agent } = await agentWith(flow.api);
   await agent.submit('Old task');
@@ -228,7 +204,7 @@ test("bridge task plan and loaded method receipt do not leak to a new objective"
 test("view_image attaches a local PNG to the next request only", async () => {
   const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
   writeFileSync(join(workspace, "chart.png"), Buffer.concat([png, Buffer.alloc(16)]));
-  const flow = scripted(callsWith(["view_image", { path: "chart.png" }]), final("It is a chart."), final("ok"));
+  const flow = recordingProvider(callsWith(["view_image", { path: "chart.png" }]), final("It is a chart."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("What is in chart.png?");
   const image = flow.sent[1].messages.at(-1);
@@ -245,7 +221,7 @@ test("an image sent with a reply that had to be corrected is sent again with the
   writeFileSync(join(workspace, "chart2.png"), Buffer.concat([png, Buffer.alloc(16)]));
   const malformed = finishReply({ role: "assistant", content: null,
     tool_calls: [{ id: "cut-off", type: "function", function: { name: "view_image", arguments: '{"path": ' } }] }, "tool_calls");
-  const flow = scripted(callsWith(["view_image", { path: "chart2.png" }]), malformed, final("It is a chart."), final("ok"));
+  const flow = recordingProvider(callsWith(["view_image", { path: "chart2.png" }]), malformed, final("It is a chart."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("What is in chart2.png?");
   const images = (request) => (JSON.stringify(request.messages).match(/"image_url":/g) ?? []).length;
@@ -259,7 +235,7 @@ test("an image sent with a reply that had to be corrected is sent again with the
 test("memory index is part of the stable context", async () => {
   const { saveMemory } = await import("../src/memory.js");
   saveMemory({ name: "home-city", description: "Lives in Portland", type: "user", content: "Portland, Oregon." });
-  const flow = scripted(final("Hi"));
+  const flow = recordingProvider(final("Hi"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("hello");
   assert.match(flow.sent[0].messages[0].content, /MEMORY\nSaved memories[\s\S]*- home-city \(user\): Lives in Portland/);
@@ -270,12 +246,12 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
   process.env.TOOL_MODE = "bridge";
   const ran = [];
   const step = (name, fail = false) => custom(name, () => { ran.push(name); return fail ? { error: `${name} failed` } : { ok: true }; }, "mutating");
-  const flow = scripted(final("edith: fill_name({})\nedith: fill_email({})\nedith: submit_form({})"), final("Stopped at the email field."));
+  const flow = recordingProvider(final("edith: fill_name({})\nedith: fill_email({})\nedith: submit_form({})"), final("Stopped at the email field."));
   const { agent } = await agentWith(flow.api, [step("fill_name"), step("fill_email", true), step("submit_form")]);
   await agent.submit("fill the form");
   assert.deepEqual(ran, ["fill_name", "fill_email"]);
   assert.equal(flow.sent.length, 2);
-  const results = agent.conversation.filter((message) => message.content?.startsWith("WINGMAN HOST RESULT")).map((message) => message.content);
+  const results = agent.conversation.filter((message) => message.content?.startsWith("ORION HOST RESULT")).map((message) => message.content);
   assert.equal(results.length, 3);
   assert.match(results[2], /Not executed: an earlier operation in this reply \(fill_email\) failed/);
   agent.quit();
@@ -334,7 +310,7 @@ test("model compaction summarizes dropped turns, keeps the factual record, and f
   assert.equal(modeled.mode, "model");
   assert.match(transcript, /USER \(2026-09-20T10:00:00Z\): Find the cheapest flight/);
   assert.match(transcript, /requested web_search/);
-  assert.match(modeled.history[0].content, /^WINGMAN CONVERSATION SUMMARY[\s\S]*United \$212 Oct 3[\s\S]*Recorded facts[\s\S]*web_search flights denver/);
+  assert.match(modeled.history[0].content, /^ORION CONVERSATION SUMMARY[\s\S]*United \$212 Oct 3[\s\S]*Recorded facts[\s\S]*web_search flights denver/);
   assert.equal(modeled.history.at(-1).content, "Book it");
   const fallback = await compactHistory(history, build, null, budget, 1, async () => { throw new Error("provider down"); });
   assert.equal(fallback.mode, "deterministic");
@@ -445,7 +421,7 @@ test("a content field over 60,000 characters is saved whole, not as the bounded 
   agent.quit();
 });
 
-test("Wingman's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
+test("Orion's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
   const { cappedTuning, acceptsMaxTokens } = await import("../src/agent/output-cap.js");
   const read = () => ({ active: "a", balance: { enabled: false }, providers: [
     { id: "a", kind: "api", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", models: ["m1"], catalog: [] },
@@ -533,7 +509,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
   assert.ok(csv.path.startsWith(join(home, ".edith", "attachments")));
   assert.equal(image.name, "screen shot.png");
 
-  const flow = scripted(final("Two rows."), final("ok"));
+  const flow = recordingProvider(final("Two rows."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("", { attachments: [csv, image] });
   const current = flow.sent[0].messages.find((message) => message.role === "user");
@@ -552,7 +528,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
 
 test("/attach stages a file for the next message in the terminal", async () => {
   writeFileSync(join(workspace, "notes.txt"), "remember the milk");
-  const flow = scripted(final("Noted."));
+  const flow = recordingProvider(final("Noted."));
   const { agent, ui } = await agentWith(flow.api);
   await agent.submit("/attach notes.txt");
   assert.ok(ui.events.some((event) => /notes\.txt will be attached/.test(String(event[2] ?? event[1]))));
@@ -566,7 +542,7 @@ test("/attach stages a file for the next message in the terminal", async () => {
 test("delegate_task runs a researcher subagent in its own context and returns only its checked report", async () => {
   writeFileSync(join(workspace, "source.md"), "The launch date is March 4.");
   const seen = [];
-  const isChild = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT: researcher");
+  const isChild = (messages) => JSON.stringify(messages).includes("ORION SUBAGENT: researcher");
   const api = async (messages, _onText, _signal, options) => {
     seen.push({ messages, options });
     if (isChild(messages)) {
@@ -598,7 +574,7 @@ test("delegate_task runs a researcher subagent in its own context and returns on
 });
 
 test("a subagent cannot call tools outside its toolset", async () => {
-  const isChild = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT: researcher");
+  const isChild = (messages) => JSON.stringify(messages).includes("ORION SUBAGENT: researcher");
   let childReplies = 0;
   const api = async (messages) => {
     if (isChild(messages)) {
@@ -675,19 +651,19 @@ test("the scheduler runs due jobs once, advances their next run, and disables on
 });
 
 // #828: a task 6.4 saved with desktop control allowed still runs, and is told
-// to report plainly that Wingman no longer controls desktop apps.
+// to report plainly that Orion no longer controls desktop apps.
 test("a 6.4 task that was allowed desktop control runs with a note to report what that leaves undone", async () => {
   const { addJob, updateJobs } = await import("../src/schedule.js");
   const { runJobHere } = await import("../src/scheduler.js");
   const job = addJob({ name: "Desk report", schedule: "every 6h", prompt: "Copy the totals from the ledger app." });
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id ? { ...entry, allow_computer: true } : entry));
   let sent = "";
-  const api = async (messages) => { sent ||= JSON.stringify(messages); return final("Wingman no longer controls desktop apps, so the totals were not copied."); };
+  const api = async (messages) => { sent ||= JSON.stringify(messages); return final("Orion no longer controls desktop apps, so the totals were not copied."); };
   const result = await runJobHere(job.id, {
     createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
     notify: async () => ({ ok: true }),
   });
-  assert.match(sent, /set up when Wingman could control desktop apps[\s\S]*Copy the totals from the ledger app\./);
+  assert.match(sent, /set up when Orion could control desktop apps[\s\S]*Copy the totals from the ledger app\./);
   assert.match(readFileSync(result.runRecord, "utf8"), /no longer controls desktop apps/);
 });
 
@@ -722,7 +698,7 @@ test("a scheduled run uses a headless agent without the clipboard tools and save
   assert.match(readFileSync(result.runRecord, "utf8"), /## Report\n\nWidgets cost \$4/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Evidence: task .*; verified 0; unresolved none/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Session: [a-zA-Z0-9-]+/);
-  assert.deepEqual(notifications, [{ title: "Wingman · Price check", message: "Widgets cost $4, down from $5." }]);
+  assert.deepEqual(notifications, [{ title: "Orion · Price check", message: "Widgets cost $4, down from $5." }]);
 });
 
 // A change nothing can verify (a custom tool's) is done, not "Partial": the
@@ -745,7 +721,7 @@ test('a scheduled run whose only change cannot be verified finishes and notifies
   assert.equal(writes, 1);
   assert.equal(result.outcome, 'Finished');
   assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Finished[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
-  assert.deepEqual(notifications, [{ title: 'Wingman · Receipt fixture', message: 'All done.' }]);
+  assert.deepEqual(notifications, [{ title: 'Orion · Receipt fixture', message: 'All done.' }]);
 });
 
 test('a scheduled run with a failed change is Blocked and its notification leads with that', async () => {
@@ -763,7 +739,7 @@ test('a scheduled run with a failed change is Blocked and its notification leads
     notify: async (note) => { notifications.push(note); },
   });
   assert.equal(result.outcome, 'Blocked');
-  assert.deepEqual(notifications, [{ title: 'Wingman · Failing fixture', message: 'Blocked: All done.' }]);
+  assert.deepEqual(notifications, [{ title: 'Orion · Failing fixture', message: 'Blocked: All done.' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
@@ -865,65 +841,55 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.equal(data.usageView({ requests: 0 }).session.requests, 0);
 });
 
-test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-model totals", async () => {
+test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-model totals", async t => {
   const { recordLedger, usageReport, USAGE_PERIODS } = await import("../src/usage.js");
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-report-"));
+  const directory = temporaryFolder("orion-usage-report-", t);
   const path = join(directory, "usage.json");
-  try {
-    const now = new Date("2026-11-24T15:30:00Z");
-    const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3_600_000);
-    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
-    recordLedger(usage(100, 10), null, { model: "a", path, date: at(0) });
-    recordLedger(usage(200, 20), null, { model: "b", path, date: at(23) });
-    recordLedger(usage(400, 40), null, { model: "a", path, date: at(30) });        // yesterday, outside 24h
-    recordLedger(usage(800, 80), null, { model: "a", path, date: at(24 * 20) });   // 20 days ago
-    recordLedger(usage(1600, 160), null, { model: "c", path, date: at(24 * 60) }); // 60 days ago
-    const tokens = (id) => { const { totals } = usageReport(id, { path, now }); return totals.input + totals.output; };
-    assert.deepEqual(Object.keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d"]);
-    assert.equal(tokens("24h"), 330);
-    assert.equal(tokens("7d"), 770);
-    assert.equal(tokens("30d"), 1650);
-    assert.equal(tokens("90d"), 3410);
-    const day = usageReport("24h", { path, now });
-    assert.equal(day.series.length, 24);
-    assert.equal(day.series.at(-1).start, "2026-11-24T15:00:00.000Z");
-    assert.equal(day.series.at(-1).input, 100);
-    const quarter = usageReport("90d", { path, now });
-    assert.equal(quarter.series.length, 90);
-    assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
-    assert.throws(() => usageReport("1y", { path, now }), /Choose/);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const now = new Date("2026-11-24T15:30:00Z");
+  const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3_600_000);
+  const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+  recordLedger(usage(100, 10), null, { model: "a", path, date: at(0) });
+  recordLedger(usage(200, 20), null, { model: "b", path, date: at(23) });
+  recordLedger(usage(400, 40), null, { model: "a", path, date: at(30) });        // yesterday, outside 24h
+  recordLedger(usage(800, 80), null, { model: "a", path, date: at(24 * 20) });   // 20 days ago
+  recordLedger(usage(1600, 160), null, { model: "c", path, date: at(24 * 60) }); // 60 days ago
+  const tokens = (id) => { const { totals } = usageReport(id, { path, now }); return totals.input + totals.output; };
+  assert.deepEqual(Object.keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d"]);
+  assert.equal(tokens("24h"), 330);
+  assert.equal(tokens("7d"), 770);
+  assert.equal(tokens("30d"), 1650);
+  assert.equal(tokens("90d"), 3410);
+  const day = usageReport("24h", { path, now });
+  assert.equal(day.series.length, 24);
+  assert.equal(day.series.at(-1).start, "2026-11-24T15:00:00.000Z");
+  assert.equal(day.series.at(-1).input, 100);
+  const quarter = usageReport("90d", { path, now });
+  assert.equal(quarter.series.length, 90);
+  assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
+  assert.throws(() => usageReport("1y", { path, now }), /Choose/);
 });
 
-test("usage ledger replies are written together, on top of what the file holds by then", async () => {
+test("usage ledger replies are written together, on top of what the file holds by then", async t => {
   const { recordLedger, usageReport, flushLedger } = await import("../src/usage.js");
-  const { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-batch-"));
+  const directory = temporaryFolder("orion-usage-batch-", t);
   const path = join(directory, "usage.json");
-  try {
-    const now = new Date("2026-11-24T15:30:00Z");
-    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
-    recordLedger(usage(100, 10), null, { model: "a", path, date: now });
-    recordLedger(usage(200, 20), null, { model: "a", path, date: now });
-    assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
-    // Another Wingman process records a reply of its own meanwhile.
-    writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
-    flushLedger(path);
-    const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
-    assert.equal(day.requests, 3);
-    assert.equal(day.input, 1300);
-    assert.deepEqual(day.models, { b: 1000, a: 330 });
-    // A report counts a reply that is still waiting to be written.
-    recordLedger(usage(1, 1), null, { model: "a", path, date: now });
-    assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
-    flushLedger(path);
-    assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const now = new Date("2026-11-24T15:30:00Z");
+  const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+  recordLedger(usage(100, 10), null, { model: "a", path, date: now });
+  recordLedger(usage(200, 20), null, { model: "a", path, date: now });
+  assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
+  // Another Orion process records a reply of its own meanwhile.
+  writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
+  flushLedger(path);
+  const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
+  assert.equal(day.requests, 3);
+  assert.equal(day.input, 1300);
+  assert.deepEqual(day.models, { b: 1000, a: 330 });
+  // A report counts a reply that is still waiting to be written.
+  recordLedger(usage(1, 1), null, { model: "a", path, date: now });
+  assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
+  flushLedger(path);
+  assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
 });
 
 test("the last allowed round asks for a wrap-up without tools instead of discarding the work", async () => {
@@ -967,27 +933,25 @@ test("task_notes are repeated in the turn context, survive later turns, save wit
   agent.quit();
 });
 
-test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async () => {
+test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async t => {
   const { recordLedger, flushLedger, usageReport } = await import("../src/usage.js");
-  const directory = mkdtempSync(join(tmpdir(), "edith-usage-damaged-"));
+  const directory = temporaryFolder("orion-usage-damaged-", t);
   const path = join(directory, "usage.json");
   const usage = { input: 10, output: 1, cached: 0, reasoning: 0 };
-  try {
-    // Cut short (a crash mid-write): moved aside, and a new ledger starts.
-    const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
-    const whole = JSON.stringify({ days, hours: {} });
-    writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
-    recordLedger(usage, null, { path });
-    flushLedger(path);
-    const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
-    assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
-    assert.equal(usageReport("7d", { path }).totals.requests, 1);
-    // Any other read failure (here: a folder in its place) leaves it alone.
-    rmSync(path); rmSync(join(directory, kept()[0]));
-    mkdirSync(path);
-    recordLedger(usage, null, { path });
-    flushLedger(path);
-    assert.deepEqual(kept(), []);
-    assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  // Cut short (a crash mid-write): moved aside, and a new ledger starts.
+  const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
+  const whole = JSON.stringify({ days, hours: {} });
+  writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
+  recordLedger(usage, null, { path });
+  flushLedger(path);
+  const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
+  assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+  assert.equal(usageReport("7d", { path }).totals.requests, 1);
+  // Any other read failure (here: a folder in its place) leaves it alone.
+  rmSync(path); rmSync(join(directory, kept()[0]));
+  mkdirSync(path);
+  recordLedger(usage, null, { path });
+  flushLedger(path);
+  assert.deepEqual(kept(), []);
+  assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
 });

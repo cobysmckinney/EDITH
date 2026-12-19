@@ -3,14 +3,14 @@ import { posix, win32 } from 'node:path';
 import { readEnv } from '../env-names.js';
 import { isFullyQualifiedPath, isProgram, searchablePathEntries } from './executable.js';
 
-// Claude Code is the user's own install (#811): Wingman does not bundle it.
-// The Claude Agent SDK Wingman ships is the small JavaScript part only; it
+// Claude Code is the user's own install (#811): Orion does not bundle it.
+// The Claude Agent SDK Orion ships is the small JavaScript part only; it
 // starts the Claude Code this module finds.
 
 export const CLAUDE_CODE_SETUP_URL = 'https://code.claude.com/docs/en/setup';
-export const CLAUDE_CODE_MISSING = 'Claude Code is not installed on this computer. Wingman uses your own Claude Code: ' +
+export const CLAUDE_CODE_MISSING = 'Claude Code is not installed on this computer. Orion uses your own Claude Code: ' +
   `install it (${CLAUDE_CODE_SETUP_URL}), run claude once to sign in, then try again. ` +
-  'If it is installed somewhere Wingman does not look, set WINGMAN_CLAUDE_PATH to the full path of the claude program.';
+  'If it is installed somewhere Orion does not look, set ORION_CLAUDE_PATH to the full path of the claude program.';
 
 // Where Claude Code is usually installed, in the order looked at. Only fully
 // qualified folders: PATH entries that are empty or relative are skipped, so
@@ -42,16 +42,16 @@ export function claudeCodeCandidates(platform = process.platform, env = process.
   ];
 }
 
-// { installed, path, source, problem }: the Claude Code Wingman would start.
-// WINGMAN_CLAUDE_PATH (or EDITH_CLAUDE_PATH) chooses it; otherwise the first
+// { installed, path, source, problem }: the Claude Code Orion would start.
+// ORION_CLAUDE_PATH (or EDITH_CLAUDE_PATH) chooses it; otherwise the first
 // of claudeCodeCandidates that exists. problem says, in words people read,
 // why there is none.
 export function claudeCodeStatus({ platform = process.platform, env = process.env, home = homedir(), exists = isProgram } = {}) {
   const chosen = readEnv(env, 'CLAUDE_PATH');
   if (chosen) {
-    if (!isFullyQualifiedPath(chosen, platform)) return missing('WINGMAN_CLAUDE_PATH must be the full path of the claude program.');
-    if (platform === 'win32' && !/\.exe$/i.test(chosen)) return missing('WINGMAN_CLAUDE_PATH must point to claude.exe.');
-    if (!exists(chosen, platform)) return missing(`WINGMAN_CLAUDE_PATH names ${chosen}, which is not there. ${CLAUDE_CODE_MISSING}`);
+    if (!isFullyQualifiedPath(chosen, platform)) return missing('ORION_CLAUDE_PATH must be the full path of the claude program.');
+    if (platform === 'win32' && !/\.exe$/i.test(chosen)) return missing('ORION_CLAUDE_PATH must point to claude.exe.');
+    if (!exists(chosen, platform)) return missing(`ORION_CLAUDE_PATH names ${chosen}, which is not there. ${CLAUDE_CODE_MISSING}`);
     return { installed: true, path: chosen, source: 'setting', problem: null };
   }
   const found = claudeCodeCandidates(platform, env, home).find(candidate => exists(candidate, platform));

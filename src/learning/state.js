@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
 import { LEARNING_DIR } from "./skill-store.js";
-import { defineStore } from "../core/store.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 
 export { LEARNING_MODES };
 const STATE_PATH = join(LEARNING_DIR, "state.json");
@@ -38,11 +38,7 @@ export function readLearningConfig(config = readSavedConfig()) {
 //                     empty, so at worst a reflection or a curation runs again;
 //   suggestions.json  the review queue, config-class: its last good copy
 //                     (suggestions.json.bak) is put back.
-function parseObject(text) {
-  const data = JSON.parse(text);
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Not the learning state.");
-  return data;
-}
+const parseObject = jsonObjectParser("Not the learning state.");
 function parseQueue(text) {
   const queue = JSON.parse(text);
   if (!Array.isArray(queue)) throw new Error("Not a suggestion queue.");

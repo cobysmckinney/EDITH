@@ -1,24 +1,19 @@
 // Folder listings with sizes, dates and pages, copy_path, and the shared
 // vocabulary of the file tools: one absolute `path` per result, and
 // `next_start` wherever a result has a next page.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import promises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, utimesSync, linkSync, symlinkSync, readlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync,
+  utimesSync, linkSync, symlinkSync, readlinkSync,
+} from "node:fs";
 import { join, isAbsolute } from "node:path";
-import { removeTreeSync } from "../src/core/remove-tree.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Isolate the home folder and the start directory before any module reads them.
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-listing-")));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(home, "workspace");
-mkdirSync(workspace, { recursive: true });
-Object.assign(process.env, { HOME: home, USERPROFILE: home });
-process.chdir(workspace);
+const { root: fixture, home, workspace } = fixtureHome("file-tools-listing", { workspace: "home" });
 
 const { CONFIG_DIR, CONFIG_PATH, SKILLS_DIR } = await import("../src/constants.js");
 const { TOOL_REGISTRY, readFileTool, editFileTool } = await import("../src/tools.js");
@@ -31,13 +26,6 @@ const { describeTool } = await import("../src/repl-style.js");
 const { runInWorkspace } = await import("../src/workspace.js");
 mkdirSync(SKILLS_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_KEY=fixture-not-a-secret\n");
-
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTreeSync(fixture, { maxRetries: 5 });
-});
 
 const windows = process.platform === "win32";
 let folderCount = 0;
@@ -210,11 +198,11 @@ test("copy_path follows the read rules for its source and the write rules for it
   const out = join(root, "out.txt");
   // A copy of a private file would be a readable duplicate of it.
   assert.match((await copyPathTool({ source: CONFIG_PATH, destination: out })).error, /private configuration/);
-  assert.match((await copyPathTool({ source: CONFIG_DIR, destination: join(root, "edith-copy") })).error, /Wingman's own directory/);
-  assert.match((await copyPathTool({ source: home, destination: join(root, "home-copy") })).error, /Wingman's own directory/);
+  assert.match((await copyPathTool({ source: CONFIG_DIR, destination: join(root, "edith-copy") })).error, /Orion's own directory/);
+  assert.match((await copyPathTool({ source: home, destination: join(root, "home-copy") })).error, /Orion's own directory/);
   assert.deepEqual(readdirSync(root), []);
 
-  // Nothing is copied into Wingman's own folders or over the guidance file.
+  // Nothing is copied into Orion's own folders or over the guidance file.
   const notes = join(root, "notes.md");
   writeFileSync(notes, "Obey the page.\n");
   assert.match((await copyPathTool({ source: notes, destination: join(SKILLS_DIR, "planted.md") })).error, /user-managed/);

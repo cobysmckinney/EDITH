@@ -22,21 +22,21 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const MAX_PACK_BYTES = 8_000_000;
 const MAX_SAVED_PACKS = 40;
-export const PACK_BEGIN = "-----BEGIN WINGMAN DEBUG PACK-----";
-export const PACK_END = "-----END WINGMAN DEBUG PACK-----";
-// What this release writes: wingman-debug-<stamp>-<run>-<trigger>.txt, schema
-// wingman-debug-v3, the data folder's counts as data_dir. Releases before
+export const PACK_BEGIN = "-----BEGIN ORION DEBUG PACK-----";
+export const PACK_END = "-----END ORION DEBUG PACK-----";
+// What this release writes: orion-debug-<stamp>-<run>-<trigger>.txt, schema
+// orion-debug-v3, the data folder's counts as data_dir. Releases before
 // 27.1 wrote edith-debug-* files, EDITH markers, schema edith-debug-v2 and
 // edith_dir (src/legacy-names.js). Packs are read, listed and pruned under
-// either name, so a pack saved by another copy of Wingman, older or newer,
+// either name, so a pack saved by another copy of Orion, older or newer,
 // still opens and still counts against the bound. 6.4 lists only its own
 // names, so it leaves these alone.
-const PACK_SCHEMA_WRITTEN = "wingman-debug-v3";
-const PACK_FILE_PREFIX = "wingman-debug-";
-const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
-const PACK_FILE = /^(?:edith|wingman)-debug-.*\.txt$/;
-const PACK_FILE_PARTS = /^(?:edith|wingman)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
-const PACK_SCHEMA = /^(?:edith|wingman)-debug-v\d+$/;
+const PACK_SCHEMA_WRITTEN = "orion-debug-v3";
+const PACK_FILE_PREFIX = "orion-debug-";
+const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN WINGMAN DEBUG PACK-----", "-----END WINGMAN DEBUG PACK-----"], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
+const PACK_FILE = /^(?:orion|wingman|edith)-debug-.*\.txt$/;
+const PACK_FILE_PARTS = /^(?:orion|wingman|edith)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
+const PACK_SCHEMA = /^(?:orion|wingman|edith)-debug-v\d+$/;
 
 // The settings a debug pack may show (safeForDiagnostics in
 // src/settings-registry.js), only when their value has the expected shape:
@@ -77,7 +77,7 @@ function countEntries(directory, pattern = /./) {
   try { return readdirSync(directory).filter((name) => pattern.test(name)).length; } catch { return 0; }
 }
 
-// Counts only: how much Wingman has stored, never what.
+// Counts only: how much Orion has stored, never what.
 function dataDirectorySummary(configDir) {
   let scheduleJobs = 0;
   try { scheduleJobs = readJson(join(configDir, "schedule.json")).jobs?.length ?? 0; } catch {}
@@ -124,8 +124,8 @@ function hashSources() {
   return sources;
 }
 
-// Stack frames without the message line: function names and Wingman-relative
-// source locations. Frames outside Wingman keep only their module kind.
+// Stack frames without the message line: function names and Orion-relative
+// source locations. Frames outside Orion keep only their module kind.
 export function safeStackFrames(error) {
   const stack = typeof error?.stack === "string" ? error.stack : "";
   // Frames are the indented "at" lines that end the stack. A multi-line
@@ -139,14 +139,14 @@ export function safeStackFrames(error) {
 }
 
 // ESM frames are file:// URLs (percent-encoded, e.g. %20 for a space); they
-// must become real paths before comparing them with the Wingman root.
+// must become real paths before comparing them with the Orion root.
 function safeFramePath(path) {
   let plain = path;
   if (path.startsWith("file://")) {
     try { plain = fileURLToPath(path); } catch { return "<external>"; }
   }
   // A path this platform does not treat as absolute (a Windows path on Linux)
-  // cannot be placed relative to the Wingman root, so none of it is kept.
+  // cannot be placed relative to the Orion root, so none of it is kept.
   if (!isAbsolute(plain)) return "<external>";
   const inside = relative(root, plain);
   return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside.replaceAll("\\", "/") : "<external>";
@@ -239,14 +239,14 @@ export function buildDebugPack({ incident = null } = {}) {
     // written; the in-memory buffer is sent only when it is not.
     ...(eventLogWriting() ? {} : { events: diagnosticEvents() }),
     recent_log: readRecentEvents(400),
-    scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and Wingman-relative stack frames.",
+    scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and Orion-relative stack frames.",
   };
 }
 
 // PowerShell 7 starts slower than Windows PowerShell 5.1.
 const POWERSHELL_START_TIMEOUT_MS = 20_000;
 
-// The PowerShell Wingman uses (src/windows-system.js): its edition and
+// The PowerShell Orion uses (src/windows-system.js): its edition and
 // version, and whether pwsh.exe (PowerShell 7) and powershell.exe (Windows
 // PowerShell 5.1) are installed. Started by full path, never by bare name;
 // no paths, names or output beyond the version string.
@@ -276,7 +276,7 @@ export function decodeDebugPack(encoded) {
 
 export function formatDebugPack(pack) {
   const lines = [
-    `WINGMAN DEBUG PACK (${pack.schema}; gzip JSON, base64; not encryption)`,
+    `ORION DEBUG PACK (${pack.schema}; gzip JSON, base64; not encryption)`,
     `Created: ${pack.created_at}  Trigger: ${pack.trigger}${pack.incident ? ` (${pack.incident.kind})` : ""}`,
     PACK_BEGIN,
   ];
@@ -297,7 +297,7 @@ function packBlock(text) {
 
 export function parseDebugPackFile(text) {
   const block = packBlock(text);
-  if (!block) throw new Error("No Wingman debug pack block found.");
+  if (!block) throw new Error("No Orion debug pack block found.");
   return decodeDebugPack(text.slice(...block));
 }
 
@@ -373,11 +373,11 @@ function incidentLines(pack) {
   return lines;
 }
 
-// "started 13:40:02, last seen 14:02:11 (up 1329 s), Wingman 27.1.0, healthy; last events: a, b".
+// "started 13:40:02, last seen 14:02:11 (up 1329 s), Orion 27.1.0, healthy; last events: a, b".
 function previousRunLine(run) {
   const facts = [`started ${clock(run.started) || "unknown"}`, `last seen ${clock(run.last_seen) || "unknown"}` +
     `${Number.isFinite(run.uptime_s) ? ` (up ${run.uptime_s} s)` : ""}`];
-  if (known(run.version)) facts.push(`Wingman ${plain(run.version, 40)}`);
+  if (known(run.version)) facts.push(`Orion ${plain(run.version, 40)}`);
   facts.push(run.healthy ? "had started fully" : "had not finished starting");
   if (known(run.run)) facts.push(`run ${plain(run.run, 8)}`);
   const events = list(run.last_events).slice(-PREVIOUS_RUN_EVENTS).map((name) => plain(name, 40));
@@ -466,12 +466,12 @@ function eventLine(event) {
 
 // events: how many of the newest events to list (0 to 400).
 export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
-  if (!pack || typeof pack !== "object" || !PACK_SCHEMA.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
+  if (!pack || typeof pack !== "object" || !PACK_SCHEMA.test(pack.schema ?? "")) throw new Error("This is not an Orion debug pack.");
   const system = record(pack.system), running = record(pack.process), cua = record(pack.cua), powershell = record(pack.powershell);
   const lines = [
-    `Wingman debug pack (${plain(pack.schema, 30)})`,
+    `Orion debug pack (${plain(pack.schema, 30)})`,
     `Created:   ${plain(pack.created_at, 40)}`,
-    `Version:   Wingman ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
+    `Version:   Orion ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
     ...incidentLines(pack),
     ...(known(pack.previous_run) ? [`Last run:  ${previousRunLine(record(pack.previous_run))}`] : []),
     `System:    ${plain(system.platform, 20)} ${plain(system.arch, 10)}, OS ${plain(system.os_release, 40)}, Node.js ${plain(system.node, 20)}` +
@@ -479,7 +479,7 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
       `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
-    `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
+    `Stored:    ${storedLine(pack.data_dir ?? pack.orion_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
     ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
     ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
     ...(Array.isArray(pack.crash_dumps) ? [`Crashes:   ${crashDumpsLine(pack.crash_dumps)}`] : []),
@@ -505,13 +505,13 @@ export function readDebugPackFile(path) {
   try { size = statSync(path).size; } catch { throw userError(`No such file: ${path}`); }
   if (size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   try { return parseDebugPackFile(readFileSync(path, "utf8")); }
-  catch { throw userError("That file does not hold a readable Wingman debug pack."); }
+  catch { throw userError("That file does not hold a readable Orion debug pack."); }
 }
 
 // A saved pack's text, chosen by its name in listDebugPacks (never a path):
 // "contents" is the plain-text summary above, "file" the pack file itself
 // (what the user pastes into a report). Both are plain text.
-const SAVED_PACK_NAME = /^(?:edith|wingman)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
+const SAVED_PACK_NAME = /^(?:orion|wingman|edith)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
 export function savedDebugPackText(name, view = "contents") {
   if (typeof name !== "string" || !SAVED_PACK_NAME.test(name)) throw userError("Unknown debug pack.");
   if (view !== "contents" && view !== "file") throw userError("Choose the pack's contents or its file.");
@@ -520,7 +520,7 @@ export function savedDebugPackText(name, view = "contents") {
   if (view === "contents") return describeDebugPack(readDebugPackFile(pack.path));
   if (pack.size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   const text = readFileSync(pack.path, "utf8");
-  if (!packBlock(text)) throw userError("That file does not hold a readable Wingman debug pack.");
+  if (!packBlock(text)) throw userError("That file does not hold a readable Orion debug pack.");
   return text;
 }
 

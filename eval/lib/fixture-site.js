@@ -1,5 +1,5 @@
-// A small local website for a task that works in Wingman's own browser
-// (`site` in the task, needs the desktop). Wingman's browser opens local
+// A small local website for a task that works in Orion's own browser
+// (`site` in the task, needs the desktop). Orion's browser opens local
 // addresses (web_fetch does not), so the pages are served on 127.0.0.1 from
 // eval/sites/<task>/ by the harness (eval/run.js), one server per run.
 // A form posted to it is recorded, field by field, in the run's fixture

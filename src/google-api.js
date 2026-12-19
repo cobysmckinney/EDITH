@@ -2,7 +2,7 @@
 // "google": Google's own endpoint or any server that speaks the same API.
 // Translation only. The request goes through the one model client
 // (src/api.js), which owns the HTTP, SSE decoding, deadlines and the retry
-// budget. Here Wingman's chat messages and tools become a Gemini request, and
+// budget. Here Orion's chat messages and tools become a Gemini request, and
 // Gemini's responses become the chat-completion chunks readChatStream
 // assembles and validates, so both dialects keep one set of reply checks.
 //
@@ -10,10 +10,10 @@
 // parametersJsonSchema: the tools' own JSON Schema, unchanged, since Gemini's
 // older `parameters` subset cannot express free-form object arguments.
 // Gemini signs its reasoning (thoughtSignature) and wants a function call's
-// signature back with it; Wingman keeps it in the reply's extra_content, as
+// signature back with it; Orion keeps it in the reply's extra_content, as
 // Google's OpenAI-compatible endpoint does, so it survives in history. A
 // call's own ID goes back only when the server gave it (call_id there too):
-// an ID Wingman made up, or another provider's, is never sent.
+// an ID Orion made up, or another provider's, is never sent.
 import { randomUUID } from "node:crypto";
 import { isRecord } from "./is-record.js";
 
@@ -50,7 +50,7 @@ function inlineImage(url) {
   return match ? { inlineData: { mimeType: match[1], data: match[2].replace(/\s+/g, "") } } : null;
 }
 
-// A user message's parts: text and images, which Wingman always sends as
+// A user message's parts: text and images, which Orion always sends as
 // data URLs (src/attachments.js).
 function userParts(content) {
   if (typeof content === "string") return content ? [{ text: content }] : [];
@@ -104,7 +104,7 @@ function modelParts(message) {
   return parts;
 }
 
-// A tool result as Gemini's functionResponse: the JSON object Wingman sent,
+// A tool result as Gemini's functionResponse: the JSON object Orion sent,
 // or { result } around any other value.
 //   calls: tool_call_id -> { name, id } of the calls in history.
 function functionResponse(message, calls) {

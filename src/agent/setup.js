@@ -26,7 +26,7 @@ function setupElsewhere() {
 async function askApiUrl(ui, defaultUrl) {
   for (;;) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
-      { title: "Wingman Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
+      { title: "Orion Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
     const preset = findPreset(answer.toLowerCase());
     if (preset?.dialect === "envision") {
       const url = (await ui.ask("Complete Envision query URL including version", false)).trim();
@@ -37,7 +37,7 @@ async function askApiUrl(ui, defaultUrl) {
     try {
       if (preset?.id === "palantir") return { url: palantirAddress(await ui.ask(PALANTIR_HINT, false)), presetId: preset.id };
       const address = hasResource(preset) ? await askResourceAddress(ui, preset)
-        : preset?.customAddress ? (await ui.ask(`${preset.name} base URL (without /models)`, false, { title: "Wingman Setup (1/3)" })).trim()
+        : preset?.customAddress ? (await ui.ask(`${preset.name} base URL (without /models)`, false, { title: "Orion Setup (1/3)" })).trim()
         : preset?.apiUrl ?? answer;
       return { url: normalizeConfigValue("API_URL", address), presetId: preset?.id ?? null };
     } catch (error) { ui.message("SETUP", error.message); }
@@ -56,7 +56,7 @@ function typedPreset(url, configuredUrl, configuredDialect) {
 // An Azure service's address holds the resource's name.
 async function askResourceAddress(ui, preset) {
   for (;;) {
-    const name = (await ui.ask(`${preset.name} resource name (the name in ${preset.apiUrl})`, false, { title: "Wingman Setup (1/3)" })).trim();
+    const name = (await ui.ask(`${preset.name} resource name (the name in ${preset.apiUrl})`, false, { title: "Orion Setup (1/3)" })).trim();
     const address = presetAddress(preset, name);
     if (address) return address;
     ui.message("SETUP", "A resource name is 2 to 64 letters, digits and hyphens, starting and ending with a letter or digit.");
@@ -143,7 +143,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   if (preset?.dialect) ui.message("SETUP", preset.keyHint);
   config.API_KEY = environmentKey || (keyKept && savedKey) || await promptConfigValue(ui, "API_KEY",
     keyless ? "API key (this local server needs none: press Enter)" : `API key (masked here; ${keySavedNote()})`, {
-      secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
+      secret: true, askOptions: { title: "Orion Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
   if (config.API_DIALECT === "envision" || palantirDialect(config.API_URL)) checkEnvisionToken(config.API_KEY);
   process.env.API_KEY = config.API_KEY;
@@ -152,7 +152,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   if (preset?.defaultModel || preset?.id === "palantir") {
     const initial = (keyKept && model) || preset.defaultModel || "";
     model = await promptConfigValue(ui, "MODEL", "Model RID", {
-      askOptions: { title: "Wingman Setup (3/3)", initial },
+      askOptions: { title: "Orion Setup (3/3)", initial },
       fallback: initial, emptyMessage: "Enter the full model RID.",
     });
   }
@@ -163,7 +163,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   }
   if (!model) {
     model = await promptConfigValue(ui, "MODEL", "Model identifier (e.g. gpt-4o, claude-3-5-sonnet, gemini-2.5-flash)", {
-      askOptions: { title: "Wingman Setup (3/3)", initial: saved.MODEL || "" }, emptyMessage: "Model cannot be empty.",
+      askOptions: { title: "Orion Setup (3/3)", initial: saved.MODEL || "" }, emptyMessage: "Model cannot be empty.",
     });
   }
   if (config.API_DIALECT === "envision") envisionModel(model);

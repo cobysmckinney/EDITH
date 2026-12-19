@@ -12,7 +12,7 @@ import { isIP } from "node:net";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { interactiveWebRoute } from "./web-routing.js";
 
-// Names the tool this process uses for pages web_fetch does not read: Wingman's
+// Names the tool this process uses for pages web_fetch does not read: Orion's
 // own browser in the desktop app; elsewhere there is none.
 export function privateTargetNote() {
   const route = interactiveWebRoute();

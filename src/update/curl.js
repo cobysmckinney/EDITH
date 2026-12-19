@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pause } from "../core/wait.js";
 import { windowsSystemTool } from "../windows-system.js";
 
 // curl.exe from System32 on Windows (never one from PATH, the working folder
@@ -46,17 +47,7 @@ const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 
 const sizeOf = (path) => { try { return statSync(path).size; } catch { return 0; } };
 
-function waitBeforeRetry(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const done = () => { signal?.removeEventListener("abort", stop); resolve(); };
-    const timer = setTimeout(done, ms);
-    const stop = () => { clearTimeout(timer); reject(signal.reason); };
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
-
-// curl's exit code and message as a Wingman error. A missing file carries
+// curl's exit code and message as an Orion error. A missing file carries
 // notFound, like the other transports.
 export function curlError(url, code, stderr) {
   const detail = String(stderr ?? "").trim().split(/\r?\n/).filter(Boolean).at(-1) ?? `exit ${code}`;
@@ -92,7 +83,7 @@ export async function curlDownload(url, path, { curl = findCurl(), maxBytes, sig
       }
       resume = error.curlCode !== RANGE_REFUSED && sizeOf(path) > 0;
       if (!resume) rmSync(path, { force: true });
-      await waitBeforeRetry(delays[Math.min(attempt - 1, delays.length - 1)] ?? 0, signal);
+      await pause(delays[Math.min(attempt - 1, delays.length - 1)] ?? 0, signal);
     }
   }
 }
@@ -123,7 +114,7 @@ function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, plat
 
 // A small file (the manifest or its signature) as a Buffer.
 export async function curlDownloadBuffer(url, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "wingman-curl-"));
+  const directory = mkdtempSync(join(tmpdir(), "orion-curl-"));
   const path = join(directory, "download");
   try {
     await curlDownload(url, path, options);

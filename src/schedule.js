@@ -7,175 +7,19 @@
 //   "at 2026-09-26 09:00"  once
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
+import { withComputer } from "./bot-computer.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { machinePolicy, SCHEDULE_BLOCKED } from "./machine-policy.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, formatJson } from "./core/store.js";
+import { MAX_BOTS, isBotJob, isBotId, scheduledEntries, storedProfiles } from "./bot-tasks.js";
+export { isBotJob } from "./bot-tasks.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
+import { MAX_PROMPT_CHARS, MAX_NAME_CHARS, parseSchedule, nextRunAfter, sameSchedule } from "./schedule-spec.js";
+export { parseSchedule, nextRunAfter, sameSchedule };
 
 const MAX_JOBS = 100;
-const MIN_INTERVAL_MINUTES = 5;
-const MAX_INTERVAL_DAYS = 366;
-const MAX_PROMPT_CHARS = 8_000;
-const MAX_NAME_CHARS = 80;
-const FIELD_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
-const DAY_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-const MONTH_NAMES = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-
-function parseValue(text, index) {
-  if (text === "") throw new Error("Empty value in cron field.");
-  const names = index === 4 ? DAY_NAMES : index === 3 ? MONTH_NAMES : null;
-  const lower = text.toLowerCase();
-  const value = names && Object.hasOwn(names, lower) ? names[lower] : /^\d+$/.test(text) ? Number(text) : NaN;
-  const [min, max] = FIELD_RANGES[index];
-  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`"${text}" is out of range ${min}-${max}.`);
-  return value;
-}
-
-function parseField(text, index) {
-  const [min, max] = FIELD_RANGES[index];
-  const values = new Set();
-  for (const part of text.split(",")) {
-    if (!part) throw new Error(`Empty list item in "${text}".`);
-    const [range, stepText, extraStep] = part.split("/");
-    if (extraStep !== undefined || (stepText !== undefined && !/^\d+$/.test(stepText))) throw new Error(`Invalid step in "${part}".`);
-    const step = stepText === undefined ? 1 : Number(stepText);
-    if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step in "${part}".`);
-    if (range.indexOf("-") !== range.lastIndexOf("-")) throw new Error(`Invalid range "${range}".`);
-    let [start, end] = range === "*" ? [min, max] : range.includes("-")
-      ? range.split("-").map((value) => parseValue(value, index)) : [parseValue(range, index), undefined];
-    if (end === undefined) end = stepText === undefined ? start : max;
-    if (start > end) throw new Error(`Invalid range "${range}".`);
-    for (let value = start; value <= end; value += step) values.add(index === 4 && value === 7 ? 0 : value);
-  }
-  return { values, any: text === "*" };
-}
-
-// The shortest time between two runs of a cron schedule, in minutes, as its
-// minute and hour fields give it: between the closest two minutes it lists,
-// and from its last minute to its first across the hour when it runs in two
-// hours that follow each other (23 and 0 do, from one day to the next).
-function cronShortestGap(minute, hour) {
-  const minutes = [...minute.values].sort((a, b) => a - b);
-  const gaps = minutes.slice(1).map((value, index) => value - minutes[index]);
-  if ([...hour.values].some((value) => hour.values.has((value + 1) % 24))) gaps.push(60 - minutes.at(-1) + minutes[0]);
-  return Math.min(...gaps);
-}
-
-export function parseSchedule(text) {
-  const spec = String(text ?? "").trim().replace(/\s+/g, " ");
-  const every = /^every (\d+) ?(m|min|minutes?|h|hours?|d|days?)$/i.exec(spec);
-  if (every) {
-    const unit = every[2][0].toLowerCase();
-    const minutes = Number(every[1]) * (unit === "m" ? 1 : unit === "h" ? 60 : 1440);
-    if (minutes < MIN_INTERVAL_MINUTES) throw new Error(`Intervals must be at least ${MIN_INTERVAL_MINUTES} minutes.`);
-    if (minutes > MAX_INTERVAL_DAYS * 1440) throw new Error(`Intervals must be at most ${MAX_INTERVAL_DAYS} days.`);
-    return { kind: "interval", minutes, spec };
-  }
-  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
-  if (once) {
-    const [year, month, day] = once[1].split("-").map(Number);
-    const hour = Number(once[2]), minute = Number(once[3]);
-    const date = new Date(year, month - 1, day, hour, minute);
-    // Date normalizes invalid dates and times skipped by a clock change.
-    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
-        date.getHours() !== hour || date.getMinutes() !== minute) throw new Error("Invalid date. Choose a date and time that exist on your local clock.");
-    return { kind: "once", at: date.getTime(), spec };
-  }
-  const fields = spec.split(" ");
-  if (fields.length !== 5) {
-    throw new Error('Use a cron expression like "0 8 * * 1-5", "every 2h", or "at 2026-09-26 09:00".');
-  }
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map(parseField);
-  // The same floor as an interval's: each run is a whole unattended conversation.
-  if (cronShortestGap(minute, hour) < MIN_INTERVAL_MINUTES) throw new Error(`A cron schedule must leave at least ${MIN_INTERVAL_MINUTES} minutes between runs.`);
-  return { kind: "cron", minute, hour, dayOfMonth, month, dayOfWeek, spec };
-}
-
-// What a parsed schedule comes to, whatever its spelling. A cron field is
-// the values it lists; for the fields where a wildcard means more than its
-// values (the hour, and the two day fields, of which either may match once
-// both are listed) the wildcard is part of it.
-const CRON_FIELDS = ["minute", "hour", "dayOfMonth", "month", "dayOfWeek"];
-const WILDCARD_COUNTS = new Set(["hour", "dayOfMonth", "dayOfWeek"]);
-
-function scheduleMeaning(schedule) {
-  if (schedule.kind === "interval") return `every ${schedule.minutes}`;
-  if (schedule.kind === "once") return `at ${schedule.at}`;
-  return CRON_FIELDS.map((field) => `${WILDCARD_COUNTS.has(field) && schedule[field].any ? "*" : ""}${[...schedule[field].values].sort((a, b) => a - b).join(",")}`).join(" ");
-}
-
-// Whether two schedule texts mean the same runs: "every 2 hours" and
-// "every 2h", "00 08 * * 1-5" and "0 8 * * 1-5", "at ...T09:00" and
-// "at ... 09:00". The editors send a schedule back in their own spelling,
-// and that is not a change of schedule (#671). null: no schedule (a bot run
-// on demand). A text that cannot be read only equals itself.
-export function sameSchedule(spec, other) {
-  if (spec === other) return true;
-  try { return scheduleMeaning(parseSchedule(spec)) === scheduleMeaning(parseSchedule(other)); } catch { return false; }
-}
-
-function cronDayMatches(schedule, date) {
-  const dom = schedule.dayOfMonth.values.has(date.getDate());
-  const dow = schedule.dayOfWeek.values.has(date.getDay());
-  // Standard cron: when both day fields are restricted, either may match.
-  if (!schedule.dayOfMonth.any && !schedule.dayOfWeek.any) return dom || dow;
-  return (schedule.dayOfMonth.any || dom) && (schedule.dayOfWeek.any || dow);
-}
-
-const wallMinutes = (date) => date.getHours() * 60 + date.getMinutes();
-
-// True when a scheduled minute fell into a DST gap (a nonexistent local time)
-// immediately before `date`. Such a slot fires at the first valid minute after.
-function skippedSlotBefore(schedule, date) {
-  const previous = new Date(date.getTime() - 60_000);
-  const first = previous.getDate() === date.getDate() ? wallMinutes(previous) + 1 : 0;
-  for (let minute = first; minute < wallMinutes(date); minute++) {
-    if (schedule.hour.values.has(Math.floor(minute / 60)) && schedule.minute.values.has(minute % 60)) return true;
-  }
-  return false;
-}
-
-// The first run strictly after `after` (a timestamp), or null if none.
-export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
-  const schedule = typeof scheduleText === "string" ? parseSchedule(scheduleText) : scheduleText;
-  if (schedule.kind === "once") return schedule.at > after && !lastRun ? schedule.at : null;
-  if (schedule.kind === "interval") {
-    const base = lastRun ?? after;
-    return Math.max(base + schedule.minutes * 60_000, after + 60_000);
-  }
-  // A wildcard hour runs in both passes of the hour a clock change repeats
-  // (fall back), so its minutes are counted on the clock, 60 seconds apart.
-  // Setting local fields there would land on the first pass only and lose
-  // the second. Other schedules run once at their local time.
-  const everyHour = schedule.hour.any;
-  const date = everyHour ? new Date(Math.floor(after / 60_000) * 60_000 + 60_000) : new Date(after);
-  if (!everyHour) { date.setSeconds(0, 0); date.setMinutes(date.getMinutes() + 1); }
-  const limit = after + 4 * 366 * 86_400_000;
-  // Setting local fields during the hour a clock change repeats picks its
-  // first pass, which can lie before `after`. A slot is never in the past.
-  const laterThan = (found) => (found > after ? found : nextRunAfter(schedule, after + 60_000, lastRun));
-  while (date.getTime() < limit) {
-    if (!schedule.month.values.has(date.getMonth() + 1)) {
-      date.setMonth(date.getMonth() + 1, 1); date.setHours(0, 0, 0, 0); continue;
-    }
-    if (!cronDayMatches(schedule, date)) {
-      date.setDate(date.getDate() + 1); date.setHours(0, 0, 0, 0); continue;
-    }
-    // A wildcard hour counts real minutes, so a gap holds no slot of its own.
-    if (!everyHour && skippedSlotBefore(schedule, date)) return laterThan(date.getTime());
-    if (!schedule.hour.values.has(date.getHours())) {
-      date.setHours(date.getHours() + 1, 0, 0, 0); continue;
-    }
-    if (!schedule.minute.values.has(date.getMinutes())) {
-      if (everyHour) date.setTime(date.getTime() + 60_000);
-      else date.setMinutes(date.getMinutes() + 1, 0, 0);
-      continue;
-    }
-    return laterThan(date.getTime());
-  }
-  return null;
-}
 
 // The job store, on the store layer (src/core/store.js): a damaged
 // schedule.json is set aside as schedule.json.unreadable-<time> and the jobs
@@ -186,8 +30,10 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
 function parseScheduleFile(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
-  return data;
+  return { ...data, jobs: scheduledEntries(data.jobs) };
 }
+
+const formatSchedule = data => formatJson({ ...data, jobs: storedProfiles(data.jobs) });
 
 const identifiedJob = (job) => job && typeof job.id === "string";
 
@@ -195,7 +41,7 @@ const scheduleStores = new Map();
 function scheduleStore(path) {
   let store = scheduleStores.get(path);
   if (!store) {
-    store = defineStore({ name: "schedule", path, parse: parseScheduleFile, empty: () => ({ jobs: [] }) });
+    store = defineStore({ name: "schedule", path, parse: parseScheduleFile, format: formatSchedule, empty: () => ({ jobs: [] }) });
     scheduleStores.set(path, store);
   }
   return store;
@@ -210,14 +56,19 @@ export function readJobs(path = SCHEDULE_PATH) {
   catch (error) { throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
 }
 
-// Before discarding a saved run, History needs positive evidence that the
-// job is gone. A fallback value or an incomplete job list cannot give it.
-export function jobIdsForPruning(path = SCHEDULE_PATH) {
+// Before discarding a saved run or detaching a bot, require positive
+// evidence that its job is gone. A fallback or partial list cannot give it.
+export function intactJobs(path = SCHEDULE_PATH) {
   try {
     const { value, intact } = scheduleStore(path).check();
-    if (intact && value.jobs.every(identifiedJob)) return new Set(value.jobs.map((job) => job.id));
-  } catch { /* keep the runs until the schedule can be read */ }
+    if (intact && value.jobs.every(identifiedJob)) return value.jobs;
+  } catch { /* keep the binding until the schedule can be read */ }
   return null;
+}
+
+export function jobIdsForPruning(path = SCHEDULE_PATH) {
+  const jobs = intactJobs(path);
+  return jobs && new Set(jobs.map(job => job.id));
 }
 
 // Read-modify-write in one step; `change` returns the new job list. The
@@ -302,7 +153,7 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
   return value.trim();
 }
 
-// A job Wingman carries out with a model (a scheduled task or a bot) may
+// A job Orion carries out with a model (a scheduled task or a bot) may
 // carry approval_mode, the mode its unattended runs work in: "auto" (Works on
 // its own) or "ask" (Asks first: what would ask is refused, nobody being
 // there). A job without it, one saved before the field existed, works on its
@@ -378,13 +229,34 @@ export function isOnDemand(schedule) {
   return typeof schedule === "string" && ["", "manual", "on demand", "on-demand"].includes(schedule.trim().toLowerCase());
 }
 
-export const isBotJob = (job) => job?.kind === "bot";
+// Creating a profile and promoting a task must check the same limit under
+// the schedule lock, including when two windows save at once.
+function checkBotLimit(jobs, max = MAX_BOTS) {
+  if (jobs.filter(isBotJob).length >= max) throw new Error(`At most ${max} bots.`);
+}
 
 function addJobPlan(fields) {
   const job = createJob(fields);
+  // Validate a starter task before creating the folder. Store both records
+  // in one change so a failed schedule never leaves a half-created bot.
+  const first = isBotJob(job) && fields.firstTask;
+  const task = first ? createJob({ name: first.name, schedule: first.schedule, prompt: first.prompt,
+    approvalMode: first.approvalMode, workspace: job.workspace }) : null;
   return {
     change: (jobs) => {
-      if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+      if (jobs.length + (task ? 2 : 1) > MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+      if (job.id === task?.id || jobs.some(item => item.id === job.id || item.id === task?.id)) throw new Error("Could not assign a unique task id. Try again.");
+      if (isBotJob(job)) {
+        checkBotLimit(jobs);
+        if (fields.computer !== undefined) Object.assign(job, withComputer(job, fields.computer));
+        if (task) return [...jobs, job, { ...task, ownerBotId: job.id, workspace: job.workspace }];
+      }
+      if (fields.botId != null) {
+        const owner = jobs.find(item => isBotJob(item) && item.id === fields.botId);
+        if (!owner || !isBotId(owner.id) || job.kind !== undefined) throw new Error("Choose an existing bot for this task.");
+        job.ownerBotId = owner.id;
+        job.workspace = owner.workspace;
+      }
       return [...jobs, job];
     },
     result: () => job,
@@ -403,17 +275,27 @@ export function findJob(id, path = SCHEDULE_PATH) {
   return readJobs(path).find((job) => job.id === id) ?? null;
 }
 
-function removeJobPlan(id) {
+function removeJobPlan(id, check) {
   const found = { job: null };
-  return { change: (jobs) => jobs.filter((job) => (job.id === id ? (found.job = job, false) : true)), result: foundJob(found, id) };
+  // Remove the profile and its tasks atomically. The scheduler then stops
+  // their processes and clears their run records, just as for one task.
+  const change = jobs => {
+    const removed = jobs.find(job => job.id === id);
+    if (!removed) return jobs;
+    check?.(jobs, removed);
+    const tasks = isBotJob(removed) ? jobs.filter(job => job.ownerBotId === id) : [];
+    found.job = tasks.length ? { ...removed, removedTasks: tasks } : removed;
+    return jobs.filter(job => job !== removed && !tasks.includes(job));
+  };
+  return { change, result: foundJob(found, id) };
 }
 
-export function removeJob(id, path = SCHEDULE_PATH) {
-  return writeJobs(removeJobPlan(id), path);
+export function removeJob(id, path = SCHEDULE_PATH, check) {
+  return writeJobs(removeJobPlan(id, check), path);
 }
 
-export async function removeJobAsync(id, path = SCHEDULE_PATH) {
-  return writeJobsAsync(removeJobPlan(id), path);
+export async function removeJobAsync(id, path = SCHEDULE_PATH, check) {
+  return writeJobsAsync(removeJobPlan(id, check), path);
 }
 
 // Whether the job is off because its one-off run is behind it: the scheduler
@@ -475,24 +357,24 @@ function updateJobPlan(id, changes, now) {
 
 // Turns a scheduled task into a bot (src/bots.js): the same job record with
 // kind "bot", so its id, run count, run records and saved runs carry over.
-// Direct jobs run without a model and cannot become bots. maxBots: the bot
-// limit (bots.js owns it).
-export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+// Direct jobs run without a model and cannot become bots.
+export function convertJobToBot(id, { maxBots = MAX_BOTS } = {}, path = SCHEDULE_PATH) {
   return writeJobs(convertJobPlan(id, maxBots), path);
 }
 
-export async function convertJobToBotAsync(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+export async function convertJobToBotAsync(id, { maxBots = MAX_BOTS } = {}, path = SCHEDULE_PATH) {
   return writeJobsAsync(convertJobPlan(id, maxBots), path);
 }
 
 function convertJobPlan(id, maxBots) {
   const found = { job: null };
   const change = (jobs) => {
-    if (jobs.filter(isBotJob).length >= maxBots) throw new Error(`At most ${maxBots} bots.`);
+    checkBotLimit(jobs, maxBots);
     return jobs.map((job) => {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
-      if (job.kind !== undefined) throw new Error("Only a task Wingman carries out with a model can become a bot; this one runs checks directly.");
+      if (job.ownerBotId) throw new Error("This task already belongs to a bot.");
+      if (job.kind !== undefined) throw new Error("Only a task Orion carries out with a model can become a bot; this one runs checks directly.");
       if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
       found.job = { ...job, kind: "bot" };
       return found.job;
@@ -586,23 +468,25 @@ export function describeJob(job) {
   const next = job.enabled && isWaitingForNetwork(job) ? "waiting for the network"
     : job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
   const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
-  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
+  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : job.ownerBotId ? ` (bot ${job.ownerBotId})` : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
 }
 
 // context.approvalMode(): the creating chat's mode (the dispatch context);
 // the task runs in it (jobModeFromChat), never in a freer one.
 export function scheduleTaskTool(args = {}, context = {}) {
   try {
-    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, approvalMode: jobModeFromChat(context.approvalMode?.()) });
+    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, botId: context.state?.botId,
+      approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
-      note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
+      ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}),
+      note: "Orion runs scheduled tasks while open. Check Settings, General for background startup options. Each run saves a report and sends a notification." };
   } catch (error) { return { error: error.message }; }
 }
 
-export function updateScheduledTaskTool(args = {}) {
+export function updateScheduledTaskTool(args = {}, owner = null) {
   try {
     const job = findJob(args.id);
-    if (!job) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
+    if (!job || (owner && job.ownerBotId !== owner)) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
     if (isBotJob(job)) return { error: `${args.id} is a bot; change it with bot_update.` };
     const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt });
     return { action: "task_updated", id: updated.id, name: updated.name, schedule: updated.schedule, next_run_at: updated.enabled ? updated.next_run_at : null, enabled: updated.enabled };
@@ -625,12 +509,12 @@ function listedFieldsOf(job) {
   } catch { return {}; }
 }
 
-export function listScheduledTasksTool() {
+export function listScheduledTasksTool(_args, { state } = {}) {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
-  const jobs = stored.filter((job) => !isBotJob(job)).map((job) => {
+  const jobs = stored.filter(job => !isBotJob(job) && (!state?.botId || job.ownerBotId === state.botId)).map((job) => {
     const { id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, kind } = job;
-    return { id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace,
+    return { id, name, ...(job.ownerBotId ? { bot_id: job.ownerBotId } : {}), ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace,
       ...listedFieldsOf(job) };
   });
   return { count: jobs.length, jobs };
@@ -639,10 +523,13 @@ export function listScheduledTasksTool() {
 // remove: how the job is removed. The tool is registered with the
 // scheduler's removal, which also stops a run in progress (features/bots.js);
 // this module only knows the store.
-export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
+export function cancelScheduledTaskTool(args = {}, remove, owner = null) {
   try {
-    if (isBotJob(findJob(args.id))) return { error: `${args.id} is a bot; delete it with bot_delete.` };
-    const job = remove(args.id);
+    const check = (_, target) => {
+      if (owner && target.ownerBotId !== owner) throw new Error(`No scheduled task with id ${args.id}. Use list_scheduled_tasks.`);
+      if (isBotJob(target)) throw new Error(`${args.id} is a bot; delete it with bot_delete.`);
+    };
+    const job = remove ? remove(args.id, check) : removeJob(args.id, undefined, check);
     return { action: "task_cancelled", id: job.id, name: job.name };
   }
   catch (error) { return { error: error.message }; }
@@ -651,62 +538,27 @@ export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
 // Subagents never add, change or delete scheduled tasks (subagents: false,
 // src/features/index.js).
 export const SCHEDULE_TOOL_DEFINITIONS = [
-  {
-    type: "function",
-    function: {
-      name: "schedule_task",
-      description: "Schedule a task for Wingman to run later on its own, once or repeatedly, such as a weekday morning inbox summary or a price check every few hours. The prompt runs as a new conversation in the current workspace with no one watching, so write it as a complete, self-contained instruction that says what to report. Confirm the schedule with the user first.",
-      parameters: {
-        type: "object",
-        properties: {
-          name: { type: "string", description: "Short name shown in notifications and lists." },
-          schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once." },
-          prompt: { type: "string", description: "Complete instruction for the scheduled run." },
-        },
-        required: ["name", "schedule", "prompt"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "update_scheduled_task",
-      description: "Change a scheduled task in place (id from list_scheduled_tasks): only the fields given. Keeps its history; confirm with the user first.",
-      parameters: {
-        type: "object",
-        properties: {
-          id: { type: "string", description: "Task id." },
-          name: { type: "string" },
-          schedule: { type: "string", description: "As in schedule_task." },
-          prompt: { type: "string", description: "Replaces the whole instruction." },
-        },
-        required: ["id"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_scheduled_tasks",
-      description: "List scheduled tasks with their schedules, next and last runs.",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "cancel_scheduled_task",
-      description: "Delete a scheduled task by id (from list_scheduled_tasks).",
-      parameters: {
-        type: "object",
-        properties: { id: { type: "string", description: "Task id." } },
-        required: ["id"],
-        additionalProperties: false,
-      },
-    },
-  },
+  toolDefinition("schedule_task",
+    "Give the current bot an independent task to run once or repeatedly. Each bot can own several tasks. Confirm the schedule first. The bot runs without anyone watching, so give it complete instructions including what to report.",
+    {
+      name: param.string("Short name shown in notifications and lists."),
+      schedule: param.string("Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once."),
+      prompt: param.string("Complete instruction for the scheduled run."),
+    }, ["name", "schedule", "prompt"]),
+  toolDefinition("update_scheduled_task",
+    "Change a scheduled task in place (id from list_scheduled_tasks): only the fields given. Keeps its history; confirm with the user first.",
+    {
+      id: param.string("Task id."),
+      name: { type: "string" },
+      schedule: param.string("As in schedule_task."),
+      prompt: param.string("Replaces the whole instruction."),
+    }, ["id"]),
+  toolDefinition("list_scheduled_tasks",
+    "List this bot’s scheduled tasks with their schedules, next and last runs. Orion can see all tasks.",
+    {}, null),
+  toolDefinition("cancel_scheduled_task",
+    "Delete a scheduled task by id (from list_scheduled_tasks).",
+    { id: param.string("Task id.") }, ["id"]),
 ];
 
 for (const definition of SCHEDULE_TOOL_DEFINITIONS) {

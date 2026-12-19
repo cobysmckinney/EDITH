@@ -1,5 +1,5 @@
 // Undo for a memory the learning loop saved, offered on its chat notice
-// ("Wingman saved a memory: X"). Only a memory the loop created can be undone:
+// ("Orion saved a memory: X"). Only a memory the loop created can be undone:
 // the list below names those (name and saved time, never their text), and a
 // memory that changed since is left alone.
 import { join } from "node:path";
@@ -75,6 +75,6 @@ function checkUndoable(name, stamp) {
   if (!memory) throw new Error("That memory is already gone.");
   const current = learnedMemoryStamp(memory);
   if (current === null || current !== stamp) {
-    throw new Error("This memory changed after Wingman saved it. Edit or forget it on the Memory page.");
+    throw new Error("This memory changed after Orion saved it. Edit or forget it on the Memory page.");
   }
 }

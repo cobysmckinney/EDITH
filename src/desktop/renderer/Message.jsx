@@ -2,8 +2,8 @@ import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND } from './brand.js';
 import { isReplyRole } from '../../ui-roles.js';
-import { LogoMark } from './Logo.jsx';
-import { CopyButton } from './ui.jsx';
+import { BotAvatar } from './BotAvatar.jsx';
+import { Button, CopyButton } from './ui.jsx';
 
 // A message's own actions (Copy), shown when it is hovered or focused.
 export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {
@@ -11,9 +11,9 @@ export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown
   return <div className="message-actions"><CopyButton text={text} label={label} title={title} /></div>;
 }
 
-export function Author({ label, error = false, children }) {
-  return <div className="message-author">
-    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <LogoMark size={24} />}</span>
+export function Author({ label, error = false, state, children }) {
+  return <div className="message-author wrap-row subtext">
+    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <BotAvatar size={30} state={state} />}</span>
     <span className="author-name">{label}</span>
     {children}
   </div>;
@@ -21,28 +21,28 @@ export function Author({ label, error = false, children }) {
 
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
 // BTW: a side question that could not be shown in the side panel.
-const ROLE_LABELS = { EDITH: BRAND, WINGMAN: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
-  TASK: 'Task', SESSIONS: 'Saved conversations', BTW: 'Side question' };
+const ROLE_LABELS = { ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
+  TASK: 'Task', SESSIONS: 'History', BTW: 'Side question' };
 
 // Where a resumed conversation picks up: a quiet line across the column,
 // with anything the user should know about the resume under it.
 function SessionNote({ text }) {
   const [first = '', ...rest] = String(text).split('\n').filter(line => line.trim());
-  return <div className="session-note" role="note">
-    <p className="session-note-line"><span>{first}</span></p>
+  return <div className="session-note caption" role="note">
+    <p className="session-note-line hstack"><span>{first}</span></p>
     {rest.map((line, index) => <p className="session-note-detail" key={index}>{line}</p>)}
   </div>;
 }
 
-// "Wingman learned a new skill: X" with View and Undo. Plain text only.
+// "Orion learned a new skill: X" with View and Undo. Plain text only.
 function LearnedNotice({ entry, onAction }) {
   const { learned } = entry;
   return <article className="message message-notice message-learned" aria-label="Learning">
     <Author label="Learned" />
     <p className="learned-text">{entry.text}{learned.undone ? ' (undone)' : ''}</p>
     {onAction && <div className="row-actions">
-      <button type="button" className="outline-button small-button" onClick={() => onAction(entry, 'view')}>View</button>
-      {learned.undoable && <button type="button" className="text-button small-button" onClick={() => onAction(entry, 'undo')}>Undo</button>}
+      <Button small onClick={() => onAction(entry, 'view')}>View</Button>
+      {learned.undoable && <Button variant="text" small onClick={() => onAction(entry, 'undo')}>Undo</Button>}
     </div>}
   </article>;
 }
@@ -55,14 +55,14 @@ function ProblemActions({ entry, onRetry, onHelp }) {
   const retry = entry.retry === true && onRetry;
   if (!retry && !onHelp) return null;
   return <div className="row-actions problem-actions">
-    {retry && <button type="button" className="outline-button small-button problem-retry" onClick={() => onRetry(entry)}>Try again</button>}
-    {onHelp && <button type="button" className="text-button small-button problem-help" onClick={() => onHelp('troubleshooting')}>Troubleshooting</button>}
+    {retry && <Button small className="problem-retry" onClick={() => onRetry(entry)}>Try again</Button>}
+    {onHelp && <Button variant="text" small className="problem-help" onClick={() => onHelp('troubleshooting')}>Troubleshooting</Button>}
   </div>;
 }
 
 // A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
-// author: who replies in this chat when it is not Wingman itself (a bot's name).
+// author: who replies in this chat when it is not Orion itself (a bot's name).
 // onRetry, onHelp: a problem's actions (ProblemActions).
 export const Message = memo(function Message({ entry, onLearnedAction, author, onRetry, onHelp }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
@@ -79,7 +79,7 @@ export const Message = memo(function Message({ entry, onLearnedAction, author, o
   // a reply, not like a notice.
   const reply = isReplyRole(entry.role);
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
-    <Author error={error} label={(reply && author) || ROLE_LABELS[entry.role] || entry.role} />
+    <Author error={error} label={reply ? author || BRAND : ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
     {error && <ProblemActions entry={entry} onRetry={onRetry} onHelp={onHelp} />}
     {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}

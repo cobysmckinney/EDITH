@@ -9,7 +9,7 @@
 // release it runs: installRelease's options and result are a contract
 // (INSTALLER_CONTRACT). Add to them; never change what one means.
 //
-// Imports Node.js built-ins and Wingman's own files only: the release has no
+// Imports Node.js built-ins and Orion's own files only: the release has no
 // node_modules yet when this runs (test/installer-update.test.js checks).
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, writeSync } from "node:fs";
 import { removeTreeSync } from "../core/remove-tree.js";
@@ -21,7 +21,7 @@ import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "./curl.js";
 import { renameWithRetry } from "../store-file.js";
-import { envPair } from "../env-names.js";
+import { childEnv } from "../env-names.js";
 import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
 export const INSTALLER_CONTRACT = 1;
@@ -101,7 +101,7 @@ function missingReleaseFile(folder, manifest) {
 // place in one step. Nothing is left behind when anything fails.
 async function installNew(target, channel, common) {
   const { report, platformKey } = common;
-  if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not a Wingman install. Choose another folder.`);
+  if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not an Orion install. Choose another folder.`);
   const latest = await latestForChannel(channel, common);
   const held = releaseNodeHold(latest, common.nodeVersion, { installing: true });
   if (held) throw new Error(held);
@@ -131,13 +131,13 @@ async function installNew(target, channel, common) {
 
 // The installed copy at root brought up to date, as Settings, Updates does
 // it: the newer release staged beside it in versions/<commit> (never over
-// files a running Wingman may use), made the channel's release, and
+// files a running Orion may use), made the channel's release, and
 // releases nothing uses removed. channel: the one asked for, which the copy
 // then follows; null keeps its own.
 async function updateInstalled(root, channel, common) {
   const { report, platformKey, prepareRuntime, pruneRuntimes, keep = [] } = common;
   const unlock = lockStaging(root);
-  if (!unlock) throw new Error("Wingman is downloading an update into this folder right now. Run this again when it has finished.");
+  if (!unlock) throw new Error("Orion is downloading an update into this folder right now. Run this again when it has finished.");
   try {
     const before = readActive(root);
     const followed = channel ?? before.channel;
@@ -189,7 +189,7 @@ async function desktopRuntime(runtimeDirectory = null) {
 //   runtimeDirectory  where a new desktop runtime goes (default: this user's own folder)
 //   keep         commits of releases to keep although no channel names them
 //   retainRollback  keep the outgoing channel's predecessor for one more update
-// Tests also pass nodeVersion (the Node.js Wingman would start on), platformKey, install (npm ci), downloads, prepareRuntime,
+// Tests also pass nodeVersion (the Node.js Orion would start on), platformKey, install (npm ci), downloads, prepareRuntime,
 // pruneRuntimes, resultPath and now.
 // Returns { status: "installed" | "updated" | "up-to-date", directory,
 // channel?, version, commit, from?, dependencies? }.
@@ -200,7 +200,7 @@ export async function installRelease({ directory, installed, channel = null, bas
   const target = resolve(directory);
   const runtime = installed && prepareRuntime === undefined ? await desktopRuntime(runtimeDirectory) : { prepareRuntime, pruneRuntimes };
   const common = { baseUrl: base, publicKeys, download: downloads.download, downloadFile: downloads.downloadFile, retrieve: downloads.retrieve,
-    sourceArchive, report, platformKey, install, node, env: { ...process.env, ...envPair("NODE", node) }, onProgress: progressReporter(report),
+    sourceArchive, report, platformKey, install, node, env: { ...process.env, ...childEnv("NODE", node) }, onProgress: progressReporter(report),
     prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, retainRollback, nodeVersion, ...(now ? { now: now() } : {}) };
   try {
     return installed ? await updateInstalled(target, channel, common) : await installNew(target, channel ?? "stable", common);

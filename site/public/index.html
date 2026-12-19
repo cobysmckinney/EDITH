@@ -4,30 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Wingman · A personal agent that shows its work</title>
-  <meta name="description" content="Wingman researches, handles admin work, uses websites in its own browser and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
+  <title>Orion · One bot or a whole team</title>
+  <meta name="description" content="Work with one main bot or create specialists for research, admin and recurring tasks. Switch between bots, see their progress and review their work in Orion.">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://agent.ascii.computer/">
-  <meta property="og:title" content="Wingman · A personal agent that shows its work">
-  <meta property="og:description" content="Research, admin work and the web, on the model you choose. Every step visible, risky actions approved first.">
+  <meta property="og:title" content="Orion · One bot or a whole team">
+  <meta property="og:description" content="Give each bot a job, a working folder and a schedule. Pick up right where you left off.">
   <meta property="og:image" content="https://agent.ascii.computer/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Orion’s silver orbit logo with the words One bot or a whole team">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.png" type="image/png" sizes="96x96">
   <link rel="stylesheet" href="styles.css">
   <script src="site.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top" id="top">
-    <a class="brand" href="#top" aria-label="Wingman, top of the page">
-      <img class="mark" src="favicon.svg" width="28" height="28" alt="">
-      <span class="wordmark">Wingman</span>
+    <a class="brand" href="#top" aria-label="Orion, top of the page">
+      <img class="mark" src="favicon.png" width="28" height="28" alt="">
+      <span class="wordmark">Orion</span>
     </a>
     <nav aria-label="Sections">
       <a href="#demo">Demo</a>
-      <a href="#features">What it does</a>
+      <a href="#features">Features</a>
       <a href="#trust">Security</a>
       <a href="#install">Install</a>
     </nav>
@@ -35,11 +38,11 @@
 
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <h1 id="hero-title">A personal agent that shows its work.</h1>
+      <h1 id="hero-title">One bot or a whole team.</h1>
       <div class="hero-row">
         <div>
-          <p class="claim">A personal agent for your desktop. It researches, sorts out files and admin, uses websites in its own browser and keeps a schedule, on the model you choose.</p>
-          <p class="lead">You see each step as it happens, risky actions wait for your OK, and it remembers how you like things done. <a href="#demo">Try it in this page</a>, no install needed.</p>
+          <p class="claim">Start with Orion, your main bot. Give it a job or create specialists for research, invoices and daily briefings.</p>
+          <p class="lead">Each bot has its own messages and schedule. Switch bots while they work, then pick up where you left off. <a href="#demo">Try the demo</a></p>
         </div>
         <div class="install glow" data-install>
           <div class="install-bar">
@@ -49,32 +52,32 @@
               <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
             </div>
             <span class="detected" data-detected hidden>this computer</span>
-            <button type="button" class="copy" data-copy aria-label="Copy the install command"><span>Copy</span></button>
+            <button type="button" class="copy" data-copy aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
           </div>
           <div class="command" role="tabpanel">
             <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
             <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
           </div>
-          <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span> <a href="#install">What the installer does</a></p>
+          <p class="command-note"><span data-note>Run in PowerShell. Windows asks for administrator access once to install Orion in Program Files.</span> <a href="#install">What the installer does</a></p>
         </div>
       </div>
     </section>
 
     <section class="demo" id="demo" aria-labelledby="demo-title">
       <header class="chapter">
-        <h2 id="demo-title">Demo</h2>
-        <p>This is the real app, running in your browser. Not a video: Wingman&rsquo;s own interface, replaying runs recorded from the desktop app. Pick a task, approve or deny when it asks, open the steps, or type your own request.</p>
+        <h2 id="demo-title">Try Orion</h2>
+        <p>Choose a task to replay it in the real interface. Open a step to see what the bot did, or try approving and declining a request.</p>
       </header>
       <div class="window glow">
         <div class="tasks" role="group" aria-label="Run a demo task">
           <button type="button" data-scenario="research"><strong>Research</strong><span>Compare three CRM vendors</span></button>
-          <button type="button" data-scenario="invoices"><strong>Admin work</strong><span>Rename and total the invoices</span></button>
+          <button type="button" data-scenario="invoices"><strong>Invoices</strong><span>Rename and total the invoices</span></button>
           <button type="button" data-scenario="cleanup"><strong>Approvals</strong><span>Delete old build folders</span></button>
           <button type="button" data-scenario="schedule"><strong>Scheduling</strong><span>A weekday inbox digest</span></button>
           <button type="button" data-scenario="remember"><strong>Memory</strong><span>Remember a preference</span></button>
         </div>
         <div class="frame" data-frame>
-          <iframe src="demo/" title="Wingman live demo" loading="lazy" data-demo></iframe>
+          <iframe src="demo/" title="Orion live demo" loading="lazy" data-demo></iframe>
           <noscript><p class="noscript">The live demo needs JavaScript.</p></noscript>
         </div>
       </div>
@@ -86,10 +89,10 @@
         <h2 id="flow-title">How a task runs</h2>
       </header>
       <ol class="steps">
-        <li><span class="num" aria-hidden="true">01</span><h3>You ask</h3><p>In your own words, with files attached if you like.</p></li>
-        <li><span class="num" aria-hidden="true">02</span><h3>It plans</h3><p>Multi-step work gets a checklist you can watch fill in, and correct mid-run.</p></li>
-        <li><span class="num" aria-hidden="true">03</span><h3>It acts</h3><p>Step by step, in the open, pausing for anything that needs your approval.</p></li>
-        <li><span class="num" aria-hidden="true">04</span><h3>It reports</h3><p>Verified when it could check the result; when it couldn&rsquo;t, it says so.</p></li>
+        <li><span class="num" aria-hidden="true">01</span><h3>Pick a bot</h3><p>Use Orion for anything, or give a specialist a name, a face and instructions.</p></li>
+        <li><span class="num" aria-hidden="true">02</span><h3>Give it a task</h3><p>Ask in your own words. Attach files, run a task now or set a schedule.</p></li>
+        <li><span class="num" aria-hidden="true">03</span><h3>Follow along</h3><p>Watch the steps or switch bots. A badge tells you when a bot needs you.</p></li>
+        <li><span class="num" aria-hidden="true">04</span><h3>Review the result</h3><p>Find the report with the bot that did the work. Ask a follow-up right there.</p></li>
       </ol>
     </section>
 
@@ -99,36 +102,36 @@
       </header>
       <ul class="cells four">
         <li>
-          <h3>Shows its work</h3>
-          <p>Every tool call appears as it runs, with its status, timing and live command output. When the reply is done, the work folds into one line you can reopen.</p>
+          <h3>Live progress</h3>
+          <p>See what each bot is doing. When it finishes, the steps fold into one line you can reopen.</p>
         </li>
         <li>
-          <h3>Asks before it acts</h3>
-          <p>Deletes, installs and other risky commands stop for your approval, with the reason spelled out. Choose Asks first, Works on its own or Plans first per chat, and save rules you trust.</p>
+          <h3>Approvals</h3>
+          <p>Choose Asks first, Works on its own or Plans first. When Orion asks for approval, review what will change before you decide.</p>
         </li>
         <li>
-          <h3>Remembers you</h3>
-          <p>Preferences, people and where things live are kept as plain memories you can read, edit or forget, and used the next time they matter.</p>
+          <h3>Memory</h3>
+          <p>Tell Orion how you like a report formatted or where to find a file. Review, edit or remove saved memories at any time.</p>
         </li>
         <li>
-          <h3>Works while you&rsquo;re away</h3>
-          <p>Schedule briefings and checks in plain words, or build task bots that learn a portal once and run it on demand. Reports wait for you when you come back.</p>
+          <h3>Schedules by bot</h3>
+          <p>Give one bot a weekday inbox check and a Friday summary. Pause either task, change its timing or run it now.</p>
         </li>
         <li>
-          <h3>Its own browser</h3>
-          <p>Web work happens in Wingman&rsquo;s own browser, beside the chat: watch each step, take over for a sign-in, and keep your sign-ins on your computer. It never clicks or types in your other apps.</p>
+          <h3>Local workspaces</h3>
+          <p>Give a bot its own folder and browser profile or share them. Take over the browser to sign in. All bots run under your computer account.</p>
         </li>
         <li>
-          <h3>Any model you like</h3>
-          <p>Any OpenAI-compatible endpoint, hosted or on your own server, or sign in with Codex or Claude Code. Pick a model per chat and balance across providers.</p>
+          <h3>Your choice of model</h3>
+          <p>Connect an OpenAI-compatible endpoint, including one on your own server, or use your Codex or Claude Code sign-in.</p>
         </li>
         <li>
-          <h3>Skills that improve</h3>
-          <p>Reusable workflows for the jobs you repeat. After a task, Wingman can refine a skill from what worked, and every change can be undone.</p>
+          <h3>Reusable skills</h3>
+          <p>Teach Orion a workflow from a document, a folder or an example. Review saved skills and undo changes.</p>
         </li>
         <li>
-          <h3>Several things at once</h3>
-          <p>Run chats side by side and let Wingman hand research to focused subagents. Close the window and running tasks finish in the background.</p>
+          <h3>Background work</h3>
+          <p>Keep working with another bot while a report runs. You can close the window and come back for the result.</p>
         </li>
       </ul>
     </section>
@@ -136,13 +139,13 @@
     <section class="trust" id="trust" aria-labelledby="trust-title">
       <header class="chapter">
         <h2 id="trust-title">Security</h2>
-        <p>Everything Wingman knows about you is a file on your own computer, and nothing is installed that has not been checked.</p>
+        <p>Orion stores your work on this computer. Your selected model provider receives the context needed to answer your request.</p>
       </header>
       <div class="trust-row">
         <figure class="home">
-          <figcaption><code>~/.wingman</code></figcaption>
+          <figcaption><code>~/.orion</code></figcaption>
           <dl>
-            <dt>sessions/</dt><dd>your conversations</dd>
+            <dt>sessions/</dt><dd>your messages</dd>
             <dt>memory/</dt><dd>what it remembers about you</dd>
             <dt>skills/</dt><dd>workflows it can reuse</dd>
             <dt>schedule.json</dt><dd>what runs, and when</dd>
@@ -151,20 +154,20 @@
         </figure>
         <ul class="cells two">
           <li>
-            <h3>Your data stays home</h3>
-            <p>Conversations, memories, schedules and settings live in <code>~/.wingman</code> on your machine. API keys stay in the app&rsquo;s main process; the interface never sees them.</p>
+            <h3>Local storage</h3>
+            <p>New installations keep your messages, memories, schedules and settings in <code>~/.orion</code>. Existing installations keep their data. The interface never receives stored API keys.</p>
           </li>
           <li>
             <h3>Signed, verified updates</h3>
-            <p>Every release manifest is signed with Wingman&rsquo;s Ed25519 release key and every file is checked against its SHA-256 before it is used, by the installer and by the app.</p>
+            <p>Orion verifies the Ed25519 signature on the release manifest and checks every downloaded file against its SHA-256 hash.</p>
           </li>
           <li>
-            <h3>Updates that can&rsquo;t break a running task</h3>
-            <p>New versions install side by side and start on the next launch. Choose the stable or beta channel; switching back needs no download.</p>
+            <h3>Updates between launches</h3>
+            <p>New versions install side by side and start on the next launch. Choose a stable or beta release in Settings.</p>
           </li>
           <li>
             <h3>Diagnostics without your content</h3>
-            <p>Debug packs and logs record what happened, never what was said: no conversations, page content, tool arguments, cookies or credentials.</p>
+            <p>Logs and debug packs exclude messages, page content, tool arguments, cookies and credentials.</p>
           </li>
         </ul>
       </div>
@@ -173,7 +176,7 @@
     <section class="get" id="install" aria-labelledby="install-title">
       <header class="chapter">
         <h2 id="install-title">Install</h2>
-        <p>One line, and it is checked before it runs.</p>
+        <p>Choose your operating system and copy the command.</p>
       </header>
       <div class="install large" data-install>
         <div class="install-bar">
@@ -183,34 +186,34 @@
             <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
           </div>
           <span class="detected" data-detected hidden>this computer</span>
-          <button type="button" class="copy" data-copy aria-label="Copy the install command"><span>Copy</span></button>
+          <button type="button" class="copy" data-copy aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
         </div>
         <div class="command" role="tabpanel">
           <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
           <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
         </div>
-        <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span></p>
+        <p class="command-note"><span data-note>Run in PowerShell. Windows asks for administrator access once to install Orion in Program Files.</span></p>
       </div>
       <div class="cells two details">
         <div>
           <h3>What the installer does</h3>
           <ol>
-            <li data-os-only="macos linux" hidden>Finds Node.js 24 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
-            <li data-os-only="windows">Needs no Node.js: Wingman runs on the Node.js inside its own signed desktop runtime.</li>
-            <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
-            <li data-os-only="windows">Downloads and verifies the desktop runtime and puts it and Wingman under Program Files (Windows asks for an administrator once, for that step only), then test-starts it and adds Wingman to your Start Menu and Desktop.</li>
-            <li data-os-only="macos linux" hidden>Adds a <code>wingman</code> command to <code>~/.local/bin</code>, with <code>edith</code>, its name before, beside it.</li>
+            <li data-os-only="macos linux" hidden>Checks for Node.js 24 or newer and tells you how to install it if needed.</li>
+            <li data-os-only="windows">Uses the Node.js included in Orion&rsquo;s signed desktop runtime.</li>
+            <li>Checks the release signature and each file&rsquo;s SHA-256 hash. Setup stops on any mismatch.</li>
+            <li data-os-only="windows">Verifies the runtime, installs Orion in Program Files, checks that it starts and adds shortcuts to your Start Menu and Desktop.</li>
+            <li data-os-only="macos linux" hidden>Adds a <code>orion</code> command to <code>~/.local/bin</code> and keeps earlier commands available.</li>
           </ol>
-          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>WINGMAN_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:WINGMAN_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
+          <p class="fine">Inspect <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a> before running setup. Set <code>ORION_CHANNEL=beta</code> for the beta channel.<span data-os-only="windows"> For a per-user install, set <code>$env:ORION_PER_USER = '1'</code> first.</span></p>
         </div>
         <div>
           <h3>Platforms</h3>
           <dl class="platforms">
             <dt>Windows 10 and 11, x64</dt><dd>The full desktop app, with Start Menu and Desktop shortcuts.</dd>
-            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>WINGMAN_ELECTRON_PATH</code>).</dd>
+            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>ORION_ELECTRON_PATH</code>).</dd>
             <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
           </dl>
-          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>wingman uninstall</code> (<code>edith uninstall</code> on a copy installed before Wingman 27.1; on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.wingman</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
+          <p class="fine">Check for updates in Settings or run the install command again. Run <code>orion uninstall</code> to review what Orion will remove. Your data stays unless you include <code>--data</code>.</p>
         </div>
       </div>
     </section>
@@ -218,7 +221,7 @@
 
   <footer class="footer">
     <div class="footer-row">
-      <p class="brand"><img class="mark" src="favicon.svg" width="20" height="20" alt=""><span class="wordmark">Wingman</span></p>
+      <p class="brand"><img class="mark" src="favicon.png" width="20" height="20" alt=""><span class="wordmark">Orion</span></p>
       <nav aria-label="Footer">
         <a href="#top">Top</a>
         <a href="#demo">Demo</a>

@@ -1,4 +1,4 @@
-// Feature module: persistent task bots (src/bots.js). Tools to create, run,
+// Feature module: persistent bots (src/bots.js). Tools to create, run,
 // teach and change bots from a conversation, and the bot_notebook tool each
 // bot run uses to record what it learned. A BOTS context block lists the
 // user's bots so "tell my inbox bot to ..." finds the right one.
@@ -12,58 +12,66 @@
 // the conversation so the bot's chat can reopen it. What is said there is
 // queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook, writeRunNotebook,
+  listBots, tasksOf, botRemovalCheck, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook, writeRunNotebook,
   recentRuns, getActiveBotRun, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
-import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
+import { readJobs, SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
   "\"every 30m\"/\"every 2h\"/\"every 1d\", \"at 2026-09-26 09:00\" for once, or \"manual\" to run only when asked.";
 
-const definition = (name, description, properties = {}, required = [], extra = {}) => ({
-  type: "function", ...extra,
-  function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } },
-});
+const ID = { id: param.string("Bot id (from bot_list or the BOTS section).") };
 
-const ID = { id: { type: "string", description: "Bot id (from bot_list or the BOTS section)." } };
+// Approval and execution receive the same call's argument object. Keep
+// the review there only, out of history and out of the model's control.
+const deletionReviews = new WeakMap();
 
 const definitions = [
   definition("bot_create",
-    "Create a persistent bot for one recurring task, e.g. triaging the inbox each weekday morning or checking a supplier's " +
-    "portal for new orders. The bot runs unattended on its schedule (or when asked), keeps a notebook of what it learns, " +
-    "and gets better at the task each run. Agree the mission and schedule with the user first.",
+    "Create a specialist with its own instructions, notebook and scheduled tasks. Agree its role with the user. " +
+    "Omit schedule unless the user wants the whole mission to run automatically.",
     {
-      name: { type: "string", description: "Short name, e.g. \"Inbox triage\"." },
-      mission: { type: "string", description: "The complete, self-contained task: what to do, where, what to skip, and what to report. Nobody watches a run." },
-      schedule: { type: "string", description: SCHEDULE_HELP },
+      name: param.string("Short name, e.g. \"Inbox triage\"."),
+      mission: param.string("The bot’s role, standing instructions, preferences and limits."),
+      schedule: param.string(SCHEDULE_HELP),
     }, ["name", "mission"]),
-  definition("bot_list", "List the user's bots: id, name, schedule, status, runs and notebook size."),
-  definition("bot_get", "Read one bot in full: its mission, notebook and recent runs with their reports.", ID, ["id"]),
+  definition("bot_list", "List bots with their mission schedule, task count, browser profile, status and notebook size."),
+  definition("bot_get", "Read a bot’s instructions, notebook, scheduled tasks and recent reports.", ID, ["id"]),
   definition("bot_update",
-    "Change a bot's name, mission or schedule, or pause/resume it. Use bot_notebook for what it has learned.",
+    "Change a bot’s name, mission or mission schedule. Pausing the mission leaves its other scheduled tasks alone.",
     {
       ...ID,
       name: { type: "string" },
-      mission: { type: "string", description: "Replaces the whole mission." },
-      schedule: { type: "string", description: SCHEDULE_HELP },
-      enabled: { type: "boolean", description: "false pauses the bot; true resumes it." },
+      mission: param.string("Replaces the whole mission."),
+      schedule: param.string(SCHEDULE_HELP),
+      enabled: param.boolean("Pause (false) or resume (true) the mission schedule only."),
     }, ["id"]),
-  definition("bot_run", "Run a bot now, unattended, in the background. Its report arrives as a notification and in the chat with that bot.", ID, ["id"]),
+  definition("bot_run", "Run a bot’s mission unattended now. Its report goes to the bot and sends a notification.", ID, ["id"]),
   definition("bot_notebook",
     "Replace a bot's notebook: the knowledge its future runs start from (locations, working steps, pitfalls, the user's " +
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
-    { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
-    // The notebook is Wingman's own validated record of the bot's lessons, not a
+    { ...ID, notebook: param.string("The complete notebook, as short Markdown headings and bullets.") },
+    // The notebook is Orion's own validated record of the bot's lessons, not a
     // task effect: writing it must not leave a bot run Partial. A bot run
     // saves its own notebook without asking; anywhere else the notebook is
     // the steps a bot will follow unattended, so a write follows the chat's
     // approval mode (#993). Unattended runs other than the bot's own are
     // refused (assessUnattended).
     ["id", "notebook"], { approval: (args) => (isBotId(args?.id) && getActiveBotRun() === args.id ? "never" : undefined), evidence: false }),
-  definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
+  definition("bot_delete", "Delete a bot, its scheduled tasks, notebook and run records. Saved conversations move to History. Confirm first.", ID, ["id"], {
+    approval: "always",
+    approvalDetail: args => {
+      const bot = requireBot(args.id);
+      const check = botRemovalCheck(bot);
+      const count = check();
+      deletionReviews.set(args, check);
+      return { approval_text: `Delete ${bot.name} and its ${count} scheduled ${count === 1 ? "task" : "tasks"}? Its notebook and run records will also be removed. Saved messages stay in History.` };
+    },
+  }),
 ];
 // The approval of a new bot shows the mode its runs will work in.
 definitions[0].approvalDetail = (args = {}, context) => newJobApproval({ name: args.name, schedule: args.schedule, instruction: args.mission }, context);
@@ -87,11 +95,12 @@ const MANAGING_TOOLS = ["bot_create", "bot_update", "bot_run", "bot_delete", "bo
 // Unattended runs do not change schedules either.
 const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "schedule_task", "update_scheduled_task", "cancel_scheduled_task"];
 
-function botSummary(bot) {
+function botSummary(bot, tasks = tasksOf(bot.id)) {
   const notebook = readNotebook(bot.id);
   return {
     id: bot.id, name: bot.name, schedule: bot.schedule ?? "manual", enabled: bot.enabled,
     next_run_at: bot.next_run_at, last_run_at: bot.last_run_at, last_status: bot.last_status, runs: bot.runs ?? 0,
+    task_count: tasks.length + Number(Boolean(bot.schedule)), browser_profile: bot.computer?.ownBrowser ? "separate" : "shared",
     notebook_chars: notebook.length,
   };
 }
@@ -112,7 +121,7 @@ function requireBot(id) {
 // A run's save refused because the notebook changed while it worked.
 const notebookConflict = (id, current) => ({
   action: "notebook_not_saved", id, not_executed: true,
-  error: "Not saved: the notebook changed while this run was working (saved from the bot's chat or the Bots page). " +
+  error: "Not saved: the notebook changed during this run. " +
     "Merge what you learned into current_notebook, keeping what was changed there, and call bot_notebook again with the result.",
   current_notebook: current || "(empty)",
 });
@@ -121,18 +130,23 @@ const handlers = {
   // The bot works in the mode of the chat that created it (jobModeFromChat):
   // the model has no say in it, and only the Bots page changes it.
   bot_create: guarded((args, context) => {
-    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, approvalMode: jobModeFromChat(context.approvalMode?.()) });
+    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule,
+      computer: { ownFolder: true, ownBrowser: true }, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "bot_created", ...botSummary(bot),
-      note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
+      note: "Open the new bot to teach it. It has its own folder and browser. For sites that require sign-in, ask the user to sign in from that bot’s Browser before scheduling work. Website tasks need the desktop app running." };
   }),
   bot_list: guarded(() => {
-    const bots = listBots().map(botSummary);
+    const jobs = readJobs();
+    const bots = listBots(jobs).map(bot => botSummary(bot, tasksOf(bot.id, jobs)));
     return { count: bots.length, bots };
   }),
   bot_get: guarded((args) => {
     const bot = requireBot(args.id);
-    return { ...botSummary(bot), mission: bot.prompt, workspace: bot.workspace, notebook: readNotebook(bot.id) || "(empty)",
-      recent_runs: recentRuns(bot.id, 5).map(({ started, outcome, report }) => ({ started, outcome, report: report.slice(0, 600) })) };
+    const tasks = tasksOf(bot.id);
+    return { ...botSummary(bot, tasks), mission: bot.prompt, workspace: bot.workspace, notebook: readNotebook(bot.id) || "(empty)",
+      tasks: tasks.map(({ id, name, schedule, enabled, next_run_at }) => ({ id, name, schedule, enabled, next_run_at })),
+      recent_runs: recentRuns(bot.id, 5).map(({ started, outcome, report, taskName }) => ({ started, outcome,
+        ...(taskName ? { task: taskName } : {}), report: report.slice(0, 600) })) };
   }),
   bot_update: guarded((args) => {
     requireBot(args.id);
@@ -143,7 +157,7 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while Wingman is open, or while it is closed when \"Run when Wingman is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
+      note: "Starts within a minute while Orion is open, or while it is closed when \"Run when Orion is closed\" is on. You’ll get a notification and a report from this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);
@@ -154,26 +168,38 @@ const handlers = {
     return { action: result.changed ? "notebook_saved" : "notebook_unchanged", id: args.id, chars: result.chars };
   }),
   bot_delete: guarded((args) => {
-    requireBot(args.id);
-    const bot = deleteBot(args.id);
+    const check = deletionReviews.get(args);
+    if (!check) return { error: "Review the bot and its tasks before deleting.", not_executed: true };
+    deletionReviews.delete(args);
+    const bot = deleteBot(args.id, check);
     return { action: "bot_deleted", id: bot.id, name: bot.name };
   }),
 };
 
+// A specialist manages its own schedule. Orion can manage every task.
+handlers.schedule_task = scheduleTaskTool;
+handlers.update_scheduled_task = (args, context) => updateScheduledTaskTool(args, context.state?.botId);
+handlers.cancel_scheduled_task = (args, context) => cancelScheduledTaskTool(args, removeScheduledJob, context.state?.botId);
+
 // Defense in depth: the dispatcher already assessed the call.
-for (const name of MANAGING_TOOLS) {
+for (const name of UNATTENDED_REFUSED) {
   const handler = handlers[name];
   handlers[name] = (args = {}, context = {}) => assessUnattended(name, args, { headless: context.headless?.() === true })?.blocked ?? handler(args, context);
 }
 
 function botsContext() {
-  let bots;
-  try { bots = listBots(); } catch { return { title: "Bots", text: "" }; }
+  let jobs;
+  try { jobs = readJobs(); } catch { return { title: "Bots", text: "" }; }
+  const bots = listBots(jobs);
   if (!bots.length) return { title: "Bots", text: "" };
   // No run counts here: this block sits in the cached request prefix, which
   // would change for every open chat each time any bot ran (bot_get has them).
-  const lines = bots.map((bot) => `- ${bot.id} ${bot.name} (${bot.schedule ?? "manual"}${bot.enabled ? "" : ", paused"})`);
-  return { title: "Bots", text: `The user's task bots (details: bot_get; load_tools bots):\n${lines.join("\n")}\n` };
+  const lines = bots.map(bot => {
+    const count = tasksOf(bot.id, jobs).length;
+    const extra = count ? ` + ${count} separate ${count === 1 ? "task" : "tasks"}` : "";
+    return `- ${bot.id} ${bot.name} (${bot.schedule ?? "manual"}${bot.enabled ? "" : ", paused"})${extra}`;
+  });
+  return { title: "Bots", text: `The user's bots (details: bot_get; load_tools bots):\n${lines.join("\n")}\n` };
 }
 
 // --- A bot's chat -----------------------------------------------------------
@@ -226,7 +252,7 @@ export default {
   createState: () => ({ botId: null, reviewer: createChatReviewer() }),
   disposeState: (state) => state?.reviewer?.close(),
   onRequestFinished: (event, { state }) => chatTurnFinished(event, state),
-  actions: { bindBotChat },
+  actions: { bindBotChat, currentBotId: state => state?.botId },
   turnNotes: botChatNotes,
   // A bot's chat talks about and changes its bot: its tools stay loaded.
   requiredGroups: (state) => (chatBot(state) ? ["bots"] : []),
@@ -244,20 +270,15 @@ export default {
   },
   group: {
     id: "bots",
-    title: "Task bots and scheduled tasks",
-    summary: "Load to create, run, teach or change persistent bots (named tasks Wingman repeats on a schedule or on demand, " +
-      "learning in a notebook each run), or to schedule, list or cancel a one-off or repeating task.",
+    title: "Bots and scheduled tasks",
+    summary: "Create, teach and manage bots. Schedule, list, edit or cancel one-time and repeating tasks for the current bot.",
   },
   // One-off scheduled tasks share the bots' schedule store and tool group.
   definitions: [...definitions, ...SCHEDULE_TOOL_DEFINITIONS],
   readOnly: ["bot_list", "bot_get", "list_scheduled_tasks"],
-  handlers: { ...handlers, schedule_task: scheduleTaskTool, list_scheduled_tasks: listScheduledTasksTool,
-    // Cancelling a task also stops its run in progress.
-    cancel_scheduled_task: (args) => cancelScheduledTaskTool(args, removeScheduledJob),
-    update_scheduled_task: (args, context = {}) => (assessUnattended("update_scheduled_task", args, { headless: context.headless?.() === true })?.blocked ?? updateScheduledTaskTool(args)) },
+  handlers: { ...handlers, list_scheduled_tasks: listScheduledTasksTool },
   assess: Object.fromEntries(UNATTENDED_REFUSED.map((name) => [name, (args, options) => assessUnattended(name, args, options)])),
   context: botsContext,
-  guidance: "Bots: when the user wants a task done repeatedly or kept up over time, offer a bot (bot_create) instead of a " +
-    "one-off schedule (schedule_task); confirm the mission and schedule with the user first. When the user corrects how a bot works or teaches it in chat, " +
-    "record the lesson with bot_notebook (bot_get first, then send the full updated notebook).",
+  guidance: "Schedule work for the current bot with schedule_task after confirming the timing and instructions. " +
+    "Use bot_create when the user wants a separate specialist. Save lessons with bot_notebook (bot_get first, then send the full updated notebook).",
 };

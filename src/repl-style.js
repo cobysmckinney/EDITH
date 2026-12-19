@@ -48,7 +48,7 @@ export function describeTool(tool) {
 
 export function welcomeLines({ model, workspace, toolMode, skillCount }, width = 80) {
   return [
-    "W I N G M A N",
+    "O R I O N",
     "",
     compactLine(`${model || "Choose a model in /settings"} · ${toolMode} tools`, width),
     compactLine(workspace, width),

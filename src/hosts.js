@@ -7,7 +7,7 @@ import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
-import { defineStore } from "./core/store.js";
+import { defineStore, jsonObjectParser } from "./core/store.js";
 import { isRecord } from "./is-record.js";
 
 export const HOSTS_PATH = join(CONFIG_DIR, "hosts.json");
@@ -82,7 +82,7 @@ export function normalizeHost(input = {}) {
   if (useSsl && transport !== "winrm") fail("use_ssl applies to WinRM hosts only.");
   const auth = input.auth ?? (transport === "ssh" ? "key" : "default");
   if (!AUTH_MODES.includes(auth)) fail(`auth must be one of ${AUTH_MODES.join(", ")}.`);
-  if (transport === "ssh" && auth !== "key") fail('SSH hosts use key authentication (auth: "key"); Wingman never stores SSH passwords.');
+  if (transport === "ssh" && auth !== "key") fail('SSH hosts use key authentication (auth: "key"); Orion never stores SSH passwords.');
   if (transport === "winrm" && auth === "key") fail('WinRM hosts use auth "default" (current Windows identity) or "credential".');
   let credentialRef;
   if (input.credential_ref !== undefined && input.credential_ref !== null && input.credential_ref !== "") {
@@ -142,7 +142,7 @@ function readEntries(path) {
   return entriesOf(inventoryStore(path).read());
 }
 
-// Changes the entries under the file's lock, so two Wingman processes cannot
+// Changes the entries under the file's lock, so two Orion processes cannot
 // undo each other's change; the file's other fields are kept. change(entries)
 // returns the new entries.
 function changeEntries(path, change) {
@@ -283,11 +283,7 @@ export function factsPath(name, root = HOST_FACTS_DIR) {
 }
 
 // A host's facts.json: observations and the user's notes about the host.
-function parseFacts(text) {
-  const data = JSON.parse(text);
-  if (!isRecord(data)) throw new Error("Not a host record.");
-  return data;
-}
+const parseFacts = jsonObjectParser("Not a host record.");
 
 const factsStore = (name, root) => defineStore({ name: "host-facts", path: factsPath(name, root), parse: parseFacts, empty: () => null });
 const factsRecord = (name, data) => (data ? { host: name, facts: {}, notes: [], history: [], ...data } : null);

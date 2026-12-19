@@ -1,30 +1,26 @@
 // The desktop's chat conveniences: the command menu and message recall
 // (#211), keyboard shortcuts and text size (#208), copying replies and the
 // right-click menu (#214), the files a reply wrote (#215) and Help (#219).
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-chat-ux-"));
 const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { root: fixture, workspace } = fixtureHome("chat-ux", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
+} });
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { COMMANDS, COMMAND_DETAILS, DESKTOP_COMMAND_DETAILS, HELP_TEXT } = await import("../src/agent/command-catalog.js");
 const { commandSuggestions, busyInputAction, sentMessages, recallStep } = await import("../src/desktop/renderer/composer-input.js");
-const { SHORTCUTS, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
+const { SHORTCUTS, browserShortcut, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
 const { nextZoomLevel, normalZoomLevel, scaleBounds, createZoomStore, zoomPercent, MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL } = await import("../src/desktop/zoom.js");
 const { contextMenuTemplate } = await import("../src/desktop/context-menu.js");
 const { filesFromResult, createFileRecord } = await import("../src/desktop/turn-files.js");
@@ -37,13 +33,6 @@ const { shortcutsTopic, withShortcutsTopic, HELP_CARDS, helpHome, topicGroups } 
 const { FOLDERS } = await import("../src/desktop/data.js");
 const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
-
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 const ctrl = (k, mods = {}) => key(k, { ctrlKey: true, ...mods });
 const names = (list) => list.map((item) => item.command);
@@ -52,7 +41,8 @@ const names = (list) => list.map((item) => item.command);
 
 test("the desktop command list has every command, everyday ones first, terminal-only ones marked", () => {
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).sort(), names(COMMAND_DETAILS).sort(), "nothing is lost");
-  assert.equal(DESKTOP_COMMAND_DETAILS[0].command, "/new");
+  assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(0, 4), ["/task", "/task new", "/continue", "/schedule"]);
+  assert.deepEqual(names(commandSuggestions("/task", DESKTOP_COMMAND_DETAILS, false)).slice(0, 2), ["/task", "/task new"]);
   const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
   for (const command of ["/update", "/attach", "/exit"]) assert(marked.includes(command), command);
   // Subcommands follow their command.
@@ -131,11 +121,23 @@ test("every shortcut needs Ctrl (Cmd on a Mac); single keys, Alt and IME composi
   for (const shortcut of SHORTCUTS) assert.doesNotMatch(`${shortcut.id} ${shortcut.label}`, /approve|deny|allow|answer/i);
 });
 
+test("the browser and its toolbar agree on command keys, including their shifted forms", () => {
+  for (const [key, normal, shifted = normal] of [
+    ["t", "new-tab", "reopen"], ["p", null, "take-over"], ["h", "library", null], ["l", "address"],
+    ["f", "find", null], ["d", "bookmark", null], ["pagedown", "next-tab"], ["pageup", "previous-tab"],
+    ["=", "zoom-in"], ["+", "zoom-in"], ["-", "zoom-out"], ["_", "zoom-out"], ["0", "zoom-reset"],
+    ["tab", null], ["1", null], ["k", null], ["constructor", null],
+  ]) {
+    assert.equal(browserShortcut(key), normal, key);
+    assert.equal(browserShortcut(key, true), shifted, "shift+" + key);
+  }
+});
+
 test("each key press maps to its own shortcut", () => {
   const cases = [
     [ctrl("n"), "new-chat"], [ctrl("N", { shiftKey: true }), null], [ctrl("Tab"), "next-chat"], [ctrl("Tab", { shiftKey: true }), "previous-chat"],
     [ctrl("j"), "focus-composer"], [ctrl("."), "stop"], [ctrl("b"), "toggle-sidebar"], [ctrl("B", { shiftKey: true }), "toggle-browser"],
-    [ctrl("k"), "history"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
+    [ctrl("k"), "history"], [ctrl("K", { shiftKey: true }), "find-bot"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
     [ctrl("-"), "zoom-out"], [ctrl("0"), "zoom-reset"], [ctrl("l"), null], [ctrl("w"), "close-tab"], [ctrl("W", { shiftKey: true }), null], [ctrl("r"), null], [ctrl("c"), null], [ctrl("v"), null],
   ];
   for (const [event, id] of cases) assert.equal(shortcutFor(event)?.id ?? null, id, JSON.stringify(event));
@@ -151,11 +153,11 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.equal(shortcutKeys("new-chat"), "Ctrl+N");
   assert.equal(shortcutKeys("new-chat", { mac: true }), "Cmd+N");
   assert.equal(shortcutKeys("next-chat", { mac: true }), "Ctrl+Tab");
-  assert.equal(withShortcut("New chat", "new-chat"), "New chat (Ctrl+N)");
+  assert.equal(withShortcut("New bot", "new-chat"), "New bot (Ctrl+N)");
   assert.equal(withShortcut("Plain", "no-such-shortcut"), "Plain");
   const topic = shortcutsTopic();
   for (const shortcut of SHORTCUTS) assert(topic.markdown.includes(`| ${shortcut.keys} | ${shortcut.label} |`), shortcut.id);
-  assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New chat |"));
+  assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New bot |"));
   // While dictating only text size acts: leaving the chat page ends the
   // recording and throws it away, and the list of shortcuts is a Help page (#665).
   assert.equal(allowedWhileDictating("zoom-in"), true);
@@ -165,12 +167,12 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
-test("the chat shortcuts walk the sidebar, and Ctrl+W closes a place or the panel (#754)", () => {
+test("the bot shortcuts follow the roster, and Ctrl+W closes a place or the panel (#754)", () => {
   const label = id => SHORTCUTS.find((shortcut) => shortcut.id === id).label;
-  assert.equal(label("next-chat"), "Next chat in the sidebar");
-  assert.equal(label("previous-chat"), "Previous chat in the sidebar");
-  assert.equal(label("chat-number"), "Go to the first … ninth chat in the sidebar");
-  assert.match(label("close-tab"), /^Go back to the chat from a place, or close the panel/);
+  assert.equal(label("next-chat"), "Next bot");
+  assert.equal(label("previous-chat"), "Previous bot");
+  assert.equal(label("chat-number"), "Switch to bot 1–9");
+  assert.match(label("close-tab"), /^Return to the bot or close the side panel/);
   for (const id of ["next-chat", "previous-chat", "chat-number", "close-tab"]) assert.doesNotMatch(label(id), /\btab\b/, id);
   assert.equal(allowedWhileDictating("close-tab"), false, "leaving a place would end the dictation");
 });
@@ -285,7 +287,6 @@ test("a chat's file record gives each reply's files ids, bounded, and resolves o
   assert.equal(record.pathOf(second.files[1].id), null);
 });
 
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const callsWith = (...entries) => finishReply({ role: "assistant", content: null, tool_calls: entries.map(([name, args], index) => ({
   id: `call-${index}-${Math.random().toString(36).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 
@@ -327,7 +328,7 @@ test("the renderer keeps turn files as bounded plain data", () => {
   assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
 });
 
-test("Settings, Tools and folders lists Downloads and Outputs among Wingman's own folders", () => {
+test("Settings, Tools and folders lists Downloads and Outputs among Orion's own folders", () => {
   assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
   assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
   const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
@@ -353,8 +354,8 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
 function writeManual(root) {
   const docs = join(root, "docs");
   mkdirSync(docs, { recursive: true });
-  writeFileSync(join(root, "README.md"), "# Wingman\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
-  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while Wingman is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
+  writeFileSync(join(root, "README.md"), "# Orion\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
+  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while Orion is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
   writeFileSync(join(docs, "bots.md"), "# Bots\n\nA bot keeps doing one job.\n\n## Run now\n\nStarts the bot. Its schedule stays.\n\n### Details\n\nNone.\n");
   writeFileSync(join(docs, "microsoft-365.md"), "# Microsoft 365\n\n<!-- a maintainer note -->\nSign in from Settings.\n");
   writeFileSync(join(docs, "commands.md"), "# Commands\n\n## /generated\n\nFrom the catalog.\n");
@@ -372,9 +373,9 @@ test("a docs file is a topic: its title line, its ## headings, local links as te
   // Prose wrapped at about 80 columns reads as one paragraph; columns, list
   // items and code keep their lines (the commands topic's help text).
   const long = "Restore idle history without running saved operations. --here explicitly";
-  assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New chat that is long enough to count",
+  assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New bot that is long enough to count",
     "Ctrl+B             Show or hide", `${long}`, "- a list item", "```", `${long}`, "next code line", "```"]),
-  [`${long} accepts a different workspace.`, "", "Ctrl+N             New chat that is long enough to count", "Ctrl+B             Show or hide",
+  [`${long} accepts a different workspace.`, "", "Ctrl+N             New bot that is long enough to count", "Ctrl+B             Show or hide",
     long, "- a list item", "```", long, "next code line", "```"]);
 });
 
@@ -427,7 +428,7 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
   const notebook = helpTopics("notebook");
   assert(notebook.length < real.length && notebook.some((topic) => topic.id === "bots-and-schedules"));
-  assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New chat \|/, "the manual lists the desktop shortcuts");
+  assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New bot \|/, "the manual lists the desktop shortcuts");
   assert.equal(findTopic("keyboard")?.id, "desktop");
   assert.equal(findTopic("configuration")?.id, "configuration");
 });
@@ -441,7 +442,7 @@ test("the user guide comes first in its index's order, and a page marked for adm
   writeFileSync(join(dir, "guide", "second.md"), "# Second\n\nMore.\n");
   writeFileSync(join(dir, "guide", "bots.md"), "# A guide that takes a docs file's id\n");
   writeFileSync(join(dir, "guide", "extra.md"), "# Extra\n\nNot in the index.\n");
-  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Wingman.\n");
+  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Orion.\n");
   writeFileSync(join(dir, "plan.md"), "# A plan\n\n<!-- help: none -->\n\nInternal planning, not for Help.\n");
   writeFileSync(join(dir, "guide", "draft.md"), "# Draft guide\n\n<!-- help: none -->\n\nNot yet.\n");
   const all = helpTopics("", { dir });
@@ -467,7 +468,7 @@ test("Help's home: the six cards whose guides exist, the other guides, the refer
   const topics = [
     { id: "research", title: "Ask for research", section: "guide" }, { id: "getting-started", title: "Getting started", section: "guide" },
     { id: "commands", title: "Commands", section: "reference" }, { id: "shortcuts", title: "Keyboard shortcuts", section: "reference" },
-    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Wingman", section: "admin" },
+    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Orion", section: "admin" },
   ];
   const home = helpHome(topics);
   assert.deepEqual(home.cards.map((card) => card.id), ["research"], "a card needs its guide");
@@ -531,7 +532,7 @@ test("the terminal's /docs lists the topics and shows one; /help keeps its text"
   await agent.submit("/docs zebra-giraffe");
   assert.match(notices.at(-1)[1], /No topic matches "zebra-giraffe"/);
   await agent.submit("/help");
-  assert.deepEqual(notices.at(-1), ["Wingman help", HELP_TEXT]);
+  assert.deepEqual(notices.at(-1), ["Orion help", HELP_TEXT]);
   agent.quit();
 });
 

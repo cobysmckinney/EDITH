@@ -1,22 +1,22 @@
 // The session artifacts are shown and printed in: in memory, and offline.
 // Its pages come only from documents this process publishes under the
-// wingman-artifact: scheme. Every other request is cancelled, and for anything
+// orion-artifact: scheme. Every other request is cancelled, and for anything
 // that does not pass through request filtering (preconnects, WebRTC) the
 // session's proxy is a closed local port, so nothing a page does can reach
 // the network or this computer's own services. A page here has no preload
-// and no bridge to Wingman.
+// and no bridge to Orion.
 import { session } from "electron";
 import { randomBytes } from "node:crypto";
 import { hardenedPagePreferences } from "./page-hardening.js";
 
-const ARTIFACT_SCHEME = "wingman-artifact";
+const ARTIFACT_SCHEME = "orion-artifact";
 // Chromium's own PDF viewer, which shows a PDF artifact.
 const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
 const ALLOWED_PREFIXES = [`${ARTIFACT_SCHEME}:`, PDF_VIEWER, "chrome://resources/", "blob:", "data:", "about:"];
 // A closed port: connections are refused at once.
 const NO_PROXY = Object.freeze({ mode: "fixed_servers", proxyRules: "127.0.0.1:9", proxyBypassRules: "<-loopback>" });
 
-// A page Wingman's model wrote: its own scripts and styles run; nothing loads
+// A page Orion's model wrote: its own scripts and styles run; nothing loads
 // from anywhere else. The sandbox, without allow-modals, makes print() do
 // nothing (Electron would open the system's print window, also over a PDF
 // being printed), in the page and every frame it makes, before any of its
@@ -29,7 +29,7 @@ export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'
 const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
 const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
 
-// Web preferences of every page in the session. Web features Wingman does
+// Web preferences of every page in the session. Web features Orion does
 // not use are off whatever extra says (src/desktop/page-hardening.js).
 export function artifactWebPreferences(artifactSession, extra = {}) {
   return { session: artifactSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, disableDialogs: true,
@@ -51,7 +51,7 @@ export function lockPage(contents, onLink = () => {}) {
 }
 
 // partition: a name without "persist:", so nothing is kept on disk.
-export function createArtifactSession(partition = "wingman-artifacts") {
+export function createArtifactSession(partition = "orion-artifacts") {
   const artifactSession = session.fromPartition(partition);
   const documents = new Map();
   const ready = artifactSession.setProxy(NO_PROXY).catch(() => {});

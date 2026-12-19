@@ -1,11 +1,10 @@
 // The chat's working folder: the folder its file tools, shell, approvals and
-// AGENTS.md guidance use instead of the directory Wingman was started from
+// AGENTS.md guidance use instead of the directory Orion was started from
 // (src/workspace.js). null means that default. Only the user sets it; it is
 // saved with the conversation and kept across /new.
 import { checkDirectory, normalizeDirectory, isExistingDirectory, runInWorkspace } from "../workspace.js";
 import { notifyWorkspaceChanged } from "../features/index.js";
-
-const BUSY_MESSAGE = "Finish or stop the current task in this chat first.";
+import { TASK_BUSY } from "../message-input.js";
 
 function changeNote(directory, previous) {
   const before = previous ? ` It was ${JSON.stringify(previous)}.` : "";
@@ -38,7 +37,7 @@ export function installDirectory(ctx) {
   // Returns the folder now in use (null for the default); throws when the
   // folder cannot be used or the chat is working.
   function setDirectory(value) {
-    if (ctx.operation) throw new Error(BUSY_MESSAGE);
+    if (ctx.operation) throw new Error(TASK_BUSY);
     const directory = value === null ? null : checkDirectory(value);
     const previous = ctx.workspace.directory;
     if (!applyDirectory(directory)) return directory;

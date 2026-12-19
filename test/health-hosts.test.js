@@ -3,18 +3,14 @@
 // host as one failed row) and the tools that set them up. Nothing here
 // reaches a remote host: the checks are stand-ins and the inventories are
 // lists in memory or a hosts.json in a temp home.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const root = mkdtempSync(join(tmpdir(), "edith-health-hosts-"));
-const home = join(root, "home");
-mkdirSync(home, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
+const { root, teardown } = fixtureHome("health-hosts");
 const health = await import("../src/health.js");
 const schedule = await import("../src/schedule.js");
 const scheduler = await import("../src/scheduler.js");
@@ -24,15 +20,7 @@ const healthModule = await import("../src/features/health.js");
 const feature = healthModule.default;
 const view = await import("../src/desktop/renderer/schedule-view.js");
 const { disposeScriptCheck } = await import("../src/script-check.js");
-const restoreEnv = () => {
-  for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-};
-restoreEnv();
-
-after(() => {
-  disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
-});
+teardown(disposeScriptCheck);
 
 // A run as runHealthChecks returns it, per host: { check: status } plus
 // optional items (members, stopped services...).
@@ -226,24 +214,21 @@ test("scheduling or baselining hosts gets health_check_run's assessment of the h
 
 test("health_schedule with hosts creates a model-free health job; unknown hosts are refused when scheduling", () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
-  process.env.HOME = home; process.env.USERPROFILE = home;
-  try {
-    for (const entry of inventory) hosts.addHost(entry);
-    const scheduled = feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["tag:prod", "WEB01"], name: "Prod watch" });
-    assert.equal(scheduled.action, "health_scheduled", scheduled.error);
-    assert.deepEqual(scheduled.hosts, ["tag:prod", "web01"]);
-    const job = schedule.findJob(scheduled.id);
-    assert.equal(job.kind, "health");
-    assert.deepEqual(job.health.hosts, ["tag:prod", "web01"]);
-    assert.match(job.prompt, /on tag:prod, web01; notify on changes\. Runs directly without a model\./);
-    assert.match(feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["web09"] }).error, /unknown host web09/);
-    assert.match(feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["tag:none"] }).error, /no host has tag:none/);
-    const local = feature.handlers.health_schedule({ schedule: "every 4h" });
-    assert.equal(schedule.findJob(local.id).health.hosts, undefined, "a local job is stored as before");
-    const definition = feature.definitions.find((entry) => entry.function.name === "health_schedule").function;
-    assert.equal(definition.parameters.properties.hosts.type, "array");
-    assert.ok(feature.definitions.find((entry) => entry.function.name === "health_baseline").function.parameters.properties.host);
-  } finally { restoreEnv(); }
+  for (const entry of inventory) hosts.addHost(entry);
+  const scheduled = feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["tag:prod", "WEB01"], name: "Prod watch" });
+  assert.equal(scheduled.action, "health_scheduled", scheduled.error);
+  assert.deepEqual(scheduled.hosts, ["tag:prod", "web01"]);
+  const job = schedule.findJob(scheduled.id);
+  assert.equal(job.kind, "health");
+  assert.deepEqual(job.health.hosts, ["tag:prod", "web01"]);
+  assert.match(job.prompt, /on tag:prod, web01; notify on changes\. Runs directly without a model\./);
+  assert.match(feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["web09"] }).error, /unknown host web09/);
+  assert.match(feature.handlers.health_schedule({ schedule: "every 4h", hosts: ["tag:none"] }).error, /no host has tag:none/);
+  const local = feature.handlers.health_schedule({ schedule: "every 4h" });
+  assert.equal(schedule.findJob(local.id).health.hosts, undefined, "a local job is stored as before");
+  const definition = feature.definitions.find((entry) => entry.function.name === "health_schedule").function;
+  assert.equal(definition.parameters.properties.hosts.type, "array");
+  assert.ok(feature.definitions.find((entry) => entry.function.name === "health_baseline").function.parameters.properties.host);
 });
 
 test("a baseline saved for one host is what health_check_run on that host compares with", async () => {
@@ -288,14 +273,10 @@ test("the Schedule page keeps and shows a job's hosts", () => {
 });
 
 test("a job with hosts runs in the scheduler with no model: this machine and an unknown host", { skip: !windows && "the Windows admin pack is loaded only on Windows", timeout: 240_000 }, async () => {
-  process.env.HOME = home; process.env.USERPROFILE = home;
-  let job;
-  try {
-    // Scheduling refuses an unknown host, so this job is written as a
-    // hosts.json edit would leave it: a host that has since been removed.
-    job = schedule.addJob({ name: "Hosts smoke", schedule: "every 1h", prompt: "Health checks on localhost, removed01", kind: "health",
-      health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "always", hosts: ["localhost", "removed01"] }), workspace: root });
-  } finally { restoreEnv(); }
+  // Scheduling refuses an unknown host, so this job is written as a
+  // hosts.json edit would leave it: a host that has since been removed.
+  const job = schedule.addJob({ name: "Hosts smoke", schedule: "every 1h", prompt: "Health checks on localhost, removed01", kind: "health",
+    health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "always", hosts: ["localhost", "removed01"] }), workspace: root });
   let agentRequested = false;
   const notifications = [];
   const result = await scheduler.runJobHere(job.id, {

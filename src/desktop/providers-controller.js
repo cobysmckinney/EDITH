@@ -65,7 +65,7 @@ export function settingsGuards(chats) {
     },
     settingsChat() {
       const chat = chats.settingsChat();
-      if (!chat) throw new Error("Wingman is still starting.");
+      if (!chat) throw new Error("Orion is still starting.");
       return chat;
     },
   };
@@ -82,7 +82,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     if (!chats.providersInUse().ids.has(id)) return;
     let name = "This provider";
     try { name = store.findProvider(id).name; } catch { /* an unknown id is refused by the store */ }
-    throw new Error(`A chat is working with ${name}. Finish or stop its task before changing or deleting this provider.`);
+    throw new Error(`A bot is using ${name}. Finish or stop its task before changing or deleting this provider.`);
   }
 
   // Envision model names that answered a connection check here, by query

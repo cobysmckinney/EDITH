@@ -6,91 +6,55 @@ import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
 import { delegateTaskDefinition } from "./subagents/profiles.js";
 import { MAX_NOTE_TEXT, updateTaskNotes } from "./task-notes.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
 
 export const PLAN_STATUSES = ["pending", "in_progress", "done", "blocked"];
 const MAX_PLAN_ITEMS = 30;
 const MAX_PLAN_TEXT = 200;
 
 export const AGENT_TOOL_DEFINITIONS = [
-  {
-    type: "function",
-    // Subagents never get it (src/agent/subagents.js).
-    subagents: false,
-    function: {
-      name: "update_plan",
-      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. WINGMAN TURN CONTEXT repeats it.",
-      parameters: {
-        type: "object",
-        properties: {
-          items: {
-            type: "array",
-            maxItems: MAX_PLAN_ITEMS,
-            items: {
-              type: "object",
-              properties: {
-                text: { type: "string", description: "One short step." },
-                status: { type: "string", enum: PLAN_STATUSES },
-              },
-              required: ["text", "status"],
-              additionalProperties: false,
-            },
+  toolDefinition("update_plan",
+    "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. ORION TURN CONTEXT repeats it.",
+    {
+      items: {
+        type: "array",
+        maxItems: MAX_PLAN_ITEMS,
+        items: {
+          type: "object",
+          properties: {
+            text: param.string("One short step."),
+            status: { type: "string", enum: PLAN_STATUSES },
           },
+          required: ["text", "status"],
+          additionalProperties: false,
         },
-        required: ["items"],
-        additionalProperties: false,
       },
-    },
-  },
-  {
-    type: "function",
-    // Subagents never get it (src/agent/subagents.js).
-    subagents: false,
-    function: {
-      name: "use_skill",
-      description: "Load a workflow from SKILLS & WORKFLOWS when the task matches it, in the same reply as your first action " +
-        "(it only reads). Its instructions are then added to the conversation for the current task.",
-      parameters: {
-        type: "object",
-        properties: { name: { type: "string", description: "Skill name from the skill index." } },
-        required: ["name"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "view_image",
-      description: "Look at a PNG or JPEG image file on this computer, such as an attachment, a downloaded chart or a saved screenshot. The image is shown to you with the next step.",
-      parameters: {
-        type: "object",
-        properties: { path: { type: "string", description: "Image file path." } },
-        required: ["path"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    // Subagents never get it (src/agent/subagents.js).
-    subagents: false,
-    function: {
-      name: "task_notes",
-      description: "Keep notes for this chat: findings and decisions with their sources. WINGMAN TURN CONTEXT shows them on every step " +
-        "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
-      parameters: {
-        type: "object",
-        properties: {
-          action: { type: "string", enum: ["add", "remove", "clear"] },
-          text: { type: "string", description: `For add: one finding, at most ${MAX_NOTE_TEXT} characters.` },
-          source: { type: "string", description: "For add: where it came from (URL, file path, message), if any." },
-          number: { type: "integer", minimum: 1, description: "For remove: the note's number as listed." },
-        },
-        required: ["action"],
-        additionalProperties: false,
-      },
-    },
-  },
+    }, ["items"], {
+      // Subagents never get it (src/agent/subagents.js).
+      subagents: false,
+    }),
+  toolDefinition("use_skill",
+    "Load a workflow from SKILLS & WORKFLOWS when the task matches it, in the same reply as your first action " +
+      "(it only reads). Its instructions are then added to the conversation for the current task.",
+    { name: param.string("Skill name from the skill index.") }, ["name"], {
+      // Subagents never get it (src/agent/subagents.js).
+      subagents: false,
+    }),
+  toolDefinition("view_image",
+    "Look at a PNG or JPEG image file on this computer, such as an attachment, a downloaded chart or a saved screenshot. The image is shown to you with the next step.",
+    { path: param.string("Image file path.") }, ["path"]),
+  toolDefinition("task_notes",
+    "Keep notes for this chat: findings and decisions with their sources. ORION TURN CONTEXT shows them on every step " +
+      "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
+    {
+      action: { type: "string", enum: ["add", "remove", "clear"] },
+      text: param.string(`For add: one finding, at most ${MAX_NOTE_TEXT} characters.`),
+      source: param.string("For add: where it came from (URL, file path, message), if any."),
+      number: param.integer("For remove: the note's number as listed.", { minimum: 1 }),
+    }, ["action"], {
+      // Subagents never get it (src/agent/subagents.js).
+      subagents: false,
+    }),
   // Built-in subagents only; each agent replaces it with its loaded profiles.
   delegateTaskDefinition(),
 ];
@@ -116,7 +80,7 @@ export function planSummary(plan) {
 // Reads and validates the image once; the bytes are reused for the message.
 function readImageFile(pathText) {
   const path = resolveAbsPath(pathText);
-  if (isPrivateConfigFile(path)) throw new Error("Wingman private configuration is not exposed to the model.");
+  if (isPrivateConfigFile(path)) throw new Error("Orion private configuration is not exposed to the model.");
   const stats = statSync(path);
   if (!stats.isFile()) throw new Error("Path is not a file.");
   if (stats.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
@@ -172,7 +136,7 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
       activateSkill(skill.name);
       // The request builder adds the instructions where this conversation
       // gets them (src/protocol.js, deliveries): after this result, or in
-      // WINGMAN TURN CONTEXT for a provider that may not see history.
+      // ORION TURN CONTEXT for a provider that may not see history.
       return { action: "skill_loaded", name: skill.name, note: "Follow its instructions for the current task." };
     },
     view_image(args = {}) {

@@ -19,14 +19,14 @@ in docs/.
 - GitHub Actions builds and publishes releases: nightly betas from `next`,
   stable from `master`.
 - The website (`site/public`) moves to GitHub Pages. The release server
-  (`scripts/release-server/`, `wingman-release`, FTP upload to `/content/`) is
+  (`scripts/release-server/`, `orion-release`, FTP upload to `/content/`) is
   retired.
 - These do not change:
   - one release, 27.1.0;
   - Electron stays frozen at 44.4.5 at its approved path and is never re-signed;
   - every install checks the Ed25519-signed manifest and every file's SHA-256;
   - stable's PowerShell scripts are Authenticode-signed with Azure Artifact
-    Signing (account `wingmansigning`, profile `WingmanPublic`).
+    Signing (account `orionsigning`, profile `OrionPublic`).
 - The hard constraint (#826): every installed 6.4 copy updates to 27.1 with its
   own, unchanged update code.
 
@@ -48,7 +48,7 @@ in docs/.
    If the new address is missing, it falls back to `/content/`, so readers can
    land before any writer.
 3. **State.** A protected orphan branch, `release-state`, holds the live signed
-   manifests and their history. It replaces `/var/lib/wingman-release/manifests`
+   manifests and their history. It replaces `/var/lib/orion-release/manifests`
    with the same folder layout, so `scripts/release-manifests.js` keeps working
    for publish, renew, pause and rollback.
 4. **Workflows.** One release workflow: plan, test, build on Windows, sign the
@@ -267,7 +267,7 @@ history/<channel>/<time>-<action>-<commit>.json(.sig)   keepManifest's layout, u
 | Hook | Release server today | GitHub |
 | --- | --- | --- |
 | `live(channel)` | read the live manifest from `/content/` | read `live/` from `release-state`; the post-deploy check confirms Pages serves the same bytes |
-| `keep` / `history` | `/var/lib/wingman-release/manifests` | `history/` in `release-state` (git history is the audit log) |
+| `keep` / `history` | `/var/lib/orion-release/manifests` | `history/` in `release-state` (git history is the audit log) |
 | `publish` | FTP `goLive` (atomic rename) | commit `live/` + dispatch `pages.yml`; a Pages deployment replaces the whole site at once |
 | `filesPublished` | HEAD `/content/<file>` | HEAD the release-asset URL, following redirects, with the size checked; also the `/content/` copy for format 2 |
 
@@ -299,7 +299,7 @@ The release, management and Pages workflows share one `concurrency` group
 
 | Environment | Branches | Protection | Holds |
 | --- | --- | --- | --- |
-| `signing` | `next`, `master` | branch rule only | **variables** (not secrets): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ARTIFACT_SIGNING_ENDPOINT`, `ARTIFACT_SIGNING_ACCOUNT=wingmansigning`, `ARTIFACT_SIGNING_PROFILE=WingmanPublic` |
+| `signing` | `next`, `master` | branch rule only | **variables** (not secrets): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ARTIFACT_SIGNING_ENDPOINT`, `ARTIFACT_SIGNING_ACCOUNT=orionsigning`, `ARTIFACT_SIGNING_PROFILE=OrionPublic` |
 | `release` | `next`, `master`; tags `nightly-*`, `v*` | branch rule only | **secrets** `EDITH_RELEASE_KEY_PEM` (Ed25519 private key; the name `publish.yml` already uses) and `RELEASE_STATE_DEPLOY_KEY` |
 | `stable-approval` | `master` | **required reviewer: the owner** | nothing; a gate job that stable and stable management actions need |
 | `github-pages` | `next`, `master` | branch rule only | created by Pages |
@@ -456,8 +456,8 @@ does not fetch 255 MB again every night. The repository cache limit is 10 GB.
 - variables in `signing`: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
   `AZURE_SUBSCRIPTION_ID`, `ARTIFACT_SIGNING_ENDPOINT` (the account's regional
   endpoint, for example `https://<region>.codesigning.azure.net/`),
-  `ARTIFACT_SIGNING_ACCOUNT=wingmansigning`,
-  `ARTIFACT_SIGNING_PROFILE=WingmanPublic`;
+  `ARTIFACT_SIGNING_ACCOUNT=orionsigning`,
+  `ARTIFACT_SIGNING_PROFILE=OrionPublic`;
 - rulesets:
   - `release-state`: no deletion and no force push; only the deploy key may
     push;
@@ -468,8 +468,8 @@ does not fetch 255 MB again every night. The repository cache limit is 10 GB.
   require approval for workflows from forks;
 - after retirement, remove `EDITH_FTP_PASSWORD` and `EDITH_FTP_USER`.
 
-**Azure** (tenant of `wingmansigning`):
-- an Entra app registration, for example `wingman-github-signing`, with no
+**Azure** (tenant of `orionsigning`):
+- an Entra app registration, for example `orion-github-signing`, with no
   client secret;
 - a federated credential on it:
   - issuer `https://token.actions.githubusercontent.com`;
@@ -478,8 +478,8 @@ does not fetch 255 MB again every night. The repository cache limit is 10 GB.
 
   ([OIDC in Azure](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure));
 - a role assignment for its service principal: **Artifact Signing Certificate
-  Profile Signer**, scoped to the `WingmanPublic` certificate profile of
-  `wingmansigning`;
+  Profile Signer**, scoped to the `OrionPublic` certificate profile of
+  `orionsigning`;
 - the existing desktop service principal (`azure-signing.json`) stays for
   signing on the desktop.
 
@@ -556,7 +556,7 @@ pages still follow `master`.
 
 | Item | What happens |
 | --- | --- |
-| `scripts/release-server/` (`wingman-release`, `setup.sh`, `site-deploy-command`, nightly service and timer) | **Delete** (Phase 6), with `test/release-server.test.js`. |
+| `scripts/release-server/` (`orion-release`, `setup.sh`, `site-deploy-command`, nightly service and timer) | **Delete** (Phase 6), with `test/release-server.test.js`. |
 | `scripts/release-upload.js` (FTPS, `goLive`, `checkRename`) | **Delete**, with its tests. |
 | `scripts/release-ftp.js` | **Split and rename** to `scripts/release-build.js` (`--stage`, `--seal`). Keep the source archive, the objects for the bridge, the dependencies build and reuse, `signReleaseScripts`, the release notes and the manifest writing. Drop `--upload`, `--check-rename`, `EDITH_FTP_*` and `publishedManifest`'s read from `/content/` (it reads `release-state`). Until Phase 6 a thin `release-ftp.js` stays, so the frozen server can still roll back (6.4). |
 | `scripts/release-manifests.js` | **Keep.** Only the hooks change (2.3). |
@@ -580,7 +580,7 @@ pages still follow `master`.
   "Taking a release back", "Publishing from GitHub Actions", "Publishing by
   hand") with "Pages", "The bridge (`/content/`)" and "Releases on GitHub". Keep
   "The page", "The installers" (updated hosts) and "The live demo".
-- `AGENTS.md`, release paragraph: replace the `wingman-release`, FTP and
+- `AGENTS.md`, release paragraph: replace the `orion-release`, FTP and
   "stable is uploaded from the Windows computer" text with the workflows.
   Mention the `release-state` branch, and that `/content/` is a format-2
   bridge that must stay readable by 6.4.
@@ -596,11 +596,11 @@ Deleted by the owner on 2026-12-13 (P6, without the 30-day wait).
   signed bytes identical to what Pages serves.
 - Keep it running, unchanged, for 30 days as the DNS rollback target.
 - Then:
-  - shred `/etc/wingman-release/release-key.pem`;
+  - shred `/etc/orion-release/release-key.pem`;
   - revoke `github-token` and remove `site-key` from the web host;
   - delete the FTP account and vsftpd;
   - remove the Caddy site;
-  - keep a backup of `/var/lib/wingman-release/manifests` (it was imported
+  - keep a backup of `/var/lib/orion-release/manifests` (it was imported
     into `release-state`).
 
 ### 5.4 Open issues this changes
@@ -686,7 +686,7 @@ Before P3:
       key added with write access; the `signing` variables (3.6).
 - [ ] Azure: the app registration, the federated credential
       `repo:cobysmckinney/EDITH:environment:signing`, and the role "Artifact
-      Signing Certificate Profile Signer" on `WingmanPublic`.
+      Signing Certificate Profile Signer" on `OrionPublic`.
 - [ ] Rulesets for `release-state` and the release tags; immutable releases
       on; Actions pinned-SHA policy.
 - [ ] **On a managed PC:** open
@@ -700,7 +700,7 @@ At P5:
       `irm | iex` from Pages in 5.1 and 7.
 - [ ] DNS TTL for `agent.ascii.computer` lowered to 300 a day before.
 - [ ] Domain verified (TXT `_github-pages-challenge-cobysmckinney…`).
-- [ ] On the old host: `systemctl disable --now wingman-release-nightly.timer`.
+- [ ] On the old host: `systemctl disable --now orion-release-nightly.timer`.
 - [ ] Merge P5; check that `pages.yml` deployed a site whose
       `/content/channels/*.json` bytes equal the old host's.
 - [ ] DNS: `agent.ascii.computer CNAME cobysmckinney.github.io`. Set the custom

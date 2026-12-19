@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  busyCommand, optionAnswer, runDetails, approvalText, toolFinishedOutput, continuationText, credentialPrompt, isWarningActivity,
+  busyCommand, optionAnswer, runDetails, approvalText, toolFinishedOutput, continuationText, credentialPrompt, isWarningActivity, terminalPrompts,
 } from "../src/terminal-ui-shared.js";
 
 test("commands typed while a task runs are recognised the same way by both terminal interfaces", () => {
@@ -53,6 +53,26 @@ test("a finished tool reports its failure, a subagent's report and its warnings"
   assert.deepEqual(report.lines.map((line) => line.tone), ["dim", "yellow"]);
   assert.match(report.lines[0].text, /^ {6}✓ researcher › /);
   assert.deepEqual(toolFinishedOutput({ name: "read_file", args: {} }, { content: "a" }).lines, [], "routine steps stay quiet");
+});
+
+test("a terminal prompt never shows a saved secret or returns credentials after cancellation", async () => {
+  const controller = new AbortController();
+  const shown = [];
+  const prompts = terminalPrompts({
+    announce: ({ title }) => shown.push(title),
+    read: (label, options) => {
+      shown.push(label);
+      if (options.signal && options.secret) controller.abort();
+      return options.signal ? "fixture" : "";
+    },
+  });
+  assert.equal(await prompts.ask("Key", true, { initial: "unused-fixture" }), "unused-fixture");
+  assert.deepEqual(shown, ["Key"]);
+  assert.equal(await prompts.requestCredential({ host: "demo", signal: controller.signal }), null);
+  assert.equal(shown.at(-1), "Password");
+  const count = shown.length;
+  assert.equal(await prompts.requestCredential({ signal: controller.signal }), null);
+  assert.equal(shown.length, count);
 });
 
 test("continuation, credential and warning texts", () => {

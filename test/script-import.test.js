@@ -3,20 +3,16 @@
 // refusing files is portable; cases that need PowerShell's parser run on
 // Windows only. ~/.edith points at a temp home for the imports, as in
 // scripts.test.js.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome, fileWriter } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-script-import-")));
-const home = join(fixture, "home");
+const { root: fixture, teardown } = fixtureHome("script-import");
 const folder = join(fixture, "my scripts");
-mkdirSync(home, { recursive: true });
 mkdirSync(folder, { recursive: true });
-const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;
 const scripts = await import("../src/scripts.js");
 const feature = (await import("../src/features/scripts.js")).default;
 const features = await import("../src/features/index.js");
@@ -29,7 +25,6 @@ const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 // The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
 // elsewhere its approval text is declared here, as src/features/index.js does there.
 declareApprovalFormats(feature.definitions);
@@ -37,11 +32,8 @@ declareApprovalFormats(feature.definitions);
 const states = features.createFeatureStates("agent-script-import-test");
 const handlers = features.bindFeatureHandlers(states, "agent-script-import-test");
 
-after(async () => {
-  await features.disposeFeatureStates(states);
-  disposeScriptCheck();
-  rmSync(fixture, { recursive: true, force: true });
-});
+teardown(disposeScriptCheck);
+teardown(() => features.disposeFeatureStates(states));
 
 // A script with its own help, so saving adds nothing: the saved text must be
 // the file's text exactly. It holds characters outside ASCII and both a
@@ -65,11 +57,7 @@ const utf8Bom = (text) => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(t
 const utf16le = (text) => Buffer.from(`\ufeff${text}`, "utf16le");
 const utf16be = (text) => Buffer.from(`\ufeff${text}`, "utf16le").swap16();
 
-function file(name, bytes) {
-  const path = join(folder, name);
-  writeFileSync(path, bytes);
-  return path;
-}
+const file = fileWriter(folder);
 
 const savedText = (name) => {
   const raw = readFileSync(scripts.scriptFiles(name).script);
@@ -112,7 +100,7 @@ test("files that are not .ps1 text, too large or missing are refused", () => {
   for (const bad of [undefined, null, "", "   ", 42, {}]) assert.throws(() => scripts.readScriptFile(bad), /path must name a \.ps1 file/);
 });
 
-test("Wingman's own files are not importable", () => {
+test("Orion's own files are not importable", () => {
   mkdirSync(join(CONFIG_DIR, "tools"), { recursive: true });
   mkdirSync(join(CONFIG_DIR, "scripts", "Old-One"), { recursive: true });
   for (const path of [join(CONFIG_DIR, "tools", "helper.ps1"), join(CONFIG_DIR, "scripts", "Old-One", "script.ps1"), join(CONFIG_DIR, "config.ps1")]) {
@@ -437,10 +425,10 @@ test("an earlier version is made current again as the next version", { skip: !wi
   assert.equal((await handlers.script_show({ name: "Versioned", version: 2 })).text.endsWith(second), true);
   await assert.rejects(data.restoreScriptFromDesktop("Versioned", 3), /earlier versions 1 to 2/);
 
-  // A stored version that was changed outside Wingman is not what was saved.
+  // A stored version that was changed outside Orion is not what was saved.
   const stored = join(scripts.scriptFiles("Versioned").versions, "2.ps1");
   writeFileSync(stored, "Remove-Item C:\\ -Recurse -Force\r\n");
-  await assert.rejects(data.restoreScriptFromDesktop("Versioned", 2), /changed outside Wingman/);
+  await assert.rejects(data.restoreScriptFromDesktop("Versioned", 2), /changed outside Orion/);
   assert.equal(scripts.readScriptMeta("Versioned").version, 3);
 
   await handlers.script_save({ name: "Single", text: first, description: "One version." });

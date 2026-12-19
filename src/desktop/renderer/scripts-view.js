@@ -26,7 +26,7 @@ export function scriptBadges(script) {
   return badges;
 }
 
-// The composer text for "Ask Wingman to run": a request, not a run. Wingman
+// The composer text for "Ask Orion to run": a request, not a run. Orion
 // asks for the values and the user approves the run as usual.
 export function runRequestText(script) {
   const parameters = list(script?.parameters).filter(parameter => parameter && typeof parameter === 'object');

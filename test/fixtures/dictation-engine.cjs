@@ -1,5 +1,5 @@
 // A stand-in for sherpa-onnx-node in the dictation process (worker.js, via
-// WINGMAN_TEST_DICTATION_ENGINE): the real process protocol without the native
+// ORION_TEST_DICTATION_ENGINE): the real process protocol without the native
 // addon or a model. The first sample picks the outcome: 1 fails the decode,
 // 1.25 crashes the process, anything else "hears" the sample count.
 let loads = 0;

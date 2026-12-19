@@ -3,7 +3,7 @@ import { commandSuggestions, compactLine } from "./repl-style.js";
 // Readline owns editing and history. This small adapter only intercepts picker
 // keys before readline handles them. _ttyWrite is Node's internal key dispatch;
 // keep that dependency isolated here and exercise it with real readline tests.
-export function createCommandPicker({ rl, stdout, color, screen, onInput = () => {} }) {
+export function createCommandPicker({ rl, stdout, color, screen, onInput = () => {}, intercept }) {
   let enabled = false;
   let drawn = false;
   let dismissed = false;
@@ -56,6 +56,7 @@ export function createCommandPicker({ rl, stdout, color, screen, onInput = () =>
       screen.scroll(key.name === "pageup" ? 1 : -1);
       return;
     }
+    if (intercept?.(text, key)) return;
     const visible = drawn;
     clear();
     if (visible && !key.ctrl && !key.meta) {

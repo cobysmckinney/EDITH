@@ -12,7 +12,7 @@ Don't use for: a single form the user dictates field by field, or bulk imports t
 
 ## Before starting
 
-Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (Wingman's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. Wingman does not control desktop applications: if the destination is one, or there is no browser tool, say so before writing anything. Never type into the destination with SendKeys-style shell scripts.
+Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (Orion's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. Orion does not control desktop applications: if the destination is one, or there is no browser tool, say so before writing anything. Never type into the destination with SendKeys-style shell scripts.
 
 ## Procedure
 

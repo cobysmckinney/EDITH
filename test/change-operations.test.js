@@ -1,4 +1,4 @@
-// Two Wingman processes, one isolated home. No script or host is needed to
+// Two Orion processes, one isolated home. No script or host is needed to
 // exercise ownership of the record around a long operation.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -36,7 +36,7 @@ test("another process cannot inspect or reapply an in-flight change and a differ
   await withChangeOperation(id, async record => {
     const busy = otherProcess(id);
     assert.equal(busy.not_executed, true);
-    assert.match(busy.error, /in use by another Wingman process/);
+    assert.match(busy.error, /in use by another Orion process/);
     assert.deepEqual(otherProcess(other), { observed: "planned" });
     record.status = "applied";
     saveRecord(record);

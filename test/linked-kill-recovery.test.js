@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { removeTree } from './helpers/fixture-home.js';
 const script = new URL('./fixtures/linked-kill-child.js', import.meta.url);
 function run(phase, root, id, mode) {
   const child = fork(script, [phase, root, id ?? '', mode], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], execArgv: [] });
@@ -40,6 +41,6 @@ for (const mode of ['native', 'bridge']) test(`${mode} kill after linked checkpo
     assert.deepEqual(accountBatch(result.state.taskBatch), { collected: 1, interpreted: 1, proposed: 1, applied: 0, verified: 0, deferred: 0, untouched: 0 });
   } finally {
     first?.child.kill('SIGKILL'); second?.child.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });

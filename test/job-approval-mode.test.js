@@ -3,25 +3,18 @@
 // without one (saved before 27.1) works on its own whatever CONFIRM_TOOLS
 // says (owner decision, #825 round 5), what always asks is refused in every
 // mode, and a job made from a chat never works more freely than that chat.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-job-mode-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("job-mode");
 
 const { CONFIG_PATH, CONFIG_DIR, SCHEDULE_RUNS_DIR, SCHEDULE_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const schedule = await import("../src/schedule.js");
 const { runJobHere } = await import("../src/scheduler.js");
 const { lastRun, listRunStems } = await import("../src/run-records.js");
@@ -32,20 +25,12 @@ const { createBotFromDesktop, botActionFromDesktop } = await import("../src/desk
 const { refusedStepsLine, modeName } = await import("../src/approval-wording.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const confirmTools = (on) => writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=${on ? 1 : 0}\n`);
 beforeEach(() => { confirmTools(true); rmSync(SCHEDULE_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 let callId = 0;
 const calls = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) =>
   ({ id: `call-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const toolResults = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
 // A step that asks under CONFIRM_TOOLS=1 (it changes something) and one that
@@ -96,7 +81,7 @@ test("a job in Asks first refuses a step that would ask, says so in its record a
   const { results, run, markdown } = await runJob(job, ["fixture_change"]);
   assert.equal(ran.changed, 0, "the step did not run");
   assert.match(results[0].error, /needs the user's approval \(this task runs in Asks first\)/);
-  assert.match(results[0].error, /set this task to Works on its own on the Bots page/);
+  assert.match(results[0].error, /set this task to Works on its own under Tasks for this bot/);
   assert.deepEqual(run.approval, { mode: "ask", refused: 1 });
   const line = refusedStepsLine(run.approval);
   assert.equal(line, "1 step that needed approval was not run: nobody was there to approve. This run worked in Asks first.");

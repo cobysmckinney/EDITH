@@ -2,7 +2,7 @@
 // session (src/desktop/artifact-session.js). The page's own scripts run (a
 // chart drawn on a canvas prints), but it cannot load anything or go
 // anywhere. Used by the desktop app and by the small print entrypoint that
-// other Wingman processes start (pdf-print-main.js).
+// other Orion processes start (pdf-print-main.js).
 import { BrowserWindow } from "electron";
 import { HTML_ARTIFACT_CSP, artifactWebPreferences, lockPage } from "./artifact-session.js";
 
@@ -24,7 +24,7 @@ export async function printHtmlToPdf(artifacts, html, options, { signal } = {}) 
   // Stopped while the session got ready: the abort listener below would not hear it.
   signal?.throwIfAborted();
   const published = artifacts.publish({ body: html, type: "text/html; charset=utf-8", csp: HTML_ARTIFACT_CSP }, "print.html");
-  const window = new BrowserWindow({ show: false, width: 1100, height: 1400, skipTaskbar: true, title: "Wingman PDF",
+  const window = new BrowserWindow({ show: false, width: 1100, height: 1400, skipTaskbar: true, title: "Orion PDF",
     webPreferences: artifactWebPreferences(artifacts.session, { backgroundThrottling: false }) });
   let timer, onAbort;
   const stopped = new Promise((_resolve, reject) => {

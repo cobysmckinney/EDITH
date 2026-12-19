@@ -6,19 +6,19 @@
 // administrators can change), else Windows PowerShell 5.1 from System32.
 // Nothing else is ever elevated.
 //
-// When a task needs administrator rights, Wingman starts ONE elevated helper
+// When a task needs administrator rights, Orion starts ONE elevated helper
 // for the chat (the user answers one UAC prompt) and runs approved commands
 // in it, with the same host script and protocol as the normal persistent
 // session (src/ps-session.js).
 //
-// Launch. An elevated process cannot inherit Wingman's pipes or environment,
+// Launch. An elevated process cannot inherit Orion's pipes or environment,
 // so the helper is started as
 //   Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -ArgumentList
 //     '/d /s /c ""<pwsh.exe or powershell.exe>" ... -Command <loader> <NUL 1>\\.\pipe\<out> 2>\\.\pipe\<err>"'
-// cmd connects the helper's stdout/stderr to two output pipes Wingman listens
+// cmd connects the helper's stdout/stderr to two output pipes Orion listens
 // on, so command output, native programs and the end markers travel exactly
 // as in the normal session. The short loader on the command line connects to
-// the control pipe, checks that the pipe's server process is this Wingman
+// the control pipe, checks that the pipe's server process is this Orion
 // process (GetNamedPipeServerProcessId), sends the token, receives the host
 // script and its settings over the pipe and runs it.
 //
@@ -27,11 +27,11 @@
 //   exactly one client: the first that sends the token; the server is closed
 //   right after that handshake and later connections are dropped. Each output
 //   pipe accepts one connection and then closes.
-// - The helper refuses to talk to a pipe server that is not this Wingman
+// - The helper refuses to talk to a pipe server that is not this Orion
 //   process, so a squatted pipe instance never receives the token or sends it
 //   commands.
-// - After the handshake Wingman verifies what the helper reports and what
-//   Windows reports about it: the helper runs as the same user SID as Wingman,
+// - After the handshake Orion verifies what the helper reports and what
+//   Windows reports about it: the helper runs as the same user SID as Orion,
 //   its token is elevated (Administrators role active), and the reported PID
 //   is the PowerShell that was launched (its image name, and its full path
 //   whenever Windows lets a non-elevated caller read it, equal to the
@@ -43,25 +43,25 @@
 //   UAC prompt is attempted while the screen is locked (nobody can answer it)
 //   or in unattended (headless/scheduled) runs.
 // - Closing: the helper exits when its control pipe closes (idle timeout,
-//   admin_session close, /new, chat quit, app exit, or Wingman dying).
+//   admin_session close, /new, chat quit, app exit, or Orion dying).
 // What is NOT enforced (documented limits):
-// - Node pipe servers cannot set an ACL, and Wingman cannot read the client PID
+// - Node pipe servers cannot set an ACL, and Orion cannot read the client PID
 //   of a pipe connection, so the binding between "the client that sent the
 //   token" and "the PID it reports" rests on the token: it is only on the
 //   elevated process's command line (high integrity, not readable by normal
 //   processes) and on the short-lived non-elevated launcher's command line
 //   (readable by other processes of the same user). Malware already running
-//   as the same user is out of scope: it could drive Wingman itself.
+//   as the same user is out of scope: it could drive Orion itself.
 // - The output pipes cannot authenticate cmd's redirection; a process that
 //   connected first would only receive output, and the helper would then
 //   fail to start (startup timeout).
-// - A non-elevated Wingman cannot force-kill an elevated process. Ending the
+// - A non-elevated Orion cannot force-kill an elevated process. Ending the
 //   helper relies on it exiting when the pipe closes (it stops the running
 //   command's children first); taskkill is tried afterwards and may be denied.
 //
 // JS API for other features (for example safe changes):
 //   runElevated(owner, script, { signal, timeoutMs, cwd, onOutput, maxTimeoutMs }) -> run_shell-style result
-//     (maxTimeoutMs lets timeoutMs exceed run_shell's 300 s: Wingman's own
+//     (maxTimeoutMs lets timeoutMs exceed run_shell's 300 s: Orion's own
 //     long runs, such as a change's apply script; never a tool argument)
 //     (onOutput(text) receives output as it arrives, for the user's view only)
 //     owner: the elevation feature state, an agent id, or any object with
@@ -84,6 +84,7 @@ import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
+import { settlesWithin } from "./core/wait.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { elevatedPowerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
 import { refuseElevationUnderTests } from "./test-elevation-guard.js";
@@ -99,7 +100,7 @@ const CMD_PATH = () => windowsSystemTool("cmd.exe");
 
 // "PowerShell 7 (pwsh.exe), elevated (Administrator) session"
 const elevatedLabel = (host) => `${host.label}, elevated (Administrator) session`;
-const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (Wingman did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
+const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (Orion did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
 const ELEVATED_LOST_NOTE ="The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
 
 // Injected by tests only (configureElevationForTests); never read from config
@@ -130,7 +131,7 @@ const count = (outcome, extra = {}) => {
 
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
-// pipe server is Wingman, authenticates and runs the host script it receives.
+// pipe server is Orion, authenticates and runs the host script it receives.
 // It stays short (cmd.exe limits its command line to 8191 characters), so it
 // reads the boot message with plain ConvertFrom-Json: its two strings, the
 // host script and the base64 settings, can never look like a date, which is
@@ -144,19 +145,19 @@ function buildHelperLoader({ pipeName, token, serverPid }) {
     "Add-Type -Namespace EdithElevation -Name NativePipe -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);'",
     "$edithServerPid = [uint32]0",
     "$edithServerOk = [EdithElevation.NativePipe]::GetNamedPipeServerProcessId($edithPipe.SafePipeHandle.DangerousGetHandle(), [ref]$edithServerPid)",
-    `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('Wingman helper: the pipe server is not Wingman; stopping.'); $edithPipe.Dispose(); exit 3 }`,
+    `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('Orion helper: the pipe server is not Orion; stopping.'); $edithPipe.Dispose(); exit 3 }`,
     `$edithHello = $edithUtf8.GetBytes(${psQuote(token)} + [char]10)`,
     "$edithPipe.Write($edithHello, 0, $edithHello.Length)",
     "$edithPipe.Flush()",
     "$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)",
     "$edithBoot = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($edithReader.ReadLine())) | ConvertFrom-Json",
-    "$env:WINGMAN_PS_CONFIG = [string]$edithBoot.config",
+    "$env:ORION_PS_CONFIG = [string]$edithBoot.config",
     "Invoke-Expression ([string]$edithBoot.script)",
   ].join("\n");
 }
 
 // The cmd.exe argument string that starts the helper with its stdout and
-// stderr connected to Wingman's output pipes. Everything variable is hex or
+// stderr connected to Orion's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
 function buildHelperArguments({ pipeName, token, serverPid, outName, errName, host }) {
   const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
@@ -242,13 +243,7 @@ function watchPidGone(pid) {
   return { gone, stop() { stopped = true; clearTimeout(timer); } };
 }
 
-async function settlesWithin(promise, ms) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
-  try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
-}
-
-// What Windows says about the helper process, from Wingman's own context.
+// What Windows says about the helper process, from Orion's own context.
 async function inspectHelperProcess(pid) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -325,8 +320,8 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
   // Resolved once: the program launched is the program verified.
   const host = elevatedPowerShellHost();
   if (!host.installed) throw new ElevationError("failed", `Windows could not start the elevated session: PowerShell was not found at ${host.path}.`);
-  const outName = `wingman-out-${process.pid}-${randomBytes(16).toString("hex")}`;
-  const errName = `wingman-err-${process.pid}-${randomBytes(16).toString("hex")}`;
+  const outName = `orion-out-${process.pid}-${randomBytes(16).toString("hex")}`;
+  const errName = `orion-err-${process.pid}-${randomBytes(16).toString("hex")}`;
   const out = await listenForOutput(outName);
   const err = await listenForOutput(errName).catch((error) => { out.close(); throw error; });
   const closePipes = () => { out.close(); err.close(); };
@@ -344,7 +339,7 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
   count("granted");
   const launcherPid = launched.pid;
   // The elevated cmd.exe lives exactly as long as the helper PowerShell, and
-  // Wingman can always tell whether a PID exists (even one it may not signal).
+  // Orion can always tell whether a PID exists (even one it may not signal).
   const watcher = watchPidGone(launcherPid);
   const exited = watcher.gone;
   exited.then(closePipes);
@@ -450,7 +445,7 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   if (!state) return refusal("no_state", "No chat owns this elevated session request.", script);
   if (state.ui?.headless === true) {
     count("refused", { kind: "headless" });
-    return refusal("headless", "Not executed: commands that run as Administrator need the user at the computer (UAC prompt and approval); this unattended run cannot do that. Tell the user so they can run it in an interactive Wingman chat.", script);
+    return refusal("headless", "Not executed: commands that run as Administrator need the user at the computer (UAC prompt and approval); this unattended run cannot do that. Tell the user so they can run it in an interactive Orion chat.", script);
   }
   if (state.closing) await state.closing;
   const session = sessionFor(state);

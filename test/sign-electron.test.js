@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NEW_APPROVAL_FLAG, checkSigningAllowed, officialArchiveUrl, officialSource, portableExecutables, runtimeReleaseTag, signedFolder, signedRuntimeManifest } from '../scripts/sign-electron.js';
 import { runtimeRelease } from '../scripts/release-assets.js';
 import { defaultManifestPath, readRuntimeManifest } from '../src/desktop/launch.js';
+import { temporaryFolder } from './helpers/fixture-home.js';
 
 const OFFICIAL = { version: '44.4.5', platform: 'win32', arch: 'x64', archive: 'electron-v44.4.5-win32-x64.zip',
   url: 'https://agent.ascii.computer/content/electron/electron-v44.4.5-win32-x64.zip', size: 158184819,
@@ -30,8 +30,7 @@ test('a signed build keeps the archive name in a release of its own, and the man
   assert.equal(manifest.source.sha256, OFFICIAL.sha256);
   // A second build from the signed manifest still names the official archive.
   assert.deepEqual(signedRuntimeManifest(manifest, { size: 1, sha256: 'ef'.repeat(32), signedFiles: [] }).source, manifest.source);
-  const directory = mkdtempSync(join(tmpdir(), 'edith-sign-electron-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder('orion-sign-electron-', t);
   writeFileSync(join(directory, 'electron-runtime.json'), JSON.stringify(manifest));
   assert.equal(readRuntimeManifest(join(directory, 'electron-runtime.json')).sha256, SIGNED_SHA);
 });
@@ -47,8 +46,7 @@ test('the committed runtime is a signed build of the official archive', () => {
 });
 
 test('programs and libraries are found in every folder', (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'edith-sign-electron-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryFolder('orion-sign-electron-', t);
   mkdirSync(join(directory, 'resources', 'native'), { recursive: true });
   for (const name of ['electron.exe', 'ffmpeg.DLL', 'icudtl.dat', 'version', 'resources/native/addon.node', 'resources/app.asar']) {
     writeFileSync(join(directory, name), 'x');

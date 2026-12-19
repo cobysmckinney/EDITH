@@ -15,65 +15,61 @@ import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { commonTarget } from "../tool-presentation.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
-import { checkRemoteCall, connectionLabel, desktopTarget, matchesScope, remoteSession, wrongTarget } from "../remote-approval.js";
+import { checkRemoteCall, matchesScope, remoteSession, wrongTarget } from "../remote-approval.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
 const winrm = chatWinRm;
 
 const HOST_FIELDS = {
-  address: { type: "string", description: "DNS name or IP address." },
-  transport: { type: "string", enum: TRANSPORTS, description: "winrm (Windows, default) or ssh." },
-  os: { type: "string", enum: HOST_OS, description: "Default windows for winrm, linux for ssh." },
-  port: { type: "integer", minimum: 1, maximum: 65535, description: "Default 5985 (5986 with use_ssl) or 22." },
-  use_ssl: { type: "boolean", description: "WinRM over HTTPS." },
-  auth: { type: "string", enum: AUTH_MODES, description: "default = the current Windows identity (Kerberos in a domain); credential = a stored credential (set with host_credential_set); key = SSH key." },
-  credential_ref: { type: "string", description: "Name of a stored credential to share between hosts (default host-<name>)." },
-  user: { type: "string", description: "SSH login name (ssh only)." },
-  endpoint: { type: "string", enum: WINRM_ENDPOINTS, description: "WinRM only: the PowerShell remoting endpoint. auto (default) uses PowerShell 7 (PowerShell.7) and falls back to Windows PowerShell 5.1 (Microsoft.PowerShell) when the host has no PowerShell 7 endpoint." },
-  shell: { type: "string", enum: SSH_SHELLS, description: "SSH to Windows only: the PowerShell the command runs in. auto (default) uses pwsh (PowerShell 7) and falls back to powershell (5.1) when pwsh is not installed." },
-  tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Groups for run_remote, e.g. iis, dc, prod." },
-  read_only: { type: "boolean", description: "Refuse any command that is not read-only on this host." },
-  production: { type: "boolean", description: "Every run_remote on this host asks the user first." },
+  address: param.string("DNS name or IP address."),
+  transport: param.string("winrm (Windows, default) or ssh.", { enum: TRANSPORTS }),
+  os: param.string("Default windows for winrm, linux for ssh.", { enum: HOST_OS }),
+  port: param.integer("Default 5985 (5986 with use_ssl) or 22.", { minimum: 1, maximum: 65535 }),
+  use_ssl: param.boolean("WinRM over HTTPS."),
+  auth: param.string("default = the current Windows identity (Kerberos in a domain); credential = a stored credential (set with host_credential_set); key = SSH key.", { enum: AUTH_MODES }),
+  credential_ref: param.string("Name of a stored credential to share between hosts (default host-<name>)."),
+  user: param.string("SSH login name (ssh only)."),
+  endpoint: param.string("WinRM only: the PowerShell remoting endpoint. auto (default) uses PowerShell 7 (PowerShell.7) and falls back to Windows PowerShell 5.1 (Microsoft.PowerShell) when the host has no PowerShell 7 endpoint.", { enum: WINRM_ENDPOINTS }),
+  shell: param.string("SSH to Windows only: the PowerShell the command runs in. auto (default) uses pwsh (PowerShell 7) and falls back to powershell (5.1) when pwsh is not installed.", { enum: SSH_SHELLS }),
+  tags: param.stringList("Groups for run_remote, e.g. iis, dc, prod.", { maxItems: 20 }),
+  read_only: param.boolean("Refuse any command that is not read-only on this host."),
+  production: param.boolean("Every run_remote on this host asks the user first."),
   notes: { type: "string", maxLength: 1000 },
 };
 
-const definition = toolDefinition;
-
 const definitions = [
   definition("host_list", `List remote hosts in the inventory (${DATA_DIR_LABEL}/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.`,
-    { tag: { type: "string", description: "Only hosts with this tag." } }),
+    { tag: param.string("Only hosts with this tag.") }),
   definition("host_add", "Add a remote host to the inventory. Credentials are never passed here: for auth \"credential\" call host_credential_set afterwards, which asks the user in a secure prompt. While read_only or production hosts exist, an entry without that protection asks the user first.",
-    { name: { type: "string", description: "Short lowercase name, e.g. web01." }, ...HOST_FIELDS }, ["name", "address"]),
+    { name: param.string("Short lowercase name, e.g. web01."), ...HOST_FIELDS }, ["name", "address"]),
   definition("host_update", "Change fields of an inventory host (pass only what changes). The name cannot change. Turning read_only or production off, or changing the address, port or account, always asks the user first: do it only when they asked for it.",
     { name: { type: "string" }, ...HOST_FIELDS,
       clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os", "endpoint", "shell"] }, maxItems: 7, description: "Fields to reset to their defaults." } }, ["name"]),
   definition("host_remove", "Remove a host from the inventory, and its stored credential when no other host uses it.",
-    { name: { type: "string" }, keep_facts: { type: "boolean", description: `Keep ${DATA_DIR_LABEL}/hosts/<name>/facts.json (default true).` } }, ["name"]),
-  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Wingman's commands in.",
+    { name: { type: "string" }, keep_facts: param.boolean(`Keep ${DATA_DIR_LABEL}/hosts/<name>/facts.json (default true).`) }, ["name"]),
+  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Orion's commands in.",
     { name: { type: "string" } }, ["name"]),
-  definition("open_remote_desktop", "Request a live RDP panel for a saved Windows host in the active desktop chat. The user confirms the computer and signs in with Windows Security (CAC supported). Never request a PIN or credentials. Only the user sees or controls the desktop. Use run_remote separately for commands.",
-    { name: { type: "string", description: "Inventory host name." }, port: { type: "integer", minimum: 1, maximum: 65535, description: "RDP port (default 3389)." } }, ["name"]),
-  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
+  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Orion's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
     { name: { type: "string" } }, ["name"]),
   definition("run_remote",
     `Run a command on inventory hosts and get a per-host result table (ok, exit code, had_errors, duration, output head/tail, error); the complete output of every host is saved at full_output_path. WinRM hosts run in the host's remoting endpoint (PowerShell 7 when it has one, else Windows PowerShell 5.1; each result names the endpoint and edition) through PSSessions cached in this chat's session (reused across calls, recreated when broken); ssh hosts run bash (Linux) or pwsh/powershell (Windows). Write PowerShell valid in both 5.1 and 7. The command is safety-checked like run_shell. Read-only hosts refuse anything not read-only; production hosts and more than ${FANOUT_ASK_THRESHOLD} hosts always ask the user.`,
     {
-      hosts: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 500, description: "Host names and/or tag:<tag> entries." },
-      command: { type: "string", description: "PowerShell (WinRM/Windows) or bash (Linux) command to run on each host." },
-      timeout_ms: { type: "integer", minimum: 1, description: "Per host (default 60000, max 300000)." },
-      parallel: { type: "integer", minimum: 1, maximum: MAX_PARALLEL, description: "Hosts at once (default 8)." },
+      hosts: param.stringList("Host names and/or tag:<tag> entries.", { minItems: 1, maxItems: 500 }),
+      command: param.string("PowerShell (WinRM/Windows) or bash (Linux) command to run on each host."),
+      timeout_ms: param.integer("Per host (default 60000, max 300000).", { minimum: 1 }),
+      parallel: param.integer("Hosts at once (default 8).", { minimum: 1, maximum: MAX_PARALLEL }),
     }, ["hosts", "command"]),
   definition("host_facts",
     `Environment facts for a host (OS, build, domain/role, Windows roles/features, IPs, uptime/last boot, CPU/RAM/disks, key software, local admins, PowerShell version, pending reboot, notable services), with provenance and recent changes. Returns stored facts unless refresh is true or none exist; facts older than ${STALE_FACT_DAYS} days are stale. Gathering is read-only.`,
-    { host: { type: "string", description: "Inventory host name or localhost." }, refresh: { type: "boolean", description: "Gather now (read-only) and record changes." } }, ["host"]),
+    { host: param.string("Inventory host name or localhost."), refresh: param.boolean("Gather now (read-only) and record changes.") }, ["host"]),
   definition("host_note", "Record a durable fact or quirk about a host (e.g. \"IIS app pools recycle at 02:00\", \"backup agent needs a restart after patching\"). Never secrets.",
     {
-      host: { type: "string", description: "Inventory host name or localhost." },
+      host: param.string("Inventory host name or localhost."),
       note: { type: "string", maxLength: 1000 },
-      provenance: { type: "string", enum: ["user-explicit", "inferred"], description: "user-explicit when the user stated it; inferred otherwise (default)." },
+      provenance: param.string("user-explicit when the user stated it; inferred otherwise (default).", { enum: ["user-explicit", "inferred"] }),
     }, ["host", "note"]),
 ];
 
@@ -98,7 +94,7 @@ function formatRemoteApproval(tool, color) {
 // and approval text, and the inventory changes subagents never make.
 const DEFINITION_HOST_FIELDS = {
   run_remote: { shellCommand: "remote", formatApproval: formatRemoteApproval },
-  ...Object.fromEntries(["host_add", "host_update", "host_remove", "open_remote_desktop", "host_credential_set", "host_note"].map((name) => [name, { subagents: false }])),
+  ...Object.fromEntries(["host_add", "host_update", "host_remove", "host_credential_set", "host_note"].map((name) => [name, { subagents: false }])),
 };
 for (const entry of definitions) Object.assign(entry, DEFINITION_HOST_FIELDS[entry.function.name]);
 
@@ -149,7 +145,7 @@ function hostList(args = {}) {
 // refused in an unattended run.
 
 const PROTECTIONS = [["read_only", "read-only"], ["production", "production"]];
-// Where Wingman connects and as which account.
+// Where Orion connects and as which account.
 const CONNECTION_FIELDS = ["address", "transport", "port", "use_ssl", "auth", "credential_ref", "user"];
 const addressKey = (address) => String(address ?? "").toLowerCase().replace(/\.$/, "");
 const connectionValue = (host, field) => (field === "address" ? addressKey(host.address) : host[field] ?? null);
@@ -167,7 +163,7 @@ function updateChanges(args = {}) {
 function hostUpdateReasons(before, after) {
   const reasons = missingProtections(after, before).map((label) => `removes the ${label} protection of ${before.name}`);
   const changed = CONNECTION_FIELDS.filter((field) => connectionValue(before, field) !== connectionValue(after, field));
-  if (changed.length) reasons.push(`changes where Wingman connects for ${before.name}, or as which account (${changed.join(", ")})`);
+  if (changed.length) reasons.push(`changes where Orion connects for ${before.name}, or as which account (${changed.join(", ")})`);
   return reasons;
 }
 
@@ -194,7 +190,7 @@ function protectionAssessment(tool, host, reasons, headless) {
   if (!reasons.length) return null;
   if (headless) {
     return { blocked: { error: `Not executed: this ${tool} ${reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one to ask. `
-      + "Do not work around it; tell the user so they can do it in an interactive Wingman chat.", not_executed: true } };
+      + "Do not work around it; tell the user so they can do it in an interactive Orion chat.", not_executed: true } };
   }
   return { findings: [], policy: { reasons },
     targets: { count: 1, hosts: [{ name: host.name, transport: host.transport, production: host.production, read_only: host.read_only }], reasons } };
@@ -269,30 +265,11 @@ async function hostTestTool(args = {}, { signal } = {}) {
   try { return await hostTest(host, { signal }); } catch (error) { return fail(error); }
 }
 
-async function openRemoteDesktop(args = {}, { ui, signal, headless, subagent, chatId, prompt, state, taskId } = {}) {
-  const refused = error => ({ error, not_executed: true });
-  if (!chatId || subagent || headless?.() || signal?.aborted || !ui?.requestRemoteDesktop || !prompt) {
-    return refused("Remote Desktop requires an interactive Windows chat.");
-  }
-  const host = getHost(args.name);
-  if (host?.os !== "windows") return refused("Choose a saved Windows host from host_list.");
-  if (!matchesScope(state?.scope, [host])) return wrongTarget().blocked;
-  const target = desktopTarget(host);
-  const port = args.port ?? 3389;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return refused("Invalid RDP port.");
-  const status = await prompt(() => ui.requestRemoteDesktop(chatId, host.address, port, signal), { signal });
-  if (status === "busy") return refused("Another desktop is already open. The user can disconnect it in the RDP panel.");
-  if (status === "unavailable") return refused("Bring this chat to the front to request Remote Desktop.");
-  if (status !== "signed-in") return { error: "Remote Desktop did not confirm sign-in. No commands were sent." };
-  if (state && taskId && !signal?.aborted) state.scope = { taskId, target };
-  return { host: host.name, signed_in: true, control: "user", commands: "run_remote uses its own connection and permissions." };
-}
-
 async function hostCredentialSet(args = {}, { signal, ui, headless, prompt = (show) => show() } = {}) {
   const host = getHost(args.name);
   if (!host) return { error: `No host named ${args.name}. Add it with host_add first.` };
-  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Wingman never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
-  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Wingman session.", not_executed: true };
+  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Orion never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
+  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Orion session.", not_executed: true };
   const ref = host.credential_ref ?? `host-${host.name.replace(/_/g, "-")}`.slice(0, 64);
   // In the chat's prompt queue, with the request's deadline held meanwhile.
   const answer = await prompt(() => ui.requestCredential({ host: host.name, address: host.address, signal }), { signal });
@@ -314,13 +291,13 @@ async function runRemoteTool(args = {}, { signal, featureStates, headless, onOut
   return runRemote(args, { hosts: assessment.hosts, signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile, onOutput });
 }
 
-// A task drafted from a desktop is for one computer. A stale draft cannot
+// Older saved tasks may still be bound to one computer. A stale draft cannot
 // change its own inventory or switch to a different remote tool or host.
-function guardDesktopTask(tool, state) {
+function guardScopedTask(tool, state) {
   if (!state?.scope) return;
   const { name, args = {} } = tool;
   if (name === "run_remote" || name === "host_list") return;
-  if (["host_test", "host_facts", "open_remote_desktop"].includes(name)) {
+  if (["host_test", "host_facts"].includes(name)) {
     const host = getHost(name === "host_facts" ? args.host : args.name);
     if (host && matchesScope(state.scope, [host])) return;
   } else if (!name.startsWith("host_") && !name.startsWith("change_") && !name.startsWith("health_") &&
@@ -390,7 +367,6 @@ export default {
   present: {
     ...Object.fromEntries(Object.entries({
       host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host", host_remove: "Removing host",
-      open_remote_desktop: "Opening Remote Desktop",
       host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts", host_note: "Noting host fact",
     }).map(([tool, label]) => [tool, { label, target: (args) => commonTarget(args) || args.name || args.host }])),
     run_remote: { label: "Running on hosts", target: (args) => commonTarget(args) || (Array.isArray(args.hosts) ? args.hosts.join(", ") : "") },
@@ -400,18 +376,13 @@ export default {
     id: "hosts",
     title: "Remote hosts and host facts",
     summary: "Load to work on inventory hosts listed in ENVIRONMENT or to add hosts: run_remote (not ad-hoc Invoke-Command), " +
-      "RDP with CAC, host facts/notes, host tests, secure credential prompts (never ask for passwords in chat).",
-  },
-  actions: {
-    remoteDesktopHosts: () => readHosts().filter(host => host.os === "windows")
-      .map(host => ({ name: host.name, address: host.address, transport: host.transport, read_only: host.read_only,
-        production: host.production, connection: connectionLabel(host), target: desktopTarget(host) })),
+      "host facts/notes, host tests, secure credential prompts (never ask for passwords in chat).",
   },
   session: remoteSession,
   requiredGroups: state => state?.scope ? ["hosts"] : [],
   dispatch: {
-    prepare: (tool, { state }) => guardDesktopTask(tool, state),
-    beforeRun: (tool, claim, { state }) => guardDesktopTask(tool, state),
+    prepare: (tool, { state }) => guardScopedTask(tool, state),
+    beforeRun: (tool, claim, { state }) => guardScopedTask(tool, state),
   },
   definitions,
   readOnly: ["host_list", "host_test", "host_facts"],
@@ -421,7 +392,6 @@ export default {
     host_update: hostUpdate,
     host_remove: hostRemove,
     host_test: hostTestTool,
-    open_remote_desktop: openRemoteDesktop,
     host_credential_set: hostCredentialSet,
     run_remote: runRemoteTool,
     host_facts: hostFacts,

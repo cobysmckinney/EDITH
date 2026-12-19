@@ -7,8 +7,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { parseChannelManifest } from "../src/update/release.js";
@@ -89,7 +89,7 @@ test("a format-3 envelope parses, and its files come from release assets under t
   const { source: _, ...noSource } = SIX_FOUR;
   assert.throws(() => releaseManifest(noSource, assets()), /invalid values/);
   // Every archive the manifest lists needs its asset.
-  assert.throws(() => releaseManifest(SIX_FOUR, { tag: "v27.1.0", files: { [SIX_FOUR.source.file]: SOURCE_ASSET } }), /outside Wingman's releases/);
+  assert.throws(() => releaseManifest(SIX_FOUR, { tag: "v27.1.0", files: { [SIX_FOUR.source.file]: SOURCE_ASSET } }), /outside Orion's releases/);
 });
 
 test("a manifest that names another host, or anything but a tag and an asset, is refused by both readers", () => {
@@ -97,8 +97,8 @@ test("a manifest that names another host, or anything but a tag and an asset, is
     "%2e%2e/x.zip", "@evil.example", ".hidden", "", "x zip", "évil.zip"];
   for (const value of names) {
     const manifest = bytesOf(formatThree({ assets: assets({ [SIX_FOUR.source.file]: value }) }));
-    assert.throws(() => parseReleaseManifest(manifest, "stable"), /outside Wingman's releases/, value);
-    assert.throws(() => installer.checkManifest(manifest, "stable", Date.parse("2027-01-01"), { format: 3 }), /outside Wingman's releases/, value);
+    assert.throws(() => parseReleaseManifest(manifest, "stable"), /outside Orion's releases/, value);
+    assert.throws(() => installer.checkManifest(manifest, "stable", Date.parse("2027-01-01"), { format: 3 }), /outside Orion's releases/, value);
   }
   for (const tag of ["../evil", "evil.example/x", "", "a?b", 7]) {
     const manifest = bytesOf(formatThree({ assets: { ...assets(), tag } }));
@@ -117,13 +117,13 @@ test("the updater and the installer agree on where releases are read", () => {
   assert.equal(DEFAULT_UPDATE_URL, DEFAULT_CONTENT_URL);
   assert.equal(installer.DEFAULT_RELEASES, DEFAULT_RELEASES_URL);
   assert.equal(installer.RELEASE_ASSET_URL, RELEASE_ASSET_URL);
-  for (const base of [DEFAULT_CONTENT_URL, "https://agent.ascii.computer/content", "http://127.0.0.1:8080/content/", "https://mirror.example/wingman"]) {
+  for (const base of [DEFAULT_CONTENT_URL, "https://agent.ascii.computer/content", "http://127.0.0.1:8080/content/", "https://mirror.example/orion"]) {
     assert.deepEqual(installer.updateSources(base), updateSources(base), base);
   }
   assert.deepEqual(updateSources(updateBaseUrl({})), { releases: "https://agent.ascii.computer/releases/",
     assets: "https://github.com/cobysmckinney/EDITH/releases/download/", content: "https://agent.ascii.computer/content/" });
-  // WINGMAN_UPDATE_URL moves every address.
-  assert.deepEqual(updateSources(updateBaseUrl({ WINGMAN_UPDATE_URL: "http://127.0.0.1:9/c" })), { releases: "http://127.0.0.1:9/c/releases/",
+  // ORION_UPDATE_URL moves every address.
+  assert.deepEqual(updateSources(updateBaseUrl({ ORION_UPDATE_URL: "http://127.0.0.1:9/c" })), { releases: "http://127.0.0.1:9/c/releases/",
     assets: "http://127.0.0.1:9/c/releases/download/", content: "http://127.0.0.1:9/c/" });
 });
 
@@ -162,7 +162,7 @@ test("the envelope is read first; the format-2 manifest only when there is no en
   // An envelope that is there but bad never falls back to the older tree.
   const unsigned = { [`${DEFAULT_RELEASES_URL}stable.json`]: Buffer.from(envelopeText(JSON.stringify(formatThree()), signRelease(Buffer.from("x"), keys.privateKey))) };
   const tampered = fakeDownloads({ ...signedPair(SIX_FOUR), ...unsigned });
-  await assert.rejects(channelManifest("stable", { ...options, download: tampered.download }), /not signed by the Wingman release key/);
+  await assert.rejects(channelManifest("stable", { ...options, download: tampered.download }), /not signed by the Orion release key/);
   assert.deepEqual(tampered.reads, [`${DEFAULT_RELEASES_URL}stable.json`]);
   const broken = fakeDownloads({ ...signedPair(SIX_FOUR), [`${DEFAULT_RELEASES_URL}stable.json`]: Buffer.from("<html>") });
   await assert.rejects(channelManifest("stable", { ...options, download: broken.download }), /not valid/);
@@ -197,7 +197,7 @@ test("the installer reads in the same order, and caches the envelope for the rel
   assert.deepEqual([...cached.keys()], [`${DEFAULT_RELEASES_URL}stable.json`], "the release's installer reads it from the cache, at the same address");
   const forged = served({ [`${DEFAULT_RELEASES_URL}stable.json`]: Buffer.from(envelopeText(JSON.stringify(formatThree()), signRelease(Buffer.from("x"), keys.privateKey))),
     ...signedPair(SIX_FOUR) });
-  await assert.rejects(installer.latestRelease(DEFAULT_CONTENT_URL, "stable", forged.options), /not signed by the Wingman release key/);
+  await assert.rejects(installer.latestRelease(DEFAULT_CONTENT_URL, "stable", forged.options), /not signed by the Orion release key/);
   assert.equal(forged.reads.length, 1, "no fall back past a bad envelope");
 });
 
@@ -218,7 +218,7 @@ async function server(t, files, { redirects = {} } = {}) {
   return { base: `http://127.0.0.1:${listener.address().port}/content/`, requests };
 }
 
-const FILES = { "src/main.js": "// Wingman", "package.json": "{\"name\":\"Wingman\",\"type\":\"module\"}", "docs/a.txt": "a", ...installerSources() };
+const FILES = { "src/main.js": "// Orion", "package.json": "{\"name\":\"Orion\",\"type\":\"module\"}", "docs/a.txt": "a", ...installerSources() };
 
 // A release published both ways: the format-2 tree and, under releases/, a
 // format-3 envelope whose source archive is a release asset.
@@ -231,9 +231,7 @@ function publishedBothWays({ channel = "stable", tag = "v27.1.0", commit = "abcd
 }
 
 function folder(t) {
-  const directory = mkdtempSync(join(tmpdir(), "wingman-envelope-test-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  return directory;
+  return temporaryFolder("orion-envelope-test-", t);
 }
 const quiet = { report: installer.silentReporter, publicKeys, platformKey: "test-none", install: async (directory) => mkdirSync(join(directory, "node_modules")) };
 
@@ -242,7 +240,7 @@ test("the installer installs a format-3 release from its asset, and its own inst
   const zip = release.tree[release.manifest.source.file];
   // The format-2 tree holds only its manifests: the archive is the asset's.
   const site = await server(t, { ...release.envelope, [release.assetPath]: zip });
-  const target = join(folder(t), "Wingman");
+  const target = join(folder(t), "Orion");
   const result = await installer.install({ directory: target, base: site.base, ...quiet });
   assert.equal(result.status, "installed");
   assert.equal(result.version, "27.1.0");
@@ -262,10 +260,10 @@ test("a tampered archive is refused from either host, and nothing is installed",
   // From a release asset (format 3).
   const fromAsset = await server(t, { ...release.envelope, [release.assetPath]: bad });
   const parent = folder(t);
-  await assert.rejects(installer.install({ directory: join(parent, "Wingman"), base: fromAsset.base, ...quiet }), /did not match its signed checksum/);
+  await assert.rejects(installer.install({ directory: join(parent, "Orion"), base: fromAsset.base, ...quiet }), /did not match its signed checksum/);
   // From the format-2 tree.
   const fromTree = await server(t, { ...release.tree, [release.manifest.source.file]: bad });
-  await assert.rejects(installer.install({ directory: join(parent, "Wingman"), base: fromTree.base, ...quiet }), /did not match its signed checksum/);
+  await assert.rejects(installer.install({ directory: join(parent, "Orion"), base: fromTree.base, ...quiet }), /did not match its signed checksum/);
   assert.deepEqual(readdirSync(parent), []);
 
   // The updater refuses it the same way from either address.

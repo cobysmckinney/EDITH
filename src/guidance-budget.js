@@ -73,7 +73,7 @@ function excerpt(path, header, content, room) {
 }
 
 // A parent file by its headings only.
-const parentOutline = (section, label) => `Outline of ${section.path} (${label}; not sent in full, over Wingman's guidance limit):\n` +
+const parentOutline = (section, label) => `Outline of ${section.path} (${label}; not sent in full, over Orion's guidance limit):\n` +
   restNote(section.path, headingsAfter(guidanceSections(section.content), 0), section.content.length);
 
 // sections: [{ path, scope, content }] outermost first, the closest last.
@@ -95,7 +95,7 @@ export function fitGuidance(sections, limit = MAX_AGENTS_TOTAL_CHARS) {
     if (whole.length + separator > room) {
       shortened.push(section.path);
       text = section === closest
-        ? excerpt(section.path, `From ${section.path} (${label}; shortened to fit Wingman's guidance limit):\n`, section.content, room - reserve)
+        ? excerpt(section.path, `From ${section.path} (${label}; shortened to fit Orion's guidance limit):\n`, section.content, room - reserve)
         : parentOutline(section, label);
       if (text.length + separator > room) text = "";
     }

@@ -1,15 +1,15 @@
-// The oldest Node.js Wingman starts on, and how an update that needs a newer
+// The oldest Node.js Orion starts on, and how an update that needs a newer
 // one is held (#833).
 //
-// Windows runs Wingman on the Node.js inside its pinned desktop runtime;
+// Windows runs Orion on the Node.js inside its pinned desktop runtime;
 // macOS and Linux run it on the user's own Node.js. package.json `engines`
 // and the installers already ask for Node.js 24, but a copy installed
 // earlier may still start on Node.js 22: until this floor is raised (the
 // release after 27.1), such a copy keeps starting and updating. Each release
 // names its floor in its signed manifest (`minimumNode`, written by
 // scripts/release-build.js from MINIMUM_NODE_MAJOR below), and the updater
-// does not stage a release the Node.js that starts Wingman cannot run.
-// Node built-ins and Wingman's pure modules only.
+// does not stage a release the Node.js that starts Orion cannot run.
+// Node built-ins and Orion's pure modules only.
 import { readEnv } from "./env-names.js";
 import { displayVersion } from "./update/version-scheme.js";
 
@@ -28,11 +28,11 @@ export function nodeMajor(version) {
   return match ? Number(match[1]) : null;
 }
 
-// The version of the Node.js that starts Wingman, or null when it is not
+// The version of the Node.js that starts Orion, or null when it is not
 // known. On Windows that is the desktop runtime a release brings itself, so
 // there is nothing to compare (null). Elsewhere the desktop runs in Electron,
-// whose Node.js is not the one that starts Wingman: the launcher passes its
-// own version in WINGMAN_LAUNCHER_NODE_VERSION (src/desktop/launch.js). A plain
+// whose Node.js is not the one that starts Orion: the launcher passes its
+// own version in ORION_LAUNCHER_NODE_VERSION (src/desktop/launch.js). A plain
 // Node.js process (the terminal, the scheduler, `update`) is that Node.js.
 export function launcherNodeVersion({ platform = process.platform, env = process.env, proc = process } = {}) {
   if (platform === "win32") return null;
@@ -49,9 +49,9 @@ export function releaseNodeHold(manifest, nodeVersion, { installing = false } = 
   const needed = manifest?.minimumNode;
   const running = nodeMajor(nodeVersion);
   if (!Number.isSafeInteger(needed) || running === null || running >= needed) return null;
-  const release = manifest.version ? `Wingman ${displayVersion(manifest.version)}` : "The newest Wingman release";
-  return `${release} needs Node.js ${needed} or newer, and Wingman runs on Node.js ${String(nodeVersion).replace(/^v/, "")} here, ` +
-    `so ${installing ? "it was not installed" : "the update waits"}. Install the LTS release from ${NODE_DOWNLOAD_URL}, then ${installing ? "run the installer" : "start Wingman"} again.`;
+  const release = manifest.version ? `Orion ${displayVersion(manifest.version)}` : "The newest Orion release";
+  return `${release} needs Node.js ${needed} or newer, and Orion runs on Node.js ${String(nodeVersion).replace(/^v/, "")} here, ` +
+    `so ${installing ? "it was not installed" : "the update waits"}. Install the LTS release from ${NODE_DOWNLOAD_URL}, then ${installing ? "run the installer" : "start Orion"} again.`;
 }
 
 // The one notice for a copy that starts on a Node.js older than the next
@@ -60,5 +60,5 @@ export function nextNodeNotice(nodeVersion, { platform = process.platform } = {}
   if (platform === "win32") return null;
   const running = nodeMajor(nodeVersion);
   if (running === null || running >= NEXT_MINIMUM_NODE_MAJOR) return null;
-  return `The next Wingman release needs Node.js ${NEXT_MINIMUM_NODE_MAJOR}. Install it from nodejs.org.`;
+  return `The next Orion release needs Node.js ${NEXT_MINIMUM_NODE_MAJOR}. Install it from nodejs.org.`;
 }

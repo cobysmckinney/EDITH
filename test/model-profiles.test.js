@@ -1,17 +1,12 @@
 // Model profiles (#788): one place that decides layout, caching and caps
 // per provider. One test per profile, detection from each preset, the
 // choice saved with a provider, and the request layout each field gives.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-profiles-"));
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("profiles");
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { PROFILE_IDS, detectProfileId, effectiveProfileId, modelFamily, modelProfile, defaultProfile, profileChoices, profileView } = await import("../src/model-profiles.js");
@@ -27,13 +22,8 @@ beforeEach(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\n");
   rmSync(PROVIDERS_PATH, { force: true });
 });
-after(() => {
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
-// The API profiles (#791): Wingman's instructions as a system message in
+// The API profiles (#791): Orion's instructions as a system message in
 // native mode; the text bridge keeps each request self-contained.
 const API = { native: { role: "system", at: "first" }, bridge: { role: "user", at: "final" } };
 // The 6.4 native layout, for a provider that refuses system messages.
@@ -283,11 +273,11 @@ test("the layout field decides where the client context goes", () => {
   const native = build(defaultProfile("native"));
   assert.equal(native.length, 2);
   assert.equal(native[0].role, "system");
-  assert.ok(text(native[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  assert.ok(text(native[0]).startsWith("ORION LOCAL CLIENT CONTEXT"));
   // The 6.4 layout: merged into the first user message.
   const userFirst = build({ ...defaultProfile("native"), layout: USER_FIRST });
   assert.equal(userFirst.length, 1);
-  assert.ok(text(userFirst[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  assert.ok(text(userFirst[0]).startsWith("ORION LOCAL CLIENT CONTEXT"));
   assert.match(text(userFirst[0]), /Read notes\.txt/);
   const bridge = build(defaultProfile("bridge"));
   assert.match(text(bridge.at(-1)), /CURRENT USER REQUEST[^]*Read notes\.txt$/);
@@ -299,10 +289,10 @@ test("the layout field decides where the client context goes", () => {
     const profile = { ...defaultProfile("bridge"), layout: { role, at: "first" } };
     const messages = build(profile);
     assert.equal(messages[0].role, role);
-    assert.ok(text(messages[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+    assert.ok(text(messages[0]).startsWith("ORION LOCAL CLIENT CONTEXT"));
     assert.equal(messages[1].role, "user");
-    assert.doesNotMatch(text(messages[1]), /WINGMAN LOCAL CLIENT CONTEXT|CURRENT USER REQUEST/);
-    assert.ok(runtimeInput(messages).instructions.startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+    assert.doesNotMatch(text(messages[1]), /ORION LOCAL CLIENT CONTEXT|CURRENT USER REQUEST/);
+    assert.ok(runtimeInput(messages).instructions.startsWith("ORION LOCAL CLIENT CONTEXT"));
     const marked = build({ ...profile, cacheMarkers: true });
     assert.deepEqual(marked[0].content[0].cache_control, { type: "ephemeral" });
   }
@@ -320,7 +310,7 @@ test("attached images go with the current request in either layout", () => {
 
 // ------------------------------------------------- sign-in runtimes (#789) --
 
-const RESULT = "WINGMAN HOST RESULT\nRequested operation: read_file\nArguments: {\"path\":\"notes.txt\"}\nResult: {\"content\":\"hello\"}";
+const RESULT = "ORION HOST RESULT\nRequested operation: read_file\nArguments: {\"path\":\"notes.txt\"}\nResult: {\"content\":\"hello\"}";
 const rounds = [
   [{ role: "user", content: "Read notes.txt" }],
   [{ role: "user", content: "Read notes.txt" }, { role: "assistant", content: "edith: read_file({\"path\":\"notes.txt\"})" }, { role: "user", content: RESULT }],
@@ -332,16 +322,16 @@ test("a sign-in runtime gets the static context as its system prompt, the same e
   const ask = { "Tool approval": "required", "Approval mode": "ASK MODE. Every call waits." };
   const auto = { "Tool approval": "autonomous (no host confirmation)", "Approval mode": "AUTO MODE. Changes run.", "Resumed history": "History was resumed." };
   const inputs = [runtimeRequest(rounds[0], ask), runtimeRequest(rounds[1], ask), runtimeRequest(rounds[1], auto)].map(runtimeInput);
-  assert.ok(inputs[0].instructions.startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  assert.ok(inputs[0].instructions.startsWith("ORION LOCAL CLIENT CONTEXT"));
   for (const input of inputs) {
     assert.equal(input.instructions, inputs[0].instructions, "byte-identical across rounds and an approval-mode switch");
-    assert.doesNotMatch(input.instructions, /\n(?:TOOL APPROVAL|APPROVAL MODE|RESUMED HISTORY)\n|WINGMAN TURN CONTEXT \(/);
+    assert.doesNotMatch(input.instructions, /\n(?:TOOL APPROVAL|APPROVAL MODE|RESUMED HISTORY)\n|ORION TURN CONTEXT \(/);
   }
   // The approval mode and the resume notice are in the turn context, after the conversation.
-  const tail = (input) => input.text.slice(input.text.indexOf("WINGMAN TURN CONTEXT"));
+  const tail = (input) => input.text.slice(input.text.indexOf("ORION TURN CONTEXT"));
   assert.match(tail(inputs[1]), /TOOL APPROVAL\nrequired\. [^]*APPROVAL MODE\nASK MODE/);
   assert.match(tail(inputs[2]), /TOOL APPROVAL\nautonomous [^]*APPROVAL MODE\nAUTO MODE[^]*RESUMED HISTORY\nHistory was resumed\./);
-  assert.ok(inputs[1].text.indexOf("WINGMAN HOST RESULT") < inputs[1].text.indexOf("WINGMAN TURN CONTEXT"));
+  assert.ok(inputs[1].text.indexOf("ORION HOST RESULT") < inputs[1].text.indexOf("ORION TURN CONTEXT"));
   assert.ok(tail(inputs[1]).includes(BRIDGE_REMINDER));
 });
 
@@ -349,7 +339,7 @@ test("a sign-in runtime's turn context is its own marked part, kept out of the h
   const first = runtimeRequest(rounds[0]);
   assert.equal(first[0].role, "system");
   const last = first.at(-1).content;
-  assert.ok(Array.isArray(last) && last.at(-1).text.startsWith("WINGMAN TURN CONTEXT"));
+  assert.ok(Array.isArray(last) && last.at(-1).text.startsWith("ORION TURN CONTEXT"));
   // In the next round the same message is history: its block reads the same,
   // and the previous request's cache mark is a block boundary of this one (#790).
   const [previous, next] = [runtimeInput(first), runtimeInput(runtimeRequest(rounds[1]))];
@@ -357,9 +347,9 @@ test("a sign-in runtime's turn context is its own marked part, kept out of the h
   assert.deepEqual(next.blocks.slice(0, repeated.length).map((block) => block.text), repeated.map((block) => block.text));
   assert.ok(repeated.at(-1).cache);
   // The host-result footer is in the tail, after the latest results, not in their block.
-  assert.match(next.blocks.at(-2).text, /^### user\nWINGMAN HOST RESULT[^]*\n\n$/);
-  assert.doesNotMatch(next.blocks.at(-2).text, /user-operated Wingman client/);
-  assert.match(next.blocks.at(-1).text, /^This result was produced by the user-operated Wingman client[^]*\n\nWINGMAN TURN CONTEXT \(/);
+  assert.match(next.blocks.at(-2).text, /^### user\nORION HOST RESULT[^]*\n\n$/);
+  assert.doesNotMatch(next.blocks.at(-2).text, /user-operated Orion client/);
+  assert.match(next.blocks.at(-1).text, /^This result was produced by the user-operated Orion client[^]*\n\nORION TURN CONTEXT \(/);
   // An API profile still appends it to the last message's text.
   const gateway = buildRequestMessages({ history: rounds[0], profile: defaultProfile("bridge"), guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
   assert.equal(typeof gateway.at(-1).content, "string");
@@ -372,13 +362,13 @@ test("runtime input numbers images in history order, before any in the turn cont
   messages.at(-1).content.push(image("Qg=="));
   const input = runtimeInput(messages);
   assert.deepEqual(input.images, ["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="]);
-  assert.ok(input.text.indexOf("[Attached image 1]") < input.text.indexOf("WINGMAN TURN CONTEXT"));
-  assert.ok(input.text.indexOf("[Attached image 2]") > input.text.indexOf("WINGMAN TURN CONTEXT"));
+  assert.ok(input.text.indexOf("[Attached image 1]") < input.text.indexOf("ORION TURN CONTEXT"));
+  assert.ok(input.text.indexOf("[Attached image 2]") > input.text.indexOf("ORION TURN CONTEXT"));
 });
 
 // #790: the footer that frames host results follows only the latest ones.
 test("the host-result footer follows the latest results only", () => {
-  const footer = /This result was produced by the user-operated Wingman client/g;
+  const footer = /This result was produced by the user-operated Orion client/g;
   const second = RESULT.replace("notes.txt", "other.txt");
   const items = [...rounds[1], { role: "assistant", content: "edith: read_file({\"path\":\"other.txt\"})" }, { role: "user", content: second }];
   for (const profile of [defaultProfile("bridge"), modelProfile({ kind: "claude" }, { toolMode: "bridge" })]) {

@@ -1,26 +1,26 @@
-// Where the API keys typed into Wingman are kept (#814): provider keys from
+// Where the API keys typed into Orion are kept (#814): provider keys from
 // providers.json and the secret settings of ~/.edith/config (API_KEY,
 // SEARCH_API_KEY). They go to the operating system's store
 // (src/key-backends.js: DPAPI on Windows, the Keychain on macOS, the Secret
-// Service on Linux) and are read back only in Wingman's own Node processes.
+// Service on Linux) and are read back only in Orion's own Node processes.
 // No key reaches the renderer, a tool result or diagnostics.
 //
 // The plain files stay the place keys are entered and edited: a key found in
 // one is moved here the first time it is read (migration on first read), and
-// a key saved through Wingman is put here as it is written. Where there is no
+// a key saved through Orion is put here as it is written. Where there is no
 // store, or it fails, keys stay in the file as before.
 //
-// An earlier Wingman (6.4, which an update can fall back to: #733, #826)
+// An earlier Orion (6.4, which an update can fall back to: #733, #826)
 // reads keys only from the plain files. While KEEP_PLAIN_COPIES is true the
 // files keep a copy of each key, so such a fallback still finds a working
 // key; set to false, the copy is removed once the key is here, and an
-// earlier Wingman asks for the key again. Which one ships is the owner's
+// earlier Orion asks for the key again. Which one ships is the owner's
 // decision recorded in #814.
 //
 // keys/index.json describes what is stored, without any key: for each name,
 // a salted fingerprint of the key (to notice a key changed in a file), the
 // address it belongs to (a saved key is only sent to its own address), and
-// whether the file kept a copy (so a copy removed by an earlier Wingman or
+// whether the file kept a copy (so a copy removed by an earlier Orion or
 // by hand means the key was deleted, not moved).
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";

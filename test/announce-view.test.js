@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { announcement, chatChange } = await import("../src/desktop/renderer/announce-view.js");
-const { chatRowLine, chatRowName, chatStatusView } = await import("../src/desktop/renderer/chat-store.js");
+const { botRowLabel, botPresence, orion } = await import("../src/desktop/renderer/bots-view.js");
 
 const chat = (id, status, extra = {}) => ({ id, title: `Chat ${id}`, status, outcome: null, ...extra });
 // Plays lists one after another; returns what was said after each.
@@ -69,18 +69,19 @@ test("two changes at once are said together", () => {
   assert.deepEqual(said, ["", "Started. Chat b finished."]);
 });
 
-test("a sidebar row's name carries its status", () => {
-  const name = (summary, time) => chatRowName(summary, chatStatusView(summary), time);
-  assert.equal(name(chat("a", "awaiting_approval", { promptKind: "choice" }), "5m"), "Chat a, needs your answer, 5m");
-  assert.equal(name(chat("a", "awaiting_approval", { promptKind: "confirm" })), "Chat a, needs approval");
-  assert.equal(name(chat("a", "working", { phase: "Running command" }), "now"), "Chat a, Running command, now, working", "the step shows; the status is said after it");
-  assert.equal(name(chat("a", "awaiting_approval", { promptKind: "choice", kept: true }), "1h"), "Chat a, needs your answer, 1h, pinned");
-  assert.equal(name(chat("a", "done")), "Chat a, finished");
-  assert.equal(name(chat("a", "error")), "Chat a, needs attention");
-  assert.equal(name(chat("a", "idle", { kept: true }), "2h"), "Chat a, pinned, 2h");
-  assert.equal(name({ id: "a", status: "idle", title: "" }), "New chat, idle");
-  assert.deepEqual(chatRowLine(chat("a", "idle"), chatStatusView(chat("a", "idle")), ""), { doing: "Idle", time: "" });
-  assert.deepEqual(chatRowLine(chat("a", "idle"), chatStatusView(chat("a", "idle")), "3d"), { doing: "", time: "3d" });
+test("a bot's name includes the status, step, time, draft and pin even in the compact sidebar", () => {
+  const bot = { name: "Scout", id: "scout", enabled: true, mission: "Compare quotes" };
+  const label = (entry, age, draft) => botRowLabel(bot, entry, botPresence(bot, entry, undefined, draft), age);
+  assert.equal(label(chat("a", "awaiting_approval", { promptKind: "choice" }), "5m"), "Scout, 5m, Needs your answer");
+  assert.equal(label(chat("a", "awaiting_approval", { promptKind: "confirm" })), "Scout, Needs approval");
+  assert.equal(label(chat("a", "working", { phase: "Running command" }), "now"), "Scout, now, Running command, Working");
+  assert.equal(label(chat("a", "working")), "Scout, Working");
+  assert.equal(label(chat("a", "done")), "Scout, New reply");
+  assert.equal(label(chat("a", "error")), "Scout, Needs attention");
+  assert.equal(label(chat("a", "idle")), "Scout, Compare quotes");
+  assert.equal(label(null, "3d", { text: "Send email" }), "Scout, 3d, Draft, Send email");
+  const main = chat("b", "awaiting_approval", { promptKind: "choice", kept: true });
+  assert.equal(botRowLabel(orion, main, botPresence(orion, main), "1h"), "Orion, Main bot, 1h, Needs your answer, Pinned");
 });
 
 test("the arrow keys move through a menu's items, wrapping", async () => {

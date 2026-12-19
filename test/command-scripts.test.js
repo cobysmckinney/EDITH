@@ -3,14 +3,16 @@
 // in test/approval-rules.test.js.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandScripts } from "../src/command-scripts.js";
 import { canonicalPath } from "../src/paths.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
-const root = mkdtempSync(join(tmpdir(), "edith-command-scripts-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+// Test the original spelling of TEMP as well as its expanded Windows path.
+const root = mkdtempSync(join(tmpdir(), "orion-command-scripts-"));
+after(() => removeTree(root));
 const chat = join(root, "chat");
 const evil = join(root, "evil");
 for (const folder of [chat, evil]) mkdirSync(folder);
@@ -26,8 +28,10 @@ const found = (command, shell) => {
 for (const shell of ["bash", "powershell"]) {
   test(`pwsh -WorkingDirectory: the command text's files are found from that folder (${shell})`, () => {
     // bash drops the backslashes of an unquoted Windows path: write it with slashes there.
-    const evilText = shell === "bash" ? evil.replace(/\\/g, "/") : evil;
+    const path = shell === "bash" ? evil.replace(/\\/g, "/") : evil;
+    const evilText = /\s/.test(path) ? `"${path}"` : path;
     assert.deepEqual(found(`pwsh -wd ${evilText} -c ./run.ps1`, shell), [key(join(evil, "run.ps1"))]);
+    assert.deepEqual(found(`pwsh -wd "${realpathSync.native(evil)}" -c ./run.ps1`, shell), [key(join(evil, "run.ps1"))]);
     assert.deepEqual(found("pwsh -WorkingDirectory ../evil -Command ./run.ps1", shell), [key(join(evil, "run.ps1"))]);
     // A script file may be found from either folder: both are recorded.
     assert.deepEqual(found("pwsh -wd ../evil -File run.ps1", shell), [key(join(chat, "run.ps1")), key(join(evil, "run.ps1"))].sort());

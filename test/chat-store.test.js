@@ -4,14 +4,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fixtureHome } from "./helpers/fixture-home.js";
 // Modules that read ~/.edith load after HOME points at a fixture.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const home = mkdtempSync(join(tmpdir(), "edith-chat-store-"));
-process.env.HOME = home; process.env.USERPROFILE = home;
+fixtureHome("chat-store");
 for (const key of ["API_URL", "API_KEY", "MODEL", "MODEL_RUNTIME"]) delete process.env[key];
-test.after(() => rmSync(home, { recursive: true, force: true }));
 const {
   createStore, createChat, receiveEvent, receiveEvents, hydrate, selectChat, localError, runInProgress, chatsNeedingSnapshot,
   applyChatEvent, chatStatusView, chatTitle, relativeTime, foldSummary, outcomeView, turnDuration, stepParts,
@@ -71,6 +67,23 @@ test("events before a snapshot are queued, then only the newer ones apply after 
   assert.deepEqual(store.chats[A].entries.map((entry) => entry.text), ["first", "in snapshot too", "newer"]);
   assert.equal(store.chats[A].seq, 3);
   assert.deepEqual(chatsNeedingSnapshot(store), []);
+});
+
+test("replay and queued messages publish one history, stable as the next reply streams", () => {
+  let store = receiveEvent(createStore(), status([summary(A)]));
+  const message = (id, text) => ev(A, "message", { entry: { id, role: "ORION", text } });
+  const events = [ev(A, "reset"), ev(A, "run-start"), message(1, "past")];
+  store = receiveEvents(store, [ev(A, "finished"), ev(A, "run-start"), message(2, "now")]);
+  store = hydrate(store, A, { events, seq: 3 });
+  const old = store.chats[A];
+  assert.deepEqual(old.groups.map(group => group.entries[0].text), ["past", "now"]);
+  assert.deepEqual(Object.values(old.turns).map(turn => turn.replayed), [true, false]);
+  Object.freeze(old.turns);
+  const next = receiveEvents(store, [ev(A, "usage", { text: "5 tokens" }), ev(A, "append", { id: 2, text: "!" }), ev(A, "finished")]).chats[A];
+  assert.equal(next.groups[0], old.groups[0]);
+  assert.equal(old.groups[1].entries[0].text, "now");
+  assert.equal(next.groups[1].entries[0].text, "now!");
+  assert.equal(next.turns[old.currentTurn].usage, "5 tokens");
 });
 
 test("a truncated snapshot says so, and replayed turns use step durations", () => {
@@ -284,7 +297,7 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(chatStatusView({ status: "error" }).tone, "error");
   assert.equal(chatStatusView({ status: "done" }).label, "Finished", "not Done: that is what the user marks a chat (#748)");
   assert.equal(chatStatusView({ status: "bogus" }).status, "idle");
-  assert.equal(chatTitle({ title: "  " }), "New chat");
+  assert.equal(chatTitle({ title: "  " }), "Orion");
   assert.equal(chatTitle({ title: "x".repeat(200) }).length, 80);
   const now = new Date(2026, 10, 23, 15, 0).getTime();
   assert.equal(relativeTime(now - 10_000, now), "now");
@@ -294,12 +307,15 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(relativeTime(undefined, now), "");
 });
 
-test("renderer errors land in the shown chat, global activity is capped", () => {
+test("renderer errors stay with their bot, app errors stay in bounded Activity", () => {
   let store = twoChats();
   store = localError(store, A, "That did not work", 5);
   assert.equal(store.chats[A].entries.at(-1).role, "ERROR");
-  store = localError(store, null, "No chat yet", 5);
-  assert.equal(store.globalActivity.at(-1).text, "No chat yet");
+  const before = store.chats;
+  store = localError(store, undefined, "Update failed", 5);
+  store = localError(store, "closed", "Reply after closing", 6);
+  assert.equal(store.chats, before);
+  assert.deepEqual(store.globalActivity.map(entry => entry.text), ["Update failed", "Reply after closing"]);
   for (let index = 0; index < 250; index++) store = receiveEvent(store, { type: "activity", text: `x${index}` });
   assert.equal(store.globalActivity.length, 200);
 });
@@ -345,7 +361,7 @@ const parts = (chat) => chat.groups.map((group) => (group.turnId ? "reply" : gro
 
 test("a notice that arrives while a step is running follows it: the reply stays whole and a subagent's later steps are shown (#662)", () => {
   const rule = { entry: { id: 10, role: "SYSTEM", text: "Saved an approval rule: this prompt is skipped from now on for curl." } };
-  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Wingman learned a new skill: price-check" } };
+  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Orion learned a new skill: price-check" } };
   let store = twoChats();
   store = receiveEvents(store, [
     ev(A, "run-start"),

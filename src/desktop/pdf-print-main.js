@@ -1,4 +1,4 @@
-// Entrypoint for one PDF print, started with the desktop runtime by a Wingman
+// Entrypoint for one PDF print, started with the desktop runtime by an Orion
 // process that has no window (src/artifacts/pdf-runtime.js):
 //   <electron> pdf-print-main.js <input.html> <output.pdf> <options json> <profile folder>
 // Prints the page offline, writes the PDF and exits. It shows no window and
@@ -21,7 +21,7 @@ else {
   app.on("window-all-closed", () => {});
   app.whenReady().then(async () => {
     const options = optionsText ? JSON.parse(optionsText) : {};
-    const bytes = await printHtmlToPdf(createArtifactSession("wingman-pdf-print"), readFileSync(input, "utf8"), options);
+    const bytes = await printHtmlToPdf(createArtifactSession("orion-pdf-print"), readFileSync(input, "utf8"), options);
     writeFileSync(output, bytes, { mode: 0o600 });
     app.exit(0);
   }).catch(fail);

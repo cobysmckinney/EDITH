@@ -1,18 +1,17 @@
 // Leases (src/core/lease.js, #779): held means connectable, so a holder
 // that is killed frees its lease at once and a PID never keeps one alive;
 // two users never share one; the process token is a lease of its own.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-lease-"));
+const fixture = temporaryFolder("orion-lease-");
 const lease = await import("../src/core/lease.js");
 const leaseModule = pathToFileURL(fileURLToPath(new URL("../src/core/lease.js", import.meta.url))).href;
-after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }));
 
 let folders = 0;
 const folder = () => { const dir = join(fixture, `data-${++folders}`); mkdirSync(dir); return dir; };

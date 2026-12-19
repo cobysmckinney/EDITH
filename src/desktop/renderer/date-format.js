@@ -20,3 +20,5 @@ function formatter(options) {
 export function formatDate(date, options) {
   return formatter(options).format(date);
 }
+
+export const formatTime = date => formatDate(date, { hour: 'numeric', minute: '2-digit' });

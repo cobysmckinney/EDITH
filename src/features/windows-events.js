@@ -1,50 +1,32 @@
 // Feature module: Windows event log triage (core in ../windows-events.js;
-// Wingman's own event log is the unrelated ../event-log.js).
+// Orion's own event log is the unrelated ../event-log.js).
 import { queryEventLog, listEventLogs, DEFAULT_MAX_EVENTS, MAX_EVENTS_CAP } from "../windows-events.js";
 import { writeOutputFile } from "../output-files.js";
 import { remoteTargets } from "../remote.js";
 import { mapLimit } from "../map-limit.js";
+import { toolDefinition, param } from "./tool-definition.js";
 
 const definitions = [
-  {
-    type: "function",
-    function: {
-      name: "event_log_query",
-      description: "Query a Windows event log with server-side filtering and get a grouped summary: per group count, level, first/last time, provider, id and a representative message with variable parts collapsed, plus totals. The full matching events are saved as JSON lines at full_output_path (read with read_file/search_files). Groups include memory_scope and known_fixes from memory. The Security log needs Wingman running as administrator.",
-      parameters: {
-        type: "object",
-        properties: {
-          log: { type: "string", description: "Log name: System, Application, Security, Setup, or e.g. Microsoft-Windows-TaskScheduler/Operational (see event_log_list)." },
-          levels: { type: "array", items: { type: "string", enum: ["critical", "error", "warning", "information"] }, description: "Levels to include. Default: all." },
-          providers: { type: "array", items: { type: "string" }, maxItems: 20, description: "Provider (source) names, e.g. Service Control Manager." },
-          event_ids: { type: "array", items: { type: "integer", minimum: 0, maximum: 65535 }, maxItems: 20 },
-          since_hours: { type: "number", minimum: 0, description: "Look back this many hours (default 24). Ignored when start/end are given." },
-          start: { type: "string", description: "ISO start time." },
-          end: { type: "string", description: "ISO end time." },
-          contains: { type: "string", description: "Case-insensitive text the message must contain (applied after fetching)." },
-          max_events: { type: "integer", minimum: 1, maximum: MAX_EVENTS_CAP, description: `Newest events fetched at most (default ${DEFAULT_MAX_EVENTS}).` },
-          group_by: { type: "string", enum: ["provider_id", "provider", "id", "none"], description: "Default provider_id." },
-          top: { type: "integer", minimum: 1, maximum: 100, description: "Groups returned (default 25)." },
-          computer: { type: "string", description: "Only localhost; use host for remote computers." },
-          host: { type: "string", description: "Query an inventory host (WinRM) or every host with tag:<tag> instead of this machine; results per host." },
-        },
-        required: ["log"],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "event_log_list",
-      description: "List Windows event logs with record counts and whether each is enabled.",
-      parameters: {
-        type: "object",
-        properties: { filter: { type: "string", description: "Log name or wildcard, e.g. *TaskScheduler* or Microsoft-Windows-*. Default all." } },
-        additionalProperties: false,
-      },
-    },
-  },
+  toolDefinition("event_log_query",
+    "Query a Windows event log with server-side filtering and get a grouped summary: per group count, level, first/last time, provider, id and a representative message with variable parts collapsed, plus totals. The full matching events are saved as JSON lines at full_output_path (read with read_file/search_files). Groups include memory_scope and known_fixes from memory. The Security log needs Orion running as administrator.",
+    {
+      log: param.string("Log name: System, Application, Security, Setup, or e.g. Microsoft-Windows-TaskScheduler/Operational (see event_log_list)."),
+      levels: { type: "array", items: { type: "string", enum: ["critical", "error", "warning", "information"] }, description: "Levels to include. Default: all." },
+      providers: param.stringList("Provider (source) names, e.g. Service Control Manager.", { maxItems: 20 }),
+      event_ids: { type: "array", items: { type: "integer", minimum: 0, maximum: 65535 }, maxItems: 20 },
+      since_hours: param.number("Look back this many hours (default 24). Ignored when start/end are given.", { minimum: 0 }),
+      start: param.string("ISO start time."),
+      end: param.string("ISO end time."),
+      contains: param.string("Case-insensitive text the message must contain (applied after fetching)."),
+      max_events: param.integer(`Newest events fetched at most (default ${DEFAULT_MAX_EVENTS}).`, { minimum: 1, maximum: MAX_EVENTS_CAP }),
+      group_by: param.string("Default provider_id.", { enum: ["provider_id", "provider", "id", "none"] }),
+      top: param.integer("Groups returned (default 25).", { minimum: 1, maximum: 100 }),
+      computer: param.string("Only localhost; use host for remote computers."),
+      host: param.string("Query an inventory host (WinRM) or every host with tag:<tag> instead of this machine; results per host."),
+    }, ["log"]),
+  toolDefinition("event_log_list",
+    "List Windows event logs with record counts and whether each is enabled.",
+    { filter: param.string("Log name or wildcard, e.g. *TaskScheduler* or Microsoft-Windows-*. Default all.") }, null),
 ];
 
 // event_log_query, on this machine or on inventory hosts (the same query

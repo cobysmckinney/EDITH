@@ -86,19 +86,28 @@ export function toolFinishedOutput(tool, result, nested, { activityVisible = fal
   return { failed, error, lines };
 }
 
+export function showToolOutput({ error, lines }, { run, ui, out, color }) {
+  if (run) run.steps++;
+  if (error) {
+    if (run) run.errors++;
+    ui.message("ERROR", error);
+  }
+  for (const { text, tone } of lines) out(color[tone](text));
+}
+
 // The wording of a tool approval. always: whether "always" is offered;
 // alwaysText: what it saves ("skips this prompt ..."); unavailableText: why
 // it is not offered. With an effect (src/approval-wording.js) the heading is
 // its title, and effect holds the What, Where, Undo and Why lines as the
 // desktop card shows them; without one, the request's own text says it all.
-export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUnavailable, elevated: admin } = {}) {
   const risky = Boolean(tool?.risk?.findings?.length);
-  const elevated = tool?.elevated === true;
+  const elevated = admin === true || tool?.elevated === true;
   const view = effectView(tool?.effect);
   const heading = view ? `${elevated ? "[ADMIN] " : ""}${view.title}${elevated ? " as Administrator" : ""}${risky ? " (RISKY)" : ""}`
     : elevated ? `[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`
       : risky ? "Approve RISKY local operation?" : "Approve local operation?";
-  const always = Boolean(allowAlways && typeof alwaysScope === "string" && alwaysScope);
+  const always = !elevated && tool?.reviewRequired !== true && allowAlways === true && typeof alwaysScope === "string" && Boolean(alwaysScope.trim());
   return {
     risky, elevated, heading, always, effect: effectText(tool?.effect, tool?.reason),
     privileges: elevated ? "Runs as Administrator (elevated, UAC); not a sandbox." : "Runs with your privileges; not a sandbox.",
@@ -111,7 +120,7 @@ export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUna
 //   What   Delete "old" and everything in it
 //   Where  C:\Users\alex
 //   Undo   Cannot be undone: deleted files skip the Recycle Bin
-//   Why    "You asked to clear it out." (Wingman's own explanation)
+//   Why    "You asked to clear it out." (Orion's own explanation)
 // "" without an effect.
 export function effectText(effect, reason) {
   const lines = effectLines(effect, reason);
@@ -156,6 +165,73 @@ export function credentialPrompt({ host, address } = {}, clean = terminalText) {
   return {
     title: `Credential for ${clean(host ?? "")}${address ? ` (${clean(address)})` : ""}`,
     note: "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. An empty user name cancels.",
+  };
+}
+
+// Only the visible question owns the editor. A queued prompt that is
+// cancelled never opens, discards a draft or changes how input is echoed.
+// Keyboard input typed ahead stays queued during approvals and hidden
+// prompts. Piped input is always consumed in order, including after EOF.
+export function terminalLines({ typed = true, closed, show, finish, replay }) {
+  const lines = [];
+  const waiters = [];
+
+  function deliver(waiter, value) {
+    const index = waiters.indexOf(waiter);
+    if (index < 0) return;
+    waiters.splice(index, 1);
+    waiter.signal?.removeEventListener("abort", waiter.abort);
+    if (index === 0) {
+      finish(waiter, value);
+      if (waiters.length) show(waiters[0]);
+    }
+    waiter.resolve(value);
+  }
+
+  function readLine(prompt, { signal, secret = false, commands = prompt === undefined, fresh = false } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    fresh = fresh || secret;
+    if ((!fresh || !typed) && lines.length) {
+      const line = lines.shift();
+      replay?.(line);
+      return Promise.resolve(line);
+    }
+    if (closed()) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const waiter = { prompt, secret, commands: commands && !secret, fresh, signal, resolve };
+      waiter.abort = () => deliver(waiter, null);
+      signal?.addEventListener("abort", waiter.abort, { once: true });
+      waiters.push(waiter);
+      if (waiters.length === 1) show(waiter);
+    });
+  }
+
+  return {
+    lines, readLine,
+    get current() { return waiters[0]; },
+    answer(value) { if (waiters.length) deliver(waiters[0], value); },
+    cancelAll() { while (waiters.length) waiters.at(-1).abort(); },
+  };
+}
+
+// A password never appears in a default label.
+export function terminalPrompts({ read, announce, clean = terminalText }) {
+  return {
+    async ask(label, secret = false, { initial, cancelMessage } = {}) {
+      const hint = !secret && typeof initial === "string" && initial ? ` [default: ${initial}]` : "";
+      const answer = await read(clean(label) + clean(hint), { secret, fresh: secret });
+      if (answer === null) throw new Error(cancelMessage || "Cancelled.");
+      return answer || (secret ? initial || "" : "");
+    },
+
+    async requestCredential({ host, address, signal } = {}) {
+      if (signal?.aborted) return null;
+      announce(credentialPrompt({ host, address }, clean));
+      const username = await read("User name (DOMAIN\\user)", { signal, fresh: true, commands: false });
+      if (!username?.trim() || signal?.aborted) return null;
+      const password = await read("Password", { signal, fresh: true, secret: true });
+      return password && !signal?.aborted ? { username: username.trim(), password } : null;
+    },
   };
 }
 
@@ -217,7 +293,7 @@ function windowsBatchFile(command, env) {
 // which editor opens, and suspend(callback) runs the editor with the
 // terminal released.
 export async function editGuidanceExternally(text, save, { out, info = out, suspend = async (callback) => callback() }) {
-  const tmp = join(tmpdir(), `wingman-agents-${process.pid}-${randomUUID()}.md`);
+  const tmp = join(tmpdir(), `orion-agents-${process.pid}-${randomUUID()}.md`);
   try { writeFileSync(tmp, text, "utf8"); } catch (err) {
     out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
     return null;

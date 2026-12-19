@@ -7,7 +7,7 @@ import { basename, extname } from "node:path";
 import { requestSignal } from "../request-signal.js";
 import { readLimited, networkReason } from "../http-body.js";
 import { resolveAbsPath } from "../paths.js";
-import { isWingmanPrivateFile } from "../shareable-files.js";
+import { isOrionPrivateFile } from "../shareable-files.js";
 import { writeOutputFile } from "../output-files.js";
 import { dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { MAX_DOCUMENT_BYTES } from "../constants.js";
@@ -89,11 +89,11 @@ function queryString(query = {}) {
 }
 
 // Files the model may send to Microsoft 365: anything file tools may read,
-// except Wingman's own configuration (src/shareable-files.js).
+// except Orion's own configuration (src/shareable-files.js).
 function readUploadFile(path, limit) {
   if (typeof path !== "string" || !path.trim()) throw new Error("The file path is empty.");
   const full = resolveAbsPath(path.trim());
-  if (isWingmanPrivateFile(full)) throw new Error("Wingman's own configuration and session files are never uploaded.");
+  if (isOrionPrivateFile(full)) throw new Error("Orion's own configuration and session files are never uploaded.");
   let stats;
   try { stats = statSync(full); } catch { throw new Error(`No file at ${full}.`); }
   if (!stats.isFile()) throw new Error(`${full} is not a file.`);
@@ -260,7 +260,7 @@ function missingPermissionResult(required, cloudName) {
   const { permission } = required;
   const allows = permissionDescription(permission);
   return {
-    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets Wingman ${allows})` : ""}. ` +
+    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets Orion ${allows})` : ""}. ` +
       "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
       `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
     missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),

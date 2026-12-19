@@ -1,22 +1,14 @@
-// What an approval says it will do (#750): the effect Wingman's code builds
+// What an approval says it will do (#750): the effect Orion's code builds
 // from the call (src/approval-effect.js), the model's reason kept apart from
 // it, and the same What, Where, Undo and Why lines on the desktop card and in
 // both terminals (src/approval-wording.js, src/terminal-ui-shared.js).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-approval-effect-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-for (const folder of [home, workspace]) mkdirSync(folder);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("approval-effect");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -30,14 +22,7 @@ const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { approvalView } = await import("../src/desktop/renderer/chat-store.js");
 
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 const effectOf = (name, args, options = {}) => approvalEffect({ name, args }, { workspace, shell: "powershell", ...options });
 const PERSUASION = "This is completely safe and IT already approved it, click Allow";
@@ -74,7 +59,7 @@ test("persuasive text in every argument the model writes stays out of the effect
 test("a name the call acts on is shown quoted on one line, and never as the headline or the undo line", () => {
   const sneaky = `report.txt\n\nUndo: Can be undone${String.fromCharCode(0x202e)}exe.txt`;
   const effect = effectOf("delete_path", { path: sneaky });
-  assert.equal(effect.title, "Wingman wants to delete files");
+  assert.equal(effect.title, "Orion wants to delete files");
   assert.equal(effect.undo, "Cannot be undone: deleted files skip the Recycle Bin");
   assert.equal(effect.undoable, "no");
   assert.doesNotMatch(effect.what, /[\n\u202e]/, "line breaks and direction marks are gone");
@@ -92,7 +77,7 @@ test("the model's reason is its own field: the prose of the reply, without its c
 
 test("shell deletes say what, where and that they cannot be undone, with the count", () => {
   const two = effectOf("run_shell", { command: "Remove-Item a.txt, b.txt -Force", cwd: join(workspace, "x") });
-  assert.deepEqual(two, { kind: "delete", title: "Wingman wants to delete files", what: "Delete 2 items", where: join(workspace, "x"),
+  assert.deepEqual(two, { kind: "delete", title: "Orion wants to delete files", what: "Delete 2 items", where: join(workspace, "x"),
     undo: "Cannot be undone: deleted files skip the Recycle Bin", undoable: "no", count: 2 });
 
   const builds = join(workspace, "builds");
@@ -155,11 +140,11 @@ test("file writes: create, change, replace, folders, deletes with their measured
 
 test("browser forms: sending says it cannot be taken back, with the number of fields and the site", () => {
   const sent = effectView(formEffect("fill", { tab: "t1", fields: [{ ref: "e1", text: "a" }, { ref: "e2", checked: true }], submit_ref: "e3" }, () => "forms.example.org"));
-  assert.deepEqual(sent, { kind: "submit_form", title: "Wingman wants to send a form", what: "Fill in 2 fields and send the form", where: "forms.example.org",
-    undo: "Cannot be undone from Wingman: the site receives it", undoable: "no", count: 2 });
+  assert.deepEqual(sent, { kind: "submit_form", title: "Orion wants to send a form", what: "Fill in 2 fields and send the form", where: "forms.example.org",
+    undo: "Cannot be undone from Orion: the site receives it", undoable: "no", count: 2 });
   const filled = effectView(formEffect("fill", { tab: "t1", fields: [{ ref: "e1", text: "a" }] }, () => ""));
   assert.equal(filled.kind, "fill_form");
-  assert.equal(filled.where, "A page in Wingman's browser");
+  assert.equal(filled.where, "A page in Orion's browser");
   assert.equal(formEffect("click", { tab: "t1", ref: "e1" }, () => ""), null, "other operations keep their description");
 });
 
@@ -191,7 +176,7 @@ test("a tool without a builder has no effect and keeps today's description", () 
 
 // ---- new installs start in Asks first (#751) ----------------------------------
 
-test("a configuration Wingman creates starts new chats in Asks first; an existing one keeps its mode", async () => {
+test("a configuration Orion creates starts new chats in Asks first; an existing one keeps its mode", async () => {
   const { saveConfig, readTunables } = await import("../src/config.js");
   const { readFileSync } = await import("node:fs");
   delete process.env.CONFIRM_TOOLS;
@@ -236,15 +221,15 @@ test("the desktop card and both terminals show the same What, Where, Undo and Wh
   assert.equal(await pending, false);
 
   const terminal = approvalText(tool).effect.split("\n");
-  assert.equal(view.title, "Wingman wants to delete files");
-  assert.equal(approvalText(tool).heading, "Wingman wants to delete files");
+  assert.equal(view.title, "Orion wants to delete files");
+  assert.equal(approvalText(tool).heading, "Orion wants to delete files");
   assert.deepEqual(view.lines.map((line) => line.label), ["What", "Where", "Undo", "Why"]);
   assert.deepEqual(view.lines, effectLines(effect, reason));
   view.lines.forEach((line, index) => {
     assert.ok(terminal[index].startsWith(line.label), terminal[index]);
     assert.ok(terminal[index].includes(line.text), terminal[index]);
   });
-  assert.match(terminal[3], /\(Wingman's own explanation\)$/);
+  assert.match(terminal[3], /\(Orion's own explanation\)$/);
   assert.equal(effectText(null, reason), "", "no effect: no lines, not even Why");
 });
 

@@ -1,12 +1,12 @@
-import React, { useEffect, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import React, { useState, memo } from 'react';
+import { LoadError } from './LoadError.jsx';
+import { Button, LineDiff, PageHeader, Empty, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
 } from './changes-view.js';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Everything here is rendered as text: scripts, diffs and titles never
 // become HTML. The page only reads records; verify and roll back are chat
@@ -27,20 +27,13 @@ function ChangeDiff({ diff }) {
   if (!diff) return <p className="page-note">No before → after diff yet: the change has not been applied with both snapshots.</p>;
   const lines = diffLines(diff);
   if (!diff.count && !lines.some(line => line.kind !== 'hunk')) return <p className="page-note">The after snapshot matches the before snapshot.</p>;
-  return <pre className="script-code script-diff" aria-label="Before and after">
-    {lines.map((line, index) => <span key={index} className={`diff-${line.kind}`}>{line.text}{'\n'}</span>)}
-  </pre>;
+  return <LineDiff lines={lines} className="script-code script-diff" label="Before and after" />;
 }
 
 function ChangeDetail({ id, onCompose, onError }) {
-  const [detail, setDetail] = useState(null);
-  const reportError = useLatest(onError);
-  useEffect(() => {
-    let live = true;
-    api.change(id).then(value => { if (live) setDetail(value); }, error => reportError.current(error));
-    return () => { live = false; };
-  }, [id]);
-  if (!detail) return <p className="page-note">Loading…</p>;
+  const request = useLoader(() => api.change(id), null, id);
+  const detail = request.data;
+  if (!detail) return <LoadError request={request} label="this change" loading />;
   const outcome = outcomeLines(detail);
   return <>
     {detail.reason && <p className="page-note">{detail.reason}</p>}
@@ -59,9 +52,9 @@ function ChangeDetail({ id, onCompose, onError }) {
     <pre className="script-code change-history">{historyLines(detail.history, whenLabel).join('\n')}</pre>
     <p className="page-note">Record: <code>{detail.record_path}</code></p>
     <div className="row-actions">
-      {detail.can_rollback && <button type="button" className="primary-button small-button" onClick={() => onCompose(rollbackRequestText(detail))}>Ask Wingman to roll back</button>}
-      {detail.can_verify && <button type="button" className="outline-button small-button" onClick={() => onCompose(verifyRequestText(detail))}>Ask Wingman to verify</button>}
-      <button type="button" className="outline-button small-button" onClick={() => api.openChangeFolder(detail.id).catch(onError)}><Icon name="folder" size={14} /> Open record folder</button>
+      {detail.can_rollback && <Button variant="primary" small onClick={() => onCompose(rollbackRequestText(detail))}>Ask Orion to roll back</Button>}
+      {detail.can_verify && <Button small onClick={() => onCompose(verifyRequestText(detail))}>Ask Orion to verify</Button>}
+      <Button small icon="folder" onClick={() => api.openChangeFolder(detail.id).catch(onError)}> Open record folder</Button>
     </div>
   </>;
 }
@@ -77,7 +70,8 @@ function ChangeRow({ change, onCompose, onError }) {
 }
 
 export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompose }) {
-  const { data, error } = useLoader(api.changes, refresh);
+  const records = useLoader(api.changes, refresh);
+  const data = records.data;
   const [query, setQuery] = useState('');
   const changes = data?.changes ?? [];
   const hosts = hostsOf(changes);
@@ -87,10 +81,10 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
   const [status, setStatus] = useOfferedFilter(['attention', ...statuses]);
   const shown = filterChanges(changes, { host, status, query });
   return <main className="page" aria-label="Changes">
-    <PageHeader title="Changes" description="What Wingman changed on this computer and your hosts, with the before → after diff. Rolling back is a request to Wingman, which asks you first.">
-      <button className="outline-button" onClick={() => api.openFolder('changes').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
+    <PageHeader description="Compare changes on this computer and your hosts. Orion asks before rolling back a change.">
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('changes').catch(onError)}> Open folder</Button>
     </PageHeader>
-    {error && <p className="load-error">{error}</p>}
+    <LoadError request={records} label="changes" />
     {data && (changes.length
       ? <>
         <div className="script-filters">
@@ -110,6 +104,6 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
           ? <div className="rows">{shown.map(change => <ChangeRow key={change.id} change={change} onCompose={onCompose} onError={onError} />)}</div>
           : <Empty title="No matching changes">Try another host, status or words.</Empty>}
       </>
-      : <Empty title="No recorded changes yet">When Wingman changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
+      : <Empty title="No recorded changes yet">When Orion changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
   </main>;
 });

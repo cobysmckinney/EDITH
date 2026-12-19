@@ -1,8 +1,7 @@
 import React from 'react';
-import { Icon } from './Icons.jsx';
-import { SettingsGroup, useLoader } from './ui.jsx';
+import { Button, SettingsGroup, useLoader } from './ui.jsx';
 
-const api = window.wingman;
+const api = window.orion;
 
 // Settings, Custom tools: every file in ~/.edith/tools with the tool it
 // defines, or why it did not load. The renderer only reads this view; tool
@@ -12,12 +11,12 @@ export function CustomToolsSettings({ onError }) {
   const open = () => api.openFolder('tools').catch(onError);
   const tools = data?.tools ?? [];
   return <SettingsGroup id="settings-custom-tools" title="Custom tools"
-    description="JavaScript modules in your tools folder that give Wingman extra tools. Run /tools new <name> in a chat for a template."
+    description="JavaScript modules in your tools folder that give Orion extra tools. Send /tools new <name> to Orion for a template."
     action={<span className="folder-list">
-      <button type="button" className="text-button small-button" onClick={() => reload()}>Refresh</button>
-      <button type="button" className="outline-button small-button" onClick={open}><Icon name="folder" size={14} /> Open folder</button>
+      <Button variant="text" small onClick={() => reload()}>Refresh</Button>
+      <Button small icon="folder" onClick={open}> Open folder</Button>
     </span>}>
-    {tools.length ? tools.map(tool => <div className="rule-row custom-tool-row" key={tool.file}>
+    {tools.length ? tools.map(tool => <div className="rule-row hstack custom-tool-row" key={tool.file}>
       <div className="row-main">
         <span className={`tag ${tool.error ? 'tag-rose' : ''}`}>{tool.error ? 'Did not load' : tool.effect === 'read-only' ? 'Read-only' : 'Can change things'}</span>
         {tool.name && <strong>{tool.name}</strong>}

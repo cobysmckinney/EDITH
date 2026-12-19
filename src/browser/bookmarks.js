@@ -1,4 +1,4 @@
-// Bookmarks of Wingman's browser: pages the user or Wingman saved for later.
+// Bookmarks of Orion's browser: pages the user or Orion saved for later.
 // They are kept in one small file, ~/.edith/bookmarks.json, apart from the
 // browser's profile: "Clear browsing data" leaves them, and the file holds
 // only addresses, titles, notes and folders, never cookies or anything from
@@ -9,8 +9,7 @@
 // Folders are one level: a bookmark's `folder` is a name, "" for none. The
 // file stays version 1, and `folder` is written only when a bookmark has
 // one, so 6.4 (which ignores fields it does not know) still reads it (#826).
-import { defineStore } from "../core/store.js";
-import { isRecord } from "../is-record.js";
+import { defineStore, jsonObjectParser } from "../core/store.js";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { isWebUrl, MAX_URL_CHARS, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS, BOOKMARK_ID } from "./operations.js";
@@ -76,11 +75,7 @@ function listOf(saved) {
 
 // A file that is not a JSON object is damaged (src/core/store.js): it is set
 // aside as bookmarks.json.unreadable-<time> and its last good copy put back.
-function parseBookmarks(text) {
-  const saved = JSON.parse(text);
-  if (!isRecord(saved)) throw new Error("Not a bookmark list.");
-  return saved;
-}
+const parseBookmarks = jsonObjectParser("Not a bookmark list.");
 
 // path: the bookmarks file. now(): the time a bookmark is saved at.
 export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = {}) {
@@ -92,7 +87,7 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
   const newBookmark = (number, url, { title, note, folder, by }) => ({ id: `b${number}`, url, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(url),
     note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), folder: folderName(folder), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() });
 
-  // Another Wingman process may have written the file: every change starts
+  // Another Orion process may have written the file: every change starts
   // from what is on disk now.
   const refresh = () => { state = listOf(file.read()); return state; };
   const current = () => state ?? refresh();
@@ -136,7 +131,7 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
         out.value = { bookmark: { ...changed }, updated: true };
         return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
       }
-      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
+      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Orion keeps. Remove one first.`);
       const bookmark = newBookmark(list.nextId, key, { title, note, folder, by });
       out.value = { bookmark: { ...bookmark }, updated: false };
       return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };

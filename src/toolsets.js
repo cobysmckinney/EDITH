@@ -8,6 +8,7 @@
 // ledger's included. Must not import tool-definitions.js, which imports
 // LOAD_TOOLS_DEFINITION from here.
 import { FEATURE_TOOL_GROUPS, FEATURE_CORE_GUIDANCE } from "./features/index.js";
+import { toolDefinition } from "./features/tool-definition.js";
 
 export const LOAD_TOOLS_NAME = "load_tools";
 
@@ -16,26 +17,16 @@ export const TOOL_GROUPS = Object.freeze([...FEATURE_TOOL_GROUPS]);
 const GROUP_BY_ID = new Map(TOOL_GROUPS.map((group) => [group.id, group]));
 const GROUP_BY_TOOL = new Map(TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool, group.id])));
 
-export const LOAD_TOOLS_DEFINITION = {
-  type: "function",
-  function: {
-    name: LOAD_TOOLS_NAME,
-    description: "Load on-demand tool groups listed under TOOL GROUPS. Their tools become available from your next " +
-      "step and stay loaded for this conversation. Calling a listed tool directly also loads its group.",
-    parameters: {
-      type: "object",
-      properties: {
-        groups: {
-          type: "array", minItems: 1, maxItems: TOOL_GROUPS.length || 1,
-          items: { type: "string", enum: TOOL_GROUPS.length ? TOOL_GROUPS.map((group) => group.id) : ["none"] },
-          description: "Group ids, e.g. [\"health\"].",
-        },
-      },
-      required: ["groups"],
-      additionalProperties: false,
+export const LOAD_TOOLS_DEFINITION = toolDefinition(LOAD_TOOLS_NAME,
+  "Load on-demand tool groups listed under TOOL GROUPS. Their tools become available from your next " +
+    "step and stay loaded for this conversation. Calling a listed tool directly also loads its group.",
+  {
+    groups: {
+      type: "array", minItems: 1, maxItems: TOOL_GROUPS.length || 1,
+      items: { type: "string", enum: TOOL_GROUPS.length ? TOOL_GROUPS.map((group) => group.id) : ["none"] },
+      description: "Group ids, e.g. [\"health\"].",
     },
-  },
-};
+  }, ["groups"]);
 
 // The group id a tool belongs to, or null for a core tool.
 export function toolGroupOf(name) {

@@ -3,15 +3,15 @@
 //
 // - Electron's main process (the desktop app, and chats finishing in it after
 //   the window closed, src/desktop/background.js) uses Electron's
-//   Notification, under Wingman's own AppUserModelID (EDITH.Desktop, set in
-//   src/desktop/main.js), when Wingman uses PowerShell 7.
+//   Notification, under Orion's own AppUserModelID (EDITH.Desktop, set in
+//   src/desktop/main.js), when Orion uses PowerShell 7.
 // - With Windows PowerShell 5.1 (a machine without PowerShell 7) a
 //   powershell.exe script raises the toast through the WinRT
 //   ToastNotificationManager, under the AppUserModelID Windows registers for
 //   powershell.exe itself, as before: it shows from any process.
 // - With PowerShell 7, outside Electron (the terminal, a scheduled run's own
 //   process, the Microsoft 365 refresh there) there is no way: pwsh cannot
-//   load WinRT types, and Wingman never starts powershell.exe where
+//   load WinRT types, and Orion never starts powershell.exe where
 //   PowerShell 7 is installed (it may be blocked by policy). The result says
 //   notifications are unavailable; nothing is started.
 
@@ -19,6 +19,7 @@ import { execFile } from "node:child_process";
 import { runPowerShellScript } from "./powershell-run.js";
 import { psEmbeddedText } from "./powershell-quote.js";
 import { POWERSHELL_HOST } from "./constants.js";
+import { toolDefinition } from "./features/tool-definition.js";
 
 export const NOTIFY_TOOL_NAME = "notify";
 
@@ -28,8 +29,8 @@ const POWERSHELL_TIMEOUT_MS = 20_000;
 // How long Electron is given to say the notification was shown or failed.
 const ELECTRON_CONFIRM_MS = 5_000;
 
-export const NOTIFICATIONS_UNAVAILABLE = "Windows notifications are unavailable in this Wingman process: they need the desktop app " +
-  "or Windows PowerShell 5.1, and Wingman does not start Windows PowerShell where PowerShell 7 is installed. Nothing was shown.";
+export const NOTIFICATIONS_UNAVAILABLE = "Windows notifications are unavailable in this Orion process: they need the desktop app " +
+  "or Windows PowerShell 5.1, and Orion does not start Windows PowerShell where PowerShell 7 is installed. Nothing was shown.";
 
 function runQuietly(file, args, signal) {
   return new Promise((resolve) => {
@@ -43,11 +44,11 @@ async function notifyUnix(title, message, signal) {
   if (process.platform === "darwin") {
     return runQuietly("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, message], signal);
   }
-  return runQuietly("notify-send", ["--app-name=Wingman", "--", title, message], signal);
+  return runQuietly("notify-send", ["--app-name=Orion", "--", title, message], signal);
 }
 
 // How this Windows process shows a notification: "powershell" (Windows
-// PowerShell 5.1 is Wingman's PowerShell), "electron" (PowerShell 7, in
+// PowerShell 5.1 is Orion's PowerShell), "electron" (PowerShell 7, in
 // Electron's main process) or null (PowerShell 7 anywhere else).
 export function windowsNotifier({ host = POWERSHELL_HOST, processType = process.type } = {}) {
   if (host.edition !== "core") return "powershell";
@@ -100,7 +101,7 @@ async function notifyWithElectron(title, message, loadElectron) {
 // dependencies (tests): platform, notifier ("powershell" | "electron" | null),
 // runScript, loadElectron.
 export async function notifyExecute(args = {}, context = {}, dependencies = {}) {
-  const title = typeof args.title === "string" ? args.title : "Wingman";
+  const title = typeof args.title === "string" ? args.title : "Orion";
   const message = typeof args.message === "string" ? args.message.trim() : "";
   if (!message) return { error: "notify needs a nonempty message." };
   if (title.length > MAX_FIELD_CHARS || message.length > MAX_FIELD_CHARS) {
@@ -126,22 +127,11 @@ export async function notifyExecute(args = {}, context = {}, dependencies = {}) 
     : { ok: true, title, message };
 }
 
-export const NOTIFY_TOOL_DEFINITION = {
-  type: "function",
-  function: {
-    name: NOTIFY_TOOL_NAME,
-    description:
-      "Show a desktop notification to get the user's attention, for example when a long " +
-      "task finishes while they are away or a scheduled task has something to report. " +
-      `Title and message are each limited to ${MAX_FIELD_CHARS} characters.`,
-    parameters: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Notification title. Defaults to \"Wingman\"." },
-        message: { type: "string", description: "Notification body text." },
-      },
-      required: ["message"],
-      additionalProperties: false,
-    },
-  },
-};
+export const NOTIFY_TOOL_DEFINITION = toolDefinition(NOTIFY_TOOL_NAME,
+  "Show a desktop notification to get the user's attention, for example when a long " +
+    "task finishes while they are away or a scheduled task has something to report. " +
+    `Title and message are each limited to ${MAX_FIELD_CHARS} characters.`,
+  {
+    title: { type: "string", description: "Notification title. Defaults to \"Orion\"." },
+    message: { type: "string", description: "Notification body text." },
+  }, ["message"]);

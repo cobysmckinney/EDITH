@@ -1,4 +1,4 @@
-// Web features Wingman's pages do without on the pinned Chromium (#827).
+// Web features Orion's pages do without on the pinned Chromium (#827).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

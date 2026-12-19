@@ -1,6 +1,6 @@
-// Wingman's release versions: how they are read, shown and compared (#731).
+// Orion's release versions: how they are read, shown and compared (#731).
 //
-// From 27.1 a version names a year and a quarter: "Wingman 27.1" is the
+// From 27.1 a version names a year and a quarter: "Orion 27.1" is the
 // release line of the first quarter of 2027. What is stored (package.json,
 // the signed manifest, release.json, tags) always has three parts and is
 // valid semver, because every installed 6.x copy, the website installer and
@@ -84,7 +84,7 @@ export function lineOrVersion(version) {
   return versionLine(version) ?? version;
 }
 
-// The version as people read it (without "Wingman"). commit and checkout
+// The version as people read it (without "Orion"). commit and checkout
 // come from currentRelease: a checkout's "-beta" shows its commit.
 export function displayVersion(version, { commit = null, checkout = false } = {}) {
   const parsed = parseVersion(version);

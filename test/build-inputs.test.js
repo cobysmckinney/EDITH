@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { staleBuildReasons, packageOf, sourceFilesOf, hashFile } from "../scripts/build-inputs.js";
 import { staleIpcFiles } from "../scripts/build-ipc.js";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const BUILDS = [
   { name: "The desktop renderer build (src/desktop/dist)", manifest: "src/desktop/dist-inputs.json" },
@@ -29,13 +30,13 @@ test("The desktop bridge (src/desktop/preload.cjs and PROTOCOL.md's method table
 
 test("the desktop build has fixed file names, the demo's are hashed", () => {
   const desktop = JSON.parse(fs.readFileSync(new URL("../src/desktop/dist-inputs.json", import.meta.url), "utf8"));
-  assert.deepEqual(Object.keys(desktop.outputs), ["assets/index.css", "assets/index.js", "assets/pcm-capture-worklet.js", "index.html"]);
+  assert.deepEqual(Object.keys(desktop.outputs), ["assets/index.css", "assets/index.js", "assets/orion-mark.png", "assets/pcm-capture-worklet.js", "index.html"]);
   const demo = JSON.parse(fs.readFileSync(new URL("../site/demo-inputs.json", import.meta.url), "utf8"));
   assert.ok(Object.keys(demo.outputs).some((file) => /^assets\/index-[\w-]{8}\.js$/.test(file)), "the site caches demo assets by name");
 });
 
 test("a changed, removed or stray file makes a build stale", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wingman-build-inputs-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orion-build-inputs-"));
   try {
     const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
     write("package-lock.json", JSON.stringify({ packages: { "node_modules/react": { version: "1.0.0" } } }));
@@ -59,7 +60,7 @@ test("a changed, removed or stray file makes a build stale", () => {
     assert.ok(staleBuildReasons("manifest.json", root).includes("src/a.js was removed"));
     assert.ok(staleBuildReasons("manifest.json", root).includes("out/index.js is missing"));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 

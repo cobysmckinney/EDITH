@@ -1,6 +1,6 @@
 import { isAbsolute, relative, sep } from "node:path";
 
-// Whether child is a path strictly inside parent. No Wingman module is
+// Whether child is a path strictly inside parent. No Orion module is
 // imported here: the run's process checks its folders with it before it
 // loads any (eval/worker.js).
 export function isInside(parent, child) {

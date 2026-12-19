@@ -1,4 +1,4 @@
-// Pages in Wingman's browser get no devices: no Bluetooth, USB, serial or HID
+// Pages in Orion's browser get no devices: no Bluetooth, USB, serial or HID
 // device is chosen for them or granted. Nobody is asked, because the browser
 // has no way to ask the user which device (Electron would otherwise pick the
 // first Bluetooth device it finds, without asking). Independent of Electron.

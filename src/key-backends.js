@@ -1,4 +1,4 @@
-// The operating system's own stores for secrets, as Wingman uses them for
+// The operating system's own stores for secrets, as Orion uses them for
 // saved API keys (src/key-store.js) and, outside Windows, for the Microsoft
 // 365 sign-in (src/graph/token-store.js). Each backend keeps named secrets:
 //
@@ -21,17 +21,16 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ACL_FUNCTION, PROTECTED_DATA_FUNCTION, asciiJson, runWithStdinSync } from "./protected-store.js";
+import { STORED_MARKER, writeSecretScript, readSecretScript, asciiJson, runWithStdinSync } from "./protected-store.js";
 
 // Names a store keeps: "config:API_KEY", "provider:p-1a2b3c4d", "graph:signin".
 export const SECRET_NAME = /^[a-z]{1,16}:[A-Za-z0-9_-]{1,64}$/;
 // The Keychain and Secret Service entries carry this service name; their
 // account is the secret's name. People see it in Keychain Access and Seahorse.
 export const SERVICE = "Wingman";
-const LABEL = "Wingman saved key"; // the Secret Service entry's label
+const LABEL = "Orion saved key"; // the Secret Service entry's label
 const ENTROPY = "Wingman saved key v1";
 const DATA_MARKER = "edith-key:";
-const STORED_MARKER = "edith-stored";
 // The Keychain's interactive mode reads one command per line; long values
 // (a Microsoft 365 sign-in) are kept in parts that stay well inside it.
 const KEYCHAIN_PART_CHARS = 1_500;
@@ -60,17 +59,7 @@ function failure(action, result, values) {
 // --- Windows: DPAPI files -------------------------------------------------
 
 // Reads { directory, entropy, items: [{ path, data (base64) }] } from stdin.
-const PROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${ACL_FUNCTION}
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$temporary = $null
-try {
-  Import-EdithProtectedData
-  if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
-  Protect-EdithPath $request.directory $true
+const PROTECT_SCRIPT = writeSecretScript(String.raw`
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   foreach ($item in $request.items) {
     $plain = [Convert]::FromBase64String([string]$item.data)
@@ -79,28 +68,16 @@ try {
     [Array]::Clear($plain, 0, $plain.Length)
     $temporary = [string]$item.path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     [IO.File]::WriteAllBytes($temporary, $sealed)
-    Protect-EdithPath $temporary $false
+    Protect-StorePath $temporary $false
     Move-Item -LiteralPath $temporary -Destination ([string]$item.path) -Force
     $temporary = $null
-    Protect-EdithPath ([string]$item.path) $false
+    Protect-StorePath ([string]$item.path) $false
   }
-  [Console]::Out.Write('${STORED_MARKER}')
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  if ($temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
-  exit 1
-}
-`;
+`);
 
 // Reads { entropy, paths } from stdin; writes one marker line per file found:
 // the marker, the path's index, a colon and the base64 plaintext.
-const UNPROTECT_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-${PROTECTED_DATA_FUNCTION}
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-try {
-  Import-EdithProtectedData
+const UNPROTECT_SCRIPT = readSecretScript(String.raw`
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $index = 0
   foreach ($path in $request.paths) {
@@ -112,11 +89,7 @@ try {
     }
     $index++
   }
-} catch {
-  [Console]::Error.Write($_.Exception.Message)
-  exit 1
-}
-`;
+`);
 
 // The file a secret is kept in: "config:API_KEY" -> config-API_KEY.bin.
 export function dpapiFile(directory, name) {

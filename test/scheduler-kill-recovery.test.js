@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTree } from './helpers/fixture-home.js';
 
 const fixturePath = new URL('./fixtures/scheduler-kill-child.js', import.meta.url);
 function launch(home, mode) {
@@ -61,7 +62,7 @@ test('SIGKILL spends the claimed slot; a contender reclaims the dead lock, marks
     assert.equal(recovered.messages.some(message => message.type === 'duplicate'), false);
     await recovered.exited;
     assert.equal(JSON.parse(readFileSync(join(config, 'schedule.json'), 'utf8')).jobs[0].runs, 0);
-  } finally { owner.child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }); }
+  } finally { owner.child.kill('SIGKILL'); removeTree(root); }
 });
 
 test('concurrent stale-owner contenders: exactly one reclaims the dead lock and the due slot dispatches once', async () => {
@@ -85,7 +86,7 @@ test('concurrent stale-owner contenders: exactly one reclaims the dead lock and 
     assert.equal(job.last_status, 'Finished');
   } finally {
     for (const run of contenders) run.child.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 
@@ -119,7 +120,7 @@ test('a dead owner whose job child is still alive stays blocked with a reason; r
     assert.equal(reclaimed.messages.some(message => message.type === 'duplicate'), false);
   } finally {
     orphan.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });
 
@@ -143,6 +144,6 @@ test('SIGKILL of scheduled child owner closes the IPC fence before the orphan ef
   } finally {
     owner.kill('SIGKILL');
     if (grandchild) { try { process.kill(grandchild, 'SIGKILL'); } catch {} }
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 });

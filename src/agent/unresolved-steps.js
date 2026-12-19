@@ -1,7 +1,7 @@
 // Unresolved steps (#794). Before the model answers, the turn context lists
 // what the task has left unresolved: calls that failed, were denied or did
 // not run, whose effect is unknown, and file changes not read back yet. The
-// list comes from Wingman's own record of the task's changes
+// list comes from Orion's own record of the task's changes
 // (src/task-evidence.js, openActions), never from what the model said, so a
 // reply cannot write "Done" over a step the host never saw finish. It is
 // frame policy: the conversation lists its task's (subagents' changes
@@ -45,7 +45,7 @@ export function unresolvedStepNotes(evidence, { mode = "native", plan = [] } = {
   const listed = open.slice(0, MAX_LISTED).map((action) => actionLine(evidence, action, mode));
   const more = open.length - listed.length;
   const steps = plan.filter((item) => item.status !== "done").length;
-  return [`\n${UNRESOLVED_TITLE} (Wingman's record, not your summary)\n` +
+  return [`\n${UNRESOLVED_TITLE} (Orion's record, not your summary)\n` +
     "Do not report these as done. Resolve them, or say in your answer what is still open and why.\n" +
     listed.join("\n") +
     (more > 0 ? `\n- and ${more} more` : "") +

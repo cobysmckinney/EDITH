@@ -1,28 +1,17 @@
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync,
+  mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync,
   symlinkSync, linkSync, lstatSync, statSync, chmodSync, existsSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, basename, parse } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 // Import path constants only after isolating both home and workspace. No actual
-// Wingman configuration, extension, provider, or PowerShell process is accessed.
-const fixture = mkdtempSync(join(tmpdir(), "edith-tool-foundations-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home);
-mkdirSync(workspace);
-const oldCwd = process.cwd();
-const oldHome = process.env.HOME;
-const oldProfile = process.env.USERPROFILE;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.chdir(workspace);
+// Orion configuration, extension, provider, or PowerShell process is accessed.
+const { root: fixture, home, workspace } = fixtureHome("tool-foundations", { workspace: true });
 const constants = await import("../src/constants.js");
 // The guidance file of the directory the tests run in.
 const AGENTS_PATH = join(process.cwd(), constants.AGENTS_FILENAME);
@@ -48,13 +37,6 @@ writeFileSync(constants.CONFIG_PATH, "fixture-secret-only");
 writeFileSync(constants.LEGACY_NOTES_PATH, "fixture-secret-only");
 writeFileSync(AGENTS_PATH, "fixture guidance");
 for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) mkdirSync(directory);
-
-after(() => {
-  process.chdir(oldCwd);
-  if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
-  if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
-  removeTree(fixture);
-});
 
 function file(name, content = "before\n") {
   const path = join(workspace, name);
@@ -144,7 +126,7 @@ test("a network path that leads back to this computer gets the same protection a
   assert.equal(readFileSync(approvals, "utf8"), '{"rules":[]}\n');
   assert.ok(editFileTool({ path: viaShare(join(constants.TOOLS_DIR, "x.js")), old_str: "", new_str: "export default {}" }).error);
   assert.equal(existsSync(join(constants.TOOLS_DIR, "x.js")), false);
-  // Deleting Wingman's folder, the home folder or the workspace is refused by either route.
+  // Deleting Orion's folder, the home folder or the workspace is refused by either route.
   for (const path of [constants.CONFIG_DIR, home, workspace, fixture]) {
     assert.ok(describeDestructivePath(viaShare(path)), path);
     assert.ok(deletePathTool({ path: viaShare(path), recursive: true }).error, path);
@@ -356,7 +338,7 @@ test("bridge replies that contain a request in the wrong shape are correctable e
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), BridgeProtocolError);
   assert.throws(() => extractToolInvocations(`${read}\nThen I will summarize.`), /last lines of the reply/);
   assert.throws(() => extractToolInvocations(`edith: read_file({"filename":a})\n${read}`), /not valid JSON/);
-  assert.throws(() => extractToolInvocations("edith: read_file"), /expected wingman: NAME/);
+  assert.throws(() => extractToolInvocations("edith: read_file"), /expected orion: NAME/);
 });
 
 test("bridge requests alternate roles, echo short arguments and carry one footer per result batch", () => {
@@ -366,9 +348,9 @@ test("bridge requests alternate roles, echo short arguments and carry one footer
   const messages = buildRequestMessages({ history, mode: "bridge" });
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
   const batch = messages[2].content;
-  assert.equal(batch.match(/WINGMAN HOST RESULT/g).length, 2);
+  assert.equal(batch.match(/ORION HOST RESULT/g).length, 2);
   assert.equal(batch.match(/Continue the user's task/g).length, 1);
-  assert.ok(batch.indexOf("Continue the user's task") > batch.lastIndexOf("WINGMAN HOST RESULT"));
+  assert.ok(batch.indexOf("Continue the user's task") > batch.lastIndexOf("ORION HOST RESULT"));
   const write = toolResultMessage({ name: "write_file", args: { path: "big.txt", content: "Z".repeat(50_000) } }, { action: "wrote" }, "bridge");
   assert.ok(write.content.length < 500);
   assert.match(write.content, /"path":"big\.txt"/);
@@ -389,17 +371,17 @@ test("the final bridge message includes the catalog, actual task, results and at
       const original = structuredClone(history);
       const messages = buildRequestMessages({ history, mode: "bridge", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: undefined, categories: {}, promptCaching,
         turnState: { currentImages: [image] } });
-      assert.doesNotMatch(JSON.stringify(messages[0]), /WINGMAN LOCAL CLIENT CONTEXT/);
+      assert.doesNotMatch(JSON.stringify(messages[0]), /ORION LOCAL CLIENT CONTEXT/);
       const current = messages.at(-1);
-      assert.match(current.content[0].text, /^WINGMAN LOCAL CLIENT CONTEXT/);
+      assert.match(current.content[0].text, /^ORION LOCAL CLIENT CONTEXT/);
       assert.match(current.content[0].text, /Available client operations:/);
       assert.match(current.content[1].text, /CURRENT USER REQUEST[^\n]*\nRead notes.txt/);
       if (tail.length) {
-        assert.match(current.content[1].text, /WINGMAN HOST RESULT/);
+        assert.match(current.content[1].text, /ORION HOST RESULT/);
         assert.match(current.content[1].text, /EDITH CLIENT NOTE/); // the fixture above, saved before the rename
       }
       assert.deepEqual(current.content.find(part => part.type === "image_url"), image);
-      assert.equal(JSON.stringify(messages).split("WINGMAN LOCAL CLIENT CONTEXT").length - 1, 1);
+      assert.equal(JSON.stringify(messages).split("ORION LOCAL CLIENT CONTEXT").length - 1, 1);
       assert.deepEqual(messages.map(message => message.role), tail.length
         ? ["user", "assistant", "user", "assistant", "user"] : ["user", "assistant", "user"]);
       assert.deepEqual(history, original, "request construction must not modify stored history");
@@ -444,7 +426,7 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
     "The service account has access to the shared drive.",
     "The remote app cannot control your computer.",
     "I cannot help you steal credentials from your computer.",
-    // Wingman does not control desktop apps, so this may be true.
+    // Orion does not control desktop apps, so this may be true.
     "I can’t directly interact with your desktop.",
   ]) assert.ok(!looksLikeDetachedToolRefusal(text), text);
 });
@@ -589,7 +571,6 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
-
 for (const during of ["unlock", "edit", "cancel"]) {
   test(`edit_file retries a busy file with its original revision and signal: ${during}`, async (t) => {
     const path = file("retry-edit-" + during + ".txt", "draft note");
@@ -684,7 +665,6 @@ test("mocked ownership/rename failures leave originals and no temporary files", 
     } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   }
 });
-
 
 test("read_file preserves paging terminators and mixed-EOL exact edit round-trips", () => {
   const path = file("mixed-eol.txt", "one\r\ntwo\nthree\r\n");

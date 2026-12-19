@@ -1,4 +1,5 @@
 import React from 'react';
+import { CloseButton } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { Spinner } from './Turn.jsx';
 import { CopyButton } from './ui.jsx';
@@ -25,19 +26,19 @@ export function SidePanel({ side, closing, onClose, author = BRAND }) {
     onClose();
     document.getElementById('input')?.focus();
   };
-  return <section id="side-panel" className={`side-panel${closing ? ' closing' : ''}`} role="dialog" aria-modal="false" aria-label="Side question" aria-busy={answering} onKeyDown={keyDown}>
-    <header className="side-head">
-      <span className="side-kicker">{answering && <Spinner />}Side question</span>
-      <button type="button" className="icon-button side-close" onClick={onClose} aria-label="Close side answer" title="Close (Esc)">×</button>
+  return <section id="side-panel" className={`side-panel vstack${closing ? ' closing' : ''}`} role="dialog" aria-modal="false" aria-label="Side question" aria-busy={answering} onKeyDown={keyDown}>
+    <header className="side-head spread">
+      <span className="side-kicker inline-row">{answering && <Spinner />}Side question</span>
+      <CloseButton className="side-close" label="Close side answer" title="Close (Esc)" onClick={onClose} />
     </header>
     <p className="side-question">{side.question}</p>
     <div className="side-body" tabIndex={0} aria-live="polite">
       {side.text ? <Markdown text={side.text} />
-        : answering ? <p className="side-waiting">{author} is answering; the conversation carries on…</p> : null}
+        : answering ? <p className="side-waiting subtext">{author} is answering while work continues…</p> : null}
       {side.status === 'error' && <p className="side-error" role="alert">{side.error || 'The side question could not be answered.'}</p>}
     </div>
-    <footer className="side-foot">
-      <span>Not added to the conversation</span>
+    <footer className="side-foot spread caption">
+      <span>Separate from your main request</span>
       {side.text && !answering && <CopyButton text={side.text} />}
     </footer>
   </section>;

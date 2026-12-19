@@ -1,5 +1,5 @@
 // The fixed-asset GitHub Releases (docs/github-releases-plan.md, section 2.1
-// and phase P1): files that do not change from one Wingman release to the
+// and phase P1): files that do not change from one Orion release to the
 // next, each kept once in a release of its own.
 //
 //   runtime-electron-v<version>-signed-<sha256:12>   the signed Electron archive
@@ -11,7 +11,7 @@
 // (https://agent.ascii.computer/content/), checked against its pin's size
 // and SHA-256, and only then uploaded. The bytes are never rebuilt, re-signed
 // or repacked (#827). The releases are pre-releases and never "Latest", so
-// nothing takes them for a Wingman release.
+// nothing takes them for an Orion release.
 //
 // Running it again is safe: a release whose assets all match is left as it
 // is, missing assets are added, and an asset that differs from its pin (or
@@ -30,7 +30,7 @@ import { removeTreeSync } from "../src/core/remove-tree.js";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 
 // Where the files are served now: the address installed copies use.
 export const CONTENT_URL = "https://agent.ascii.computer/content/";
@@ -70,8 +70,8 @@ export function runtimeRelease(runtime = runtimePin()) {
     tag: `runtime-electron-v${runtime.version}-signed-${short}`,
     title: `Desktop runtime: Electron ${runtime.version} ${runtime.platform}-${runtime.arch}, signed`,
     notes: [
-      `The signed Electron ${runtime.version} archive that Wingman's desktop runs on (src/desktop/electron-runtime.json).`,
-      "Not a Wingman release. Wingman checks this file's size and SHA-256 before it uses it.",
+      `The signed Electron ${runtime.version} archive that Orion's desktop runs on (src/desktop/electron-runtime.json).`,
+      "Desktop runtime only. Orion verifies the file size and SHA-256 before use.",
       "",
       `- ${runtime.archive}: ${runtime.size} bytes, SHA-256 ${runtime.sha256}`,
     ].join("\n"),
@@ -88,10 +88,10 @@ export function modelRelease(model = modelPin()) {
     tag: `model-${model.id}`,
     title: `Dictation model: ${model.name}`,
     notes: [
-      `The files of ${model.name} (${model.id}) that Wingman's dictation downloads (src/dictation/parakeet-model.json).`,
+      `The files of ${model.name} (${model.id}) that Orion's dictation downloads (src/dictation/parakeet-model.json).`,
       `${model.license}: ${model.licenseUrl}`,
       `Taken unchanged from ${model.source}`,
-      "Not a Wingman release. Wingman checks every file's size and SHA-256 before it uses it.",
+      "Dictation model only. Orion verifies the size and SHA-256 of each file before use.",
       "",
       ...model.files.map((file) => `- ${file.file}: ${file.size} bytes, SHA-256 ${file.sha256}`),
     ].join("\n"),
@@ -262,20 +262,15 @@ export async function syncReleases({ which, work, target = null, repo = REPOSITO
   return results;
 }
 
-function option(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
-  const work = option(argv, "--work");
+  const work = argument(argv, "--work");
   if (!work) {
     console.error("Usage: node scripts/release-assets.js --which runtime|model|both --work <folder> [--target <commit>] [--repo <owner/name>] [--dry-run]");
     process.exit(2);
   }
-  syncReleases({ which: option(argv, "--which") ?? "both", work: resolve(work), target: option(argv, "--target"),
-    repo: option(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
+  syncReleases({ which: argument(argv, "--which") ?? "both", work: resolve(work), target: argument(argv, "--target"),
+    repo: argument(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
     .then(() => removeTreeSync(resolve(work)))
     .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

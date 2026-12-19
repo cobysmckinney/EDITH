@@ -1,21 +1,13 @@
 // One run record (src/run-records.js) and one outcome vocabulary
 // (src/outcomes.js) for scheduled tasks, bots and direct jobs. Records from
 // earlier versions (Markdown only) still load and display.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-run-records-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+agentFixture("run-records");
 
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const records = await import("../src/run-records.js");
@@ -32,13 +24,8 @@ const { outcomeTagClass } = await import("../src/desktop/renderer/outcome-tags.j
 const { jobErrorText } = await import("../src/desktop/renderer/schedule-view.js");
 const { outcomeView } = await import("../src/desktop/renderer/chat-store.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
-beforeEach(() => rmSync(CONFIG_DIR, { recursive: true, force: true }));
+beforeEach(() => removeTree(CONFIG_DIR));
 
 const stem = (started) => started.replace(/[:.]/g, "-");
 const runFiles = (id) => readdirSync(join(SCHEDULE_RUNS_DIR, id)).filter((name) => !name.startsWith(".")).sort();
@@ -143,7 +130,7 @@ test("a run is written as data beside the same readable Markdown, and read back 
     outcome: "Partial", sessionId: "sess-9", workspace: "/w", evidence: "1 action", coverage: { partial: true, gaps: 1, artifacts: 2, changes: 0 },
     errors: ["Session not saved: disk full"], reply });
 
-  // The Markdown is as before, so an older Wingman reads it the same way.
+  // The Markdown is as before, so an older Orion reads it the same way.
   const markdown = readFileSync(path, "utf8");
   assert.match(markdown, /^- Outcome: Partial$/m);
   assert.match(markdown, new RegExp(`^- Report length: ${reply.length}$`, "m"));

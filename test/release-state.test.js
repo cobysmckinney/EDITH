@@ -3,10 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeTree } from "./helpers/fixture-home.js";
+import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
 import { readEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { parseChannelManifest } from "../src/update/release.js";
@@ -25,12 +24,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-12T12:00:00Z");
 const OLD_HOST = "https://old.example/content/";
 const quiet = () => {};
-
-function temporary(t, prefix) {
-  const folder = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => removeTree(folder));
-  return folder;
-}
 
 // A release's source archive and win32-x64 dependencies archive, and its
 // format-2 manifest without dates.
@@ -73,7 +66,7 @@ function oldHost({ signedAt = NOW - 10 * DAY } = {}) {
 // A release signed as the workflow signs it, in its own folder, with its
 // assets served by `files` (url -> bytes).
 function workflowRelease(t, files, { channel = "stable", commit, version, tag, now = NOW }) {
-  const release = temporary(t, "wingman-signed-");
+  const release = temporaryFolder("orion-signed-", t);
   const built = releaseFiles(commit, version, channel);
   const sourceAsset = sourceAssetName(built.manifest.source.sha256);
   const modulesAsset = `deps-ffffffffffff-r3/modules-win32-x64-${built.manifest.modules.builds["win32-x64"].sha256.slice(0, 16)}.zip`;
@@ -93,7 +86,7 @@ const headFrom = (files) => async (url) => {
 };
 
 async function importedState(t, host = oldHost()) {
-  const state = join(temporary(t, "wingman-state-"), "state");
+  const state = join(temporaryFolder("orion-state-", t), "state");
   await importState(state, { from: OLD_HOST, download: host.download, publicKeys, now: NOW, log: quiet });
   assert.match(readFileSync(join(state, ".gitattributes"), "utf8"), /^\* -text$/m, "the seeded branch keeps its signed files byte for byte on Windows checkouts");
   return state;
@@ -102,7 +95,7 @@ async function importedState(t, host = oldHost()) {
 test("import seeds release-state from what the old host serves, read only", async (t) => {
   const host = oldHost();
   const asked = [];
-  const state = join(temporary(t, "wingman-state-"), "state");
+  const state = join(temporaryFolder("orion-state-", t), "state");
   await importState(state, { from: OLD_HOST, download: async (url, options) => { asked.push(url); return host.download(url, options); }, publicKeys, now: NOW, log: quiet });
   assert.deepEqual(asked, ["stable", "beta"].flatMap((channel) => [`${OLD_HOST}channels/${channel}.json`, `${OLD_HOST}channels/${channel}.json.sig`]));
   for (const channel of ["stable", "beta"]) {
@@ -207,7 +200,7 @@ test("the Pages site serves the envelopes, the bridge and every bridge release's
     writeFileSync(path, bytes.subarray(0, size));
     return sha(bytes);
   };
-  const folder = temporary(t, "wingman-pages-");
+  const folder = temporaryFolder("orion-pages-", t);
   const site = join(folder, "site");
   mkdirSync(site);
   writeFileSync(join(site, "index.html"), "<!doctype html>");
@@ -235,7 +228,7 @@ test("the Pages site serves the envelopes, the bridge and every bridge release's
   assert.deepEqual(fetched, []);
   // Too big for Pages, or a file that is not what its manifest signed: nothing is deployed.
   await assert.rejects(assembleSite({ state, site, out, cache, runtime, publicKeys, download, now: NOW, log: quiet, maxBytes: 1000 }), /over the 0 MB limit/);
-  rmSync(cache, { recursive: true, force: true });
+  removeTree(cache);
   files.set(runtime.url, Buffer.from("tampered elect"));
   await assert.rejects(assembleSite({ state, site, out, cache, runtime, publicKeys, download, now: NOW, log: quiet }), /does not match its signed size and SHA-256/);
 });

@@ -3,8 +3,8 @@
 // made-up install folder and stand-ins for the processes and the website.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,8 +14,7 @@ const {
 } = await import("../scripts/verify-install.js");
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "edith-verify-install-"));
-test.after(() => rmSync(scratch, { recursive: true, force: true }));
+const scratch = temporaryFolder("orion-verify-install-");
 
 function installed(name, release, modules = {}) {
   const directory = join(scratch, name);
@@ -56,10 +55,12 @@ test("the load check imports the copy's own modules with an empty home folder", 
   assert.throws(() => loadInstalledCopy(bad), /does not load \(exit code 1\)[\s\S]*a-package-that-is-not-installed/);
 
   let seen;
-  loadInstalledCopy(good, { run: (node, args, options) => { seen = { args, options }; return { status: 0, stdout: "loaded\n", stderr: "" }; } });
+  loadInstalledCopy(good, { env: { ORION_HOME: "inherited", Wingman_Home: "legacy", EDITH_CHANNEL: "beta" },
+    run: (node, args, options) => { seen = { args, options }; return { status: 0, stdout: "loaded\n", stderr: "" }; } });
   assert.equal(seen.options.cwd, good);
   assert.notEqual(seen.options.env.USERPROFILE, process.env.USERPROFILE);
   assert.equal(seen.options.env.HOME, seen.options.env.USERPROFILE);
+  for (const key of ["ORION_HOME", "Wingman_Home", "EDITH_CHANNEL"]) assert.equal(seen.options.env[key], undefined);
   for (const file of LOAD_CHECK_MODULES) assert.ok(seen.args.at(-1).includes(file.split("/").at(-1)), file);
   assert.throws(() => loadInstalledCopy(good, { run: () => ({ error: Object.assign(new Error("spawn"), { code: "ENOENT" }) }) }), /could not be started \(ENOENT\)/);
   assert.throws(() => loadInstalledCopy(good, { run: () => ({ status: 0, stdout: "", stderr: "" }) }), /does not load/, "exit 0 without the marker is not a pass");
@@ -101,7 +102,7 @@ test("the whole check passes, fails on the wrong commit, and only warns about a 
   const steps = { loadInstalledCopy: () => {}, checkDesktopRuntime: () => "Desktop runtime v44.4.5 starts", staleSiteInstallers: async () => [{ name: "install.mjs", reason: "differs from the released commit" }] };
 
   await main(["--dir", directory, "--commit", "1a8d5f81e961", "--desktop", "--site", "https://site.example"], steps);
-  assert.match(lines[0], /Wingman 5\.2\.2, commit 1a8d5f81e961, channel stable/);
+  assert.match(lines[0], /Orion 5\.2\.2, commit 1a8d5f81e961, channel stable/);
   assert.ok(lines.some((line) => /Desktop runtime v44\.4\.5 starts/.test(line)));
   assert.ok(lines.some((line) => /[Ww]arning.*https:\/\/site\.example\/install\.mjs differs from the released commit/.test(line)));
 

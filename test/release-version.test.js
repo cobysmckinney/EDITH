@@ -114,9 +114,9 @@ test("release-build stamps from package.json and the live manifests, and --fix i
 });
 
 test("GitHub release titles read as people see the version", () => {
-  assert.equal(releaseTitle("27.1.0", "stable", { date: "2027-03-09", commit: "abc1234def56" }), "Wingman 27.1");
-  assert.equal(releaseTitle("27.1.1", "stable", { date: "2027-04-02", commit: "abc1234def56" }), "Wingman 27.1.1");
-  assert.equal(releaseTitle("27.2.0-beta.20270415.2", "beta", { date: "2027-04-14", commit: "abc1234def56" }), "Wingman 27.2 beta 2027-04-15 (abc1234)");
+  assert.equal(releaseTitle("27.1.0", "stable", { date: "2027-03-09", commit: "abc1234def56" }), "Orion 27.1");
+  assert.equal(releaseTitle("27.1.1", "stable", { date: "2027-04-02", commit: "abc1234def56" }), "Orion 27.1.1");
+  assert.equal(releaseTitle("27.2.0-beta.20270415.2", "beta", { date: "2027-04-14", commit: "abc1234def56" }), "Orion 27.2 beta 2027-04-15 (abc1234)");
   assert.equal(releaseTitle("6.4.0", "beta", { date: "2026-12-11", commit: "abc1234def56" }), "Wingman 6.4.0 nightly 2026-12-11 (abc1234)", "as before 27");
   assert.equal(releaseTitle("6.4.1", "stable", { date: "2026-12-20", commit: "abc1234def56" }), "Wingman 6.4.1");
 });
@@ -136,7 +136,7 @@ test("the command line prints the stamp, or why it is refused, for a workflow to
     assert.throws(() => main(bad, { now }), /^Error: Usage/, bad.join(" "));
   }
   assert.equal(main(["next-line", "27.4.0"]), "28.1.0-beta");
-  assert.equal(main(["title", "27.1.0", "stable", "2027-03-09", "abc1234def"]), "Wingman 27.1");
+  assert.equal(main(["title", "27.1.0", "stable", "2027-03-09", "abc1234def"]), "Orion 27.1");
   // As a process: the version alone on stdout; a refusal on stderr, exit code 1.
   const script = fileURLToPath(new URL("../scripts/release-version.js", import.meta.url));
   const ok = spawnSync(process.execPath, [script, "stamp", "--channel", "stable", "--fix", "--live-stable", "27.1.0"], { encoding: "utf8" });

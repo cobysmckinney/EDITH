@@ -1,25 +1,17 @@
 // Saved sessions and recovery checkpoints (src/sessions.js).
 
 process.env.TZ = 'America/New_York';
-import test, { after, mock } from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-sessions-'));
-const home = join(fixture, 'home');
-fs.mkdirSync(home);
-process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1';
+import { fixtureHome, removeTree } from './helpers/fixture-home.js';
+fixtureHome('sessions', { env: { EDITH_LOG: '1' } });
 const { CONFIG_DIR, SESSION_DIR, OPEN_CHATS_PATH } = await import('../src/constants.js');
-const schedule = await import('../src/schedule.js');
 const sessions = await import('../src/sessions.js');
 const { PROCESS_STARTED_AT } = await import('../src/process-owner.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
-after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 const state = (text = 'fixture task') => ({ messages: [{ role: 'user', content: text }], model: 'm', toolMode: 'native' });
-const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
-  next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });
 
 // What a listing holds of a loaded session: the listed fields, no task state.
 const LISTED = ['id', 'file', 'title', 'customTitle', 'savedAt', 'model', 'workspace', 'directory', 'toolMode', 'conversationId',
@@ -28,7 +20,7 @@ const listedShape = (loaded) => ({ ...Object.fromEntries(LISTED.filter(key => lo
   messageCount: loaded.messages.length });
 
 test('listSessions does not re-read unchanged session files and saveSession counts by directory listing', () => {
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   for (let index = 0; index < 3; index++) sessions.saveSession(state(`task ${index}`));
   assert.equal(sessions.listSessions().length, 3);
   const reads = mock.method(fs, 'readFileSync');
@@ -49,7 +41,7 @@ test('listSessions does not re-read unchanged session files and saveSession coun
 
 test('a listing carries the listed fields, not the task state, and stores only those (#525)', async () => {
   const { LISTING_PATH, LISTING_VERSION } = await import('../src/session-listing-store.js');
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   const taskEvidence = { version: 1, taskId: 'task-1', objective: 'x'.repeat(5_000), actions: [], observations: [] };
   const saved = sessions.saveSession({ ...state('with a task'), taskEvidence, plan: [{ text: 'step', status: 'pending' }], taskNotes: ['a note'] });
   const loaded = sessions.loadSession(saved.id);
@@ -68,7 +60,7 @@ test('a listing carries the listed fields, not the task state, and stores only t
 
 test('a stored listing from the previous version or with entries a listing cannot sort is read from the files again', async () => {
   const store = await import('../src/session-listing-store.js');
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   const saved = sessions.saveSession(state('stored'));
   sessions.listSessions();
   const entry = JSON.parse(fs.readFileSync(store.LISTING_PATH, 'utf8')).sessions[`${saved.id}.json`];
@@ -81,7 +73,7 @@ test('a stored listing from the previous version or with entries a listing canno
 });
 
 test('recovery checkpoints skip reloading their own file and write compact JSON', () => {
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   const id = `recovery-${sessions.makeSessionId()}`;
   sessions.saveRecovery(state(), id, 'owner-a');
   const reads = mock.method(fs, 'readFileSync');
@@ -125,7 +117,7 @@ test('scheduled pruning leaves open chats and the run just saved after a clock c
 });
 
 test('scheduled-run sessions are pruned per job', () => {
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
   sessions.ensureSessionDir();
   const saved = [];
   for (let index = 0; index < 7; index++) {
@@ -142,5 +134,5 @@ test('scheduled-run sessions are pruned per job', () => {
   assert.deepEqual(scheduled.map(entry => entry.id).sort(), saved.slice(-5).sort());
   assert.equal(sessions.listSessions().filter(entry => entry.scheduled === 'abc12345-x').length, 1);
   assert.throws(() => sessions.saveSession(state(), { scheduledJob: '../x' }), /Invalid scheduled job id/);
-  fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+  removeTree(SESSION_DIR);
 });

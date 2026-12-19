@@ -48,11 +48,11 @@ export function installAgentModules(ctx, modules) {
   for (const { name, install } of modules) {
     const shared = install(ctx);
     const names = Object.keys(shared ?? {});
-    if (!names.length) throw new Error(`The Wingman agent module ${name} shares no functions (src/agent/agent-contract.js).`);
+    if (!names.length) throw new Error(`The Orion agent module ${name} shares no functions (src/agent/agent-contract.js).`);
     const invalid = names.filter((key) => typeof shared[key] !== "function");
-    if (invalid.length) throw new Error(`The Wingman agent module ${name} shares ${invalid.join(", ")}, which are not functions.`);
+    if (invalid.length) throw new Error(`The Orion agent module ${name} shares ${invalid.join(", ")}, which are not functions.`);
     const taken = names.filter((key) => key in ctx);
-    if (taken.length) throw new Error(`The Wingman agent module ${name} shares ${taken.join(", ")}, which ctx already has.`);
+    if (taken.length) throw new Error(`The Orion agent module ${name} shares ${taken.join(", ")}, which ctx already has.`);
     Object.assign(ctx, shared);
     contract[name] = Object.freeze(names);
   }

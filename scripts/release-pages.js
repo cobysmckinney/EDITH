@@ -25,10 +25,11 @@ import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
   statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { argument, isMain } from "./cli.js";
 import { readEnvelope } from "../src/update/release-envelope.js";
 import { extractZip } from "../src/update/updater.js";
 import { CHANNELS } from "../src/update/versions.js";
@@ -98,7 +99,7 @@ const place = (from, out, path) => {
 // Every file of a format-2 manifest, unpacked from its source archive and
 // checked, as content/objects/<sha256>.
 export async function writeObjects(raw, archive, content, { extract = extractZip } = {}) {
-  const work = mkdtempSync(join(tmpdir(), "wingman-pages-objects-"));
+  const work = mkdtempSync(join(tmpdir(), "orion-pages-objects-"));
   try {
     extract(archive, work);
     for (const [path, hash, size] of raw.files) {
@@ -165,11 +166,6 @@ export async function assembleSite({ state, site = join(root, "site", "public"),
   return { bytes, releases: releases.map(({ channel, raw }) => ({ channel, commit: raw.commit, version: raw.version })) };
 }
 
-function argument(argv, name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] ?? "" : null;
-}
-
 async function main(argv = process.argv.slice(2)) {
   const max = argument(argv, "--max-mb");
   if (max !== null && !/^\d{1,4}$/.test(max)) throw new Error("--max-mb takes a number of megabytes.");
@@ -177,7 +173,7 @@ async function main(argv = process.argv.slice(2)) {
     cache: argument(argv, "--cache"), ...(max === null ? {} : { maxBytes: Number(max) * 1_000_000 }) });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((error) => { console.error(`Pages build failed: ${error.message}`); process.exitCode = 1; });
 }
 

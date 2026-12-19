@@ -11,31 +11,22 @@
 // shell), and is closed when the agent quits.
 import { chatPowerShellSession } from "../ps-session.js";
 import { runShellTool } from "../shell.js";
+import { toolDefinition } from "./tool-definition.js";
 
 const persistent = process.platform === "win32";
 
-export const SHELL_SESSION_TOOL_DEFINITION = {
-  type: "function",
-  // The chat's session is the chat's: subagents never reset it.
-  subagents: false,
-  function: {
-    name: "shell_session",
-    description:
-      "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
-      "status reports whether it is running, its current location, PowerShell version, " +
-      "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
-      "modules, PSSessions and location are discarded); the next run_shell call starts " +
-      "a fresh session in the workspace.",
-    parameters: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["status", "reset"], description: "status or reset." },
-      },
-      required: ["action"],
-      additionalProperties: false,
-    },
-  },
-};
+export const SHELL_SESSION_TOOL_DEFINITION = toolDefinition("shell_session",
+  "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
+    "status reports whether it is running, its current location, PowerShell version, " +
+    "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
+    "modules, PSSessions and location are discarded); the next run_shell call starts " +
+    "a fresh session in the workspace.",
+  {
+    action: { type: "string", enum: ["status", "reset"], description: "status or reset." },
+  }, ["action"], {
+    // The chat's session is the chat's: subagents never reset it.
+    subagents: false,
+  });
 
 // This chat's PowerShell session (also used by run_remote for cached PSSessions).
 export const sessionFor = chatPowerShellSession;

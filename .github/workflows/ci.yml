@@ -12,7 +12,7 @@ name: CI
 #     (site/public/demo) match the source,
 #   - Windows (the primary platform), after Linux passes: the test suite on
 #     the desktop runtime's own Node (ELECTRON_RUN_AS_NODE=1 electron.exe),
-#     as Wingman runs on Windows, then the desktop smoke test: the real
+#     as Orion runs on Windows, then the desktop smoke test: the real
 #     Electron window with an isolated home and a local fake provider
 #     (test/desktop-smoke.js).
 #
@@ -119,13 +119,13 @@ jobs:
         with:
           persist-credentials: false
       # Node.js for npm ci and the runtime check; the tests run on the
-      # desktop runtime's own Node, as Wingman does on Windows.
+      # desktop runtime's own Node, as Orion does on Windows.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
-      # The pinned desktop runtime (158 MB) is downloaded from Wingman's release
+      # The pinned desktop runtime (158 MB) is downloaded from Orion's release
       # server and checked against the size and SHA-256 in
       # electron-runtime.json. Keep the unpacked copy between runs.
       - name: Restore the desktop runtime
@@ -139,8 +139,8 @@ jobs:
         run: |
           $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
           if (-not $electron) { throw 'The desktop runtime is not prepared.' }
-          "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
-      # The runner has PowerShell 7 and Windows PowerShell 5.1. Wingman starts
+          "ORION_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+      # The runner has PowerShell 7 and Windows PowerShell 5.1. Orion starts
       # PowerShell 7 from Program Files when it is installed
       # (src/windows-system.js, powerShellHost), so these tests run its
       # PowerShell children, and the installer tests run in both. Windows
@@ -151,7 +151,7 @@ jobs:
         env:
           ELECTRON_RUN_AS_NODE: '1'
         run: |
-          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          & $env:ORION_TEST_ELECTRON scripts/run-tests.js | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Machines without PowerShell 7 fall back to Windows PowerShell 5.1: the
       # files that start PowerShell (the powershell lane, test/helpers/lanes.js),
@@ -172,20 +172,20 @@ jobs:
           ProgramW6432: ${{ runner.temp }}\no-powershell-7
         run: |
           New-Item -ItemType Directory -Force -Path $env:ProgramW6432 | Out-Null
-          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js --lane powershell | Out-Host
+          & $env:ORION_TEST_ELECTRON scripts/run-tests.js --lane powershell | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The smoke test saves a picture of the window at each stage in
-      # WINGMAN_TEST_SCREENSHOT_DIR; they are uploaded when it fails. Nothing
+      # ORION_TEST_SCREENSHOT_DIR; they are uploaded when it fails. Nothing
       # else on the runner takes the focus, so --os-focus also checks what
       # needs it (the system clipboard, typing into a page).
       - name: Desktop smoke test
         env:
-          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+          ORION_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\orion-desktop-screenshots
         run: npm run test:desktop -- --os-focus
       # The same app from a home with no configuration: first-run setup.
       - name: Desktop smoke test (first-run setup)
         env:
-          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
+          ORION_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\orion-desktop-screenshots
         run: npm run test:desktop -- --setup --os-focus
       # axe-core on every screen of the built demo, which is the renderer
       # replaying recorded runs, in both themes, at 200% zoom and by keyboard
@@ -202,7 +202,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-smoke-screenshots
-          path: ${{ runner.temp }}\wingman-desktop-screenshots
+          path: ${{ runner.temp }}\orion-desktop-screenshots
           if-no-files-found: ignore
           retention-days: 7
 

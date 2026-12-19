@@ -3,28 +3,21 @@
 // it saves for file changes, dated notes, how rules read and move in
 // Settings, Rules, and the overwrite diff and delete size shown on file
 // change approvals (src/file-change-preview.js).
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
-import { removeTree } from "./helpers/fixture-home.js";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
+import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-approval-scope-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
+const { root: fixture, home, workspace } = agentFixture("approval-scope");
 const elsewhere = join(fixture, "elsewhere");
-for (const folder of [home, workspace, elsewhere]) mkdirSync(folder);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+mkdirSync(elsewhere);
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { canonicalPath } = await import("../src/paths.js");
 const {
   decideApproval, parseRules, alwaysAllowOffer, addApprovalRule, loadApprovalRules, readApprovalRules, moveApprovalRule, removeApprovalRule, exactCommandText, ruleId, ruleNote, declareCommandTools,
@@ -41,14 +34,7 @@ const { createReplUI } = await import("../src/repl.js");
 const data = await import("../src/desktop/data.js");
 
 mkdirSync(CONFIG_DIR);
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  removeTree(fixture);
-});
 
 const canonical = (path) => canonicalPath(path).replace(/\\/g, "/");
 const NOW = new Date(2026, 10, 27, 9, 30);
@@ -104,7 +90,7 @@ test("Always allow on a file change inside the chat's folder saves a rule for th
   const move = offer({ name: "move_path", args: { source: join(workspace, "a.txt"), destination: join(workspace, "b", "a.txt") } });
   assert.equal(move.rule.path, `${canonical(workspace)}/**`);
   assert.match(offer({ name: "move_path", args: { source: join(workspace, "a.txt"), destination: join(elsewhere, "a.txt") } }).unavailable,
-    /outside this chat's folder/);
+    /outside the working folder/);
 });
 
 test("a folder rule covers edits in the folder and below it; edits outside it still ask", () => {
@@ -135,23 +121,15 @@ test("saving the same rule again replaces it, whatever its note says", () => {
 // --- the approval run, desktop card and terminal (#252) -------------------------
 
 function mockUi(answer) {
-  const events = [];
-  const ui = { events, approvals: [], viewMode: "splash", streamsResponses: true, setWelcome() {}, startResponse: () => ({ write() {}, finish() {} }) };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({
+    approvals: [], streamsResponses: true, setWelcome() {},
+    startResponse: () => ({ write() {}, finish() {} }),
+  });
   ui.confirmTool = async (tool, options) => {
     ui.approvals.push({ tool, options });
     return typeof answer === "function" ? answer(tool) : answer;
   };
   return ui;
-}
-const callsWith = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runTool(name, args, answer = false) {
   const ui = mockUi(answer);
@@ -343,7 +321,7 @@ test("an overwrite approval shows the lines removed and added against the curren
   assert.equal(overwriteApprovalDetail({ path, old_str: "two", new_str: "2" }), null, "an exact edit already shows its old and new text");
   assert.equal(overwriteApprovalDetail({ path, old_str: "", new_str: "x" }), null, "no overwrite flag");
   assert.equal(overwriteApprovalDetail({ path: join(workspace, "missing.txt"), old_str: "", new_str: "x", overwrite: true }), null);
-  assert.equal(overwriteApprovalDetail({ path: CONFIG_PATH, old_str: "", new_str: "x", overwrite: true }), null, "Wingman's private configuration is never shown");
+  assert.equal(overwriteApprovalDetail({ path: CONFIG_PATH, old_str: "", new_str: "x", overwrite: true }), null, "Orion's private configuration is never shown");
   const big = join(workspace, "big.txt");
   writeFileSync(big, "x\n".repeat(1_100_000));
   assert.equal(overwriteApprovalDetail({ path: big, old_str: "", new_str: "x", overwrite: true }), null, "too large to compare");

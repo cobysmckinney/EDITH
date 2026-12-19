@@ -6,14 +6,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import module from "node:module";
+import { latestOnly } from "../src/desktop/renderer/latest-only.js";
 
-const REACT_URL = "wingman-test:react";
-globalThis.__wingmanStandInReact = (() => {
+const REACT_URL = "orion-test:react";
+globalThis.__orionStandInReact = (() => {
   const slots = [];
   let index = 0;
   const slot = (make) => { const at = index++; if (!(at in slots)) slots[at] = make(); return slots[at]; };
   return {
     begin() { index = 0; },
+    reset() { slots.length = 0; },
     useState: (initial) => slot(() => {
       const cell = [initial, (value) => { cell[0] = typeof value === "function" ? value(cell[0]) : value; }];
       return cell;
@@ -31,7 +33,7 @@ if (canStandIn) {
   module.registerHooks({
     resolve: (specifier, context, next) => (specifier === "react" ? { url: REACT_URL, shortCircuit: true } : next(specifier, context)),
     load: (url, context, next) => (url === REACT_URL
-      ? { format: "module", shortCircuit: true, source: "export const { useState, useRef, useCallback, useMemo, useEffect, createContext, useContext } = globalThis.__wingmanStandInReact;" }
+      ? { format: "module", shortCircuit: true, source: "export const { useState, useRef, useCallback, useMemo, useEffect, createContext, useContext } = globalThis.__orionStandInReact;" }
       : next(url, context)),
   });
 }
@@ -39,7 +41,7 @@ const skip = !canStandIn && "needs module.registerHooks";
 
 const calls = [];
 globalThis.window = {
-  wingman: {
+  orion: {
     chats: {
       settle: async (chatId, settled) => { calls.push(["settle", chatId, settled]); return { settled }; },
       activate: async (chatId) => { calls.push(["activate", chatId]); },
@@ -51,26 +53,29 @@ const { useChatHandlers } = canStandIn ? await import("../src/desktop/renderer/c
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function windowWithChats() {
+  globalThis.__orionStandInReact.reset();
+  const { start: beginVisit } = latestOnly();
   const store = { current: { list: [{ id: "chat-a", title: "Report" }, { id: "chat-new", title: "" }], selectedChatId: "chat-a", chats: {} } };
   const errors = [];
   // workspace-layout.js's showChat: tell (default true) means chats.activate.
   const showChat = (chatId, tell = true) => {
+    beginVisit();
     store.current.selectedChatId = chatId;
-    if (tell) window.wingman.chats.activate(chatId);
+    if (tell) window.orion.chats.activate(chatId);
   };
   const props = {
-    storeRef: store, dispatch: () => {}, report: (error) => errors.push(error),
-    layout: { showChat, openPage: () => {}, closeSidebarIfNarrow: () => {} },
+    store: store.current, storeRef: store, dispatch: () => {}, report: (error) => errors.push(error),
+    layout: { beginVisit, showChat, currentMain: () => store.current.list[0].id, openPage: () => {}, closeSidebarIfNarrow: () => {} },
     pages: { navigate: () => {}, compose: () => {}, showBots: () => {}, showMemory: () => {} },
     reloadBots: () => {}, setProviders: () => {},
   };
-  const render = () => { globalThis.__wingmanStandInReact.begin(); return useChatHandlers(props); };
-  return { store, errors, render };
+  const render = () => { globalThis.__orionStandInReact.begin(); return useChatHandlers(props); };
+  return { store, errors, render, showChat };
 }
 
 test("Undo after the user's own Done shows the chat and tells main, which had moved to a new chat", { skip }, async () => {
   const { store, errors, render } = windowWithChats();
-  render().settle("chat-a", true);
+  render().chatActions.settle("chat-a", true);
   await flush();
   // Main showed a new chat after Done, and the window followed it.
   store.current.selectedChatId = "chat-new";
@@ -84,9 +89,21 @@ test("Undo after the user's own Done shows the chat and tells main, which had mo
   assert.deepEqual(errors, []);
 });
 
-test("Undo after Done by Wingman brings the chat back without showing it", { skip }, async () => {
+test("Undo keeps a bot picked before the change finished saving in view", { skip }, async () => {
+  const { store, render, showChat } = windowWithChats();
+  render().chatActions.settle("chat-a", true);
+  await flush();
+  calls.length = 0;
+  render().undoDone();
+  showChat("chat-new");
+  await flush();
+  assert.deepEqual(calls, [["settle", "chat-a", false], ["activate", "chat-new"]]);
+  assert.equal(store.current.selectedChatId, "chat-new");
+});
+
+test("Undo after Done by Orion brings the chat back without showing it", { skip }, async () => {
   const { store, render } = windowWithChats();
-  render().showDoneByWingman({ chatId: "chat-a", title: "Report" });
+  render().showDoneByOrion({ chatId: "chat-a", title: "Report" });
   store.current.selectedChatId = "chat-new";
   const handlers = render();
   calls.length = 0;

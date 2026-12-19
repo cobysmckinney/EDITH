@@ -1,4 +1,4 @@
-// What release this copy of Wingman is, and the release manifest format.
+// What release this copy of Orion is, and the release manifest format.
 // An installed copy has release.json at its root (added by
 // scripts/release-build.js); a git checkout reports its commit instead and is
 // updated with git, never by overwriting its files.
@@ -128,7 +128,7 @@ function parseFiles(files) {
     return { path, sha256, size };
   });
   if (total > MAX_RELEASE_BYTES) throw new Error("The release is too large.");
-  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain Wingman.");
+  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain Orion.");
   return parsed;
 }
 

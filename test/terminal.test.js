@@ -29,7 +29,7 @@ function fakeHost() {
   return host;
 }
 
-// Both Wingman and Node's readline check TERM. The fake terminal has cursor
+// Both Orion and Node's readline check TERM. The fake terminal has cursor
 // keys and supports erasing a line even when the test runner has neither.
 process.env.TERM = "xterm-256color";
 
@@ -58,12 +58,13 @@ const READ_TIME_MS = 1_000;
 
 // --- #119: what may answer an approval ------------------------------------
 
+const scoped = { allowAlways: true, alwaysScope: "writes in the current folder" };
 const APPROVALS = {
   "a tool approval": [{ name: "write_file", args: { path: "a.txt" } }, {}],
   "a risky command": [{ name: "run_shell", args: { command: "rm -rf build" },
     risk: { findings: [{ kind: "delete", label: "Deletes files", detail: "rm -rf build" }] } }, {}],
   "a plan": [{ name: "propose_plan", args: { steps: 2 }, approval_text: "1. Delete the old build\n2. Rebuild", plan: true }, { plan: true }],
-  "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, { allowAlways: true }],
+  "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, scoped],
 };
 
 for (const [kind, [tool, options]] of Object.entries(APPROVALS)) {
@@ -93,7 +94,7 @@ test("an approval is answered by y or a typed after it appeared", async () => {
     t.clock.time += READ_TIME_MS;
     t.stdin.write("y\r");
     assert.equal(await once, true);
-    const always = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    const always = t.ui.confirmTool({ name: "write_file", args: {} }, scoped);
     await turn();
     t.clock.time += READ_TIME_MS;
     t.stdin.write("a\r");
@@ -143,7 +144,7 @@ test("a lone y typed ahead without Enter cannot approve when Enter follows the p
 test("y in the first moment after an approval appears is asked again; n denies at once", async () => {
   const t = terminal();
   try {
-    const approval = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    const approval = t.ui.confirmTool({ name: "write_file", args: {} }, scoped);
     await turn();
     t.clock.time += 599;
     t.stdin.write("y\r");
@@ -159,6 +160,19 @@ test("y in the first moment after an approval appears is asked again; n denies a
     await turn();
     t.stdin.write("n\r");
     assert.equal(await denied, false);
+  } finally { t.ui.close(); }
+});
+
+test("the A key cannot save an unstated rule or make a one-time approval permanent", async () => {
+  const t = terminal();
+  try {
+    for (const [tool, options] of [[{}, { allowAlways: true }], [{ reviewRequired: true }, scoped], [{ elevated: true }, scoped]]) {
+      const approval = t.ui.confirmTool({ name: "write_file", args: {}, ...tool }, options);
+      t.clock.time += READ_TIME_MS;
+      t.stdin.write("a\r");
+      assert.equal(await approval, false);
+    }
+    assert.doesNotMatch(t.text(), /a=always/);
   } finally { t.ui.close(); }
 });
 
@@ -218,6 +232,69 @@ test("a secret prompt cancelled by its signal leaves nothing typed behind", asyn
     t.stdin.write("\r");
     assert.equal(await next, "");
     assert.doesNotMatch(t.text(), /hunter2|r2/);
+  } finally { t.ui.close(); }
+});
+
+test("closing a hidden prompt discards its paste, undo history and cut text", async () => {
+  for (const stop of ["cancel", "abort", "submit"]) {
+    const t = terminal();
+    try {
+      const abort = new AbortController();
+      const hidden = t.ui.readLine("Password", { secret: true, signal: abort.signal });
+      t.stdin.write("cut-fixture\x15\x1b[200~paste-fixture\ntail-fixture\x1b[201~");
+      if (stop === "cancel") t.ui.cancelModal();
+      if (stop === "abort") abort.abort();
+      if (stop === "submit") t.stdin.write("\r");
+      assert.equal(await hidden, stop === "submit" ? "paste-fixture\ntail-fixture" : null);
+      const next = t.ui.readLine();
+      t.stdin.write("\x1f\x19next\r"); // undo, yank, then type
+      assert.equal(await next, "next", stop);
+      assert.doesNotMatch(t.text(), /fixture/);
+    } finally { t.ui.close(); }
+  }
+});
+
+test("cancelling during a paste discards the remainder up to paste-end", async () => {
+  const t = terminal();
+  try {
+    const hidden = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("\x1b[200~start-fixture\npartial-fixture");
+    t.ui.cancelModal();
+    assert.equal(await hidden, null);
+    const next = t.ui.readLine();
+    t.stdin.write("tail-fixture\nlast-fixture\x1b[201~next\r");
+    assert.equal(await next, "next");
+    assert.doesNotMatch(t.text(), /fixture/);
+  } finally { t.ui.close(); }
+});
+
+test("a hidden prompt waits its turn and keeps the ordinary input history", async () => {
+  const t = terminal();
+  try {
+    const first = t.ui.readLine();
+    t.stdin.write("draft");
+    const secret = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("\r/stop\r");
+    assert.equal(await first, "draft");
+    assert.equal(await secret, "/stop");
+    const next = t.ui.readLine();
+    t.stdin.write("\x1b[A\r");
+    assert.equal(await next, "draft");
+    assert.doesNotMatch(t.text(), /\/stop/);
+  } finally { t.ui.close(); }
+});
+
+test("cancelling a hidden prompt clears a partial piped line and preserves later input", async () => {
+  const t = terminal({ tty: false });
+  try {
+    const hidden = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("partial-fixture");
+    t.ui.cancelModal();
+    assert.equal(await hidden, null);
+    t.stdin.write("next\nfollowing\n");
+    assert.equal(await t.ui.readLine(), "next");
+    assert.equal(await t.ui.readLine(), "following");
+    assert.equal(t.ui.pendingInput(), 0);
   } finally { t.ui.close(); }
 });
 
@@ -424,7 +501,7 @@ test("a signal the program handles shuts down its own way and restores once", po
   assert.equal(run.killedBy, null);
 });
 
-test("terminal output strips untrusted escape controls but keeps Wingman colors", () => {
+test("terminal output strips untrusted escape controls but keeps Orion colors", () => {
   const input = "hello\x1b]0;malicious title\x07\x1b[2J\x1b[31mred\x1b[0m\x1b[999m";
   assert.equal(terminalText(input), "hellored".replace("red", "\x1b[31mred\x1b[0m"));
 });

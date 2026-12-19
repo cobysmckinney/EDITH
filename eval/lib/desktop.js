@@ -1,9 +1,9 @@
-// Whether this computer can run a task that needs the desktop (Wingman's own
-// browser lives in the desktop app): the desktop runtime Wingman would start,
+// Whether this computer can run a task that needs the desktop (Orion's own
+// browser lives in the desktop app): the desktop runtime Orion would start,
 // and a display to start it on. Nothing is downloaded: on Windows x64 only
 // the approved runtime already prepared (under Program Files first, as the
 // desktop launch finds it: src/desktop/launch.js) is used; elsewhere the
-// Electron binary already installed beside Wingman, or WINGMAN_ELECTRON_PATH.
+// Electron binary already installed beside Orion, or ORION_ELECTRON_PATH.
 //
 // Without one, eval/run.js skips such tasks and says so; a skipped task has
 // no result line, so it never counts as a failure.

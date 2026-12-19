@@ -7,7 +7,7 @@
 // Who gets it:
 //   a desktop chat        when the host offers it (dependencies.chatDone,
 //                         src/desktop/chats.js): not a bot's chat, and not
-//                         while Settings has "Wingman may mark finished chats
+//                         while Settings has "Orion may mark finished chats
 //                         Done" off
 //   a subagent            never (subagents: false)
 //   an unattended run     never (scheduled task, bot run, headless host)
@@ -21,24 +21,21 @@
 // the turn in that round (the root frame's onCalls): the call is taken off
 // the stored reply, so the signal costs no extra model round and the history
 // reads as an ordinary final reply. In bridge mode that holds only when each
-// request is a whole "wingman: mark_done({})" line; otherwise the call runs
+// request is a whole "orion: mark_done({})" line; otherwise the call runs
 // as a tool and the model writes its reply after it.
-import { isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
+import { hostLine, isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
+import { toolDefinition } from "../features/tool-definition.js";
 
 export const MARK_DONE_NAME = "mark_done";
 
-export const MARK_DONE_DEFINITION = {
-  type: "function",
-  // Not task evidence: a signal about the chat, not an effect of the task.
-  evidence: false,
-  // A subagent's work is not the chat's (src/agent/subagents.js).
-  subagents: false,
-  function: {
-    name: MARK_DONE_NAME,
-    description: "With your final reply, when the user's request is complete and nothing is pending; never to end a conversation early.",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-  },
-};
+export const MARK_DONE_DEFINITION = toolDefinition(MARK_DONE_NAME,
+  "With your final reply, when the user's request is complete and nothing is pending; never to end a conversation early.",
+  {}, null, {
+    // Not task evidence: a signal about the chat, not an effect of the task.
+    evidence: false,
+    // A subagent's work is not the chat's (src/agent/subagents.js).
+    subagents: false,
+  });
 
 // Whether this agent offers mark_done now: the host offers it and the run is
 // attended. dependencies.chatDone.offered() is read every turn.
@@ -48,7 +45,7 @@ export function markDoneOffered(dependencies = {}, headless = false) {
 }
 
 // A bridge line that is a whole mark_done request, with no arguments.
-const BRIDGE_DONE_LINE = /^(?:wingman|edith|tool):\s*mark_done\s*\(\s*(?:\{\s*\})?\s*\)$/i;
+const BRIDGE_DONE_LINE = hostLine(/\s*mark_done\s*\(\s*(?:\{\s*\})?\s*\)$/);
 const isDoneLine = (line) => BRIDGE_DONE_LINE.test(unwrapInlineCode(line.trim()));
 
 // A bridge reply's text without its mark_done lines (and a code fence left

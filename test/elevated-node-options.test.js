@@ -6,8 +6,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { temporaryFolder } from "./helpers/fixture-home.js";
 import { join } from "node:path";
 import { NODE_CODE_SETTINGS, adminTempLines, withAdminTemp } from "../src/update/admin-temp.js";
 import { elevatedSteps } from "../src/update/elevate.js";
@@ -15,7 +15,7 @@ import { everyPowerShell, spawnPowerShellSync } from "./powershells.js";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const installPs1 = read("site/public/install.ps1");
-const installWingmanPs1 = read("scripts/install-wingman.ps1");
+const installOrionPs1 = read("scripts/install-orion.ps1");
 const OUTPUT_ID = "00000000-0000-4000-8000-000000000001";
 const PROGRAM = "C:\\Program Files\\Wingman\\electron\\x\\electron.exe";
 
@@ -30,8 +30,7 @@ const noPowerShell = hosts.length ? false : "no PowerShell on this computer";
 
 // Runs script (PowerShell) and returns what it printed as JSON.
 function runScript(t, host, script, env = {}) {
-  const folder = mkdtempSync(join(tmpdir(), "wingman-node-options-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const folder = temporaryFolder("wingman-node-options-", t);
   const file = join(folder, "script.ps1");
   writeFileSync(file, `\uFEFF${script}`);
   const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file],
@@ -57,7 +56,7 @@ const settingsLine = (text, name) => {
 const SET_SETTINGS = Object.fromEntries(NODE_CODE_SETTINGS.map((name) => [name, `--require planted-${name}.js`]));
 const LEFT = `ConvertTo-Json -Compress @(${NODE_CODE_SETTINGS.map((name) => `[string]$env:${name}`).join(", ")})`;
 
-test("Wingman's elevated steps remove the Node.js settings that load code before what they run", () => {
+test("Orion's elevated steps remove the Node.js settings that load code before what they run", () => {
   assert.deepEqual([...NODE_CODE_SETTINGS], ["NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "NODE_ICU_DATA", "NODE_COMPILE_CACHE"]);
   const lines = adminTempLines();
   const clear = lines.findIndex((line) => line.startsWith("foreach ($nodeSetting in @("));
@@ -71,14 +70,14 @@ test("Wingman's elevated steps remove the Node.js settings that load code before
   }
 });
 
-test("install.ps1 and install-wingman.ps1 name the same Node.js settings as Wingman", () => {
+test("install.ps1 and install-orion.ps1 name the same Node.js settings as Orion", () => {
   const list = `@(${NODE_CODE_SETTINGS.map((name) => `'${name}'`).join(", ")})`;
   assert.equal(settingsLine(installPs1, "$nodeCodeSettings"), `$nodeCodeSettings = ${list}`);
-  assert.equal(settingsLine(installWingmanPs1, "$NodeCodeSettings"), `$NodeCodeSettings = ${list}`);
+  assert.equal(settingsLine(installOrionPs1, "$NodeCodeSettings"), `$NodeCodeSettings = ${list}`);
 });
 
 for (const host of hosts.length ? hosts : [{ image: "PowerShell" }]) {
-test(`Wingman's elevated steps leave no Node.js setting that loads code (${host.image})`, { skip: noPowerShell }, (t) => {
+test(`Orion's elevated steps leave no Node.js setting that loads code (${host.image})`, { skip: noPowerShell }, (t) => {
   const clear = adminTempLines().find((line) => line.startsWith("foreach ($nodeSetting in @("));
   const left = runScript(t, host, `${clear}\n${LEFT}`, { ...SET_SETTINGS, NODE_EXTRA_CA_CERTS: "kept.pem" });
   assert.deepEqual(left, NODE_CODE_SETTINGS.map(() => ""));
@@ -87,8 +86,7 @@ test(`Wingman's elevated steps leave no Node.js setting that loads code (${host.
 // The lines Invoke-InstallerElevated writes for the administrator, made as
 // install.ps1 makes them and run as the elevated PowerShell runs them.
 test(`install.ps1's elevated steps run only the runtime under Program Files\\Wingman\\electron, without the user's Node.js settings (${host.image})`, { skip: noPowerShell }, (t) => {
-  const folder = mkdtempSync(join(tmpdir(), "wingman-elevated-lines-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const folder = temporaryFolder("wingman-elevated-lines-", t);
   const wingman = join(folder, "Wingman"), output = join(folder, "output");
   mkdirSync(output);
   const check = elevatedLine("\"    if (-not ($(ConvertTo-Literal $runtime.Path) -like");
@@ -99,7 +97,7 @@ test(`install.ps1's elevated steps run only the runtime under Program Files\\Win
   const script = [
     psFunction(installPs1, "ConvertTo-Literal"),
     settingsLine(installPs1, "$nodeCodeSettings"),
-    `$wingmanFolder = ${psLiteral(wingman)}`, `$elevatedOutput = ${psLiteral(output)}`,
+    `$orionFolder = ${psLiteral(wingman)}`, `$elevatedOutput = ${psLiteral(output)}`,
     "$results = @()",
     `foreach ($path in @(${cases.map(psLiteral).join(", ")})) {`,
     "  $runtime = @{ Path = $path }",
@@ -145,8 +143,8 @@ test(`install.ps1's own Node.js run drops the settings only as an administrator,
   assert.equal(seen.electron, "");
 });
 
-test(`install-wingman.ps1 runs the runtime as an administrator without the settings, and puts them back (${host.image})`, { skip: noPowerShell }, (t) => {
-  const script = [settingsLine(installWingmanPs1, "$NodeCodeSettings"), psFunction(installWingmanPs1, "Set-NodeEnvironment"), psFunction(installWingmanPs1, "Restore-NodeEnvironment"),
+test(`install-orion.ps1 runs the runtime as an administrator without the settings, and puts them back (${host.image})`, { skip: noPowerShell }, (t) => {
+  const script = [settingsLine(installOrionPs1, "$NodeCodeSettings"), psFunction(installOrionPs1, "Set-NodeEnvironment"), psFunction(installOrionPs1, "Restore-NodeEnvironment"),
     "$script:elevated = $true; function Test-Elevated { $script:elevated }",
     `$previous = Set-NodeEnvironment; $asAdmin = (${LEFT}) + '|' + $env:ELECTRON_RUN_AS_NODE; Restore-NodeEnvironment $previous`,
     `$after = ${LEFT}`,
@@ -159,38 +157,39 @@ test(`install-wingman.ps1 runs the runtime as an administrator without the setti
   assert.equal(seen.electron, "");
   // Every start of the runtime goes through it.
   for (const name of ["Invoke-Node", "Invoke-Uninstall"]) {
-    const body = psFunction(installWingmanPs1, name);
+    const body = psFunction(installOrionPs1, name);
     assert.match(body, /\$previous = Set-NodeEnvironment\r?\n\s+try \{[\s\S]*?Start-Process[\s\S]*?finally \{ Restore-NodeEnvironment \$previous \}/, name);
   }
-  assert.doesNotMatch(installWingmanPs1.replace(psFunction(installWingmanPs1, "Set-NodeEnvironment"), ""), /\$env:ELECTRON_RUN_AS_NODE = '1'/);
+  assert.doesNotMatch(installOrionPs1.replace(psFunction(installOrionPs1, "Set-NodeEnvironment"), ""), /\$env:ELECTRON_RUN_AS_NODE = '1'/);
 });
 
-test(`install-wingman.ps1 as an administrator refuses a WINGMAN_ELECTRON_PATH outside Program Files\\Wingman\\electron (${host.image})`, { skip: noPowerShell }, (t) => {
-  const folder = mkdtempSync(join(tmpdir(), "wingman-runtime-path-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+test(`install-orion.ps1 as an administrator refuses a WINGMAN_ELECTRON_PATH outside Program Files\\Wingman\\electron (${host.image})`, { skip: noPowerShell }, (t) => {
+  const folder = temporaryFolder("wingman-runtime-path-", t);
   const machine = join(folder, "Wingman", "electron"), user = join(folder, "Users", "someone");
   const inside = join(machine, "win32-x64-v1", "electron.exe"), outside = join(user, "electron.exe");
   for (const file of [inside, outside]) { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, ""); }
-  const script = [psFunction(installWingmanPs1, "Get-WingmanSetting"), psFunction(installWingmanPs1, "Get-DesktopRuntime"),
+  const script = [psFunction(installOrionPs1, "Get-OrionSetting"), psFunction(installOrionPs1, "Get-DesktopRuntime"),
     "function Stop-Setup([string]$Message, [string[]]$Reason = @()) { throw $Message }",
     "$script:elevated = $true; function Test-Elevated { $script:elevated }",
     `$MachineRuntimeDirectory = ${psLiteral(machine)}; $PerUserAdvice = 'per user'; $Runtime = ''`,
     "function Try-Runtime { try { (Get-DesktopRuntime 'repo').Path } catch { 'refused: ' + $_.Exception.Message } }",
     `$env:WINGMAN_ELECTRON_PATH = ${psLiteral(inside)}; $inside = Try-Runtime`,
+    `$env:ORION_ELECTRON_PATH = ${psLiteral(outside)}; $orion = Try-Runtime; $env:ORION_ELECTRON_PATH = ''`,
     `$env:WINGMAN_ELECTRON_PATH = ${psLiteral(outside)}; $outside = Try-Runtime`,
     `$env:WINGMAN_ELECTRON_PATH = ''; $env:EDITH_ELECTRON_PATH = ${psLiteral(outside)}; $edith = Try-Runtime`,
     `$Runtime = ${psLiteral(outside)}; $given = Try-Runtime; $Runtime = ''`,
     "$script:elevated = $false; $asUser = Try-Runtime",
-    "ConvertTo-Json -Compress @{ inside = $inside; outside = $outside; edith = $edith; given = $given; asUser = $asUser }"].join("\n");
-  const seen = runScript(t, host, script, { WINGMAN_ELECTRON_PATH: "", EDITH_ELECTRON_PATH: "" });
+    "ConvertTo-Json -Compress @{ orion = $orion; inside = $inside; outside = $outside; edith = $edith; given = $given; asUser = $asUser }"].join("\n");
+  const seen = runScript(t, host, script, { ORION_ELECTRON_PATH: "", WINGMAN_ELECTRON_PATH: "", EDITH_ELECTRON_PATH: "" });
   assert.equal(seen.inside, inside);
+  assert.match(seen.orion, /^refused: ORION_ELECTRON_PATH names a desktop runtime outside/);
   assert.match(seen.outside, /^refused: WINGMAN_ELECTRON_PATH names a desktop runtime outside .*, which is not run as an administrator: /);
   assert.ok(seen.outside.endsWith(outside), seen.outside);
   assert.match(seen.edith, /^refused: EDITH_ELECTRON_PATH names a desktop runtime outside/);
   assert.equal(seen.given, outside, "-Runtime is the administrator's own choice, on the command line");
   assert.equal(seen.asUser, outside, "for this user alone, without an administrator, it runs as it is");
   // For every user, the runtime's folder is checked before it is run.
-  const assertRuntime = installWingmanPs1.indexOf("if ($ForAllUsers) { Assert-AdminOnlyFolders @(Split-Path -Parent $setupRuntime.Path) }");
-  assert.ok(assertRuntime > installWingmanPs1.indexOf("$setupRuntime = Get-DesktopRuntime $repo") && assertRuntime < installWingmanPs1.indexOf("$check = Test-DesktopRuntime"));
+  const assertRuntime = installOrionPs1.indexOf("if ($ForAllUsers) { Assert-AdminOnlyFolders @(Split-Path -Parent $setupRuntime.Path) }");
+  assert.ok(assertRuntime > installOrionPs1.indexOf("$setupRuntime = Get-DesktopRuntime $repo") && assertRuntime < installOrionPs1.indexOf("$check = Test-DesktopRuntime"));
 });
 }

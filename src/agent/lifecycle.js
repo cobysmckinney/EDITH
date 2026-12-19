@@ -1,5 +1,6 @@
 // Agent lifecycle: start (setup or load config, extensions, guidance), stop
 // a request, start a new conversation, and quit.
+import { settlesWithin } from "../core/wait.js";
 import { runtimeKind } from "../model-runtimes/common.js";
 import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
@@ -18,7 +19,7 @@ export function installLifecycle(ctx) {
     ctx.cancelSideQuestion();
     ctx.releaseCheckpoint();
     ctx.closed = true;
-    ctx.operation?.controller.abort(new DOMException("Wingman is closing.", "AbortError"));
+    ctx.operation?.controller.abort(new DOMException("Orion is closing.", "AbortError"));
     runtimeSessions.close();
     quitPromise = Promise.allSettled([disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
     ui.close();
@@ -29,12 +30,7 @@ export function installLifecycle(ctx) {
   // (the learning review) to end; resolves whether it ended in time. For
   // unattended runs: quit() cancels that work, so a run that is about to quit
   // gives it this long first. A chat that closes never waits.
-  async function settleBackground(timeoutMs) {
-    let timer;
-    const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
-    try { return await Promise.race([settleFeatureStates(ctx.featureStates).then(() => true), expired]); }
-    finally { clearTimeout(timer); }
-  }
+  const settleBackground = timeoutMs => settlesWithin(settleFeatureStates(ctx.featureStates), timeoutMs);
 
   async function newConversation() {
     ctx.cancelPendingResume();

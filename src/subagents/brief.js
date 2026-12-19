@@ -26,7 +26,7 @@ export function briefFields(args = {}) {
 export function briefSections({ task, context, constraints, report }) {
   return [
     "GOAL", task,
-    ...(context ? ["", "CONTEXT FROM WINGMAN (known facts, paths, what is ruled out)", context] : []),
+    ...(context ? ["", "CONTEXT FROM ORION (known facts, paths, what is ruled out)", context] : []),
     ...(constraints ? ["", "CONSTRAINTS", constraints] : []),
     ...(report ? ["", "EXPECTED REPORT", report] : []),
   ];

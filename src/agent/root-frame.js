@@ -20,6 +20,7 @@ import { applyFeatureMessage, featureRequiredGroups, restoreFeatureSessionFields
 import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
+import { startBotBoard } from "./bot-board.js";
 import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
 
 // The final reply's note on what is still open, naming each action by tool
@@ -27,7 +28,7 @@ import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
 export function openActionsNotice(outcome, open) {
   const pick = (states) => open.filter((action) => states.includes(action.state));
   if (outcome === "Unknown") {
-    return `Effect unknown: ${describeActions(pick(["outcome_unknown"]))}. Look at it before trying again; Wingman will not repeat it automatically.`;
+    return `Effect unknown: ${describeActions(pick(["outcome_unknown"]))}. Look at it before trying again; Orion will not repeat it automatically.`;
   }
   if (outcome === "Blocked") {
     return `Failed or did not run: ${describeActions(pick(["failed", "not_executed"]))}. Later steps that succeeded do not make up for it.`;
@@ -91,7 +92,7 @@ export function installRootFrame(ctx) {
     return turn;
   }
 
-  async function runTurn(text, current, { attachments, attachmentText, accepted }, linkedTaskId = null) {
+  async function runTurn(text, current, { attachments, attachmentText, accepted, board }, linkedTaskId = null) {
     // Only an explicit host-validated link carries obligations across turns.
     // New tasks retain conversation history, but never inherit prior effects.
     if (!linkedTaskId) {
@@ -112,7 +113,7 @@ export function installRootFrame(ctx) {
     if (!linkedTaskId) ctx.latestTaskUpdate = null;
     // Until the request ends (src/agent/continuation.js) the task counts as
     // unfinished, so a checkpoint taken meanwhile reopens it that way after
-    // Wingman exits mid-task.
+    // Orion exits mid-task.
     ctx.openTask = { taskId: ctx.activeTaskEvidence.taskId, outcome: "Needs attention" };
     current.tunables = ctx.readRequestTunables();
     const turn = Object.assign(createRootTurn(current), {
@@ -155,6 +156,12 @@ export function installRootFrame(ctx) {
     if (required.length) turn.userMessage.tool_groups = required;
     try {
       await refreshTurnContext(turn);
+      if (board) {
+        await startBotBoard(ctx, turn, board);
+        // Apply corrections received while guests were working before
+        // asking the lead for its first reply.
+        applyPendingUpdate(current, turn);
+      }
       await ctx.runRounds(turn);
     } finally {
       // Earlier turns never send reasoning again (see mapHistoryMessage), so
@@ -251,6 +258,10 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     }
     update.status = 'applied';
     current.lastUpdate = update;
+    if (turn.boardNote) {
+      turn.boardNote = () => "The bot board closed when the user updated the request. No new invitations were sent.";
+      turn.toolset = ctx.rootToolset();
+    }
     // The follow-up joins the conversation as the user's message; the rest is
     // diagnostic detail.
     ctx.followUp('applied', update.text);
@@ -283,17 +294,17 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     }
     if (turn.mode !== "native") return;
     if (looksLikeDetachedToolRefusal(reply.text)) {
-      ui.message("SYSTEM", "This gateway appears to be hiding Wingman's API-level tool declarations from the model. Switch to /tools bridge.");
+      ui.message("SYSTEM", "This gateway appears to be hiding Orion's API-level tool declarations from the model. Switch to /tools bridge.");
     }
-    // "wingman:" counts only as a whole request (isHostRequestStart): a reply
-    // may open with "Wingman:" as prose.
+    // "orion:" counts only as a whole request (isHostRequestStart): a reply
+    // may open with "Orion:" as prose.
     if (/^(?:edith|tool):/i.test(reply.text.trimStart()) || isHostRequestStart(reply.text.trimStart().split(/\r?\n/, 1)[0])) {
-      ui.message("SYSTEM", "The endpoint printed a Wingman host request instead of returning a native tool call. Nothing executed in native mode. Use /tools bridge.");
+      ui.message("SYSTEM", "The endpoint printed an Orion host request instead of returning a native tool call. Nothing executed in native mode. Use /tools bridge.");
     }
   }
 
   // A bridge-mode model sometimes declines because it runs in the cloud,
-  // before any operation has run. Once per run, Wingman explains that it
+  // before any operation has run. Once per run, Orion explains that it
   // performs the operations itself and lets the model answer again.
   // Subagents use it too (src/agent/subagents.js).
   function clarifyLocalAccess(turn, reply, round) {
@@ -304,12 +315,12 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
       role: "user",
       content:
         `${CLIENT_NOTE_PREFIX}\n` +
-        "You do not need access to the user's computer. Wingman is running on it now and " +
-        "performs host operations for you: reply with wingman: NAME({JSON}) lines and Wingman " +
-        "returns each result as a WINGMAN HOST RESULT. Continue the user's request that way. " +
+        "You do not need access to the user's computer. Orion is running on it now and " +
+        "performs host operations for you: reply with orion: NAME({JSON}) lines and Orion " +
+        "returns each result as an ORION HOST RESULT. Continue the user's request that way. " +
         "If the request needs nothing from the user's computer, answer it directly.",
     });
-    turn.sink.activity("The model said it has no local access; Wingman explained that it runs host operations and asked again.", "warning");
+    turn.sink.activity("The model said it has no local access; Orion explained that it runs host operations and asked again.", "warning");
     return true;
   }
 

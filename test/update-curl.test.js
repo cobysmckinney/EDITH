@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { curlArgs, curlDownload, curlDownloadBuffer, curlError, findCurl } from "../src/update/curl.js";
 import { downloadRelease } from "../src/update/updater.js";
 import { updateDownloads } from "../src/desktop/updates.js";
 import { windowsSystemTool } from "../src/windows-system.js";
+import { removeTree, temporaryFolder } from "./helpers/fixture-home.js";
 
 const curl = findCurl();
 const usable = Boolean(curl) && spawnSync(curl, ["--version"]).status === 0;
@@ -60,7 +61,7 @@ test("a release downloaded with curl is checked against the signed size and SHA-
   const zip = Buffer.alloc(300_000, 7);
   const site = await server({ "/pub/edith/Wingman-4.4.0-abc.zip": zip });
   const directory = mkdtempSync(join(tmpdir(), "edith-curl-release-"));
-  t.after(() => { site.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { site.close(); removeTree(directory); });
   const manifest = { file: "Wingman-4.4.0-abc.zip", size: zip.length, sha256: createHash("sha256").update(zip).digest("hex") };
   const progress = [];
   const downloadFile = (url, path, options) => curlDownload(url, path, { ...options, curl });
@@ -91,8 +92,7 @@ async function flakyServer(t, body, { drops = 1, ranges = true } = {}) {
 
 test("a curl download that is reset part way continues where it stopped", { skip: !usable && "curl is not available" }, async (t) => {
   const body = Buffer.from(Array.from({ length: 400_000 }, (_, index) => index % 251));
-  const directory = mkdtempSync(join(tmpdir(), "edith-curl-resume-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const directory = temporaryFolder("orion-curl-resume-", t);
   const site = await flakyServer(t, body, { drops: 2 });
   await curlDownload(site.url, join(directory, "a"), { curl, maxBytes: body.length, delays: [0] });
   assert.deepEqual(readFileSync(join(directory, "a")), body);

@@ -4,27 +4,20 @@
 // receives, folded by the renderer's chat store) and as a scheduled run (its
 // run record, notification and the report placed in a bot's chat). The three
 // must name the same outcome, and colour it by the same tone.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
+import { agentFixture } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-outcome-surfaces-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { workspace } = agentFixture("outcome-surfaces");
 
 const { SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createReplUI } = await import("../src/repl.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { applyChatEvent, createChat, outcomeView, foldSummary } = await import("../src/desktop/renderer/chat-store.js");
@@ -36,20 +29,14 @@ const { runReportPost } = await import("../src/bots.js");
 const { createChatManager } = await import("../src/desktop/chats.js");
 const { outcomeTone } = await import("../src/outcomes.js");
 
-after(() => {
-  process.chdir(originalCwd);
-  process.env = originalEnv;
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
-});
 
 let callId = 0;
 const callsWith = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) =>
   ({ id: `call-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const fixtureTool = (name, execute) => ({ name, execute, definition: { type: "function", effect: "mutating",
   function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } });
 const ranTools = (messages) => messages.some((message) => message.role === "tool");
-const isSubagent = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT:");
+const isSubagent = (messages) => JSON.stringify(messages).includes("ORION SUBAGENT:");
 
 // Each task: what the scripted model does. surface names the run, so a task
 // that writes a file writes its own. stop() stops the run the way the user

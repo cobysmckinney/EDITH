@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 const [phase, root, recoveryId, mode] = process.argv.slice(2);
 const home = join(root, 'home'), workspace = join(root, 'workspace');

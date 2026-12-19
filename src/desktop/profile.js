@@ -1,4 +1,4 @@
-// Wingman's own Electron profile (#763). Wingman starts Electron with a file
+// Orion's own Electron profile (#763). Orion starts Electron with a file
 // path, so Electron never reads package.json: without this, the app is named
 // "Electron" and its profile (Local Storage and the rest of the window's
 // browser data) is the shared %APPDATA%\Electron (~/Library/Application
@@ -6,7 +6,7 @@
 // from source also uses.
 //
 // The desktop's main process calls adoptOwnProfile before Electron is ready
-// and before the single-instance lock, so every Wingman window of this
+// and before the single-instance lock, so every Orion window of this
 // release uses <data folder>/desktop. Releases before 27.1 keep using the old
 // profile, which is never changed: its Local Storage (the window's
 // preferences) is copied once, so a fallback to 6.4 still finds its own.
@@ -17,7 +17,7 @@ import { removeTreeSync } from '../core/remove-tree.js';
 import { join, resolve } from 'node:path';
 import { DATA_DIR } from '../data-dir.js';
 
-export const APP_NAME = 'Wingman';
+export const APP_NAME = 'Orion';
 // The profile's folder inside the data folder, so the move of the data
 // folder (#765) takes it along with everything else.
 export const PROFILE_FOLDER = 'desktop';
@@ -96,7 +96,7 @@ function defaultAlive(pid) {
 // (a 6.x finishing chats in the background) still runs from this install.
 // That one holds the old profile, and the single-instance lock follows the
 // profile: so while it holds it, this start keeps the old profile, and the
-// lock still lets only one Wingman desktop work on the data folder.
+// lock still lets only one Orion desktop work on the data folder.
 // record(outcome): diagnostics. Returns { profile, outcome }.
 export function adoptOwnProfile(app, { dataDir = DATA_DIR, otherReleaseRunning = () => false, record = () => {}, isHeld = profileHeld } = {}) {
   const oldProfile = app.getPath('userData');
