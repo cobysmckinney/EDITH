@@ -510,6 +510,18 @@ function mapHistoryMessage(message, index, mode, currentUserIndex) {
   };
 }
 
+// Gemini represents tool results as user turns. Envision rejects text
+// mixed with function responses. Put this step's context and
+// pending images before the entire trailing chain of calls and responses,
+// without moving a real user message or changing saved history.
+export function addRequestExtras(messages, extras, profile) {
+  let at = messages.length;
+  if (profile?.turnTail === "before-tools" && messages.at(-1)?.role === "tool") {
+    while (at && (messages[at - 1].role === "tool" || messages[at - 1].tool_calls?.length)) at--;
+  }
+  return messages.toSpliced(at, 0, ...extras);
+}
+
 // The request's layout comes from its model profile (src/model-profiles.js),
 // which decides per provider where the static client context goes:
 //   at "first": chosen for prompt caching,
@@ -520,7 +532,8 @@ function mapHistoryMessage(message, index, mode, currentUserIndex) {
 //     3. the turn context (time, plan, active workflows, approval mode),
 //        merged into the last message or sent as a final user message; for a
 //        sign-in runtime (turnTail "part") its own marked part of that
-//        message, which the runtime sends after the repeated history.
+//        message, which the runtime sends after the repeated history. For
+//        native Gemini calls it precedes the exchange (addRequestExtras).
 //   at "final": the catalog, actual user task and current step together in
 //     the final user message. Referring to an earlier message is
 //     insufficient for gateways that do not reliably expose that history to
@@ -619,7 +632,7 @@ export function buildRequestMessages({
     if (last?.role === "user") last.content = [...(Array.isArray(last.content) ? last.content : [{ type: "text", text: last.content ?? "" }]), tail];
     else messages.push({ role: "user", content: [tail] });
   } else if (last?.role === "user") appendText(last, `\n\n${footer}${turnContext}`);
-  else messages.push({ role: "user", content: turnContext });
+  else messages = addRequestExtras(messages, [{ role: "user", content: turnContext }], requestProfile);
 
   const contextTarget = repeatsRequest ? messages.at(-1) : messages[0];
   if (repeatsRequest && currentUserIndex >= 0) {

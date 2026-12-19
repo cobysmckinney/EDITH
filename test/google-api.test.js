@@ -3,7 +3,7 @@
 // client, request path, connection check and provider store.
 import test, { after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "../src/core/remove-tree.js";
@@ -18,6 +18,7 @@ for (const key of ["MODEL_RUNTIME", "API_DIALECT", "API_KEY", "API_URL", "MODEL"
 const { executeLlmCall, fetchAvailableModels, fetchModelListing, buildGoogleRequest } = await import("../src/api.js");
 const { checkProviderFields } = await import("../src/provider-check.js");
 const { googleRequest } = await import("../src/google-api.js");
+const { buildRequestMessages } = await import("../src/protocol.js");
 const { apiDialect } = await import("../src/envision.js");
 const { contextWindowsFromListing } = await import("../src/context-window.js");
 const { classifyRequestFailure } = await import("../src/request-failure.js");
@@ -406,12 +407,38 @@ test("multiple Google calls keep separate IDs, arguments, signatures and results
   const requests = serve((_, n) => n === 1 ? sse([candidate([parts[0]]), candidate([parts[1]], "STOP")]) : textReply("Both empty."));
   const first = await ask();
   const results = first.message.tool_calls.map(call => ({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ path: call.id, files: [] }) }));
-  const answer = await executeLlmCall([user("List both"), first.message, ...results], () => {}, null, proxyOptions);
+  const history = [user("List both"), first.message, ...results];
+  const profile = planProfile({ endpoint: foundry, model: neon }, {}, { toolMode: "native" });
+  const messages = buildRequestMessages({ history, profile });
+  const answer = await executeLlmCall(messages, () => {}, null, proxyOptions);
   assert.equal(answer.text, "Both empty.");
   assert.deepEqual(requests[1].body.contents[1].parts, parts);
   assert.deepEqual(requests[1].body.contents[2].parts, ["a", "b"].map(id => ({
     functionResponse: { id, name: "list_files", response: { path: id, files: [] } },
   })));
+  assert.match(requests[1].body.contents[0].parts.map(part => part.text).join(""), /List both[\s\S]*ORION TURN CONTEXT/);
+  assert.equal(history[0].content, "List both");
+  const corrected = buildRequestMessages({ history: [...history, user("Stop here.")], profile });
+  const { contents } = googleRequest(corrected, "native");
+  assert.deepEqual(contents[2], requests[1].body.contents[2]);
+  assert.match(contents[3].parts[0].text, /Stop here\./);
+});
+
+test("only Google native moves the step context, and only across the current exchange", () => {
+  const exchange = [
+    { role: "assistant", content: null, tool_calls: [{ id: "call", type: "function", function: { name: "list_files", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "call", content: "{}" },
+  ];
+  const history = [user("Earlier"), ...exchange, { role: "assistant", content: "Done" }, user("Again"), ...exchange];
+  const build = (target, toolMode) => buildRequestMessages({ history, profile: planProfile({ endpoint: target }, {}, { toolMode }) });
+  const { contents } = googleRequest(build(endpoint, "native"), "native");
+  assert.equal(contents[0].parts.length, 1);
+  assert.match(contents[0].parts[0].text, /Earlier$/);
+  assert.match(contents[4].parts[0].text, /Again$/);
+  assert.match(contents[4].parts[1].text, /^ORION TURN CONTEXT/);
+  assert.deepEqual(contents.at(-1).parts, [{ functionResponse: { name: "list_files", response: {} } }]);
+  assert.match(build({ ...endpoint, dialect: "openai" }, "native").at(-1).content, /^ORION TURN CONTEXT/);
+  assert.match(build(endpoint, "bridge").at(-1).content, /ORION TURN CONTEXT/);
 });
 
 test("generation errors are distinct, safe to report, and never pass on HTTP 200 alone", async (t) => {
@@ -518,4 +545,41 @@ test("failover rebuilds authentication for the next Google endpoint", async () =
   assert.equal(requests[0].headers.get("authorization"), "Bearer " + foundry.apiKey);
   assert.equal(requests[1].headers.get("authorization"), null);
   assert.equal(requests[1].headers.get("x-goog-api-key"), KEY);
+});
+
+test("an Envision task keeps context and images before successive native tool exchanges", async () => {
+  const { createAgent } = await import("../src/agent.js");
+  const { createHeadlessUI } = await import("../src/headless-ui.js");
+  const saved = store.saveProvider({ ...foundry, name: "Task fixture" });
+  const config = store.providerConfigValues({ ...saved, model: neon });
+  saveConfig(config);
+  for (const key of Object.keys(config)) delete process.env[key];
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  writeFileSync(join(home, "dot.png"), Buffer.from(png, "base64"));
+  const requests = serve(({ body }, n) => {
+    if (body.contents.some(({ parts }) => parts.some(p => p.functionResponse) && parts.some(p => !p.functionResponse))) {
+      return json({ error: { message: "Mixed function responses" } }, 400);
+    }
+    if (n > 2) return textReply("Done.");
+    const [name, path] = n === 1 ? ["list_files", "."] : ["view_image", "dot.png"];
+    return sse([candidate([{ functionCall: { name, args: { path }, id: String(n) }, thoughtSignature: "sig-" + n }], "STOP")]);
+  });
+  const ui = createHeadlessUI();
+  const agent = createAgent(ui, { processHooks: false });
+  try {
+    await agent.start();
+    agent.setDirectory(home);
+    await agent.submit("List the folder and open dot.png.");
+    assert.equal(ui.finalReply, "Done.", ui.errors.join("\n"));
+    assert.equal(requests.length, 3);
+    assert.ok(requests.every(r => r.url.href.startsWith(proxy + "/models/" + neon + ":streamGenerateContent")));
+    const { contents } = requests[2].body;
+    assert.deepEqual(contents.map(c => c.role), ["user", "model", "user", "model", "user"]);
+    assert.equal(contents[0].parts.filter(part => part.text?.startsWith("ORION TURN CONTEXT")).length, 1);
+    assert.ok(contents[0].parts.some(part => part.inlineData?.data === png));
+    assert.deepEqual([contents[2], contents[4]].map(c => c.parts.map(p => p.functionResponse.id)), [["1"], ["2"]]);
+    assert.equal(agent.conversation.some(m => String(m.content).includes("ORION TURN CONTEXT")), false);
+  } finally {
+    await agent.quit();
+  }
 });

@@ -120,12 +120,14 @@ function functionResponse(message, calls) {
   return { functionResponse: { name: call?.name || "tool", ...(call?.id ? { id: call.id } : {}), response } };
 }
 
-// Turns in order, with consecutive turns of one role joined: Gemini takes a
-// step's function responses together, in one user turn.
+// Gemini takes a step's function responses together, in one user turn.
+// A later user correction or wrap-up instruction must stay after them in
+// its own turn, even though both have the same Gemini role.
 function pushTurn(contents, role, parts) {
   if (!parts.length) return;
   const previous = contents.at(-1);
-  if (previous?.role === role) previous.parts.push(...parts);
+  const sameKind = Boolean(previous?.parts[0].functionResponse) === Boolean(parts[0].functionResponse);
+  if (previous?.role === role && sameKind) previous.parts.push(...parts);
   else contents.push({ role, parts });
 }
 

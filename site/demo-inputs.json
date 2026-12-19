@@ -11,7 +11,7 @@
     "site/demo/index.html": "92bd7f0e70bc1dbec77155afaddb1ae09638ae1997b7837db6602af0df790050",
     "site/demo/install.js": "b4ee16c7b1926b1946c1d0a47b2134d2364090ac5f3e515546df3ea90955823e",
     "site/demo/main.jsx": "002df50238db068683cd43c41fed5b4b5be6e4e2cb4fb32d3062628df6e2ca66",
-    "site/demo/recorded.json": "3bb22f5cbb0574f7ed4e658472bf36f19eda3147ae0add7fdbc079f5cfdff970",
+    "site/demo/recorded.json": "eadd1b3398c7f53e331ffedbf7f98933d7448819ea3cdcd26613960752c9ef79",
     "site/demo/scenarios.js": "e18e573eac10f43776bc01a7947c2316d915230c0f869bfd8752b8915883ffdb",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "7e589f0986a666fdb8e3fa0e3815db40a17bd8b750567f0f0246a7f02b7254bf",
@@ -138,7 +138,7 @@
     "src/desktop/style.css": "a0ba0e66a7c9167adb73f923dc527d7fd5c94efc9c2e7c30769dc030e8c3434b",
     "src/legacy-names.js": "1e9a8df8252302ef97e0c4762ad4307acf3dddf9dbab0b4daa07e273a43d4c26",
     "src/message-input.js": "e4798b727e6175ae4a3fd4edf1cb2fd83e5f80b8a9ba6c62b37cde84325710a7",
-    "src/model-profiles.js": "f0dc4517d2bdcc32f75961f03c35a283a06f2548ccd2b9467aa4d6f6e13776a5",
+    "src/model-profiles.js": "f51b654e82e4c3bdbc524f5ec45579cd88f7369195c2cdea4275a23fd45cb68d",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "09d6977966d502d63f700f7b77beeba7e402db6599e64e5fa057d5bdc2bc20cf",
     "src/schedule-spec.js": "265bb47f42dfb8b1502ed912aa62a521c2d7da290a3f3e1055f4db8733f22350",
@@ -157,8 +157,8 @@
   },
   "outputs": {
     "assets/index-CGebU_B3.css": "f7de7118aee9048c9b57726367858049a6b62885ff9e8c185319975b81f92d3d",
-    "assets/index-fOLCTu8W.js": "99d6f3c8c5f2ebaf7c6d5e0a4f21a0230f0ff95c275a532988cce5f533a7afa0",
+    "assets/index-D2-rNv-1.js": "ec2c1a420f45b623a05d2e151c2621ae0ea397784cd769bdc8441c8aa977fa2e",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "374906d7dab7430e0385d0236a2aafc29fad24ad30988760e54fc4c6835806fc"
+    "index.html": "3aef52ac8102f98700e29a840a29d90128f3f94d173618d97e7166380a2ee000"
   }
 }

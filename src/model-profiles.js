@@ -37,7 +37,8 @@
 //   turnTail           how the turn context joins the final message: "text"
 //                      (appended to its text) or "part" (its own part, marked
 //                      TURN_TAIL, which a sign-in runtime sends after the
-//                      history the next request repeats)
+//                      history the next request repeats). "before-tools"
+//                      keeps Gemini's native function responses on their own.
 //   observationStubs   when a superseded observation (an older snapshot of
 //                      a browser tab) is sent as a stub (#795,
 //                      src/stale-observations.js): "with-rewrite" when the
@@ -199,7 +200,8 @@ export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching
   return Object.freeze({
     id, label: data.label, detected, chosen, family, toolMode: mode,
     layout: checkedLayout(instructionLayout(data.layout[mode], { id, family, apiUrl: endpoint.apiUrl, instructionRole: endpoint.instructionRole }), id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
-    acceptsOutputCap: data.acceptsOutputCap, turnTail: data.turnTail,
+    acceptsOutputCap: data.acceptsOutputCap,
+    turnTail: mode === "native" && endpoint.dialect === "google" ? "before-tools" : data.turnTail,
     observationStubs: promptCaching === true ? "with-rewrite" : data.observationStubs, imageDetail: data.imageDetail,
   });
 }
