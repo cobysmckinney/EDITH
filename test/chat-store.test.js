@@ -69,6 +69,23 @@ test("events before a snapshot are queued, then only the newer ones apply after 
   assert.deepEqual(chatsNeedingSnapshot(store), []);
 });
 
+test("replay and queued messages publish one history, stable as the next reply streams", () => {
+  let store = receiveEvent(createStore(), status([summary(A)]));
+  const message = (id, text) => ev(A, "message", { entry: { id, role: "ORION", text } });
+  const events = [ev(A, "reset"), ev(A, "run-start"), message(1, "past")];
+  store = receiveEvents(store, [ev(A, "finished"), ev(A, "run-start"), message(2, "now")]);
+  store = hydrate(store, A, { events, seq: 3 });
+  const old = store.chats[A];
+  assert.deepEqual(old.groups.map(group => group.entries[0].text), ["past", "now"]);
+  assert.deepEqual(Object.values(old.turns).map(turn => turn.replayed), [true, false]);
+  Object.freeze(old.turns);
+  const next = receiveEvents(store, [ev(A, "usage", { text: "5 tokens" }), ev(A, "append", { id: 2, text: "!" }), ev(A, "finished")]).chats[A];
+  assert.equal(next.groups[0], old.groups[0]);
+  assert.equal(old.groups[1].entries[0].text, "now");
+  assert.equal(next.groups[1].entries[0].text, "now!");
+  assert.equal(next.turns[old.currentTurn].usage, "5 tokens");
+});
+
 test("a truncated snapshot says so, and replayed turns use step durations", () => {
   let store = receiveEvent(createStore(), status([summary(A)]));
   store = hydrate(store, A, { chatId: A, seq: 4, truncated: true, events: [

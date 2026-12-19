@@ -163,9 +163,14 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
   // Whether this box is still on screen, for a send that fails later.
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (lastStarter.current?.value !== text) lastStarter.current = null;
-    onDraft({ text, attachments, starter: lastStarter.current });
+  const marker = useRef(null);
+  // The @ button previews an insertion. Leaving by shortcut may unmount
+  // this field without a blur, so save the draft before that insertion.
+  useLayoutEffect(() => {
+    const invite = marker.current?.text === text ? marker.current : null;
+    const value = invite?.before ?? text;
+    if (lastStarter.current?.value !== value) lastStarter.current = null;
+    onDraft({ text: value, attachments, starter: lastStarter.current, selection: invite?.selection, scrollTop: invite?.scrollTop });
   }, [text, attachments]);
   const addAttachments = promise => promise.then(added => {
     if (!added.length) return;
@@ -218,9 +223,16 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
   }, [displayedText]);
 
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (field && saved?.selection && !draft) {
+      field.setSelectionRange(...saved.selection);
+      field.scrollTop = saved.scrollTop;
+    }
+  }, []);
+
   const [cursor, setCursor] = useState(-1);
   const pendingCaret = useRef(null);
-  const marker = useRef(null);
   const dismissBots = () => {
     if (marker.current?.text === text) {
       pendingCaret.current = marker.current.selection;
@@ -250,7 +262,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     const replacement = insertMention(text, active ?? { start: at, end: at }, bot?.handle);
     if (replacement.text.length > field.maxLength) { onError(new Error('Shorten your message to invite this bot.')); return; }
     field.focus();
-    marker.current = bot ? null : { before: text, text: replacement.text, selection: [at, field.selectionEnd, field.selectionDirection] };
+    marker.current = bot ? null : { before: text, text: replacement.text, scrollTop: field.scrollTop, selection: [at, field.selectionEnd, field.selectionDirection] };
     pendingCaret.current = [replacement.caret, replacement.caret];
     setText(replacement.text);
     setCursor(bot ? -1 : replacement.caret);

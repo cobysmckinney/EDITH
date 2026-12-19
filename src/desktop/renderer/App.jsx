@@ -204,16 +204,10 @@ export function App() {
       if (restore.text) handlers.restoreUnsent(restore.chatId, restore.text);
     }
   }, []);
-  // A read-only composer shows unconfirmed dictation. Keep the underlying
-  // draft for a restart.
-  const draftText = chatId => {
-    const input = document.getElementById('input');
-    return input && !input.readOnly ? input.value : handlers.savedDraft(chatId)?.text ?? '';
-  };
+  // Keep only the committed draft, without an invitation or dictation preview.
   const prepareRestart = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
-    const text = draftText(chatId);
-    return saveRestartRestore({ chatId, text });
+    return saveRestartRestore({ chatId, text: handlers.savedDraft(chatId)?.text });
   }, []);
   const [pendingUpdate, setPendingUpdate] = useState(null);
   const [updateActions] = useState(() => createUpdateActions(api, {

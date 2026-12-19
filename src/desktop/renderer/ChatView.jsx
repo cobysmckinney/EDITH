@@ -89,9 +89,24 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
+// Show the latest messages immediately when switching bots. Fill earlier
+// rows in small batches, reserving their usual offscreen height so the scroll
+// anchor keeps its index. Searching or scrolling back needs the whole list.
+function useFirstMessage(count, latest) {
+  const [start, setStart] = useState(() => latest && count > 80 ? count - 32 : 0);
+  const first = latest && count > start ? start : 0;
+  useEffect(() => {
+    if (!start) return;
+    const timer = setTimeout(() => setStart(Math.max(0, first - 72)), 12);
+    return () => clearTimeout(timer);
+  }, [start, first]);
+  return first;
+}
+
 // onRetry: Try again on the last message, when it is a failed request and
 // the chat is idle (null otherwise). onHelp: opens a Help topic.
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, needsUser, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
+const Conversation = memo(function Conversation({ groups, latest, turns, currentTurn, phase, phaseSince, needsUser, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
+  const first = useFirstMessage(groups.length, latest);
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -99,6 +114,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
   return <div id="messages" role="group" aria-label="Messages">
     {groups.map((group, index) => {
+      if (index < first) return <div key={`earlier-${index}`} className="earlier-message" aria-hidden="true" />;
       if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author}
         onRetry={index === groups.length - 1 ? onRetry : null} onHelp={onHelp} />;
       const turn = lastPart.get(group.turnId) !== index ? earlierPart(group, turns[group.turnId])
@@ -309,7 +325,9 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
     node.scrollTop = node.scrollHeight;
     lastTop.current = node.scrollTop;
   };
-  const [atBottom, setAtBottom] = useState(true);
+  const [atBottom, setAtBottom] = useState(savedScroll?.following ?? true);
+  const rememberScroll = node => actions.saveScroll(chat.id, following.current ? { following: true } :
+    { following: false, top: node.scrollTop, anchor: findAnchor(node, messageList()) });
   // A follow-up handed back while this chat was not on screen is still owed
   // to its message box (a request to compose something else comes first).
   const [draft, setDraft] = useState(() => composeRequest ?? pendingRestore(chat));
@@ -340,11 +358,18 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
     setTimeout(() => actions.dismissSide(chat.id, sideId), SIDE_CLOSE_MS);
   }, [chat.id, sideId]);
 
+  // Layout may have changed since the last scroll event. Record the actual
+  // visible row when leaving, unless the full-width browser has hidden it.
+  useLayoutEffect(() => () => {
+    const node = conversation.current;
+    if (node?.clientHeight) rememberScroll(node);
+    actions.saveSelection(chat.id, input.current);
+  }, []);
+
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
     const node = conversation.current;
     if (!node) return undefined;
-    setAtBottom(following.current);
     if (following.current) { pinToBottom(); return undefined; }
     const release = scrollToAnchor(node, messageList(), savedScroll.anchor);
     if (!release) node.scrollTop = savedScroll.top ?? 0;
@@ -394,7 +419,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
       distance: node.scrollHeight - node.scrollTop - node.clientHeight });
     following.current = bottom;
     if (bottom !== atBottom) setAtBottom(bottom);
-    actions.saveScroll(chat.id, bottom ? { following: true } : { following: false, top: node.scrollTop, anchor: findAnchor(node, messageList()) });
+    rememberScroll(node);
   };
   const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (...args) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, ...args); };
@@ -452,7 +477,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
         <SpeakingBot.Provider value={bot?.id}>
-        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
+        <Conversation key={chat.hydrated} latest={atBottom && !revealRequest}
+          groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           needsUser={Boolean(chat.prompt || summary?.browserWait || summary?.browserPaused)} onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
           onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
         </SpeakingBot.Provider>

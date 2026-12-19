@@ -677,7 +677,10 @@ try {
     const colorOf = selector => `document.querySelector('${selector} .bot-avatar path')?.getAttribute('fill')`;
     await until(`${colorOf(row)} === '#02ae99' && ${colorOf('.chat-heading')} === '#02ae99'`);
     await fill('#input', 'Keep this draft with this bot');
-    await clickBot('#bots-list [data-bot-id=main] .chat-open');
+    await js("document.getElementById('input').setSelectionRange(5, 15, 'backward')");
+    await clickBot('#invite-bot');
+    await until("!!document.querySelector('#suggestions.bot-options')");
+    await key({ key: '1', code: 'Digit1', ctrlKey: true }, "document.getElementById('input')");
     await until(`document.querySelector('${row} .chat-sub')?.textContent.includes('Draft') && document.getElementById('input')?.value !== 'Keep this draft with this bot'`);
     const searchBots = () => key({ key: 'K', ctrlKey: true, shiftKey: true });
     await searchBots();
@@ -690,6 +693,8 @@ try {
     await until("document.activeElement?.id === 'sidebar-search'");
     await key({ key: 'Enter' }, "document.getElementById('sidebar-search')");
     await until("document.getElementById('input')?.value === 'Keep this draft with this bot' && !document.getElementById('sidebar-search').value");
+    assert.deepEqual(await js("((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])(document.getElementById('input'))"),
+      [5, 15, 'backward'], 'returning from the bot finder restores the draft selection');
     await clickBot('.bot-identity');
     await clickBot('.avatar-colors [aria-label=Indigo]');
     await clickBot('.avatar-editor .primary-button');

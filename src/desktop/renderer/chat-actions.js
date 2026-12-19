@@ -228,6 +228,12 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     // The header's Files button (toggleArtifacts in workspace-layout.js).
     toggleArtifacts: layout.toggleArtifacts,
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
+    saveSelection(chatId, field) {
+      const draft = drafts.current.get(chatId);
+      if (!draft?.text || draft.text !== field?.value) return;
+      const selection = [field.selectionStart, field.selectionEnd, field.selectionDirection];
+      drafts.current.set(chatId, { ...draft, selection, scrollTop: field.scrollTop });
+    },
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: pages.consumeCompose,
     consumeReveal: pages.consumeReveal,

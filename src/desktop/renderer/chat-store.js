@@ -67,7 +67,17 @@ export function createStore() {
   };
 }
 
-const withGroups = (chat, entries) => ({ ...chat, entries, groups: groupByTurn(entries, chat.groups) });
+// A snapshot and queued events build a private chat in hydrateChat. Until
+// it is published, no view can read its groups or share its turn index.
+const BUILDING = Symbol('building history');
+const withGroups = (chat, entries) => ({ ...chat, entries,
+  groups: chat.groups === BUILDING ? BUILDING : groupByTurn(entries, chat.groups) });
+
+function withTurn(chat, id, turn) {
+  const turns = chat.groups === BUILDING ? chat.turns : { ...chat.turns };
+  turns[id] = turn;
+  return turns;
+}
 
 // Index of the entry with this id, searching from the end (streams append to
 // the latest entries).
@@ -234,14 +244,14 @@ function finishStep(chat, event, now) {
 
 function startTurn(chat, event, now, replay) {
   const id = `turn-${event.seq ?? chat.seq}`;
-  return { ...chat, currentTurn: id, turns: { ...chat.turns, [id]: { id, startedAt: now, replayed: Boolean(replay) } } };
+  return { ...chat, currentTurn: id, turns: withTurn(chat, id, { id, startedAt: now, replayed: Boolean(replay) }) };
 }
 
 function finishTurn(chat, event, now) {
   const id = chat.currentTurn;
   let next = { ...chat, currentTurn: null, busy: false };
   if (!id) return next;
-  next.turns = { ...chat.turns, [id]: { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' } };
+  next.turns = withTurn(chat, id, { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' });
   // Steps whose result never arrived (a stop) must not keep spinning.
   const settled = settleRunningSteps(chat.entries, id);
   return releaseHeld(settled === chat.entries ? next : withGroups(next, settled));
@@ -299,13 +309,13 @@ function setTurnFiles(chat, event) {
   if (!id) return chat;
   const view = turnFilesView(event);
   if (!view.files.length) return chat;
-  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], files: view } } };
+  return { ...chat, turns: withTurn(chat, id, { ...chat.turns[id], files: view }) };
 }
 
 function setTurnUsage(chat, text) {
   const id = chat.currentTurn;
   if (!id || !text) return chat;
-  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], usage: String(text) } } };
+  return { ...chat, turns: withTurn(chat, id, { ...chat.turns[id], usage: String(text) }) };
 }
 
 // A conversation was replaced (/new, /resume): keep what describes the
@@ -313,6 +323,7 @@ function setTurnUsage(chat, text) {
 // follow-up and a side answer with it).
 function resetChat(chat) {
   return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
+    groups: chat.groups === BUILDING ? BUILDING : [],
     commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
     focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1, conversation: chat.conversation + 1 };
 }
@@ -385,7 +396,7 @@ function beginsInsideRun(events) {
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
-  let next = { ...createChat(chat.id), reasoning: chat.reasoning, conversation: chat.conversation };
+  let next = { ...createChat(chat.id), groups: BUILDING, reasoning: chat.reasoning, conversation: chat.conversation };
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages are hidden.', at: now }]);
@@ -399,6 +410,7 @@ export function hydrateChat(chat, snapshot, now = Date.now()) {
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
   next = { ...next, seq, hydrated: true, queue: [] };
   for (const event of chat.queue) next = receiveChatEvent(next, event, now);
+  next.groups = groupByTurn(next.entries);
   // Text handed back to the message box before the snapshot came (the
   // draft a restart brings back, #736) is the window's, not the snapshot's.
   if (chat.restoreInput && !next.restoreInput) next = { ...next, restoreInput: chat.restoreInput };
