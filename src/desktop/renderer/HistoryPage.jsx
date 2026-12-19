@@ -88,7 +88,7 @@ export const HistoryPage = memo(function HistoryPage({ sessions, list, bots, sav
   const unreadable = unreadableSessionsText(storage?.unreadable);
   return <main className="page" aria-label="History">
     <div className="page-toolbar">
-      <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and messages" label="Search history" />
+      <SearchField data-page-search="true" inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and messages" label="Search history" />
     </div>
     {searchNote && <p className="session-search-note caption" role="status">{searchNote}</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>

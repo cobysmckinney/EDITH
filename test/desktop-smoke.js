@@ -431,7 +431,7 @@ try {
     await stayBehind();
   }
   const errors = [];
-  window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
+  window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
   const js = code => window.webContents.executeJavaScript(code);
   // An error nothing caught in the main process (this script's fake provider
   // included) ends the run at once with that error, rather than as a step
@@ -2146,7 +2146,7 @@ try {
     // No window of the system's from the page: print() is ignored (sandboxed,
     // without allow-modals), also in a frame it makes, and no file picker.
     const ignored = [];
-    const onConsole = (...args) => { const text = String(args[0]?.message ?? args[2] ?? ''); if (/print\(\)/.test(text)) ignored.push(text); };
+    const onConsole = ({ message }) => { if (/print\(\)/.test(message)) ignored.push(message); };
     artifactPage().on('console-message', onConsole);
     // (A frame's own script prints: the page cannot reach into its frame,
     // each sandboxed document being an origin of its own.)

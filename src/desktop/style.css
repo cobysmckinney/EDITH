@@ -1184,6 +1184,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .settings-results > span { padding: 10px 10px 4px; }
 .settings-results button { flex-direction: column; align-items: flex-start; gap: 0; color: var(--ink); }
 .settings-results button .caption { text-align: left; }
+.settings-tabs:has(input:focus) .settings-results:not(:has(button:hover)) button:first-of-type { background: var(--selected); }
 .settings-panel { min-width: 0; overflow-wrap: anywhere; }
 .settings-panel :is(h2, h3) { scroll-margin-block: 24px; }
 .settings-panel h3[tabindex]:focus-visible { width: fit-content; border-radius: 4px; outline-offset: 4px; }
@@ -1303,7 +1304,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .update-highlights li + li { margin-top: 6px; }
 .update-hero-foot { display: block; margin-top: 12px; }
 @container chat-column (max-width: 640px) { .update-meter, .update-notes-block, .update-hero-foot { margin-left: 0; } .update-hero-action { align-items: flex-start; margin-left: 0; } }
-.channel-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.channel-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
 .channel-option { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .channel-option:hover:not(.disabled):not(.selected) { border-color: var(--line-strong); }
 .channel-option.selected { border-color: var(--success); background: var(--success-tint); }
@@ -1440,6 +1441,12 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 }
 @container (max-width: 506px) {
   .setting-control { flex-basis: 100%; justify-content: flex-start; }
+}
+@container (max-width: 245px) {
+  .settings-panel :is(.outline-button, .primary-button, .danger-button) { min-height: 32px; height: auto; max-width: 100%; padding: 6px 8px; white-space: normal; }
+  .usage-models :is(th, td) { padding-inline: 2px; }
+  .usage-share { display: block; width: 100%; margin: 0 0 4px; }
+  .settings-tabs .search-field { padding-inline: 5px; gap: 4px; }
 }
 @media (max-width: 1100px) {
   .drawer { position: fixed; right: 0; top: 0; bottom: 0; z-index: 9; box-shadow: -20px 0 50px var(--shadow); }
@@ -1905,7 +1912,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .help-home { max-width: 860px; }
 .help-section + .help-section { margin-top: 28px; }
 .help-section h2 { margin: 0 0 10px; font-size: var(--t-body); font-weight: 650; }
-.help-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.help-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
 .help-card { align-items: flex-start; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); text-align: left; }
 .help-card:hover, .help-card:focus-visible { border-color: var(--line-strong); }
 .help-card svg { margin-bottom: 4px; color: var(--muted); }

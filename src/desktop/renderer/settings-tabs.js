@@ -1,4 +1,5 @@
-import { filterByWords } from './search-view.js';
+import { searchWords } from './search-view.js';
+import { editDistance } from '../../core/edit-distance.js';
 
 // Stable ids for links in approvals, help and saved messages.
 // [id, label, icon, group] drives the rail and the compact menu.
@@ -33,46 +34,63 @@ export function settingsPointer(tab) {
 // Only search static labels and aliases. Never index saved fields, messages,
 // accounts, paths or provider credentials. The id points to a section heading.
 const destinations = [
-  ['general', 'appearance', 'Appearance', 'theme system light dark avatar animate motion eyes text size font zoom display'],
-  ['general', 'window', 'Window and notifications', 'notify chats on close sleep awake power start sign in autostart tray background alerts'],
-  ['general', 'dictation', 'Dictation', 'mic microphone voice speak speech audio download language pause filler words'],
-  ['bots', 'current-bot', 'Selected bot', 'name avatar profile color shape instructions computer browser sign in folder tasks edit'],
-  ['bots', 'scheduling', 'Scheduled tasks', 'scheduler enabled schedule scheduling recurring pause all background runs reminder concurrent max working chats parallel'],
-  ['bots', 'history', 'Messages and History', 'done idle recovery enabled saved progress restore crash usage cost'],
-  ['bots', 'instructions', 'Folder instructions', 'agents enabled agents.md guidance project files'],
-  ['safety', '', 'Approval mode', 'confirm tools asks auto plans first safety permissions default'],
-  ['models', 'providers', 'AI model and providers', 'add edit key token model server connection endpoint api codex claude openai routing balancing'],
+  ['general', 'appearance', 'Appearance', 'theme system dark light mode animate animations motion reduced eyes bot avatars text size font zoom bigger smaller display'],
+  ['general', 'window', 'Window and notifications', 'notify chats close windows sleep mode keep stay awake while work power start startup launch logins sign tray autostart background alerts task bots'],
+  ['general', 'dictation', 'Dictation', 'mic microphone voice typing input speak speech text audio download language stop when i pause filler words recognition remove dictate'],
+  ['bots', 'current-bot', 'Selected bot', 'name avatar picture face profile color colour shape customize instructions local computer web browser sign ins folder edit brief daily'],
+  ['bots', 'scheduling', 'Scheduled tasks', 'scheduler enabled schedule schedules scheduling recurring pause all stop background runs running reminders concurrent max working chats parallel'],
+  ['bots', 'history', 'Messages and History', 'done mark idle chats work session recovery enabled save saved progress automatically restore crash resume checkpoint usage cost move'],
+  ['bots', 'instructions', 'Folder instructions', 'agents enabled agents.md guidance project follow edit working'],
+  ['safety', '', 'Approval mode', 'confirm tools asks auto autonomous plans first safety permissions default behavior security much'],
+  ['models', 'providers', 'AI model and providers', 'add edit api key token model server connect endpoint api url codex claude openai routing load balance balancing across provider key'],
   ['models', 'context-window', 'Context window', 'context window tokens size'],
-  ['connections', '', 'Microsoft 365', 'accounts sign in login sign out graph outlook mail calendar organization tenant connection'],
-  ['updates', '', 'Updates', 'new version install check restart upgrade'],
+  ['connections', '', 'Microsoft 365', 'accounts login sign in sign out graph outlook mail calendar organization tenant connection connections cloud only permissions already approved'],
+  ['updates', '', 'Updates', 'app new version install check restart upgrade work'],
   ['updates', 'update-channel', 'Release channel', 'stable beta'],
   ['updates', 'update-automatic', 'Automatic updates', 'download install schedule'],
-  ['updates', 'release-notes', 'Release notes', 'what’s new changes'],
+  ['updates', 'release-notes', 'Release notes', 'whats new changes'],
   ['updates', 'tour', 'Tour', 'show walkthrough welcome help'],
-  ['model-details', '', 'Message history', 'context tokens compaction summarize memory'],
-  ['model-details', 'prices', 'Token prices', 'usage cost price input cached output stream usage counts mtok'],
-  ['subagents', '', 'Subagents', 'delegate delegation helper agent roles profiles'],
-  ['web', '', 'Web search', 'provider key api url brave tavily searxng duckduckgo'],
-  ['permissions', '', 'Rules', 'permissions allow always block deny shell command safety tool'],
-  ['system', 'storage', 'Storage', 'data folder location logs event debug packs files downloads outputs reports history size'],
-  ['system', 'transfer', 'Move to another computer', 'export import data backup restore transfer migrate'],
+  ['model-details', '', 'Message history', 'context window tokens compaction summarize messages fill budget'],
+  ['model-details', 'prices', 'Token prices', 'usage and cost estimates price input cached output stream counts mtok per ask'],
+  ['subagents', '', 'Subagents', 'delegate delegation helper agent roles profiles tools use'],
+  ['web', '', 'Web search', 'provider engine key api url brave tavily searxng duckduckgo address'],
+  ['permissions', '', 'Rules', 'permissions allow always block deny shell command approval tool saved'],
+  ['system', 'storage', 'Storage', 'local data folder location logs event diagnostics debug packs files downloads outputs reports history size'],
+  ['system', 'transfer', 'Move to another computer', 'export import data backup restore transfer migrate include api keys'],
   ['system', 'custom-tools', 'Custom tools', 'personal extensions'],
-  ['usage', '', 'Usage', 'totals report token cost spending daily limits'],
-  ['learning', '', 'Learning', 'learn memory skills auto suggest off'],
+  ['usage', '', 'Usage', 'totals report tokens cost spending daily limits'],
+  ['learning', '', 'Learning', 'learn memory skills auto suggest work mistakes stop'],
 ];
 
+// Treat common phrases and configuration keys alike. Use the original
+// phrase for ranking and accept a single typo only after exact search fails.
+const wordsOf = value => typeof value !== 'string' ? [] : searchWords(value.normalize('NFKC').replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '));
+const filler = /^(a|an|and|are|at|after|by|can|change|disable|do|during|enable|for|from|how|i|is|let|make|me|my|of|off|on|orion|set|show|the|this|to|turn|when|where)$/;
+const index = destinations.map(item => {
+  const [id, , label, aliases] = item;
+  const [, section, , group] = settingsTab(id);
+  const keywords = wordsOf([label, section, aliases, group === 'advanced' ? group : ''].join(' '));
+  return { item, title: label.toLowerCase(), section: section.toLowerCase(), keywords, text: ` ${keywords.join(' ')} ` };
+});
+
 export function findSettings(query) {
-  const words = query.toLowerCase().replace(/[_-]+/g, ' ').trim();
-  if (!words) return [];
-  const matches = filterByWords(destinations, words, ([id, , label, terms]) => [label, terms, settingsTab(id)[1]]);
-  // Rank direct destinations above a word in another section's help text.
-  const rank = ([id, , label]) => {
-    const title = label.toLowerCase();
-    if (title === words) return 0;
-    if (title.includes(words)) return 1;
-    return settingsTab(id)[1].toLowerCase().includes(words) ? 2 : 3;
+  const raw = wordsOf(query);
+  const words = raw.filter(word => !filler.test(word));
+  if (!words.length) return [];
+  const matches = fuzzy => index.filter(({ keywords }) => words.every(word =>
+    keywords.some(term => term.includes(word) || (fuzzy && word.length >= 5 && editDistance(term, word, 1, { swaps: true }) <= 1))));
+  let results = matches(false);
+  if (!results.length) results = matches(true);
+  const phrase = raw.join(' ');
+  const subject = words.join(' ');
+  const rank = ({ title, section, keywords, text }) => {
+    if (title === phrase) return 0;
+    if (title.includes(phrase) || title.includes(subject)) return 1;
+    if (section.includes(phrase)) return 2;
+    if (text.includes(` ${phrase} `)) return 3;
+    return words.every(word => keywords.includes(word)) ? 4 : 5;
   };
-  return matches.sort((a, b) => rank(a) - rank(b));
+  return results.sort((a, b) => rank(a) - rank(b)).map(result => result.item);
 }
 
 // The tab arrow keys, Home and End move to from `tab` along the rail (both

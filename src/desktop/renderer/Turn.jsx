@@ -39,7 +39,7 @@ function StepOutput({ text }) {
   </div>;
 }
 
-const lastLine = (text) => String(text ?? '').split('\n').reverse().find(line => line.trim())?.trim().slice(0, 200) ?? '';
+const lastLine = (text) => String(text ?? '').split('\n').findLast(line => line.trim())?.trim().slice(0, 200) ?? '';
 
 // A running step's output so far (plain text, already bounded by the store),
 // kept scrolled to the newest line unless the user scrolled up to read.

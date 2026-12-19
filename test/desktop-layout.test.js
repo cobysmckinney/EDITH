@@ -213,4 +213,11 @@ test("Escape on a place goes back to the chat unless a field, a menu, a dialog o
   assert.equal(escapeGoesBack(key({ target: element(true) }), doc()), false, "typing in a field");
   assert.equal(escapeGoesBack(key(), doc(true)), false, "a menu, dialog or the tour is open");
   assert.equal(escapeGoesBack(key({ shiftKey: true }), doc()), false);
+  const target = { ...element(true), dataset: { pageSearch: "true" }, value: "topic" };
+  assert.equal(escapeGoesBack(key({ target }), doc()), false, "clear the query");
+  target.value = "";
+  assert.equal(escapeGoesBack(key({ target }), doc()), true, "back from empty search");
+  assert.equal(escapeGoesBack(key({ target, repeat: true }), doc()), false);
+  assert.equal(escapeGoesBack(key({ target, isComposing: true }), doc()), false);
+  assert.equal(escapeGoesBack(key({ target }), doc(true)), false);
 });

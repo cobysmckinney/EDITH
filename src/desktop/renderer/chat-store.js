@@ -72,8 +72,7 @@ const withGroups = (chat, entries) => ({ ...chat, entries, groups: groupByTurn(e
 // Index of the entry with this id, searching from the end (streams append to
 // the latest entries).
 function entryIndex(entries, id) {
-  for (let index = entries.length - 1; index >= 0; index--) if (entries[index].id === id) return index;
-  return -1;
+  return entries.findLastIndex(entry => entry.id === id);
 }
 
 function replaceEntry(chat, index, entry) {

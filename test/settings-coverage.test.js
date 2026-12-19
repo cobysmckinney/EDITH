@@ -125,6 +125,14 @@ test("a settings search favors direct matches and includes folded sections and c
     ["Usage", "usage", ""], ["folder instructions", "bots", "instructions"], ["pause all", "bots", "scheduling"],
     ["max_working_chats", "bots", "scheduling"], ["backup", "system", "transfer"], ["text SIZE", "general", "appearance"],
     ["Microsoft", "connections", ""], ["KEY SEARCH", "web", ""], ["dictation", "general", "dictation"],
+    ["dark mode", "general", "appearance"], ["launch at login", "general", "window"],
+    ["change avatar color", "bots", "current-bot"], ["profile picture", "bots", "current-bot"],
+    ["save progress automatically", "bots", "history"], ["stop when I pause", "general", "dictation"],
+    ["What's new", "updates", "release-notes"], ["what’s new", "updates", "release-notes"],
+    ["voice typing", "general", "dictation"], ["sign out of Outlook", "connections", ""],
+    ["turn off all scheduled tasks", "bots", "scheduling"], ["include API keys", "system", "transfer"],
+    ["Apearance", "general", "appearance"], ["notificatoins", "general", "window"],
+    ["usage and cost", "model-details", "prices"], ["API URL", "models", "providers"],
   ]) assert.deepEqual(findSettings(query)[0]?.slice(0, 2), [tab, anchor], query);
   for (const [id, label] of SETTINGS_TABS) {
     assert.ok(findSettings(label).some(([dest]) => dest === id), label);

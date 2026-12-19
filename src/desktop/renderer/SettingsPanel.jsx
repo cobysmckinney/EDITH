@@ -15,10 +15,13 @@ import { LEARNING_MODE_LABELS } from './learning-view.js';
 import { SETTINGS_TABS, settingsTab, tabAfterKey, findSettings } from './settings-tabs.js';
 import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
+import { IS_MAC } from './app-shortcuts.js';
+import { shortcutKeys } from '../shortcuts.js';
 import { MODE_NAMES } from '../../approval-wording.js';
 import { FIRST_RUN_MODES, modeSettings } from './first-run-view.js';
 
 const api = window.orion;
+const zoomHint = ['zoom-in', 'zoom-out'].map(id => shortcutKeys(id, { mac: IS_MAC })).join(' and ');
 
 // Search only the index of destinations. Typing keeps the current form mounted.
 function SettingsTabs({ tab, onTab }) {
@@ -61,7 +64,7 @@ function SettingsTabs({ tab, onTab }) {
       <Icon name={icon} size={16} />{label}
     </button>);
   return <nav className="settings-tabs" aria-label="Settings sections" onKeyDown={keys}>
-    <SearchField inputRef={field} placeholder="Find a setting" label="Find a setting" maxLength={100} value={query} onChange={setQuery} />
+    <SearchField id="settings-search" data-page-search="true" inputRef={field} placeholder="Find a setting" label="Find a setting" maxLength={100} value={query} onChange={setQuery} />
     <div className="settings-choices" hidden={searching}>
       <div role="tablist" aria-orientation="vertical" aria-label="Settings">{tabs('plain')}</div>
       <details ref={advanced}>
@@ -245,7 +248,7 @@ export function Appearance({ preferences, onPreferences, textSize, onTextSize, o
     <Toggle id="animate-bots" label={<span className="motion-label inline-row">Animate bot avatars <BotAvatar id={bot?.id} state="working" size={26} /></span>}
       description="Eyes move while bots work. Reduced motion keeps them still."
       checked={animate} onChange={setAnimate} />
-    {onTextSize && <SettingRow label="Text size" description={`Also Ctrl+= and Ctrl+-.${between}`}>
+    {onTextSize && <SettingRow label="Text size" description={`Use ${zoomHint} to adjust text size.${between}`}>
       <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={size => onTextSize(size).catch(onError)} />
     </SettingRow>}
   </SettingsGroup>;
@@ -437,6 +440,15 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, target, onTa
   useLayoutEffect(() => { page.current.scrollTop = 0; }, [id]);
   useLayoutEffect(() => {
     if (target.anchor === undefined) return;
+    if (target.anchor === 'search') {
+      const input = document.getElementById('settings-search');
+      // The compact layout scrolls the page, the wide layout has its own
+      // navigation scroller. Repeating the shortcut must reveal both.
+      page.current.scrollTop = input.closest('nav').scrollTop = 0;
+      input.focus({ preventScroll: true });
+      input.select();
+      return;
+    }
     const panel = page.current.querySelector('.settings-panel');
     const title = panel.querySelector('.settings-panel-title');
     const find = () => document.getElementById(`settings-${target.anchor}-title`) ?? document.getElementById(`group-${target.anchor}-title`)

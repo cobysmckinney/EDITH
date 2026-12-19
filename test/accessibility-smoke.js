@@ -137,6 +137,11 @@ async function reflow(screen) {
   }
 }
 
+function shortcut(key, shiftKey = false) {
+  const chord = { key, shiftKey, [process.platform === 'darwin' ? 'metaKey' : 'ctrlKey']: true, cancelable: true };
+  return js(`window.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify(chord)}))`);
+}
+
 // A key press the page takes as the user's own (trusted).
 async function press(key, code = 9) {
   const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code };
@@ -220,7 +225,8 @@ async function checkNewChat() {
   await zoomTo(2);
   try {
     await until("!!document.querySelector('.show-sidebar')", 'the compact sidebar gives way to the chat');
-    await js("document.querySelector('.show-sidebar').focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, cancelable: true }))");
+    await js("document.querySelector('.show-sidebar').focus()");
+    await shortcut('K', true);
     await until("document.activeElement.id === 'sidebar-search' && document.querySelector('.workspace').inert", 'the search shortcut opens the overlay');
     await check('Find a bot at 200%', { keys: false });
     await press('ArrowDown', 40);
@@ -509,6 +515,34 @@ async function checkAddressSuggestions() {
     await press('Escape', 27);
     await until(`!${results}`, 'Escape dismisses suggestions');
   } finally { await js(`${calls}.restore()`); }
+}
+
+async function checkSettingsSearch() {
+  const size = window.getContentSize();
+  window.setContentSize(320, 430);
+  try {
+    await until("innerWidth <= 321", 'compact settings');
+    const focus = async () => {
+      await shortcut(',');
+      await until(`document.activeElement.id === 'settings-search'
+        && document.activeElement.getBoundingClientRect().top >= document.querySelector('.settings-page').getBoundingClientRect().top`,
+        'settings search is focused and visible');
+    };
+    await focus();
+    await window.webContents.insertText('launch at login');
+    await until("document.querySelector('.settings-results button')?.textContent.includes('Window and notifications')", 'search by phrase');
+    await check('settings search', { keys: false });
+    await press('Enter', 13);
+    await until("document.activeElement.id === 'settings-window-title'", 'jump to startup');
+    await focus();
+    await window.webContents.insertText('dark mode');
+    await until("document.querySelector('.settings-results button')?.textContent.includes('Appearance')", 'search again');
+    await press('Escape', 27);
+    await until("document.activeElement.id === 'settings-search' && !document.activeElement.value", 'clear search');
+    await press('Escape', 27);
+    await until("!!document.getElementById('input')", 'return to bot from empty search');
+  } finally { window.setContentSize(...size); }
+  await until("innerWidth > 760", 'restore the main window');
 }
 
 // The release guide can open in a wide window and stay open as it narrows.
@@ -927,6 +961,7 @@ async function run() {
   }
 
   await checkReleaseGuide();
+  await checkSettingsSearch();
 
   // First-run setup: its screens, as a new install shows them.
   await window.webContents.executeJavaScript("window.a11yDemo.deliver({ type: 'setup-required' }); true");

@@ -285,7 +285,7 @@ export function App() {
       case 'toggle-browser': layout.toggleBrowser(); break;
       case 'find-bot': layout.findBot(); break;
       case 'history': requests.searchHistory(); break;
-      case 'settings': navigate('settings'); break;
+      case 'settings': navigate('settings', undefined, 'search'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
       case 'zoom-in': case 'zoom-out': case 'zoom-reset':
         api.zoom(id.slice(5)).then(view => { windowPreferences.setTextSize(view); setToast(`Text size ${view.percent}%`); }, report); break;
