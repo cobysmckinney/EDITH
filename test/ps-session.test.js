@@ -2,7 +2,7 @@
 // shell-session feature) and full command output saved to files. Real
 // powershell.exe cases run on Windows only; the protocol and spool cases run
 // everywhere.
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -12,11 +12,9 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 // Long path form, as PowerShell reports locations.
-// HOME and the workspace are set before src/ is imported; after the tests
-// the harness runs the teardowns below, restores the environment and
-// removes the folder with retries (a child can still hold it on Windows).
-const harness = fixtureHome("ps-session", { workspace: true });
-const { root: fixture, home, workspace } = harness;
+// Set HOME and the workspace before importing src/. After the tests the
+// harness restores the environment and removes the folder with retries.
+const { root: fixture, home, workspace } = fixtureHome("ps-session", { workspace: true });
 
 const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
 const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, livePowerShellHosts, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
@@ -30,7 +28,8 @@ const { validateToolArguments } = await import("../src/protocol.js");
 
 const sessions = [];
 function newSession(options = {}) {
-  const session = new PowerShellSession({ cwd: workspace, stopGraceMs: 2_000, ...options });
+  // Exercise the actual stop grace period, including the native child cleanup.
+  const session = new PowerShellSession({ cwd: workspace, ...options });
   sessions.push(session);
   return session;
 }
@@ -45,8 +44,10 @@ async function waitUntilGone(pid, ms = 10_000) {
   return !isAlive(pid);
 }
 
-harness.teardown(async () => {
-  await Promise.allSettled(sessions.map((session) => session.dispose()));
+// Each test owns its own hosts. Keeping them until file teardown leaves
+// more than a dozen PowerShell runtimes competing with the cleanup tests.
+afterEach(async () => {
+  await Promise.all(sessions.splice(0).map(session => session.dispose()));
 });
 
 // ---- portable cases ------------------------------------------------------
