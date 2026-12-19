@@ -2,6 +2,7 @@
 // profiles get a seat. Each sees the user's text, its own role and notebook
 // and the public posts on this board. No transcript or attachment is copied.
 import { botMentions, MAX_INVITES } from "../bot-mentions.js";
+import { ownToolArgs } from "../features/index.js";
 import { toolDefinition } from "../features/tool-definition.js";
 import { machinePolicy, toolDisabled } from "../machine-policy.js";
 import { runInWorkspace } from "../workspace.js";
@@ -115,25 +116,25 @@ export async function startBotBoard(ctx, turn, board) {
 
   // A lead may need a detail after reading the posts. Reserve the reply
   // before yielding, including when the model asks twice in one batch.
-  const handler = async ({ bot, question }, { signal }) => {
-    const member = members.find(entry => tag(entry) === bot);
+  const calls = new WeakMap();
+  const handler = async (args, { signal }) => {
+    const { member, step } = calls.get(args) ?? {};
+    const { bot, question } = args;
     if (!ready() || !member || !replies.has(member.id)) return blocked("Only invited bots with a reply left can answer.");
     if (typeof question !== "string" || !question.trim() || question.length > MAX_QUESTION) return blocked("Ask one short question.");
     replies.delete(member.id);
     posts.push({ from: tag(lead), to: bot, message: question.trim() });
-    return respond(member, true, signal, steps.get(member.id));
+    return respond(member, true, signal, step);
   };
-  // Associate approved follow-up calls with their own step so the
-  // member's tool details stay nested under its avatar.
-  const steps = new Map();
+  // Each retry has its own step. Dispatch passes this exact argument
+  // object to the handler, even when several calls name the same bot.
   turn.policy = { ...turn.policy, prepareCalls(_turn, tools) {
     for (const tool of tools) {
       if (tool.name !== ASK || tool.invalid) continue;
       const member = members.find(candidate => tag(candidate) === tool.args?.bot);
-      if (member && !steps.has(member.id)) {
-        tool.botId = member.id;
-        steps.set(member.id, tool);
-      }
+      if (!member) continue;
+      tool.botId = member.id;
+      calls.set(ownToolArgs(ASK, tool.args), { member, step: tool });
     }
   } };
   turn.toolset = ctx.rootToolset({ definition: questionTool(members), handler });

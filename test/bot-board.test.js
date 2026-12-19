@@ -2,11 +2,9 @@
 // throwaway home. Never touch a live account, browser profile or provider.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
+import { agentFixture, removeTree } from "./helpers/fixture-home.js";
 
-fixtureHome("bot-board", { workspace: true, env: {
-  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture", MODEL: "fixture", TOOL_MODE: "native",
-} });
+agentFixture("bot-board");
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
@@ -15,7 +13,10 @@ const { finishReply } = await import("../src/api.js");
 const { createBot, writeNotebook, pendingChat } = await import("../src/bots.js");
 const { workspaceDirectory, workspaceConversation } = await import("../src/workspace.js");
 
-beforeEach(() => removeTree(CONFIG_DIR));
+beforeEach(() => {
+  process.env.TOOL_MODE = "native";
+  removeTree(CONFIG_DIR);
+});
 
 const answer = content => finishReply({ role: "assistant", content }, "stop");
 const calls = (...tools) => finishReply({ role: "assistant", content: null, tool_calls: tools.map(([name, args], index) => ({
@@ -106,6 +107,31 @@ test("the lead can ask for one follow-up and cannot expand the board or loop", a
   assert.match(requests[4].text, /Friday/);
   assert.match(requests[4].text, /Only invited bots/);
 });
+
+for (const mode of ["native", "bridge"]) {
+  test("a corrected follow-up keeps the invited bot’s work under the call that ran in " + mode, async t => {
+    process.env.TOOL_MODE = mode;
+    const ask = (name, args) => mode === "native" ? calls([name, args]) : answer(`orion: ${name}(${JSON.stringify(args)})`);
+    const inbox = make("Inbox");
+    const { agent, requests, events } = await setup(t, (_request, index) => [
+      answer("I will check."),
+      ask("ask_bot", { bot: "@Inbox", question: " " }),
+      ask("ask_bot", { bot: "@Inbox", question: "Are you signed in?" }),
+      ask("graph_status", {}),
+      answer("No account is connected."),
+      answer("The inbox is offline."),
+    ][index - 1] ?? answer("Unexpected"));
+    const text = "Check with @Inbox";
+    await agent.submit(text, { board: invitedBots(text, null, [inbox.id]) });
+    assert.deepEqual(requests.map(r => r.bot), ["Inbox", null, null, "Inbox", "Inbox", null]);
+    const steps = events.filter(event => event.type === "step-start");
+    const followUps = steps.filter(step => step.label.startsWith("Follow-up"));
+    assert.equal(followUps.length, 2);
+    const check = steps.find(step => step.agent);
+    assert.equal(check?.parent, followUps[1].id, JSON.stringify(steps));
+    assert.equal(followUps[1].speaker, inbox.id);
+  });
+}
 
 test("a bot can ask Orion while its private history, files and queued browser hand-back stay with it", async t => {
   const writer = make("Writing");
