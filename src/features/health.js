@@ -7,12 +7,12 @@ import {
 import { addJob } from "../schedule.js";
 import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js";
 import { mapLimit } from "../map-limit.js";
-import { toolDefinition as definition } from "./tool-definition.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
 import { checkRemoteCall } from "../remote-approval.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 
-const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
+const CHECKS_PARAM = param.stringList("Check names from health_check_list. Default: all built-in and custom checks.", { maxItems: 50 });
 const THRESHOLDS_PARAM = {
   type: "object", additionalProperties: false,
   description: "Optional threshold overrides; anything omitted uses the defaults listed by health_check_list.",
@@ -22,42 +22,41 @@ const THRESHOLDS_PARAM = {
 const definitions = [
   definition("health_check_run",
     "Run read-only health checks on this Windows machine and return status (ok/warn/fail/error/skipped), metrics and a message per check: disk space, memory/page file, CPU, uptime and pending reboot, last Windows Update, stopped automatic services, expiring certificates, critical/error events, time sync, local Administrators members, firewall, Defender, BitLocker, AD replication (domain controllers only), physical disk health, plus custom checks. Checks that need administrator rights are skipped with needs_admin. By default also reports changes against the saved baseline.",
-    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline for this machine or each host (default true)." }, thresholds: THRESHOLDS_PARAM,
-      host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine. Custom checks follow run_remote's rules there: production hosts ask the user first." } }),
+    { checks: CHECKS_PARAM, compare_baseline: param.boolean("Compare with the baseline saved by health_baseline for this machine or each host (default true)."), thresholds: THRESHOLDS_PARAM,
+      host: param.string("Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine. Custom checks follow run_remote's rules there: production hosts ask the user first.") }),
   definition("health_baseline",
     `Run health checks and save the results as the known-good baseline (${DATA_DIR_LABEL}/health/baseline.json; with host, one per inventory host in ${DATA_DIR_LABEL}/health/baselines). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.`,
     { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM,
-      host: { type: "string", description: "Save the baseline of an inventory host (WinRM), or of every host with tag:<tag>. Default this machine." } }),
+      host: param.string("Save the baseline of an inventory host (WinRM), or of every host with tag:<tag>. Default this machine.") }),
   definition("health_check_define",
     "Define or replace a custom read-only health check: a PowerShell command plus an expectation. The command is parsed: one the safety classifier flags, or that uses a cmdlet or program not known to be read-only, .NET write methods or file redirection, is refused. Optionally schedule it right away.",
     {
-      name: { type: "string", description: "Lowercase name, e.g. sql-service or backup-age." },
-      command: { type: "string", maxLength: 4000, description: "Read-only PowerShell, e.g. (Get-Service MSSQLSERVER).Status, or ... | ConvertTo-Json for json_path checks." },
+      name: param.string("Lowercase name, e.g. sql-service or backup-age."),
+      command: param.string("Read-only PowerShell, e.g. (Get-Service MSSQLSERVER).Status, or ... | ConvertTo-Json for json_path checks.", { maxLength: 4000 }),
       expect: {
         type: "object", additionalProperties: false, description: "All given conditions must hold; default exit_code 0.",
         properties: {
-          exit_code: { type: "integer", description: "Expected exit code ($LASTEXITCODE; 1 if the command threw)." },
-          match: { type: "string", description: "Case-insensitive regular expression the output must match." },
-          json_path: { type: "string", description: "Path into JSON output, e.g. Status or items[0].Count." },
+          exit_code: param.integer("Expected exit code ($LASTEXITCODE; 1 if the command threw)."),
+          match: param.string("Case-insensitive regular expression the output must match."),
+          json_path: param.string("Path into JSON output, e.g. Status or items[0].Count."),
           op: { type: "string", enum: ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"] },
-          value: { type: "string", description: "Comparison value (numbers compare numerically)." },
-          severity: { type: "string", enum: ["warn", "fail"], description: "Status when the expectation fails (default fail)." },
+          value: param.string("Comparison value (numbers compare numerically)."),
+          severity: param.string("Status when the expectation fails (default fail).", { enum: ["warn", "fail"] }),
         },
       },
       description: { type: "string", maxLength: 200 },
-      schedule: { type: "string", description: "Optional: also schedule this check (same formats as schedule_task), notifying on changes." },
+      schedule: param.string("Optional: also schedule this check (same formats as schedule_task), notifying on changes."),
     }, ["name", "command"]),
   definition("health_check_list", "List available health checks (built-in and custom), the default thresholds, and whether a baseline exists."),
   definition("health_schedule",
     "Schedule recurring health checks. They run directly in Orion's scheduler with no model and no API cost, save a report and history, and show a notification per the notify policy: changes (default; only when something changed since the previous run), failures (any check failed) or always. Confirm the schedule with the user first.",
     {
-      schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 7 * * *\" = daily 7:00), \"every 4h\", or \"at 2026-09-26 09:00\"." },
+      schedule: param.string("Local time. Cron \"minute hour day month weekday\" (\"0 7 * * *\" = daily 7:00), \"every 4h\", or \"at 2026-09-26 09:00\"."),
       checks: CHECKS_PARAM,
-      notify: { type: "string", enum: NOTIFY_POLICIES, description: "When to show a notification (default changes)." },
-      name: { type: "string", description: "Name shown in the schedule and notifications (default \"Health check\")." },
+      notify: param.string("When to show a notification (default changes).", { enum: NOTIFY_POLICIES }),
+      name: param.string("Name shown in the schedule and notifications (default \"Health check\")."),
       thresholds: THRESHOLDS_PARAM,
-      hosts: { type: "array", items: { type: "string" }, maxItems: MAX_JOB_HOST_ENTRIES,
-        description: "Inventory hosts to check over WinRM: names and/or tag:<tag> (tags resolve at each run). Default this machine. Each host is compared with its own previous run and baseline; one report covers them all." },
+      hosts: param.stringList("Inventory hosts to check over WinRM: names and/or tag:<tag> (tags resolve at each run). Default this machine. Each host is compared with its own previous run and baseline; one report covers them all.", { maxItems: MAX_JOB_HOST_ENTRIES }),
     }, ["schedule"]),
 ];
 // Subagents never change Orion's baselines, checks or schedules (src/features/index.js).

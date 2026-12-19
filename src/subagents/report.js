@@ -5,7 +5,7 @@
 // evidence, never from the model's own account.
 import { resolveAbsPath } from "../paths.js";
 import { wasRetried } from "../task-evidence.js";
-import { toolDefinition } from "../features/tool-definition.js";
+import { toolDefinition, param } from "../features/tool-definition.js";
 
 export const SUBMIT_REPORT_NAME = "submit_report";
 export const REPORT_STATUSES = ["complete", "partial", "blocked"];
@@ -18,16 +18,15 @@ export const SUBMIT_REPORT_DEFINITION = toolDefinition(SUBMIT_REPORT_NAME,
   "Finish the delegated task and hand your report to Orion. Call it exactly once, alone in its reply; nothing runs " +
     "after it. Report only what successful tool results showed.",
   {
-    status: { type: "string", enum: REPORT_STATUSES,
-      description: "complete: the task is done (and checked). partial: some of it is done or known. blocked: it needs the user's decision or access." },
-    summary: { type: "string", description: "The answer or outcome for Orion, short and specific." },
+    status: param.string("complete: the task is done (and checked). partial: some of it is done or known. blocked: it needs the user's decision or access.", { enum: REPORT_STATUSES }),
+    summary: param.string("The answer or outcome for Orion, short and specific."),
     findings: {
       type: "array", maxItems: MAX_FINDINGS,
       description: "Facts or results, one per key. refs: the exact file paths or URLs you read that show it.",
       items: {
         type: "object",
         properties: {
-          key: { type: "string", description: "What the finding answers, e.g. 'launch date'." },
+          key: param.string("What the finding answers, e.g. 'launch date'."),
           value: { type: "string" },
           refs: { type: "array", maxItems: MAX_REFS, items: { type: "string" } },
         },

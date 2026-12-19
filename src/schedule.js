@@ -15,7 +15,7 @@ import { MAX_BOTS, isBotJob, isBotId, scheduledEntries, storedProfiles } from ".
 export { isBotJob } from "./bot-tasks.js";
 import { oneLine } from "./plain-text.js";
 import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
-import { toolDefinition } from "./features/tool-definition.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
@@ -701,24 +701,24 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
   toolDefinition("schedule_task",
     "Give the current bot an independent task to run once or repeatedly. Each bot can own several tasks. Confirm the schedule first. The bot runs without anyone watching, so give it complete instructions including what to report.",
     {
-      name: { type: "string", description: "Short name shown in notifications and lists." },
-      schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once." },
-      prompt: { type: "string", description: "Complete instruction for the scheduled run." },
+      name: param.string("Short name shown in notifications and lists."),
+      schedule: param.string("Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once."),
+      prompt: param.string("Complete instruction for the scheduled run."),
     }, ["name", "schedule", "prompt"]),
   toolDefinition("update_scheduled_task",
     "Change a scheduled task in place (id from list_scheduled_tasks): only the fields given. Keeps its history; confirm with the user first.",
     {
-      id: { type: "string", description: "Task id." },
+      id: param.string("Task id."),
       name: { type: "string" },
-      schedule: { type: "string", description: "As in schedule_task." },
-      prompt: { type: "string", description: "Replaces the whole instruction." },
+      schedule: param.string("As in schedule_task."),
+      prompt: param.string("Replaces the whole instruction."),
     }, ["id"]),
   toolDefinition("list_scheduled_tasks",
     "List this bot’s scheduled tasks with their schedules, next and last runs. Orion can see all tasks.",
     {}, null),
   toolDefinition("cancel_scheduled_task",
     "Delete a scheduled task by id (from list_scheduled_tasks).",
-    { id: { type: "string", description: "Task id." } }, ["id"]),
+    { id: param.string("Task id.") }, ["id"]),
 ];
 
 for (const definition of SCHEDULE_TOOL_DEFINITIONS) {

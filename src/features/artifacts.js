@@ -20,7 +20,7 @@ import {
   validateSavedArtifacts,
 } from "../artifacts/store.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition, param } from "./tool-definition.js";
 
 const CREATE_ARTIFACT_TOOL = "create_artifact";
 const SHOW_ARTIFACT_TOOL = "show_artifact";
@@ -35,17 +35,17 @@ const createDefinition = toolDefinition(CREATE_ARTIFACT_TOOL,
     "Use this when the user asks for a page, report, PDF or slide deck; answer ordinary questions in the conversation. " +
     "Word and Excel files are write_document's (a workbook it saves opens in the panel too).",
   {
-    type: { type: "string", enum: CREATABLE_TYPES, description: "html (page), pdf or pptx (PowerPoint)." },
-    title: { type: "string", description: "Short name of the document; shown on its card and used for the file name." },
-    path: { type: "string", description: "Optional. Where to save the file (or an existing folder to save it in). Default: Orion's artifacts folder, or the chat's working folder when one is chosen." },
-    overwrite: { type: "boolean", description: "Replace the file at path if it exists. Default false." },
-    html: { type: "string", description: "html, pdf: the complete HTML document." },
+    type: param.string("html (page), pdf or pptx (PowerPoint).", { enum: CREATABLE_TYPES }),
+    title: param.string("Short name of the document; shown on its card and used for the file name."),
+    path: param.string("Optional. Where to save the file (or an existing folder to save it in). Default: Orion's artifacts folder, or the chat's working folder when one is chosen."),
+    overwrite: param.boolean("Replace the file at path if it exists. Default false."),
+    html: param.string("html, pdf: the complete HTML document."),
     page: {
       type: "object", description: "pdf only: page settings. CSS @page rules in the html take precedence.",
       properties: {
-        size: { type: "string", enum: PDF_PAGE_SIZES, description: "Default Letter." },
+        size: param.string("Default Letter.", { enum: PDF_PAGE_SIZES }),
         landscape: { type: "boolean" },
-        margin_mm: { type: "number", description: "Page margin in millimetres on every side." },
+        margin_mm: param.number("Page margin in millimetres on every side."),
       },
     },
     slides: {
@@ -57,11 +57,11 @@ const createDefinition = toolDefinition(CREATE_ARTIFACT_TOOL,
       items: {
         type: "object",
         properties: {
-          layout: { type: "string", enum: ["title", "section", "content"], description: "Optional; chosen from the content when left out. section: a divider slide." },
+          layout: param.string("Optional; chosen from the content when left out. section: a divider slide.", { enum: ["title", "section", "content"] }),
           title: { type: "string" },
           subtitle: { type: "string" },
-          bullets: { type: "array", items: { type: "string" }, description: "Short points. Start a text with \"- \" for a sub-point." },
-          text: { type: "string", description: "A paragraph (blank lines separate paragraphs)." },
+          bullets: param.stringList("Short points. Start a text with \"- \" for a sub-point."),
+          text: param.string("A paragraph (blank lines separate paragraphs)."),
           columns: {
             type: "array", description: "2 or 3 side-by-side columns, instead of bullets, text and a visual.",
             items: { type: "object", properties: { heading: { type: "string" }, text: { type: "string" }, bullets: { type: "array", items: { type: "string" } } } },
@@ -86,7 +86,7 @@ const createDefinition = toolDefinition(CREATE_ARTIFACT_TOOL,
             },
             required: ["categories", "series"],
           },
-          notes: { type: "string", description: "Speaker notes." },
+          notes: param.string("Speaker notes."),
         },
       },
     },
@@ -101,8 +101,8 @@ const showDefinition = toolDefinition(SHOW_ARTIFACT_TOOL,
     "Use it for a file made another way (a script, a download, an edit), or to bring an earlier artifact back into view. It changes nothing on disk. " +
     "For a .pptx the result also carries an outline of the slides' text, tables, chart data and notes: the way to read back a presentation before revising it.",
   {
-    path: { type: "string", description: "The file to show." },
-    title: { type: "string", description: "Optional name for its card (default: the file name)." },
+    path: param.string("The file to show."),
+    title: param.string("Optional name for its card (default: the file name)."),
   }, ["path"]);
 
 const refusal = (error) => ({ error: error.message, not_executed: true });

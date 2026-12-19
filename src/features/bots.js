@@ -18,12 +18,12 @@ import {
 import { createChatReviewer } from "../bot-chat-review.js";
 import { readJobs, SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
-import { toolDefinition as definition } from "./tool-definition.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
   "\"every 30m\"/\"every 2h\"/\"every 1d\", \"at 2026-09-26 09:00\" for once, or \"manual\" to run only when asked.";
 
-const ID = { id: { type: "string", description: "Bot id (from bot_list or the BOTS section)." } };
+const ID = { id: param.string("Bot id (from bot_list or the BOTS section).") };
 
 // Approval and execution receive the same call's argument object. Keep
 // the review there only, out of history and out of the model's control.
@@ -34,9 +34,9 @@ const definitions = [
     "Create a specialist with its own instructions, notebook and scheduled tasks. Agree its role with the user. " +
     "Omit schedule unless the user wants the whole mission to run automatically.",
     {
-      name: { type: "string", description: "Short name, e.g. \"Inbox triage\"." },
-      mission: { type: "string", description: "The bot’s role, standing instructions, preferences and limits." },
-      schedule: { type: "string", description: SCHEDULE_HELP },
+      name: param.string("Short name, e.g. \"Inbox triage\"."),
+      mission: param.string("The bot’s role, standing instructions, preferences and limits."),
+      schedule: param.string(SCHEDULE_HELP),
     }, ["name", "mission"]),
   definition("bot_list", "List bots with their mission schedule, task count, browser profile, status and notebook size."),
   definition("bot_get", "Read a bot’s instructions, notebook, scheduled tasks and recent reports.", ID, ["id"]),
@@ -45,16 +45,16 @@ const definitions = [
     {
       ...ID,
       name: { type: "string" },
-      mission: { type: "string", description: "Replaces the whole mission." },
-      schedule: { type: "string", description: SCHEDULE_HELP },
-      enabled: { type: "boolean", description: "Pause (false) or resume (true) the mission schedule only." },
+      mission: param.string("Replaces the whole mission."),
+      schedule: param.string(SCHEDULE_HELP),
+      enabled: param.boolean("Pause (false) or resume (true) the mission schedule only."),
     }, ["id"]),
   definition("bot_run", "Run a bot’s mission unattended now. Its report goes to the bot and sends a notification.", ID, ["id"]),
   definition("bot_notebook",
     "Replace a bot's notebook: the knowledge its future runs start from (locations, working steps, pitfalls, the user's " +
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
-    { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
+    { ...ID, notebook: param.string("The complete notebook, as short Markdown headings and bullets.") },
     // The notebook is Orion's own validated record of the bot's lessons, not a
     // task effect: writing it must not leave a bot run Partial. A bot run
     // saves its own notebook without asking; anywhere else the notebook is

@@ -9,7 +9,7 @@ import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 import { oneLine, holdsControlCharacters } from "./plain-text.js";
-import { toolDefinition } from "./features/tool-definition.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -491,15 +491,15 @@ export const MEMORY_TOOL_DEFINITIONS = [
   toolDefinition("memory_save",
     "Save or update a durable memory. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
     {
-      name: { type: "string", description: "Short slug: lowercase letters, digits and dashes, like prefers-morning-meetings." },
-      description: { type: "string", description: "One-line summary shown in the memory index." },
-      type: { type: "string", enum: MEMORY_TYPES, description: "user: who they are; preference: how they like things done; project: ongoing work; reference: where to find things; fact: anything else." },
-      content: { type: "string", description: "The memory itself, with enough context to be useful months from now." },
-      provenance: { type: "string", enum: ['user-explicit', 'inferred'], description: "User explicitly stated this, or an unverified inference. Never label model output verified." },
-      project: { type: "string", description: "Optional project slug for a fact that holds only there; the index then counts it under that scope." },
-      application: { type: "string", description: "Optional application slug for a fact that holds only there; the index then counts it under that scope." },
-      observed_at: { type: "string", description: "Optional actual observation date in UTC ISO milliseconds; not a verification claim." },
-      replaces: { type: "string", description: "Optional existing name to retire while keeping it inspectable/deletable." },
+      name: param.string("Short slug: lowercase letters, digits and dashes, like prefers-morning-meetings."),
+      description: param.string("One-line summary shown in the memory index."),
+      type: param.string("user: who they are; preference: how they like things done; project: ongoing work; reference: where to find things; fact: anything else.", { enum: MEMORY_TYPES }),
+      content: param.string("The memory itself, with enough context to be useful months from now."),
+      provenance: param.string("User explicitly stated this, or an unverified inference. Never label model output verified.", { enum: ['user-explicit', 'inferred'] }),
+      project: param.string("Optional project slug for a fact that holds only there; the index then counts it under that scope."),
+      application: param.string("Optional application slug for a fact that holds only there; the index then counts it under that scope."),
+      observed_at: param.string("Optional actual observation date in UTC ISO milliseconds; not a verification claim."),
+      replaces: param.string("Optional existing name to retire while keeping it inspectable/deletable."),
     }, ["name", "description", "type", "content"], {
       approval: "never",
       // Subagents never get it (src/agent/subagents.js).
@@ -508,15 +508,15 @@ export const MEMORY_TOOL_DEFINITIONS = [
   toolDefinition("memory_search",
     "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only, across every scope unless project or application is given (results show their scope). The memory index lists each scope and how to search it.",
     {
-      name: { type: "string", description: "Exact memory name from the index." },
-      query: { type: "string", description: "Words to search for." },
-      max_results: { type: "integer", minimum: 1, description: "Default 8, at most 25." },
-      project: { type: "string", description: "Exact project slug: only that project's and unscoped memories." },
-      application: { type: "string", description: "Exact application slug: only that application's and unscoped memories." },
+      name: param.string("Exact memory name from the index."),
+      query: param.string("Words to search for."),
+      max_results: param.integer("Default 8, at most 25.", { minimum: 1 }),
+      project: param.string("Exact project slug: only that project's and unscoped memories."),
+      application: param.string("Exact application slug: only that application's and unscoped memories."),
     }, null),
   toolDefinition("memory_delete",
     "Delete a saved memory that is wrong or outdated, or that the user asked you to forget.",
-    { name: { type: "string", description: "Exact memory name." } }, ["name"], {
+    { name: param.string("Exact memory name.") }, ["name"], {
       // Subagents never get it (src/agent/subagents.js).
       subagents: false,
     }),

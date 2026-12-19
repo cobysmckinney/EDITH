@@ -20,28 +20,28 @@ import { sendGraphRequest, missingPermissionFor, MAX_ATTACHMENT_BYTES, MAX_UPLOA
 import { graphApprovalDetail, graphTargetsCurrent } from "../graph/approval.js";
 import { todoListReason } from "../graph/todo-lists.js";
 import { isAdminConsentError } from "../graph/oauth.js";
-import { toolDefinition as definition } from "./tool-definition.js";
+import { toolDefinition as definition, param } from "./tool-definition.js";
 
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
 
 const SIGN_IN_PARAMETERS = {
-  cloud: { type: "string", enum: CLOUD_NAMES, description: "Global (commercial Microsoft 365, the default), USGov (GCC High) or USGovDoD. A government account cannot sign in to Global; ask the user when unsure." },
-  tenant: { type: "string", description: "Optional tenant ID or domain (contoso.onmicrosoft.com). Needed for a guest account in another organization." },
-  scopes: { type: "array", items: { type: "string" }, maxItems: 30, description: `Extra Microsoft Graph delegated permissions to request beyond the defaults (${DEFAULT_PERMISSIONS.join(", ")}), for example Files.ReadWrite.All or Chat.ReadWrite. While an account is signed in they are added to it: the user is not asked to choose the account again and only approves what is new. To use another account, graph_sign_out first.` },
-  granted_only: { type: "boolean", description: "true asks only for permissions this account already has consent for. Use it when the sign-in page says admin approval is needed." },
-  method: { type: "string", enum: SIGN_IN_METHODS, description: "browser (default) opens the sign-in page here. device_code shows the user a code to enter at Microsoft's device sign-in page on any device; use it when no browser can open on this computer." },
+  cloud: param.string("Global (commercial Microsoft 365, the default), USGov (GCC High) or USGovDoD. A government account cannot sign in to Global; ask the user when unsure.", { enum: CLOUD_NAMES }),
+  tenant: param.string("Optional tenant ID or domain (contoso.onmicrosoft.com). Needed for a guest account in another organization."),
+  scopes: param.stringList(`Extra Microsoft Graph delegated permissions to request beyond the defaults (${DEFAULT_PERMISSIONS.join(", ")}), for example Files.ReadWrite.All or Chat.ReadWrite. While an account is signed in they are added to it: the user is not asked to choose the account again and only approves what is new. To use another account, graph_sign_out first.`, { maxItems: 30 }),
+  granted_only: param.boolean("true asks only for permissions this account already has consent for. Use it when the sign-in page says admin approval is needed."),
+  method: param.string("browser (default) opens the sign-in page here. device_code shows the user a code to enter at Microsoft's device sign-in page on any device; use it when no browser can open on this computer.", { enum: SIGN_IN_METHODS }),
 };
 
 const REQUEST_PARAMETERS = {
-  method: { type: "string", enum: GRAPH_METHODS, description: "Default GET." },
-  path: { type: "string", description: "Graph path, with or without a query string: /me/messages?$top=10, /me/mailFolders/inbox/messages, /me/events. Or a next_link exactly as returned, for the next page." },
+  method: param.string("Default GET.", { enum: GRAPH_METHODS }),
+  path: param.string("Graph path, with or without a query string: /me/messages?$top=10, /me/mailFolders/inbox/messages, /me/events. Or a next_link exactly as returned, for the next page."),
   query: { type: "object", description: "Query options added to the path, e.g. {\"$select\": \"subject,from,receivedDateTime\", \"$top\": 10, \"$filter\": \"isRead eq false\", \"$search\": \"\\\"budget\\\"\"}." },
   body: { type: "object", description: "JSON request body for POST, PATCH and PUT." },
-  body_text: { type: "string", description: "A text request body instead of JSON, e.g. the content of a text file to PUT to OneDrive. Set headers Content-Type when it is not text/plain." },
-  body_file: { type: "string", description: `Local file sent as the request body, e.g. PUT /me/drive/root:/Reports/q3.xlsx:/content. Up to ${megabytes(MAX_UPLOAD_BYTES)}.` },
-  attachment_file: { type: "string", description: `Local file to attach, with POST /me/messages/{id}/attachments on a draft (or an event's attachments). Up to ${megabytes(MAX_ATTACHMENT_BYTES)}.` },
+  body_text: param.string("A text request body instead of JSON, e.g. the content of a text file to PUT to OneDrive. Set headers Content-Type when it is not text/plain."),
+  body_file: param.string(`Local file sent as the request body, e.g. PUT /me/drive/root:/Reports/q3.xlsx:/content. Up to ${megabytes(MAX_UPLOAD_BYTES)}.`),
+  attachment_file: param.string(`Local file to attach, with POST /me/messages/{id}/attachments on a draft (or an event's attachments). Up to ${megabytes(MAX_ATTACHMENT_BYTES)}.`),
   headers: { type: "object", description: "Optional headers: Prefer (an entry replaces Orion's default of the same name: outlook.body-content-type, outlook.timezone, IdType), If-Match, If-None-Match, ConsistencyLevel, Content-Type, Accept." },
-  version: { type: "string", enum: GRAPH_VERSIONS, description: "Default v1.0." },
+  version: param.string("Default v1.0.", { enum: GRAPH_VERSIONS }),
 };
 
 const GUIDANCE = "Microsoft 365: when the user is signed in (graph_status), graph_request is their mail, calendar, contacts, To Do tasks and OneDrive; " +

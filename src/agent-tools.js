@@ -6,7 +6,7 @@ import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
 import { delegateTaskDefinition } from "./subagents/profiles.js";
 import { MAX_NOTE_TEXT, updateTaskNotes } from "./task-notes.js";
-import { toolDefinition } from "./features/tool-definition.js";
+import { toolDefinition, param } from "./features/tool-definition.js";
 
 export const PLAN_STATUSES = ["pending", "in_progress", "done", "blocked"];
 const MAX_PLAN_ITEMS = 30;
@@ -22,7 +22,7 @@ export const AGENT_TOOL_DEFINITIONS = [
         items: {
           type: "object",
           properties: {
-            text: { type: "string", description: "One short step." },
+            text: param.string("One short step."),
             status: { type: "string", enum: PLAN_STATUSES },
           },
           required: ["text", "status"],
@@ -36,21 +36,21 @@ export const AGENT_TOOL_DEFINITIONS = [
   toolDefinition("use_skill",
     "Load a workflow from SKILLS & WORKFLOWS when the task matches it, in the same reply as your first action " +
       "(it only reads). Its instructions are then added to the conversation for the current task.",
-    { name: { type: "string", description: "Skill name from the skill index." } }, ["name"], {
+    { name: param.string("Skill name from the skill index.") }, ["name"], {
       // Subagents never get it (src/agent/subagents.js).
       subagents: false,
     }),
   toolDefinition("view_image",
     "Look at a PNG or JPEG image file on this computer, such as an attachment, a downloaded chart or a saved screenshot. The image is shown to you with the next step.",
-    { path: { type: "string", description: "Image file path." } }, ["path"]),
+    { path: param.string("Image file path.") }, ["path"]),
   toolDefinition("task_notes",
     "Keep notes for this chat: findings and decisions with their sources. ORION TURN CONTEXT shows them on every step " +
       "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
     {
       action: { type: "string", enum: ["add", "remove", "clear"] },
-      text: { type: "string", description: `For add: one finding, at most ${MAX_NOTE_TEXT} characters.` },
-      source: { type: "string", description: "For add: where it came from (URL, file path, message), if any." },
-      number: { type: "integer", minimum: 1, description: "For remove: the note's number as listed." },
+      text: param.string(`For add: one finding, at most ${MAX_NOTE_TEXT} characters.`),
+      source: param.string("For add: where it came from (URL, file path, message), if any."),
+      number: param.integer("For remove: the note's number as listed.", { minimum: 1 }),
     }, ["action"], {
       // Subagents never get it (src/agent/subagents.js).
       subagents: false,

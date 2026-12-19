@@ -15,7 +15,7 @@ import {
   runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
 import { powerShellHost } from "../windows-system.js";
-import { toolDefinition } from "./tool-definition.js";
+import { toolDefinition, param } from "./tool-definition.js";
 
 // The PowerShell the elevated session runs: PowerShell 7 when installed.
 const ELEVATED_SHELL = powerShellHost().edition === "core" ? "PowerShell 7 (pwsh)" : "Windows PowerShell 5.1";
@@ -28,9 +28,9 @@ const RUN_SHELL_ELEVATED_DEFINITION = toolDefinition("run_shell_elevated",
     "Variables, functions, modules and location persist between calls until the session closes. " +
     "Same result shape as run_shell.",
   {
-    command: { type: "string", description: "PowerShell command or script to run as Administrator." },
-    timeout_ms: { type: "integer", description: "Timeout in milliseconds (same limits as run_shell)." },
-    cwd: { type: "string", description: "Working directory for this command (optional)." },
+    command: param.string("PowerShell command or script to run as Administrator."),
+    timeout_ms: param.integer("Timeout in milliseconds (same limits as run_shell)."),
+    cwd: param.string("Working directory for this command (optional)."),
   }, ["command"], {
     alwaysConfirm: true,
     elevated: true,
@@ -43,7 +43,7 @@ const ADMIN_SESSION_DEFINITION = toolDefinition("admin_session",
   "Inspect or close this chat's elevated (Administrator) PowerShell session used by run_shell_elevated. " +
     "status reports whether it is running, its PID, location and idle timeout; close ends it (do this when the " +
     "admin work is done).",
-  { action: { type: "string", enum: ["status", "close"], description: "status or close." } }, ["action"], { subagents: false });
+  { action: param.string("status or close.", { enum: ["status", "close"] }) }, ["action"], { subagents: false });
 
 function runShellElevatedTool(args = {}, context = {}) {
   return runElevated(context.state, args?.command, { signal: context.signal, timeoutMs: args?.timeout_ms, cwd: args?.cwd, onOutput: context.onOutput });
