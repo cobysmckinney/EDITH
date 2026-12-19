@@ -10,7 +10,7 @@ On first launch, choose a [model service](providers.md) and paste its key, or us
 
 Start by messaging **Orion**. You can use this one bot for everything. If you want a specialist with its own instructions, notebook and optional schedule, choose **New bot** (Ctrl+N). See [Bots and scheduled tasks](bots-and-schedules.md).
 
-- Select a bot to go straight to its messages. You can keep typing where you left off. **Find a bot** matches names and instructions. Enter opens the first match.
+- Select a bot to go straight to its messages. You can keep typing where you left off. **Find a bot** (Ctrl+Shift+K) matches names, @handles and instructions, even with the sidebar hidden. Enter opens the first match. Use ↑ and ↓ to choose a different bot.
 - Ctrl+1 through Ctrl+9 switch to bots in sidebar order, starting with Orion. Ctrl+Tab and Ctrl+Shift+Tab move forward and back. **Compact bot list** leaves just the avatars.
 - A bot's row shows what it's doing or when it runs next. Select **⋯** on the row to manage it. **Manage bots** lists the main bot, specialists and scheduled tasks.
 - **History** keeps your earlier work. **Tools** opens search (Ctrl+K), **Upcoming**, [Skills](skills-and-subagents.md), [Memory](web-and-memory.md) and, on Windows, **Scripts** and **Changes**.
@@ -175,6 +175,7 @@ Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in th
 | Ctrl+. | Stop the current task |
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+Shift+B | Open or close the bot’s browser |
+| Ctrl+Shift+K | Find a bot |
 | Ctrl+K | Search history |
 | Ctrl+, | Settings |
 | Ctrl+/ | The list of shortcuts (Help) |

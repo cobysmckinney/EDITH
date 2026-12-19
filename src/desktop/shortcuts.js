@@ -19,6 +19,7 @@ export const SHORTCUTS = [
   { id: "stop", keys: "Ctrl+.", label: "Stop the current task", match: { key: "." } },
   { id: "toggle-sidebar", keys: "Ctrl+B", label: "Show or hide the sidebar", match: { key: "b" } },
   { id: "toggle-browser", keys: "Ctrl+Shift+B", label: "Open or close the bot’s browser", match: { key: "b", shift: true } },
+  { id: "find-bot", keys: "Ctrl+Shift+K", label: "Find a bot", match: { key: "k", shift: true } },
   { id: "history", keys: "Ctrl+K", label: "Search history", match: { key: "k" } },
   { id: "settings", keys: "Ctrl+,", label: "Settings", match: { key: "," } },
   { id: "shortcuts", keys: "Ctrl+/", label: "This list of shortcuts (Help)", match: { key: "/", anyShift: true } },

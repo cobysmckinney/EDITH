@@ -6,7 +6,7 @@ import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/d
 import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
 import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook, starterProfiles } from "../src/desktop/renderer/bot-editor.js";
-import { botChatStarters, botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
+import { botChatStarters, botForShortcut, botPresence, botRoster, findBots, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -29,6 +29,20 @@ test("Orion keeps the last general conversation while a specialist is selected",
   assert.equal(mainConversation([specialist], [], specialist.id), specialist, "a deleted bot leaves a usable conversation");
   assert.equal(orion.id, MAIN_BOT);
   assert.equal(orion.schedule, undefined);
+});
+
+test("bot search ranks an exact name first and can select either duplicate by @handle", () => {
+  const list = [{ ...bots[1], mission: "Work with Scout" }, { ...scout, id: "cded0123", name: "Scout Team" }, scout];
+  const ids = query => findBots(orion, list, query).map(bot => bot.id);
+  assert.deepEqual(ids(" SCOUT "), [scout.id, list[1].id, list[0].id]);
+  assert.deepEqual(ids("@Scout-Team"), [list[1].id]);
+  assert.deepEqual(ids("team compare"), [list[1].id]);
+  assert.deepEqual(ids("@orion"), [orion.id]);
+  assert.deepEqual(ids("missing"), []);
+  list.push({ ...scout, id: "1234beef" });
+  assert.deepEqual(ids("@scout~1234beef"), ["1234beef"]);
+  assert.deepEqual(ids(""), [orion.id, ...list.map(bot => bot.id)]);
+  assert.deepEqual(findBots(orion, null, "Orion"), [orion]);
 });
 
 test("the roster, task search, runs and Upcoming agree on ownership during a refresh", () => {

@@ -1,13 +1,12 @@
-import React, { createContext, memo, useContext, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { trapTab } from './focus-policy.js';
 import { escapeGoesBack } from './place-keys.js';
 import { Icon, IconButton } from './Icons.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
-import { filterByWords } from './search-view.js';
 import { LogoMark } from './Logo.jsx';
 import { relativeTime, waitingOnUser } from './chat-store.js';
-import { orion, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
+import { orion, findBots, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
 import { Button, SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { BOT_LINKS, navLayout } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
@@ -90,14 +89,16 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, featurePacks, collapsed, compact, onCompact, overlay, onToggle, onSearch, settingsDot = '', update = null,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, featurePacks, collapsed, compact, onCompact, overlay, finding, onToggle, onSearch, settingsDot = '', update = null,
   onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const hide = useRef(null);
+  const search = useRef(null);
+  const scroll = useRef(null);
   const [query, setQuery] = useState('');
   const rail = compact && !overlay;
   useChange(overlay, open => {
     if (document.querySelector('[aria-modal=true]')) return;
-    if (open) hide.current?.focus();
+    if (open) (finding ? search : hide).current?.focus();
     else if (collapsed && (document.activeElement === document.body || document.activeElement?.closest('#sidebar'))) {
       [...document.querySelectorAll('.show-sidebar')].find(button => button.offsetWidth)?.focus();
     }
@@ -114,30 +115,50 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
   const history = places.find(place => place.id === 'history');
   const tools = [BOT_LINKS[1], ...places.filter(place => place !== history)];
   const placeProps = { page, onNavigate };
-  const entries = filterByWords([mainBot, ...(bots ?? [])], rail ? '' : query, bot => [bot.name, bot.mission]);
+  const entries = findBots(mainBot, bots, rail ? '' : query);
+  useLayoutEffect(() => {
+    if (collapsed) return;
+    if (query) scroll.current.scrollTop = 0;
+    else scroll.current.querySelector('.selected')?.scrollIntoView({ block: 'nearest', container: 'nearest' });
+  }, [selectedChatId, page, query, collapsed, rail, entries.length]);
   const clear = () => setQuery('');
   useChange(selectedChatId, clear);
   useChange(page, clear);
   const searchKeys = event => {
-    if (event.key === 'Escape' && query) { event.preventDefault(); clear(); }
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing && entries.length) {
+    if (event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const field = event.target === search.current;
+    if (!field && !event.target.matches('.chat-open')) return;
+    if (event.key === 'Escape' && (finding || query || field && overlay)) {
+      event.preventDefault();
+      if (finding || !query) onToggle();
+      else search.current?.focus();
+      clear();
+    } else if (event.key === 'Enter' && field && entries.length) {
+      event.preventDefault();
       clear();
       onOpenBot(entries[0].id);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const rows = [...scroll.current.querySelectorAll('.chat-open')];
+      const index = rows.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+      event.preventDefault();
+      (rows[index] ?? search.current)?.focus();
     }
   };
-  return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}${rail ? ' compact' : ''}`} aria-label="Bots and places" onKeyDown={overlay ? overlayKey : undefined}>
+  return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}${rail ? ' compact' : ''}${overlay ? ' overlay' : ''}`} aria-label="Bots and places" onKeyDown={event => { searchKeys(event); if (overlay) overlayKey(event); }}>
     <div className="sidebar-top hstack">
       {!rail && <span className="brand inline-row"><LogoMark size={27} />Bots</span>}
       {!overlay && <IconButton icon="panel" size={18} label={rail ? 'Expand bot list' : 'Compact bot list'} onClick={() => { clear(); onCompact(!compact); }} />}
       {!rail && <IconButton ref={hide} icon="back" size={17} label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')} onClick={onToggle} />}
     </div>
     <div className="bot-tools hstack">
-      {!rail && <SearchField id="sidebar-search" value={query} placeholder="Find a bot" label="Find a bot" onChange={setQuery} onKeyDown={searchKeys} />}
+      {!rail && <SearchField id="sidebar-search" inputRef={search} value={query} placeholder="Find a bot" label="Find a bot"
+        title={tip('Find a bot', 'find-bot')} aria-controls="bots-list" onChange={setQuery} />}
       <Button id="new-bot" variant="primary" icon="plus" iconSize={17} aria-label="New bot" title={tip('New bot', 'new-chat')}
         onClick={() => { clear(); onNewBot(); }}>{!rail && 'New bot'}</Button>
     </div>
-    <div className="sidebar-scroll">
+    <div ref={scroll} className="sidebar-scroll">
       <nav className="bots-group" aria-label="Bots" onClick={clear}>
+        {query && <span className="sr-only" role="status">{entries.length === 1 ? 'One matching bot' : `${entries.length} matching bots`}</span>}
         <ul id="bots-list" className="side-list vstack">{entries.map(bot => {
           const chat = bot.id === MAIN_BOT ? primary : botChatOf(list, bot.id);
           const selected = page === 'chat' && chat?.id === selectedChatId && Boolean(chat);

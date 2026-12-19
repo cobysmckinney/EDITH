@@ -656,8 +656,15 @@ try {
     await fill('#input', 'Keep this draft with this bot');
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
     await until(`document.querySelector('${row} .chat-sub')?.textContent.includes('Draft') && document.getElementById('input')?.value !== 'Keep this draft with this bot'`);
+    const searchBots = () => key({ key: 'K', ctrlKey: true, shiftKey: true });
+    await searchBots();
+    await until("document.activeElement?.id === 'sidebar-search'");
     await fill('#sidebar-search', 'smoke form');
     await until("document.querySelectorAll('#bots-list li').length === 1");
+    await key({ key: 'ArrowDown' }, 'document.activeElement');
+    await until(`document.activeElement === document.querySelector('${row} .chat-open')`);
+    await key({ key: 'ArrowUp' }, 'document.activeElement');
+    await until("document.activeElement?.id === 'sidebar-search'");
     await key({ key: 'Enter' }, "document.getElementById('sidebar-search')");
     await until("document.getElementById('input')?.value === 'Keep this draft with this bot' && !document.getElementById('sidebar-search').value");
     await clickBot('.bot-identity');
@@ -777,6 +784,16 @@ try {
     await clickBot('.sidebar-top [aria-label="Compact bot list"]');
     await until("!!document.querySelector('.sidebar.compact') && document.querySelector('#sidebar').scrollWidth <= document.querySelector('#sidebar').clientWidth");
     await shot('bot-rail');
+    await fill('#input', 'Retain this draft');
+    await js("const field = document.getElementById('input'); field.focus(); field.setSelectionRange(2, 6)");
+    await searchBots();
+    await until("document.activeElement?.id === 'sidebar-search' && document.querySelector('.workspace').inert");
+    await fill('#sidebar-search', '@orion');
+    await until("document.querySelector('#bots-list .bot-item')?.dataset.botId === 'main'");
+    await key({ key: 'Escape' }, 'document.activeElement');
+    await until("!!document.querySelector('.sidebar.compact') && !document.querySelector('.workspace').inert && document.activeElement.id === 'input'");
+    assert.deepEqual(await js("[document.activeElement.value, document.activeElement.selectionStart, document.activeElement.selectionEnd]"), ['Retain this draft', 2, 6]);
+    await fill('#input', '');
     await clickBot('.sidebar-top [aria-label="Expand bot list"]');
   }
 

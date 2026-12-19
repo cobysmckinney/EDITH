@@ -220,7 +220,13 @@ async function checkNewChat() {
   await zoomTo(2);
   try {
     await until("!!document.querySelector('.show-sidebar')", 'the compact sidebar gives way to the chat');
-    await js("document.querySelector('.show-sidebar').focus()");
+    await js("document.querySelector('.show-sidebar').focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, cancelable: true }))");
+    await until("document.activeElement.id === 'sidebar-search' && document.querySelector('.workspace').inert", 'the search shortcut opens the overlay');
+    await check('Find a bot at 200%', { keys: false });
+    await press('ArrowDown', 40);
+    await until("document.activeElement.matches('[data-bot-id=main] .chat-open')", 'Down moves to the first match');
+    await press('Escape', 27);
+    await until("document.activeElement.matches('.show-sidebar') && !document.querySelector('.workspace').inert", 'the search shortcut returns focus');
     await press(' ', 32);
     const sidebarFocus = "document.activeElement.matches('.sidebar-top button')";
     await until(`${sidebarFocus} && document.querySelector('.workspace').inert`, 'the overlay has focus');

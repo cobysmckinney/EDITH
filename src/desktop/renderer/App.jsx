@@ -284,6 +284,7 @@ export function App() {
       case 'stop': { const shown = storeRef.current.chats[storeRef.current.selectedChatId]; if (shown?.busy) handlers.chatActions.stop(shown.id); break; }
       case 'toggle-sidebar': layout.toggleSidebar(); break;
       case 'toggle-browser': layout.toggleBrowser(); break;
+      case 'find-bot': layout.findBot(); break;
       case 'history': requests.searchHistory(); break;
       case 'settings': navigate('settings'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
@@ -355,7 +356,7 @@ export function App() {
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
     <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
-      collapsed={collapsed} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
+      collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
       onSearch={requests.searchHistory} onNavigate={navigate} onOpenBot={handlers.openBot} onRunBot={handlers.runBot}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={sidebarUpdate} />
     </ErrorBoundary>

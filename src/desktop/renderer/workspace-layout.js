@@ -69,6 +69,21 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const narrow = windowWidth <= NARROW_WIDTH;
   const [desktopCollapsed, setDesktopCollapsed] = useStoredFlag(SIDEBAR_KEY, false);
   const [overlayClosed, setOverlayClosed] = useState(true);
+  // When the search field is hidden, borrow the narrow layout's overlay.
+  // Leave the saved sidebar width, open panels and message draft alone.
+  const [finding, setFinding] = useState(false);
+  const beforeFind = useRef(null);
+  const finishFind = () => { beforeFind.current = null; setFinding(false); };
+  useLayoutEffect(() => {
+    if (finding) return;
+    beforeFind.current?.focus({ preventScroll: true });
+    beforeFind.current = null;
+  }, [finding]);
+  const findBot = useCallback(() => {
+    const input = document.getElementById('sidebar-search');
+    if (input?.offsetWidth) { input.focus(); input.select(); }
+    else { beforeFind.current = document.activeElement; setFinding(true); }
+  }, []);
   const collapsed = narrow ? overlayClosed : desktopCollapsed;
   const [compact, setCompact] = useStoredFlag('orion.compactBots', false);
   const sidebar = useLatest({ collapsed, compact });
@@ -78,7 +93,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // An IPC reply from an earlier choice must not reopen a bot over a
   // different bot, History or an editor, even on the same page.
   const [visits] = useState(latestOnly);
-  const setPlace = next => { visits.start(); showPlace(next); };
+  const setPlace = next => { visits.start(); finishFind(); showPlace(next); };
   const placeRef = useLatest(place);
   const featurePacksRef = useLatest(featurePacks);
   const lastMain = useRef(null);
@@ -114,16 +129,17 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // The sidebar hidden to make room for the panel (sidebarForPanel); the
   // user showing or hiding it themselves ends that.
   const [hiddenForPanel, setHiddenForPanel] = useStoredFlag(SIDEBAR_FOR_PANEL_KEY, false);
-  const setSidebar = useCallback(value => {
+  const setSidebar = useStableCallback(value => {
+    if (finding) { setFinding(false); return; }
     // A click can follow a resize before the window's resize event fires.
     if (window.innerWidth <= NARROW_WIDTH) return setOverlayClosed(value);
     setHiddenForPanel(false);
     setDesktopCollapsed(value);
-  }, []);
+  });
   const toggleSidebar = useCallback(() => setSidebar(value => !value), []);
   const showSidebar = useCallback(() => setSidebar(false), []);
   const hideSidebar = useCallback(() => setSidebar(true), []);
-  const closeSidebarIfNarrow = useCallback(() => setOverlayClosed(true), []);
+  const closeSidebarIfNarrow = useCallback(() => { finishFind(); setOverlayClosed(true); }, []);
   // A chat picked in the sidebar or a list.
   const select = useCallback(chatId => {
     showChat(chatId);
@@ -246,7 +262,8 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const openLink = useStableCallback(url => { api.browser.open(url, storeRef.current.selectedChatId).then(showBrowser, report); });
 
   return {
-    page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
+    page, place, collapsed: collapsed && !finding, compact, setCompact, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
+    sidebarOverlay: finding || (narrow && !collapsed), findBot, finding,
     beginVisit: visits.start, showChat, select, openPage, back, closeFront, main, currentMain: () => lastMain.current?.id,
     followBrowser, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,

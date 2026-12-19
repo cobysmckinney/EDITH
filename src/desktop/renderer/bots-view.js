@@ -6,7 +6,7 @@ import { diffCounts } from './learning-view.js';
 import { NETWORK_WAIT_LABEL, isHealthJob, healthOptionsText } from './schedule-view.js';
 import { formatDate, formatTime } from './date-format.js';
 import { chatStatusView, chatTitle } from './chat-store.js';
-import { ORION_BOT } from '../../bot-mentions.js';
+import { ORION_BOT, botRosterHandles } from '../../bot-mentions.js';
 import { MAIN_BOT, botExpression } from './bot-appearance.js';
 import { BOT_STARTERS, DEFAULT_MISSION } from './bot-editor.js';
 
@@ -197,6 +197,23 @@ export function botForShortcut(bots, selected = MAIN_BOT, action, index) {
   if (action === 'chat-number') return ids[index] ?? null;
   const step = action === 'previous-chat' ? -1 : 1;
   return ids[(Math.max(0, ids.indexOf(selected)) + step + ids.length) % ids.length];
+}
+
+// Enter opens the first match. Prefer the bot a person named over
+// another bot whose instructions happen to mention that name.
+export function findBots(main, bots, query) {
+  const profiles = [main, ...(bots ?? [])];
+  const text = query.trim().normalize('NFKC').toLowerCase();
+  if (!text) return profiles;
+  const handles = botRosterHandles(bots);
+  const matches = profiles.map((bot, i) => {
+    const name = bot.name.normalize('NFKC').toLowerCase();
+    const handle = '@' + handles[i].handle.toLowerCase();
+    const rank = name === text || handle === text ? 0 : name.startsWith(text) || handle.startsWith(text) ? 1 : name.includes(text) ? 2 : 3;
+    return { bot, name, handle, rank };
+  });
+  return filterByWords(matches, text, row => [row.name, row.handle, row.bot.mission])
+    .sort((a, b) => a.rank - b.rank).map(row => row.bot);
 }
 
 // Browser handoffs and live approval prompts take priority over run times.

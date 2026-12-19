@@ -136,7 +136,7 @@ test("each key press maps to its own shortcut", () => {
   const cases = [
     [ctrl("n"), "new-chat"], [ctrl("N", { shiftKey: true }), null], [ctrl("Tab"), "next-chat"], [ctrl("Tab", { shiftKey: true }), "previous-chat"],
     [ctrl("j"), "focus-composer"], [ctrl("."), "stop"], [ctrl("b"), "toggle-sidebar"], [ctrl("B", { shiftKey: true }), "toggle-browser"],
-    [ctrl("k"), "history"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
+    [ctrl("k"), "history"], [ctrl("K", { shiftKey: true }), "find-bot"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
     [ctrl("-"), "zoom-out"], [ctrl("0"), "zoom-reset"], [ctrl("l"), null], [ctrl("w"), "close-tab"], [ctrl("W", { shiftKey: true }), null], [ctrl("r"), null], [ctrl("c"), null], [ctrl("v"), null],
   ];
   for (const [event, id] of cases) assert.equal(shortcutFor(event)?.id ?? null, id, JSON.stringify(event));
