@@ -8,15 +8,15 @@ Microsoft 365 is the one built-in service integration. Orion has no MCP client: 
 
 Settings, Accounts (desktop) has the Microsoft 365 connection: choose the cloud and Sign in, or "Sign in with a code instead"; More options holds the tenant (guest accounts) and "Only permissions already approved". While signed in it shows the account, what it may use, when the sign-in was last renewed, Check now and Sign out. It is the same sign-in the chats use.
 
-`graph_sign_in` opens Microsoft's sign-in page in your own browser and waits (up to 10 minutes) for the redirect to a listener on 127.0.0.1 (authorization code with PKCE; no client secret). Passwords, smart cards (CAC/PIV), MFA, Windows Security prompts and device-based conditional access happen in the browser, never in chat and never inside `run_shell`. Method `device_code` shows a code to enter at Microsoft's device sign-in page instead, for computers where no browser can open. An unattended run cannot sign in.
+`graph_sign_in` opens Microsoft's sign-in page in your own browser and waits (up to 10 minutes) for the redirect to a listener on 127.0.0.1 (authorization code with PKCE; no client secret). Passwords, smart cards, MFA, Windows Security prompts and device-based conditional access happen in the browser, never in chat and never inside `run_shell`. Method `device_code` shows a code to enter at Microsoft's device sign-in page instead, for computers where no browser can open. An unattended run cannot sign in.
 
-`cloud` selects where you sign in and where Graph is called:
+Choose the cloud your organization uses in **Settings → Accounts**. For a tool request, the corresponding `cloud` values are shown below. Previous settings and saved accounts continue to use the same Microsoft service.
 
-| Cloud | Sign-in | Graph |
-| --- | --- | --- |
-| Global | login.microsoftonline.com | graph.microsoft.com |
-| USGov | login.microsoftonline.us | graph.microsoft.us |
-| USGovDoD | login.microsoftonline.us | dod-graph.microsoft.us |
+| Account | Cloud |
+| --- | --- |
+| Microsoft 365 (commercial) | `Global` |
+| US Government (GCC High) | `USGov` |
+| US Government (dedicated) | `USGovDedicated` |
 
 A government account cannot sign in to Global. A `next_link` or any other full address is only followed on the signed-in cloud's Graph host, and the access token is only ever sent there.
 
@@ -32,9 +32,13 @@ Tokens stay in Orion's main process. They never appear in tool results, the mode
 
 ## What needs your approval
 
-Reads (GET, search, free/busy lookups) run like any read. Routine changes to your own data follow the chat's approval mode (asked in ask mode, not in auto): creating and editing drafts, including createReply, createReplyAll and createForward; moving, flagging and categorizing mail; mail folders; contacts; To Do tasks in your own lists that are not shared; OneDrive files; appointments without attendees. In each of these areas only the addresses Orion knows are routine: the collection, an item, its attachments, extensions, child folders or file content, and the actions that draft, move, copy, upload, check a file in or out, or snooze a reminder. Any other action or address there (one Microsoft adds later, the Excel workbook API, a misspelt action) asks every time.
+Orion reads calendars, searches messages and looks up availability directly. It can make routine changes to your own data under your approval rules. These include creating or editing a draft, organizing mail, updating contacts, changing your own private To Do lists and OneDrive files, and making appointments without attendees. Orion asks about operations it does not recognize, including unfamiliar addresses and actions.
 
-Everything that reaches other people or cannot be undone asks every time, in every mode, with no "Always allow": send, reply, forward, meeting invitations, changes and responses, DELETE, sharing links and permissions, inbox rules, mailbox settings, writes to a To Do list that is shared or that someone else owns (Orion asks Graph about the list first, and asks you when it cannot tell), and any write outside `/me` or that Orion does not recognise. A `$batch` is judged request by request and takes the strictest verdict; its body may carry only `requests`, and each request only `id`, `method`, `url`, `headers`, `body`, `dependsOn` and `atomicityGroup`, spelled exactly so, or it is not sent. The prompt shows the recipients, subject and text; for "send this draft" or "delete this" the item is looked up so you approve the real message, not an id. Only a deny rule changes this. Plan mode allows reads only. Unattended runs (bots, scheduled tasks) can read, make routine changes such as drafts when changes run without asking (`CONFIRM_TOOLS` off), and are refused anything that always asks.
+Orion asks each time before it sends, replies, forwards, invites someone to a meeting, deletes an item, shares a link, changes permissions or edits inbox rules and mailbox settings. Changes to shared lists and writes outside `/me` also need approval. If Orion cannot tell who owns a list, it asks. A deny rule can block any of these actions.
+
+A `$batch` request follows the strictest decision for any item in it. Only `requests` is accepted at the top level. Each request can include only `id`, `method`, `url`, `headers`, `body`, `dependsOn` and `atomicityGroup`. Orion shows recipients, subject and text for review. For actions on a saved item, it looks up the actual message first.
+
+Scheduled tasks can read and make routine changes such as creating drafts unless their saved rules are stricter. Anything that needs a person’s approval is refused when no one is there.
 
 The approval names the signed-in account. When you share a file by ID, Orion tries to show its name and location. Before sending a saved draft, Orion checks the draft again, including the recipients. If the sign-in or an item shown during review has changed, or a private task list now needs approval, Orion stops the request. Review the current account and item before trying again. These checks run just before submission. They cannot lock an item against a simultaneous edit in another app.
 

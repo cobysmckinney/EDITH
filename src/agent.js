@@ -2,7 +2,7 @@
 // src/agent/ around one shared context object (src/agent/agent-state.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
 //   host-posts.js       messages the host places in an idle conversation
-//   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
+//   settings.js         extensions, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
 //   context-budget.js   the request budget from the model's context window
@@ -11,7 +11,7 @@
 //   root-frame.js       the conversation's own (root) frame and its policy
 //   subagents.js        delegate_task: child frames of the same engine
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
-//   modes.js            approval modes (ask, auto, plan) and propose_plan
+//   modes.js            approval policy and chat metadata
 //   ask-user.js         ask_user: a question to the user within the task
 //   mark-done.js        mark_done: the model's sign that the chat's work is finished
 //   continuation.js     a plain message continues an unfinished task
@@ -140,9 +140,7 @@ export function createAgent(ui, dependencies = {}) {
     settleBackground: (timeoutMs) => ctx.settleBackground(timeoutMs),
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },
-    // ask | auto | plan for this chat; setApprovalMode returns "" or an error.
     get approvalMode() { return ctx.currentMode(); },
-    setApprovalMode: (mode) => ctx.setApprovalMode(mode),
     useProvider: ctx.useProvider,
     // This chat's own provider and model (desktop), and the current choice.
     useChatModel: ctx.useChatModel,

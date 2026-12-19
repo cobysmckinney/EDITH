@@ -60,7 +60,7 @@ export function createStore() {
     draftRevision: 0,     // unsent input can arrive after switching bots
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
-    sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
+    setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
     doneByOrion: null,  // { chatId, title, serial }: Orion marked that chat Done (offer Undo)
@@ -151,7 +151,8 @@ function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
     text: boundedText(source.text, 300) || 'Orion learned something from this task.',
-    learned: { kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
+    learned: { ...(Object.hasOwn(source, 'botId') ? { botId: source.botId } : {}),
+      kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: boundedText(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
       // memory the learning loop created (not one it rewrote) can be undone.
@@ -469,7 +470,6 @@ export function receiveEvent(store, event, now = Date.now()) {
   }
   switch (event.type) {
     case 'chats:status': return applyStatus(store, event);
-    case 'sessions': return Array.isArray(event.sessions) ? { ...store, sessions: event.sessions } : store;
     case 'setup-required': return { ...store, setupRequired: true };
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
@@ -658,7 +658,7 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-// showUsage: its tokens and cost too (Settings, Bots and tasks; off for new installs).
+// showUsage: its tokens and cost too (Settings, Behavior; off for new installs).
 export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.

@@ -68,6 +68,21 @@ async function started(listPath, options) {
   return { manager, events, first };
 }
 
+test("a restart can distinguish a clean exit from failed or timed-out chat shutdown", async () => {
+  const { manager, first } = await started(setup().listPath);
+  const agent = manager.get(first).agent;
+  const original = agent.quit;
+  try {
+    agent.quit = async () => { throw new Error("chat failed to quit"); };
+    assert.equal(await manager.quitAll(), undefined);
+    agent.quit = () => new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(await manager.quitAll({ timeoutMs: 1 }), undefined);
+  } finally {
+    agent.quit = original;
+  }
+  assert.equal(await manager.quitAll({ timeoutMs: 2_000 }), true);
+});
+
 test("closing the window before the renderer is ready leaves the saved chat list as it was (#102)", async () => {
   for (const leave of ["quitAll", "drain"]) {
     const { listPath } = setup();
@@ -93,7 +108,7 @@ test("closing the window before the renderer is ready leaves the saved chat list
   }
 });
 
-// --- Recovery turned off (#104) ---------------------------------------------
+// --- Legacy recovery settings (#104) ---------------------------------------------
 
 const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")) : []);
 const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
@@ -115,7 +130,7 @@ function abortable(promise, signal) {
 }
 const userSaid = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
 
-test("with recovery off, quitting saves every conversation and the next start reopens them (#104)", async () => {
+test("despite a legacy recovery opt-out, quitting saves every conversation and the next start reopens them (#104)", async () => {
   config("RECOVERY_ENABLED=0\n");
   const { listPath } = setup();
   const old = await started(listPath);
@@ -124,7 +139,7 @@ test("with recovery off, quitting saves every conversation and the next start re
   await old.manager.whenStarted(second);
   await old.manager.submit(second, "remember beta").done;
   old.manager.settle(old.first);
-  assert.equal(sessionFiles().some((name) => name.startsWith("recovery-")), false, "recovery is off: no checkpoint is written");
+  assert.equal(sessionFiles().some((name) => name.startsWith("recovery-")), true, "progress is saved before quitting");
   await old.manager.quitAll({ timeoutMs: 2000 });
   for (const chat of readList(listPath).chats) assert.ok(existsSync(join(SESSION_DIR, `${chat.sessionId}.json`)), `the list names a saved session for ${chat.title}`);
 
@@ -135,9 +150,9 @@ test("with recovery off, quitting saves every conversation and the next start re
   assert.match(conversationText(next.manager, second), /remember beta/);
   assert.equal(next.manager.list().chats.find((chat) => chat.id === old.first).settled, true);
   // Nothing changed in this window: quitting does not save the same conversations again.
-  const saves = sessionFiles().length;
+  const saves = [old.first, second].map(id => next.manager.get(id).agent.recoveryId + ".json");
   await next.manager.quitAll({ timeoutMs: 2000 });
-  assert.equal(sessionFiles().length, saves, "an unchanged conversation is not saved twice");
+  assert.deepEqual(sessionFiles().sort(), saves.sort(), "one current checkpoint per conversation");
 
   // A conversation that went on is saved again, and the list follows it.
   const third = await started(listPath);
@@ -151,7 +166,7 @@ test("with recovery off, quitting saves every conversation and the next start re
   await last.manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("with recovery off, a chat that finished in the background opens with its conversation (#104)", async () => {
+test("a chat that finished in the background opens with its conversation despite a legacy recovery opt-out (#104)", async () => {
   config("RECOVERY_ENABLED=0\n");
   const { listPath, directory } = setup();
   const live = new Set([2001, 2002]);
@@ -362,7 +377,7 @@ test("a bot's chat restored at launch is given its owed run reports when it is o
   await next.manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("a chat's name and Keep are saved with its conversation at once and survive a restart, recovery on or off (#209, #210)", async () => {
+test("a chat's name and Keep are saved with its conversation at once and survive a restart, regardless of legacy recovery settings (#209, #210)", async () => {
   const { loadSession, listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
   for (const recovery of ["1", "0"]) {
     config(`RECOVERY_ENABLED=${recovery}\n`);

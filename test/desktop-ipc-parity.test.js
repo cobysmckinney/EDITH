@@ -137,7 +137,11 @@ test("main checks every call with the same table before its handler runs", () =>
   assert.throws(check("chats:settle", "chat-x"), /^Error: Invalid chat\.$/);
   assert.throws(check("browser:navigate", "t1", 5), /Invalid address\./);
   assert.throws(check("artifacts:show", "chat-x", "x1"), /Invalid artifact\./);
-  assert.throws(check("learning-suggestion", "s1", "reject", "edited"), /Invalid suggestion\./);
+  assert.throws(check("learning-suggestion", null, "s1", "reject", "edited"), /Invalid suggestion\./);
+  for (const channel of ["memories", "skills", "learning", "memory-save", "memory-delete", "memory-undo", "learning-edit", "learning-source"]) {
+    assert.throws(check(channel), /Invalid bot\./);
+    assert.throws(check(channel, "../other"), /Invalid bot\./);
+  }
 });
 
 test("browser calls reject malformed arguments in main even if the caller skipped the preload", () => {
@@ -156,6 +160,12 @@ test("browser calls reject malformed arguments in main even if the caller skippe
   ]) assert.throws(() => check(name, ...args), /Invalid/, name);
 });
 
+test("the desktop bridge exposes no script library or recorded change methods", () => {
+  for (const channel of ["script", "scripts", "script-import", "script-export", "script-delete", "script-restore", "script-import-choose", "change", "changes", "change-folder"]) {
+    assert.throws(() => methodForChannel(channel), /No IPC declaration/, channel);
+  }
+});
+
 test("checks fill defaults, send copies and leave out an optional argument not given", () => {
   const check = (channel, ...args) => contract.checkArguments(methodForChannel(channel), args);
   assert.deepEqual(check("chats:settle", "chat-0123456789ab"), ["chat-0123456789ab", true]);
@@ -163,12 +173,11 @@ test("checks fill defaults, send copies and leave out an optional argument not g
   assert.deepEqual(first, ["chat-0123456789ab", "hi", []]);
   assert.notEqual(first[2], second[2], "each call gets its own default");
   assert.deepEqual(check("browser:bounds", { x: 1, y: 2, width: 3, height: 4, extra: 5 }), [{ x: 1, y: 2, width: 3, height: 4 }]);
-  assert.deepEqual(check("overview", "x".repeat(41)), [null]);
+  assert.deepEqual(check("overview"), []);
   assert.deepEqual(check("use-model", "openai", "gpt"), ["openai", "gpt"]);
   assert.deepEqual(check("use-model", "openai", "gpt", "chat-0123456789ab"), ["openai", "gpt", "chat-0123456789ab"]);
-  assert.deepEqual(check("script-import", "0".repeat(32), { name: "a", description: "", overwrite: 1, path: "C:/x" }),
-    ["0".repeat(32), { name: "a", description: "", overwrite: false }]);
-  assert.deepEqual(check("learning-suggestion", "s1", "approve", "edited"), ["s1", "approve", "edited"]);
+  assert.deepEqual(check("learning-suggestion", "ab112233", "s1", "approve", "edited"), ["ab112233", "s1", "approve", "edited"]);
+  assert.deepEqual(check("memories", null), [null]);
 });
 
 test("every window.orion method is described in PROTOCOL.md", () => {
@@ -176,6 +185,13 @@ test("every window.orion method is described in PROTOCOL.md", () => {
   const undocumented = [...methods].filter((path) => !protocol.includes(`${path.split(".").at(-1)}(`));
   assert.deepEqual(undocumented, []);
   for (const entry of IPC_METHODS) assert.ok(protocol.includes(`| \`${entry.path.replace(/[^.]+$/, "")}${signature(entry)}\` |`), `${entry.path} is in Every method`);
+});
+
+test("the Accounts table distinguishes GitHub and Microsoft sign-in", () => {
+  const accounts = protocol.split("<!-- BEGIN GENERATED ipc connections:")[1].split("<!-- END GENERATED ipc -->")[0];
+  for (const name of ["status()", "github.status()", "signIn(options)", "github.signIn()", "github.signOut(host, login)"]) {
+    assert.ok(accounts.includes("| `" + name + "` |"), name);
+  }
 });
 
 // #684: a caller written from the document must not be refused by the preload.

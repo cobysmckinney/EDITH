@@ -10,11 +10,10 @@ import { fileURLToPath } from "node:url";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 
 agentFixture("settings-registry");
-delete process.env.EDITH_KEEP_AWAKE;
 
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const registry = await import("../src/settings-registry.js");
-const { readTunables, readSavedConfig, guidanceSharingEnabled, freshConfigWarnings } = await import("../src/config.js");
+const { readTunables, readSavedConfig, freshConfigWarnings } = await import("../src/config.js");
 const { readLearningConfig } = await import("../src/learning/state.js");
 const { normalizeMaxWorking } = await import("../src/desktop/chats.js");
 const { desktopSettingsChanges, changesNeedIdleChats, desktopSettingsSnapshot, orderedSettingsWriter } = await import("../src/desktop/settings.js");
@@ -59,47 +58,44 @@ test("every config key Orion reads or writes is in the registry, and every regis
   for (const entry of registry.SETTINGS) assert.ok(used.has(entry.key), `${entry.key} is defined but nothing reads it`);
 });
 
-test("defaults are those Orion always had", () => {
+test("the defaults include eight concurrent tasks", () => {
   const { tunables, warnings } = readTunables({});
   assert.deepEqual(warnings, []);
-  assert.deepEqual({ ...tunables, confirmToolsSkip: [...tunables.confirmToolsSkip] }, {
+  assert.deepEqual(tunables, {
     maxContextChars: 400_000, keepRecentMessages: 8, oldResultChars: 3_000, requestRetries: 3, requestTimeoutMs: 300_000,
-    requestDeadlineMs: 1_800_000, temperature: null, topP: null, maxTokens: null, reasoningEffort: null, confirmTools: false,
-    confirmToolsSkip: [], recoveryEnabled: true, promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
-    prices: { input: null, cachedInput: null, output: null }, schedulerEnabled: true, keepAwake: true, notifyChats: true,
+    requestDeadlineMs: 1_800_000, temperature: null, topP: null, maxTokens: null, reasoningEffort: null,
+    promptCaching: false, streamUsage: false, contextTokens: null, compaction: "model",
+    prices: { input: null, cachedInput: null, output: null }, schedulerEnabled: true, notifyChats: true,
     maxContextCharsExplicit: false, streamUsageAuto: true,
   });
   assert.deepEqual(readLearningConfig({}), { mode: "auto", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
-  assert.equal(normalizeMaxWorking(undefined), 4);
+  assert.equal(normalizeMaxWorking(undefined), 8);
   assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", ""), 200);
-  assert.equal(guidanceSharingEnabled({}), true);
   assert.equal(registry.readSetting("ON_CLOSE", {}), "ask");
   assert.equal(registry.readSetting("SEARCH_PROVIDER", {}), "duckduckgo");
   assert.equal(registry.readSetting("ADMIN_IDLE_MINUTES", {}), 15);
 });
 
 test("a misspelt key gets one warning naming the likely intended key; an unrelated one says it is ignored", () => {
-  const { warnings } = readTunables({ MAX_TOOL_ROUND: "500", KEEPAWAKE: "0", SOMETHING_ELSE_ENTIRELY: "1" });
+  const { warnings } = readTunables({ MAX_TOOL_ROUND: "500", NOTIFYCHATS: "0", SOMETHING_ELSE_ENTIRELY: "1" });
   assert.deepEqual(warnings, [
     "MAX_TOOL_ROUND in ~/.edith/config is not an Orion setting; did you mean MAX_TOOL_ROUNDS? It is ignored.",
-    "KEEPAWAKE in ~/.edith/config is not an Orion setting; did you mean KEEP_AWAKE? It is ignored.",
+    "NOTIFYCHATS in ~/.edith/config is not an Orion setting; did you mean NOTIFY_CHATS? It is ignored.",
     "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not an Orion setting; it is ignored.",
   ]);
   assert.equal(registry.nearestSettingKey("model"), "MODEL");
   assert.equal(registry.nearestSettingKey("X".repeat(20_000)), null);
-  // The old name of AGENTS_ENABLED is still a known key.
-  assert.deepEqual(readTunables({ NOTES_ENABLED: "0" }).warnings, []);
-  assert.equal(guidanceSharingEnabled({ NOTES_ENABLED: "0" }), false);
+  // Retired settings stay in older files but cannot be re-enabled.
+  assert.deepEqual(readTunables({ AGENTS_ENABLED: "1", NOTES_ENABLED: "1", CONFIRM_TOOLS: "1", CONFIRM_TOOLS_SKIP: "run_shell" }).warnings, []);
 });
 
 test("a bad value of any setting is reported and the default used, never thrown", () => {
-  const bad = { MAX_TOOL_ROUNDS: "lots", AGENTS_ENABLED: "maybe", LEARNING_DAILY_LIMIT: "x", LEARNING_SCHEDULED: "perhaps", LEARNING: "always",
-    MAX_WORKING_CHATS: "0", ADMIN_IDLE_MINUTES: "-3", ON_CLOSE: "later", SEARCH_PROVIDER: "google", KEEP_AWAKE: "yes", CONTEXT_TOKENS: "12" };
+  const bad = { MAX_TOOL_ROUNDS: "lots", LEARNING_DAILY_LIMIT: "x", LEARNING_SCHEDULED: "perhaps", LEARNING: "always",
+    MAX_WORKING_CHATS: "0", ADMIN_IDLE_MINUTES: "-3", ON_CLOSE: "later", SEARCH_PROVIDER: "google", NOTIFY_CHATS: "yes", CONTEXT_TOKENS: "12" };
   const { warnings } = readTunables(bad);
   for (const key of Object.keys(bad)) assert.ok(warnings.some((warning) => warning.startsWith(`${key} `)), key);
-  assert.equal(guidanceSharingEnabled(bad), true);
   assert.deepEqual(readLearningConfig(bad), { mode: "auto", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
-  assert.equal(normalizeMaxWorking("0"), 4);
+  assert.equal(normalizeMaxWorking("0"), 8);
   assert.equal(registry.readSetting("ADMIN_IDLE_MINUTES", bad), 15);
   const roundWarnings = [];
   assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", "lots", { warnings: roundWarnings }), 200);
@@ -117,10 +113,10 @@ test("a bad value of any setting is reported and the default used, never thrown"
 
 test("a problem is reported when it appears, not again on every read; fixed and broken again, it is reported again", () => {
   const shown = {};
-  const first = readTunables({ KEEP_AWAKE: "x", MAX_TOOL_ROUND: "5" }).warnings;
+  const first = readTunables({ NOTIFY_CHATS: "x", MAX_TOOL_ROUND: "5" }).warnings;
   assert.equal(freshConfigWarnings(shown, first).length, 2);
   assert.deepEqual(freshConfigWarnings(shown, first), []);
-  const more = readTunables({ KEEP_AWAKE: "x", MAX_TOOL_ROUND: "5", COMPACTION: "zip" }).warnings;
+  const more = readTunables({ NOTIFY_CHATS: "x", MAX_TOOL_ROUND: "5", COMPACTION: "zip" }).warnings;
   assert.deepEqual(freshConfigWarnings(shown, more).map((warning) => warning.split(" ")[0]), ["COMPACTION"]);
   assert.deepEqual(freshConfigWarnings(shown, []), []);
   assert.equal(freshConfigWarnings(shown, first).length, 2);
@@ -144,11 +140,11 @@ test("a chat shows a config problem once, across requests", async () => {
 });
 
 test("/config lists what is set and where it comes from, explains one setting and never shows a secret", () => {
-  const env = { EDITH_KEEP_AWAKE: "0" };
+  const env = { GRAPH_TENANT: "test.org" };
   const saved = { API_KEY: "super-secret", MAX_TOOL_ROUNDS: "500", MAX_TOOL_ROUND: "3", SEARCH_API_KEY: "search-secret" };
   const listing = configCommandText("", { config: saved, env });
   assert.match(listing, /MAX_TOOL_ROUNDS = 500 {2}\(config file\)/);
-  assert.match(listing, /KEEP_AWAKE = 0 {2}\(environment EDITH_KEEP_AWAKE\)/);
+  assert.match(listing, /GRAPH_TENANT = test.org {2}\(environment GRAPH_TENANT\)/);
   assert.match(listing, /did you mean MAX_TOOL_ROUNDS\?/);
   assert.doesNotMatch(listing, /REQUEST_RETRIES/, "defaults are not listed");
   const all = configCommandText("all", { config: saved, env });
@@ -158,7 +154,7 @@ test("/config lists what is set and where it comes from, explains one setting an
   }
   const explained = configCommandText("max_working_chats", { config: {}, env: {} });
   assert.match(explained, /^MAX_WORKING_CHATS: Concurrent tasks/);
-  assert.match(explained, /Value: 4 \(default\); default 4\./);
+  assert.match(explained, /Value: 8 \(default\); default 8\./);
   assert.match(explained, /whole number of at least 1 \(above 16 counts as 16\)/);
   assert.match(explained, /Also in Settings\./);
   assert.match(configCommandText("MAX_TOOL_ROUND", { config: {}, env: {} }), /not an Orion setting; did you mean MAX_TOOL_ROUNDS\?/);
@@ -170,8 +166,8 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(readSavedConfig().MAX_TOOL_ROUNDS, "500");
   assert.deepEqual(saves, ["MAX_TOOL_ROUNDS"]);
   assert.match(readFileSync(CONFIG_PATH, "utf8"), /^API_KEY=fixture-not-a-secret$/m, "the rest of the file is kept");
-  assert.match(configCommandText("keep_awake off"), /^KEEP_AWAKE saved: 0\./);
-  assert.equal(readSavedConfig().KEEP_AWAKE, "0");
+  assert.match(configCommandText("notify_chats off"), /^NOTIFY_CHATS saved: 0\./);
+  assert.equal(readSavedConfig().NOTIFY_CHATS, "0");
   assert.match(configCommandText("MAX_TOOL_ROUNDS 0"), /must be a whole number from 1 to 2000/);
   assert.match(configCommandText("COMPACTION zip"), /Choose how older messages are summarized/);
   assert.equal(readSavedConfig().MAX_TOOL_ROUNDS, "500", "a refused value is not saved");
@@ -179,8 +175,8 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(readTunables().warnings.length, 0);
   assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", readSavedConfig().MAX_TOOL_ROUNDS), 200);
   writeFileSync(CONFIG_PATH, `${baseConfig}NOTES_ENABLED=0\n`);
-  assert.match(configCommandText("AGENTS_ENABLED default"), /back to its default: 1/);
-  assert.equal(guidanceSharingEnabled(), true, "the older name is cleared with it");
+  assert.match(configCommandText("AGENTS_ENABLED 1"), /not an Orion setting/);
+  assert.equal(readSavedConfig().NOTES_ENABLED, "0", "legacy settings remain intact");
   assert.match(configCommandText("MODEL other"), /part of the model connection/);
   assert.match(configCommandText("SEARCH_API_KEY abc"), /secret/);
   assert.match(configCommandText("MAX_TOOL_ROUNDS 9", { busy: true }), /A task is running/);
@@ -223,21 +219,21 @@ test("desktop Settings checks its fields against the registry", () => {
   assert.deepEqual(desktopSettingsChanges({ priceInput: " 2.5 ", contextTokens: "", maxWorkingChats: 16 }), { PRICE_INPUT_PER_MTOK: "2.5", CONTEXT_TOKENS: "", MAX_WORKING_CHATS: "16" });
   // Window settings are the registry's window scope.
   const windowKeys = registry.SETTINGS.filter((entry) => entry.scope === "window").map((entry) => entry.key);
-  assert.deepEqual(windowKeys, ["MAX_WORKING_CHATS", "KEEP_AWAKE", "NOTIFY_CHATS", "ON_CLOSE"]);
+  assert.deepEqual(windowKeys, ["MAX_WORKING_CHATS", "NOTIFY_CHATS", "ON_CLOSE"]);
   assert.equal(changesNeedIdleChats(Object.fromEntries(windowKeys.map((key) => [key, "1"]))), false);
 });
 
 test("debug packs keep the same settings as before, from the registry", () => {
   const text = registry.SETTINGS.map((entry) => `${entry.key}=${entry.type === "enum" ? entry.values[0] : entry.type === "number" ? "0.5" : "1"}`).join("\n");
   const keys = Object.keys(safeConfig(text)).filter((key) => /^[A-Z]/.test(key)).sort();
-  assert.deepEqual(keys, ["AGENTS_ENABLED", "COMPACTION", "CONFIRM_TOOLS", "CONTEXT_TOKENS", "KEEP_AWAKE", "KEEP_RECENT_MESSAGES",
+  assert.deepEqual(keys, ["COMPACTION", "CONTEXT_TOKENS", "KEEP_RECENT_MESSAGES",
     "MAX_CONTEXT_CHARS", "MAX_TOKENS", "MAX_TOOL_ROUNDS", "MAX_WORKING_CHATS", "NOTIFY_CHATS", "OLD_RESULT_CHARS", "ON_CLOSE",
-    "PROMPT_CACHING", "REASONING_EFFORT", "RECOVERY_ENABLED", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
+    "PROMPT_CACHING", "REASONING_EFFORT", "REQUEST_RETRIES", "REQUEST_TIMEOUT_MS", "SCHEDULER_ENABLED",
     "SEARCH_PROVIDER", "SHELL_IDLE_MINUTES", "STREAM_USAGE", "TEMPERATURE", "TOOL_MODE", "TOP_P"]);
 });
 
 test("/help's tuning section comes from the registry", () => {
-  const section = HELP_TEXT.slice(HELP_TEXT.indexOf("CONFIG TUNING"), HELP_TEXT.indexOf("PROJECT GUIDANCE"));
+  const section = HELP_TEXT.slice(HELP_TEXT.indexOf("CONFIG TUNING"), HELP_TEXT.indexOf("API KEYS"));
   for (const entry of registry.SETTINGS.filter((setting) => setting.help)) assert.match(section, new RegExp(`^${entry.key}$`, "m"));
   assert.match(section, /above 2000 counts as 2000/);
   assert.match(section, /\/config lists every setting/);

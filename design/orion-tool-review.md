@@ -5,16 +5,16 @@
 A bot is the home for a role, instructions, a notebook, work in progress and optional tasks. The everyday action is sending a message. A capability earns a separate control when it helps someone do something useful, provides a safer route to an operation or explains an outcome. This review uses the implementations, test cases and workflows. It makes no assumptions about how often anyone uses them.
 
 - **Remove Remote Desktop.** Opening an external viewer gave the bot no way to work there. Remove the viewer, launcher, connection UI and tool. Keep handling for old policy files and approval records. Windows inventory and WinRM are separate, operational tools.
-- **Retire chat management from the sidebar.** Switch directly between bots. History, pinned work, recovery, report links and the terminal still need saved sessions. A fresh context belongs to the current bot. Use the same Manage and Tasks controls for Orion and specialists.
+- **Retire chat management from the sidebar.** Switch directly between bots. Right-click a bot to manage its settings, schedules, skills and memory. Ask that bot to recall earlier work. Recovery, report links and the terminal still need saved sessions.
 - **Use one place for schedules.** A one-time reminder and a repeating brief belong to a bot. Upcoming collects them. Keep the old mission schedule readable, editable and pausable on its own so upgrading never creates a duplicate job. Windows health checks can run on a schedule even when no model is available.
 - **Show one answer.** Explicit @mentions invite other bots to a request. The lead answers and the work summary expands to show the board. Keep delegation for single-purpose subagents. An invited bot has a profile and notebook of its own. The shared board has no persistent inbox or recursive invitations.
 - **Keep direct control over sites.** The browser identifies the bot and sign-in scope, shows waiting tabs and returns the user to a pending prompt. Keep the Library for finding a tab or bookmark, history and downloads. Sign-in and certificate decisions stay with the user. Separate working folders and site profiles share the operating system account. There is no virtual desktop or new password store.
 - **Keep reviewable files and reversible work.** The Files panel previews actual outputs. Preserve the separate offline reader, file change previews, history, restore, dry runs, approval checks and Stop. Leave raw tool details, event logs and diagnostic exports available on demand.
-- **Keep specialist controls out of the main navigation.** Skills, Memory and the Windows-only Scripts and Changes pages sit under Tools. Retain keyboard shortcuts, the command picker, first-run guidance and Help for discovery. Voice input is local and opt-in. Keep the terminal for diagnosis and recovery.
+- **Keep specialist controls out of the main navigation.** Keep PowerShell syntax checks available on Windows when a bot needs them. Leave previously saved scripts and change records on disk. Retain keyboard shortcuts, the command picker, first-run guidance and Help for discovery. Voice input is local and opt-in. Keep the terminal for diagnosis and recovery.
 
 ## Tool coverage
 
-The Windows catalog contains 92 definitions after removing Remote Desktop. The host, platform, task mode, available integrations and policy determine what can actually be used. The counts below exclude custom extensions and three tools added only during a specific kind of work. The sources of truth are [definitions](../src/tool-definitions.js), [feature registration](../src/features/index.js), [tool groups](../src/toolsets.js) and [availability checks](../src/agent/settings.js).
+Host, platform, available integrations and policy determine which built-in tools a bot can use. The sources of truth are [definitions](../src/tool-definitions.js), [feature registration](../src/features/index.js), [tool groups](../src/toolsets.js) and [availability checks](../src/agent/settings.js).
 
 ### Core
 
@@ -42,14 +42,13 @@ The Windows catalog contains 92 definitions after removing Remote Desktop. The h
 | Correct a procedure | `update_skill` | Review a change to an existing personal skill and keep its versions. |
 | Deliver a file | `write_document`, `create_artifact`, `show_artifact` | Separate writers handle Word and Excel, or HTML, PDF and slides. A preview can reopen a file without rewriting it. |
 | Process a CSV | `batch_begin`, `batch_interpret`, `batch_read`, `batch_report`, `batch_export` | Keep source identity, resumable decisions, verified counts and export separate from ad hoc spreadsheet edits. |
-| Windows scripts | `check_script`, `script_save`, `script_list`, `script_show`, `script_run`, `script_test`, `script_generate_tests`, `script_delete`, `script_export` | Parsing, writing starter Pester tests, executing tests and running a saved script are distinct operations. Preserve review, versioning and archives. |
+| PowerShell checks | `check_script` | On Windows, inspect syntax, compatibility and potential risks without executing the supplied code. |
 | Windows health | `health_check_run`, `health_baseline`, `health_check_define`, `health_check_list`, `health_schedule` | Repeatable local checks and baseline comparisons can run without prompting a model. |
 | Windows events | `event_log_list`, `event_log_query` | Discover available logs and retrieve a filtered, grouped result. |
-| Recorded changes | `change_plan`, `change_snapshot`, `change_preview`, `change_apply`, `change_verify`, `change_rollback`, `change_log` | Preserve a before state, preview, explicit approval, verification, rollback and audit trail. |
 | Windows elevation | `run_shell_elevated`, `admin_session` | Administrator approval and session closure stay deliberate. |
 | Managed hosts | `host_list`, `host_add`, `host_update`, `host_remove`, `host_test`, `host_credential_set`, `run_remote`, `host_facts`, `host_note` | Inventory, connectivity checks, user-entered credentials, approved remote commands, observed facts and saved notes support real administrative work. |
 
-The engine adds `propose_plan` in plan mode, `submit_report` for a child report and `ask_bot` for a follow-up on the current board. None needs a permanent toolbar button.
+The engine adds `submit_report` for a child report and `ask_bot` for a follow-up on the current board. Neither needs a permanent toolbar button.
 
 ## Maintenance
 

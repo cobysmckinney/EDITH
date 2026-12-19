@@ -18,15 +18,19 @@ Automatic recovery keeps one atomic checkpoint per running conversation, updated
 
 A resume keeps the logical conversation id but gets a new checkpoint file, so simultaneous resumes cannot overwrite each other. A checkpoint owned by another running (or unknown) Orion cannot be resumed or deleted. Ownership checks are conservative: PID reuse, permission failures or unknown owners keep old records.
 
-`RECOVERY_ENABLED=0` stops future automatic checkpoints; set it before sensitive work. A checkpoint failure is reported prominently, and while recovery is on, a change whose pre-dispatch checkpoint cannot be saved is refused; reads and chat continue.
+Orion always saves progress automatically. If a checkpoint fails, Orion reports the failure and blocks changes until it can save again. You can still chat and read data.
 
 ## How long conversations are kept
 
-Every conversation with a message is kept until you delete it, within one budget: 1,000 conversations and 1 GB of session files (Settings, Tools and folders shows both and what is in use). Past either limit, the oldest conversations that may go are removed, whole, until both hold again. Never removed to make room: a kept conversation (the pin in History or in a chat's header, or `/save`), the record an open desktop chat reopens from, the newest conversation of a bot's chat, and records a running or unknown owner holds. A save made before Keep existed counts as kept.
+Orion keeps up to 1,000 conversations and 1 GB of session files. Check your current totals in **Settings → Data and transfer → Storage**. At either limit Orion removes the oldest eligible conversations first, one whole conversation at a time.
 
-A scheduled or bot run is kept as its own scheduled session (pruned per job, not counted as a conversation) and leaves no recovery record. A record Orion wrote by itself (a closed checkpoint, or an automatic save made when a chat closes with recovery off) is removed once a newer record of the same conversation holds all of it; a save you made stays. Temporary files from writers that are gone are cleaned up too. Startup and release recheck ownership before removing anything.
+The latest conversation with each specialist is protected, as are messages needed to reopen a desktop chat and records held by a running or unknown process. To protect another conversation, choose **Pin** from the chat’s **⋯** menu where available, or use `/save` in the terminal. Saves made before pinning was available also stay.
 
-What History lists is stored in `~/.orion/index/session-list.json`, so a listing reads only the session files that changed; it holds titles and task state like the sessions themselves and loses an entry when its session goes. Each session file is limited to 8,000,000 bytes and 5,000 messages. Invalid, oversized or unpaired sessions are refused, not truncated; corrupt files are left out of the list, not deleted.
+To find earlier work, open the bot you worked with and ask it to recall the topic. Including a date, file name or phrase can help narrow the search.
+
+A scheduled or bot run is kept as its own scheduled session (pruned per job, not counted as a conversation) and leaves no recovery record. A record Orion wrote by itself (a closed checkpoint, or an automatic save from a previous release) is removed once a newer record of the same conversation holds all of it; a save you made stays. Temporary files from writers that are gone are cleaned up too. Startup and release recheck ownership before removing anything.
+
+Orion keeps a local index in `~/.orion/index/session-list.json` so listing saved conversations only requires reading files that changed. The index contains titles and task status. Removing a session removes its entry. Each session file is limited to 8,000,000 bytes and 5,000 messages. Orion refuses invalid, oversized or unpaired sessions and keeps unreadable files out of the list.
 
 ## Privacy of saved sessions
 

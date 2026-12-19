@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,6 +117,7 @@ const mutating = (calls) => calls.filter((args) => args[0] === "release" && ["cr
 test("a missing release is created as a draft from checked files, then published as a pre-release that is never latest", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
   t.after(() => removeTree(work));
+  writeFileSync(join(work, "notes.txt"), "keep");
   // The fake serves bytes whose size and hash are written into a pin.
   const bytes = Buffer.from("runtime archive");
   const pinned = { ...runtime, size: bytes.length, sha256: sha256(bytes) };
@@ -124,6 +125,8 @@ test("a missing release is created as a draft from checked files, then published
   const served = new Map([[release.assets[0].source, bytes]]);
   const { gh, calls, download } = fakeGitHub(new Map(), served);
   const results = await syncReleasesWith({ which: "runtime", work, gh, download, pins: { runtime: pinned } });
+  assert.deepEqual(readdirSync(work), ["notes.txt"]);
+  assert.equal(readFileSync(join(work, "notes.txt"), "utf8"), "keep");
   assert.deepEqual(results.map(({ created, published }) => ({ created, published })), [{ created: true, published: true }]);
   const create = calls.find((args) => args[1] === "create");
   assert.ok(create.includes("--draft") && create.includes("--prerelease") && create.includes("--latest=false"));
@@ -145,6 +148,7 @@ test("a downloaded file that does not match its pin stops the run before anythin
   const served = new Map([[runtimeRelease(pinned).assets[0].source, tampered]]);
   const { gh, calls, download } = fakeGitHub(new Map(), served);
   await assert.rejects(syncReleasesWith({ which: "runtime", work, gh, download, pins: { runtime: pinned } }), /does not match its pin .*; nothing was uploaded/);
+  assert.deepEqual(readdirSync(work), [], "a failed verification leaves no download");
   assert.deepEqual(mutating(calls), []);
 });
 

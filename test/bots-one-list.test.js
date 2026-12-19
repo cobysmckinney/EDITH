@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, botStatus, botChatAfterSave }
   from "../src/desktop/renderer/bots-view.js";
-import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL, newResultsText } from "../src/desktop/renderer/schedule-view.js";
+import { schedulerNotice, NETWORK_WAIT_LABEL, newResultsText } from "../src/desktop/renderer/schedule-view.js";
 
 const bot = (id, over = {}) => ({ id, name: `Bot ${id}`, mission: "Do it", schedule: null, enabled: true, nextRunAt: null, runs: 0, recentRuns: [], ...over });
 const task = (id, over = {}) => ({ id, name: `Task ${id}`, prompt: "Do it", schedule: "0 8 * * *", enabled: true, nextRunAt: null, runs: 0, newResults: 0, ...over });
@@ -85,7 +85,6 @@ test("scheduling status is scoped to tasks, including legacy bot schedules", () 
   assert.equal(schedulerNotice({ enabled: false }).text, "Scheduled tasks are paused. You can still message your bots.");
   assert.match(schedulerNotice({ blocked: true, reason: "locked" }).text, /^Scheduled tasks can't run right now: locked$/);
   assert.match(schedulerNotice({ enabled: true, running: false }, tray).text, /^Scheduled tasks run while Orion is open\./);
-  assert.match(backgroundOfferText({}), /^Run scheduled tasks when Orion is closed\?/);
 });
 
 test("Create bot and Save as a bot open the new bot's chat; every other save stays on the Bots page", () => {

@@ -5,7 +5,7 @@
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { MAIN_BOT } from './bot-appearance.js';
-import { idleChatId, reusableChat } from './workspace-view.js';
+import { reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
 const api = window.orion;
@@ -14,7 +14,7 @@ export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).
 export const useChatActions = () => useContext(ChatActionsContext);
 
-// How long "… is Done and in History" offers Undo.
+// How long the completed conversation notice offers Undo.
 const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
@@ -28,7 +28,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     const draft = drafts.current.get(chatId);
     return draft?.text || draft?.attachments?.length ? draft : storeRef.current.chats[chatId]?.restoreInput ?? draft;
   }, [store.draftRevision]);
-  const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId, query }: resuming it asks first
+  const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId }: resuming it asks first
   // Discard only after a confirmed close, including a removed specialist.
   useEffect(() => {
     for (const map of [drafts.current, scrolls.current]) {
@@ -42,7 +42,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     dispatch({ type: 'restore-unsent', chatId, text, attachments, nonce: Date.now() });
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(error => report(error, chatId)); }, []);
-  // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
+  // "<title>" is Done, with Undo (board M2): { chatId, title,
   // byOrion } or null. byOrion: Orion marked it Done (#748).
   const [doneNotice, setDoneNotice] = useState(null);
   useEffect(() => {
@@ -50,7 +50,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     const timer = setTimeout(() => setDoneNotice(null), DONE_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [doneNotice]);
-  // Done (settled true) moves the chat to History and Orion shows a new
+  // Done (settled true) saves the conversation and Orion shows a new
   // chat, which the main process picks; false brings it back. From the
   // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
@@ -77,49 +77,29 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const showDoneByOrion = useCallback(({ chatId, title }) => setDoneNotice({ chatId, title, byOrion: true }), []);
   // Delete in the chat's menu, once its dialog has been confirmed.
   const deleteChat = useCallback(chatId => {
-    return api.chats.delete(chatId).then(refreshSessions).catch(error => report(error, chatId));
+    return api.chats.delete(chatId).catch(error => report(error, chatId));
   }, []);
   // From the sidebar and from a bot's chat.
   const closeChat = useCallback(chatId => {
     api.chats.close(chatId).catch(error => report(error, chatId));
   }, []);
 
-  const refreshSessions = () => api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() }));
-  // query: the words a History search found it by; the chat opens at them.
-  const resume = useCallback(async (sessionId, here = false, query = '') => {
+  const resume = useCallback(async (sessionId, here = false) => {
     const stillHere = beginVisit();
     const current = reusableChat(storeRef.current, savedDraft(storeRef.current.selectedChatId));
     try {
       const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
       if (!stillHere()) return;
       setWorkspacePrompt(null);
-      pages.revealIn(chatId, query);
       showChat(chatId, false);
-      await refreshSessions();
     } catch (error) {
       // A session from another workspace asks before resuming here.
       if (!here && error.message.includes('different workspace')) {
-        if (stillHere()) setWorkspacePrompt({ sessionId, query });
+        if (stillHere()) setWorkspacePrompt({ sessionId });
       } else report(error);
     }
   }, []);
   const openSession = useCallback(id => resume(id), []);
-  const resumeFromHistory = useCallback((id, query, active) => {
-    if (!active) return resume(id, false, query);
-    pages.revealIn(active, query);
-    showChat(active);
-    closeSidebarIfNarrow();
-  }, []);
-  // Deleting runs as a command in an idle chat: the shown one if it is idle.
-  const deleteSession = useCallback(async sessionId => {
-    const chatId = idleChatId(storeRef.current);
-    if (!chatId) { report(new Error('Finish or stop the running tasks before removing this item from History.')); return; }
-    try { await api.chats.deleteSession(chatId, sessionId); await refreshSessions(); } catch (error) { report(error); }
-  }, []);
-  // History rows: a name, Keep, and words inside conversations.
-  const renameSession = useCallback((sessionId, title) => api.renameSession(sessionId, title).then(refreshSessions).catch(report), []);
-  const keepSession = useCallback((sessionId, kept) => api.keepSession(sessionId, kept).then(refreshSessions).catch(report), []);
-  const searchSessions = useCallback(query => api.searchSessions(query), []);
   const cancelWorkspacePrompt = useCallback(() => setWorkspacePrompt(null), []);
 
   // Setup is done (Settings, Models or the first-run screens): the chat
@@ -159,33 +139,28 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
       return opened.id;
     } catch (error) { report(error); return null; }
   }, []);
-  // Teaching happens in the bot's own chat: open it with the request drafted.
-  const teachBot = useCallback(async bot => {
-    const chatId = await openBot(bot.id);
-    if (chatId) compose(bot.teachPrompt, { chatId, append: true });
+  const openWork = useCallback(chatId => {
+    closeSidebarIfNarrow();
+    layout.showChatInView(chatId);
   }, []);
-  const manageBot = useCallback((botId, section) => showBots(botId, 'all', section), []);
+  const composeForBot = useCallback(async (botId, text) => {
+    const chatId = await openBot(botId);
+    if (chatId) compose(text, { chatId, append: true });
+  }, []);
+  const manageBot = useCallback((botId, section) => showBots(botId, section), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
   // A run on the welcome brief or a clicked notification: the bot's chat, or
-  // the task's run, or else the task on the Bots page.
+  // the task's report, or the task in Orion's schedule.
   const openRun = useCallback(({ bot, jobId, session }) => {
     if (bot) return openBot(jobId);
     if (session) return resume(session);
-    if (typeof jobId === 'string' && jobId) return showBots(jobId, 'tasks');
+    if (typeof jobId === 'string' && jobId) return showBots(null, 'tasks', jobId);
     return navigate('schedule');
   }, []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type === 'open-run') openRun({ bot: event.botId, jobId: event.botId || event.jobId, session: event.sessionId });
   }), []);
-  // Settings, Bots and tasks: the instruction file opens for editing in the shown chat.
-  const editGuidance = useCallback(() => {
-    const chatId = storeRef.current.selectedChatId;
-    if (!chatId) return;
-    openPage('chat');
-    api.chats.submit(chatId, '/agents edit').catch(error => report(error, chatId));
-  }, []);
-
   // The shown chat's controls (ChatView), through ChatActionsContext.
   const chatActions = useMemo(() => ({
     submit: (...args) => api.chats.submit(...args),
@@ -205,7 +180,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     },
     stop: chatId => { api.chats.cancel(chatId).catch(error => report(error, chatId)); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(error => report(error, chatId)); },
-    setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(error => report(error, chatId)); },
     // The folder the chat works in; the main process shows the folder dialog.
     pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(error => report(error, chatId)); },
     openDirectory: chatId => { api.chats.openDirectory(chatId).catch(error => report(error, chatId)); },
@@ -215,7 +189,7 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     settle, deleteChat, rename,
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(error => report(error, chatId)); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(error => report(error, chatId)); },
-    keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)),
+    keep: (chatId, kept) => api.chats.keep(chatId, kept).catch(error => report(error, chatId)),
     forceQuit: () => api.forceQuit().catch(report),
     attach: pages.requestAttach,
     navigate, report, restoreUnsent, useModel: switchModel, openRun,
@@ -236,7 +210,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     },
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: pages.consumeCompose,
-    consumeReveal: pages.consumeReveal,
     inputRestored: (chatId, nonce) => dispatch({ type: 'input-restored', chatId, nonce }),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens
@@ -246,12 +219,21 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     learnedAction: async (chatId, entry, action) => {
       const notebook = entry.learned?.kind === 'notebook';
       const memory = entry.learned?.kind === 'memory';
-      if (action === 'view') { if (notebook) showBots(entry.learned.name); else if (memory) showMemory(entry.learned.name); else navigate('skills'); return; }
+      const chat = storeRef.current.list.find(item => item.id === chatId);
+      if (!chat) return;
+      const botId = Object.hasOwn(entry.learned, 'botId') ? entry.learned.botId : chat.botId ?? null;
+      const owner = botId ?? MAIN_BOT;
+      if (action === 'view') {
+        if (notebook) showBots(entry.learned.name, 'notebook');
+        else if (memory) showMemory(owner, entry.learned.name);
+        else showBots(owner, 'skills');
+        return;
+      }
       if (action !== 'undo' || !entry.learned?.undoable) return;
       try {
         if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook', entry.learned.version); reloadBots(); }
-        else if (memory) await api.undoMemory(entry.learned.name, entry.learned.version);
-        else await api.learning.undo(entry.learned.name, entry.learned.version);
+        else if (memory) await api.undoMemory(botId, entry.learned.name, entry.learned.version);
+        else await api.learning.undo(botId, entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
       } catch (error) { report(error, chatId); }
     },
@@ -260,8 +242,8 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   return {
     chatActions, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByOrion,
     savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
-    refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
+    resume, openSession,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
-    openBot, teachBot, manageBot, newBot, runBot, editGuidance,
+    openBot, composeForBot, manageBot, newBot, openWork,
   };
 }

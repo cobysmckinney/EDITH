@@ -16,35 +16,35 @@ export default [
   chats('close', 'chats:close', {
     params: [chat()],
     returns: '`{ closed, sessionId, activeChatId }`',
-    notes: 'Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one.',
+    notes: 'Cancels work (bounded, 5 s), saves a recovery checkpoint, quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one.',
   }),
   chats('rename', 'chats:rename', {
     params: [chat(), arg('title')],
     returns: '`ChatSummary`',
     notes: 'Sets a custom title (kept across restarts).',
   }),
-  // Done: marks a chat's work complete and moves it to History (true), or brings it back to Chats
+  // Done: marks a chat's work complete (true), or brings it back to Chats
   // (false).
   chats('settle', 'chats:settle', {
     params: [chat(), arg('settled', v.boolean(), { default: true })],
     invalid: 'Invalid settle request.',
     returns: '`{ settled, activeChatId }`',
-    notes: 'Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen.',
+    notes: 'Marks the work Done or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen.',
   }),
-  // Whether the chat on screen is in view (false while a page such as Settings or History covers
+  // Whether the chat on screen is in view (false while a page such as Settings or Usage covers
   // it): leaving it may let Orion mark it Done.
   chats('inView', 'chats:in-view', {
     params: [arg('showing', v.boolean())],
     invalid: 'Invalid view state.',
     returns: '`showing`',
-    notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion).',
+    notes: 'Whether the window shows the chat (`true`) or a page over it, such as Settings or Usage (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion).',
   }),
   // Delete in the chat's menu, once the user has confirmed: closes the chat and deletes its
   // conversation.
   chats('delete', 'chats:delete', {
     params: [chat()],
     returns: '`{ deleted, activeChatId }`',
-    notes: 'Delete in the chat\'s menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History\'s Delete does). The active chat is replaced by a new chat first. Rejects for a bot\'s chat or while the chat works; rejects after closing when a record could not be deleted.',
+    notes: 'Delete in the chat\'s menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation. The active chat is replaced by a new chat first. Rejects for a bot\'s chat or while the chat works; rejects after closing when a record could not be deleted.',
   }),
   chats('activate', 'chats:activate', {
     params: [chat()],
@@ -79,19 +79,12 @@ export default [
     returns: '`visible`',
     notes: '"Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat\'s `reasoning-visible` event reports it.',
   }),
-  // The chat's approval mode: 'ask', 'auto' or 'plan'.
-  chats('setMode', 'chats:set-mode', {
-    params: [chat(), arg('mode', v.oneOf('ask', 'auto', 'plan'))],
-    invalid: 'Invalid mode.',
-    returns: '`mode`',
-    notes: 'The chat\'s approval mode: `\'ask\'`, `\'auto\'` or `\'plan\'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`.',
-  }),
   // The folder the chat works in. The main process shows the folder dialog; no path is ever sent
   // from here. Both resolve the folder now in use (null: the default workspace).
   chats('pickDirectory', 'chats:pick-directory', {
     params: [chat()],
     returns: 'path or `null`',
-    notes: 'Shows a folder dialog in the main process and makes the chosen folder the chat\'s working folder: its relative paths, `run_shell`, approvals\' workspace, the model\'s `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat\'s shell (and Administrator) session.',
+    notes: 'Shows a folder dialog in the main process and makes the chosen folder the chat\'s working folder: its relative paths, `run_shell`, approvals\' workspace, and the model\'s `Workspace` use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat\'s shell (and Administrator) session.',
   }),
   chats('clearDirectory', 'chats:clear-directory', {
     params: [chat()],
@@ -171,22 +164,17 @@ export default [
     returns: '`boolean`',
     notes: '',
   }),
-  // Keep: History never removes this chat's conversation (true), or may again (false).
+  // Keep: protect this conversation from automatic pruning (true), or may again (false).
   chats('keep', 'chats:keep', {
     params: [chat(), arg('kept', v.boolean())],
     invalid: 'Invalid keep request.',
     returns: '`ChatSummary`',
-    notes: 'Pin (in the chat\'s menu): `true` exempts the chat\'s conversation from History\'s budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task\'s next checkpoint carries it. Rejects for a chat with no conversation.',
+    notes: 'Pin (in the chat\'s menu): `true` exempts the chat\'s conversation from the conversation storage limit, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task\'s next checkpoint carries it. Rejects for a chat with no conversation.',
   }),
   chats('resume', 'chats:resume', {
     params: [chat(), arg('sessionId'), arg('here', null, { default: false })],
     returns: '`{ chatId }`',
     notes: 'Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id.',
-  }),
-  chats('deleteSession', 'sessions:delete', {
-    params: [chat(), arg('sessionId')],
-    returns: '`true`',
-    notes: 'Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted.',
   }),
   chats('usage', 'chats:usage', {
     params: [chat()],

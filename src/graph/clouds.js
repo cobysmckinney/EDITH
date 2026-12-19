@@ -8,6 +8,10 @@ const GRAPH_CLOUDS = Object.freeze({
 });
 
 export const CLOUD_NAMES = Object.freeze(Object.keys(GRAPH_CLOUDS));
+// Existing token records use the original service identifier. Translate
+// only at presentation boundaries, leaving saved data and routes intact.
+export const publicCloudName = name => name === "USGovDoD" ? "USGovDedicated" : name;
+export const PUBLIC_CLOUD_NAMES = Object.freeze(CLOUD_NAMES.map(publicCloudName));
 export const DEFAULT_CLOUD = "Global";
 
 // The public client Microsoft publishes for signed-in command-line access to
@@ -29,14 +33,15 @@ const TENANT = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 const PERMISSION = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+){1,4}$/;
 
 export function cloudNamed(name = DEFAULT_CLOUD) {
-  const key = CLOUD_NAMES.find((candidate) => candidate.toLowerCase() === String(name).toLowerCase());
-  if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${CLOUD_NAMES.join(", ")}.`);
+  const requested = String(name).toLowerCase();
+  const key = CLOUD_NAMES.find(candidate => candidate.toLowerCase() === requested || publicCloudName(candidate).toLowerCase() === requested);
+  if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${PUBLIC_CLOUD_NAMES.join(", ")}.`);
   return { name: key, ...GRAPH_CLOUDS[key] };
 }
 
 // The cloud that signs in at `login` and keeps Graph at `graphHost` (a bare
 // host name, as Microsoft's tenant discovery gives it), or null. GCC High and
-// DoD share one sign-in host, so a tenant's Graph host is what tells them apart.
+// the dedicated cloud share one sign-in host, so a tenant's Graph host is what tells them apart.
 export function cloudForGraphHost(login, graphHost) {
   const host = String(graphHost ?? "").trim().toLowerCase();
   const name = CLOUD_NAMES.find((candidate) => GRAPH_CLOUDS[candidate].login === login && GRAPH_CLOUDS[candidate].graph === `https://${host}`);

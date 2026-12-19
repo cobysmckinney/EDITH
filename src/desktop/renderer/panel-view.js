@@ -62,7 +62,7 @@ export function backToChat(panel, fits) {
 }
 
 // What is on screen, from the panel, the window's width, the sidebar and the
-// place open over the chat (Settings, History...; null for the chat).
+// place open over the chat (Settings, Usage...; null for the chat).
 // shown: the panel is drawn; solo: it has the whole place (wide, or the
 // window too narrow for two panes); beside: it sits beside the chat or the
 // place. A place covers a panel that has the whole place, until the user

@@ -1,0 +1,1 @@
+The provider list now offers OpenAI, OpenRouter, Anthropic, Google Gemini, Palantir LLM Proxy, Ollama, LM Studio and one Other choice for any OpenAI- or Google-compatible server. Orion lists the models once the address and key are in and offers them in a dropdown, with Enter a model ID for any other. Providers saved with Azure OpenAI or Envision keep working and stay editable.

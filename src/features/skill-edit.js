@@ -2,7 +2,7 @@
 // asks in chat ("change step 3 of my invoice skill to ..."). The checks and
 // the versioned save are src/learning/skill-edit.js, the same path the Skills
 // page editor uses. Reading a skill's text is read-only; an update follows
-// the chat's approval mode, shows the changed lines in the approval, and is
+// the approval rules, shows the changed lines in the approval, and is
 // refused in unattended runs, where nobody could review it.
 import { skillSource, planSkillEdit, editSkill } from "../learning/skill-edit.js";
 import { changedLines } from "../learning/skill-file.js";
@@ -57,7 +57,7 @@ const definition = {
       additionalProperties: false,
     },
   },
-  // Reading is read-only; an update is a change (approval mode, evidence).
+  // Reading is read-only; an update is a change (approval rules, evidence).
   effect: (args) => (updates(args) ? "mutating" : "read-only"),
   // Subagents never change the user's skills.
   subagents: false,

@@ -10,8 +10,8 @@ import { markup, play } from "./fixtures/renderer-components.js";
 import { SCENARIOS } from "../site/demo/scenarios.js";
 
 const { PromptCard } = await import("../src/desktop/renderer/ApprovalCard.jsx");
-const { Composer, MODES } = await import("../src/desktop/renderer/Composer.jsx");
-const { MODE_NAMES, ANSWER_PLACEHOLDER } = await import("../src/approval-wording.js");
+const { Composer } = await import("../src/desktop/renderer/Composer.jsx");
+const { ANSWER_PLACEHOLDER } = await import("../src/approval-wording.js");
 const { Sidebar } = await import("../src/desktop/renderer/Sidebar.jsx");
 const { botRoster } = await import("../src/desktop/renderer/bots-view.js");
 const { RunControls, ScheduleFooter } = await import("../src/desktop/renderer/ScheduleParts.jsx");
@@ -27,7 +27,7 @@ test("the shared schedule controls keep mission timing, run reports and administ
   const job = { id: "task", name: "Digest", enabled: false, runs: 2, lastSession: "previous", lastReport: "Some **results**" };
   const controls = props => markup(RunControls, { item: props.bot ?? props.job, onEdit: NOOP }) + markup(ScheduleFooter, props);
   const running = controls({ bot });
-  assert.match(running, /No runs yet/);
+  assert.match(running, /No reports yet/);
   assert.doesNotMatch(running, /Delete bot|Delete task/, "removing a mission schedule must keep the bot");
   assert.match(running, /<button [^>]*disabled=""[^>]*><svg[^]*? Run now<\/button>/);
   assert.match(running, /title="Pause schedule"><input type="checkbox" aria-label="Schedule for Scout" checked=""/);
@@ -40,7 +40,7 @@ test("the shared schedule controls keep mission timing, run reports and administ
   assert.match(task, /Delete task/);
   for (const type of ["bot", "job"]) {
     const limited = controls({ [type]: { ...job, runsDisabled: true, recentRuns: [{ outcome: "Finished" }] } });
-    assert.match(limited, /Recent runs[^]*>Finished</);
+    assert.match(limited, /Recent reports[^]*>Finished</);
     assert.doesNotMatch(limited, /Run now|class="report"/);
     assert.match(limited, /title="Resume schedule"><input type="checkbox" disabled="" aria-label="Schedule for Digest"/);
   }
@@ -105,14 +105,6 @@ test("a described approval leads with What, Where, Undo and Why, and keeps the e
   assert.doesNotMatch(tricked, /<img/);
 });
 
-test("a plan approval explicitly limits the change to this session", () => {
-  const html = markup(PromptCard, { prompt: { id: 98, kind: "confirm", plan: true, planText: "1. Read the invoices\n2. Rename them" }, onAnswer: NOOP });
-  assert.match(html, /<h2 id="prompt-title">Orion&#x27;s plan<\/h2>/);
-  assert.match(html, /Approval switches <strong>only this session<\/strong> to Works on its own\. Orion will carry out the plan now\./);
-  assert.match(html, /<button id="cancel" type="button" class="outline-button">Change the plan<\/button>/);
-  assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this session<\/button>/);
-});
-
 test("only a free-form question pairs suggestions with a typed answer", () => {
   const card = (kind, fields) => markup(PromptCard, { prompt: { id: 1, kind, items: [{ key: 2, label: "Tomorrow" }], ...fields }, onAnswer: NOOP });
   const question = card("question");
@@ -156,18 +148,16 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.match(idle, /<button id="send" class="send-button" type="submit" aria-label="Send message" disabled="">/, "nothing typed: Send waits");
   assert.match(idle, /<button id="update-task"[^>]* hidden=""/);
   // Four controls under the box: attach (with its folder choice), the
-  // microphone (only once dictation is installed), the mode chip with its
-  // menu, and the model picker; each has a name that does not rely on title.
+  // microphone (only once dictation is installed), the mode label, and the model picker; each has a name that does not rely on title.
   assert.match(idle, /<div class="composer-tools">/);
   assert.match(idle, /<button id="attach" type="button" class="icon-button" aria-haspopup="menu" aria-expanded="false" aria-label="Attach files or work in a folder"/);
-  assert.match(idle, /<button id="mode-chip" type="button" class="mode-chip mode-ask" aria-haspopup="menu" aria-expanded="false" aria-label="How much Orion asks: Asks first"><svg[^]*?<\/svg>Asks first<svg/);
+  assert.match(idle, /<span id="mode-chip"[^>]*>.*Works on its own/);
+  assert.doesNotMatch(idle, /Asks first|Plans first/);
   assert.doesNotMatch(idle, /folder-chip/, "no folder chip until a folder is chosen");
   const inFolder = markup(Composer, { ...base, busy: false, waiting: false, folder: { ready: true, onPick: NOOP, onClear: NOOP, directory: "C:\\Users\\Ana\\Reports" } });
   assert.match(inFolder, /<span class="folder-chip"[^>]*>[^]*?<span class="folder-name">Reports<\/span><button id="folder-clear"[^>]* aria-label="Stop working in C:\\Users\\Ana\\Reports"/);
   const model = React.createElement("span", { id: "model-stand-in" });
   assert.match(markup(Composer, { ...base, busy: false, waiting: false, model }), /<div class="composer-actions hstack"><span id="model-stand-in"><\/span><button id="send"/, "the model picker sits beside Send without dictation");
-  assert.deepEqual(MODES.map((mode) => `${mode.id}:${mode.label}:${mode.description}`),
-    Object.entries(MODE_NAMES).map(([id, { label, description }]) => `${id}:${label}:${description}`), "the chip uses the names Settings and /mode use");
   const done = markup(Composer, { ...base, busy: false, waiting: false, done: true });
   assert.match(done, /placeholder="Message Orion to continue…"/);
 
@@ -192,13 +182,12 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   // A chat another Orion process is finishing waits too, without a card to answer.
   const background = markup(Composer, { ...base, busy: true, waiting: true });
   assert.match(background, /placeholder="Orion is finishing this task in the background…" disabled=""/);
-  // A bot's chat names the bot; no mode chip without a mode.
+  // A bot's chat names the bot; the same autonomous behavior applies.
   const bot = markup(Composer, { ...base, busy: false, waiting: false, mode: undefined, recipient: "Inbox bot" });
   assert.match(bot, /aria-label="Message Inbox bot"/);
-  assert.doesNotMatch(bot, /mode-chip/);
+  assert.match(bot, /Works on its own/);
 });
 
-const { HistoryPage } = await import("../src/desktop/renderer/HistoryPage.jsx");
 const { ScheduleRow } = await import("../src/desktop/renderer/ScheduleRow.jsx");
 
 test("the sidebar offers only bots, with live status, task results and access to earlier requests", () => {
@@ -217,16 +206,10 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.equal(html.split('data-chat-id="' + waiting.chatId + '"').length, 2, "one entry point per bot");
   const main = { id: "active", title: "A different request", status: "idle" };
   const other = markup(Sidebar, { ...props, list: [main, ...list], selectedChatId: main.id });
-  assert.match(other, /id="nav-history" class="place-row has-dot" aria-label="History \(Needs you\)"/);
+  assert.doesNotMatch(other, /nav-history|nav-bots|sidebar-tools/);
   assert.equal(other.match(/data-bot-id=/g).length, 1);
   assert.ok(!other.includes(waiting.chatId), "a second request adds no bot");
-  const history = markup(HistoryPage, { sessions: [{ id: "old", kept: true, title: '<img src=x onerror="alert(1)">' }],
-    list: [{ ...pending, sessionId: "reply", title: "Clear out last year's build folders under builds." }, main], bots: [] });
-  assert.match(history, /aria-label="Needs you"[^]*?data-work-id="[^"]+"[^]*?Clear out last year&#x27;s build folders under builds\.[^]*?Needs approval/);
-  assert.match(history, /aria-label="Pinned"[^]*?data-session-id="old"[^]*?aria-label="Unpin/);
-  assert.doesNotMatch(history, /<img/);
-  assert.match(history, /<span class="session-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
-  assert.match(html, /title="Tools" aria-label="Tools" aria-haspopup="menu" aria-expanded="false"/);
+  assert.match(html, /aria-label="Options for Orion"/);
 
   const task = { id: "t1", name: "Clean <b>Downloads</b>", enabled: false, schedule: "0 15 * * 5", lastStatus: "ok", newResults: 2 };
   const bot = { id: "b1", name: "Inbox bot", enabled: true, schedule: null, runs: 0, recentRuns: [] };
@@ -237,19 +220,19 @@ test("the sidebar offers only bots, with live status, task results and access to
   assert.match(roster, /data-bot-id="b1"[^]*?face-working[^]*?Reading messages/);
   assert.match(roster, /title="Inbox bot, Reading messages, Working"/);
   assert.match(roster, /Inbox bot<\/span>[^]*?<span class="chat-sub">Reading messages<\/span><span class="sr-only"> Working<\/span>/);
-  assert.match(roster, /aria-label="Manage bots \(New task results\)"/);
+  assert.match(roster, /aria-label="Options for Inbox bot"/);
   const row = markup(ScheduleRow, { entry: { type: "task", item: task }, onAction: NOOP, onEdit: NOOP });
   assert.match(row, /data-task-id="t1"/);
   assert.match(row, /Clean &lt;b&gt;Downloads&lt;\/b&gt;[^]*?Paused[^]*?2 new results/);
   assert.match(row, /Run now/);
   // Frequent destinations stay visible. The Tools menu is checked open in the desktop smoke test.
   const places = [...html.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)];
-  assert.deepEqual(places.map(([, id, label]) => [id, label]), [["nav-bots", "Manage bots"], ["nav-history", "History"], ["nav-help", "Help"], ["settings", "Settings"]]);
+  assert.deepEqual(places.map(([, id, label]) => [id, label]), [["nav-usage", "Usage"], ["nav-help", "Help"], ["settings", "Settings"]]);
   assert.doesNotMatch(html, /nav-more|nav-menu|role="menu"|nav-icon|nav-browser/);
   // The place shown is marked; a chat row is not then.
-  const onHistory = markup(Sidebar, { ...props, list, page: "history" });
-  assert.match(onHistory, /<button type="button" id="nav-history" class="place-row" aria-current="page"/);
-  assert.doesNotMatch(onHistory, /class="chat-open" aria-current="page"/);
+  const onUsage = markup(Sidebar, { ...props, list, page: "usage" });
+  assert.match(onUsage, /<button type="button" id="nav-usage" class="place-row" aria-current="page"/);
+  assert.doesNotMatch(onUsage, /class="chat-open" aria-current="page"/);
 });
 
 test("the welcome screen and roster use the same current task results even when overview is older", async () => {

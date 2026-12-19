@@ -2,6 +2,7 @@
 // request's image, subagents). Definitions are static so custom tools cannot reuse the
 // names; handlers are created per agent by createAgentToolHandlers.
 import { statSync, readFileSync } from "node:fs";
+import { allowsAutomaticUse } from "./built-in-skills.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
 import { delegateTaskDefinition } from "./subagents/profiles.js";
@@ -133,6 +134,7 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
     use_skill(args = {}) {
       const skill = findSkill(args.name);
       if (!skill) return { error: `No skill named ${args.name}. Check the skill index.` };
+      if (!allowsAutomaticUse(skill)) return { error: "This workflow starts only when the user names it. Orion loads it directly for those requests." };
       activateSkill(skill.name);
       // The request builder adds the instructions where this conversation
       // gets them (src/protocol.js, deliveries): after this result, or in

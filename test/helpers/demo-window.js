@@ -1,11 +1,10 @@
 // Shared by the desktop accessibility checks and the design gallery.
 // The demo uses the production renderer, with sample events in place of IPC.
 import { app, BrowserWindow, session } from 'electron';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import './machine-guard.js';
-import { removeTreeSync } from '../../src/core/remove-tree.js';
+import { desktopFixtureFolder } from '../../scripts/desktop-fixture.js';
 
 const base = new URL('../../site/public/demo/', import.meta.url).href;
 
@@ -35,7 +34,7 @@ async function openWindow() {
 }
 
 export function runDemo(run) {
-  const fixture = mkdtempSync(join(tmpdir(), 'orion-demo-'));
+  const { fixture, release } = desktopFixtureFolder('orion-demo-');
   app.setPath('userData', join(fixture, 'electron'));
   let code = 0;
   setTimeout(() => { console.error('The offline demo timed out after 5 minutes.'); app.exit(1); }, 5 * 60_000).unref();
@@ -44,7 +43,7 @@ export function runDemo(run) {
     code = 1;
   }).finally(() => {
     for (const view of BrowserWindow.getAllWindows()) view.destroy();
-    try { removeTreeSync(fixture); } catch { /* the runtime may still hold a file */ }
+    release();
     app.exit(code);
   });
 }

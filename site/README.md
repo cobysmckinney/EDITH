@@ -49,8 +49,8 @@ to produce the app icons, `favicon.png` and the 1200 × 630 link preview in
 `/content/` bridge from the `release-state` branch
 (`scripts/release-pages.js`, which runs from `next`). So a change to the page
 goes live once it is on `master`. The workflow runs daily, after every release
-or management action, and on a push to `master` that changes `site/`. To
-deploy at once:
+or management action, and on a push to `master` that changes `site/public/`.
+Use this command to deploy at once.
 
 ```
 gh workflow run pages.yml --ref next -f dry_run=false

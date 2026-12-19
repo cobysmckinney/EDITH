@@ -156,11 +156,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   }
 
   function overview() {
-    const upcoming = data.schedule.jobs.filter(job => job.enabled && job.nextRunAt && !job.kind)
-      .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
-    const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
-    // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
-    return { ...data.overview, featurePacks: {}, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, memories: data.memories.filter(memory => memory.status !== 'replaced').length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.
@@ -370,12 +366,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       cancel: guarded(stop),
       closeAdmin: value(() => false),
       setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
-      setMode: guarded((chatId, mode) => {
-        const chat = find(chatId);
-        const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};
-        emit(chat, { type: 'meta', meta: { ...meta, approvalMode: mode }, model });
-        return mode;
-      }),
       answer: guarded(answer),
       answerCredential: value(() => false),
       taskState: guarded(chatId => { const chat = find(chatId); return { taskId: chat.play ? `demo-${chat.id}` : null, status: chat.play ? 'running' : 'idle' }; }),
@@ -387,17 +377,12 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       // The demo has no folders to pick: its chats work in the recorded workspace.
       pickDirectory: refuse, clearDirectory: refuse,
       removeAttachment: value(() => true),
-      resume: refuse, deleteSession: refuse,
+      resume: refuse,
       usage: value(() => data.chatUsage),
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
       onEvent: callback => { listeners.add(callback); return () => listeners.delete(callback); },
     },
-    sessions: value(() => []),
-    // History is empty in the demo: nothing to search, nothing stored.
-    searchSessions: value(() => ({ results: [], pending: 0 })),
-    // The same shape as the app's (src/sessions.js historyStorage): no
-    // conversation of the demo is damaged, so History has no unreadable row.
     historyStorage: value(() => ({ unreadable: { count: 0, folder: 'sessions/unreadable' }, conversations: 0, kept: 0, bytes: 0,
       limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     // The demo shows usage figures, as an install that had them keeps them.
@@ -408,12 +393,11 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     providerModels: value(() => data.providerModels),
     checkProvider: refuse,
     useModel: guarded(useModel),
-    memories: value(() => data.memories),
+    memories: guarded(botId => botId ? [] : data.memories),
     schedule: value(() => ({ ...data.schedule, background })),
-    autostart: { status: value(() => background), set: refuse },
     bots: { view: value(() => ({ ...data.bots, background })), create: refuse, openFolder: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
-    skills: value(() => data.skills),
-    learning: { view: value(() => data.learning), history: value(() => []) },
+    skills: guarded(botId => botId ? data.skills.filter(skill => skill.builtIn) : data.skills),
+    learning: { view: guarded(botId => botId ? { ...data.learning, suggestions: [], memorySuggestions: [], archived: [], skillWarnings: [] } : data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),
     tour: { status: value(() => ({ version, seenVersion: version, notes: '' })), markSeen: value(() => ({ version, seenVersion: version, notes: '' })) },
     updates: {
@@ -422,7 +406,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     },
     // Settings, Accounts: the demo is not signed in anywhere, and signing in is refused like any other change.
     connections: { status: value(() => ({ microsoft: { signedIn: false, account: null, problem: '', saved: true, phase: 'idle', method: null, code: null,
-      error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
+      error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDedicated'], cloud: 'Global' } })),
+      // No GitHub CLI runs in a web page.
+      github: { status: value(() => ({ installed: false, accounts: [], problem: 'In the desktop app, connect with your own GitHub CLI installation.', phase: 'idle', code: null, url: null, error: '' })) } },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     // The demo saves no debug packs or event log, so there is none to read or copy.
@@ -435,7 +421,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // No custom tools in the demo's recorded runs.
     customTools: value(() => ({ tools: [], folder: '~/.orion/tools' })),
     // The demo has no data folder to export or import into.
-    dataExport: refuse, dataImportPreview: refuse,
+    dataExport: refuse, dataImportPreview: refuse, dataImport: refuse,
     subagents: { view: value(() => data.subagents) },
     // Orion's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), bookmarks: value(() => []), setBounds: value(() => true),
@@ -462,12 +448,12 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 }
 
 // Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
-// and what needs the desktop app (its browser, artifacts, folders, dictation,
-// the Windows script library). Every method of window.orion is either
-// answered above or listed here: test/desktop-ipc-parity.test.js fails on
+// and what needs the desktop app (its browser, artifacts, folders and dictation).
+// Every window.orion method is answered above or listed here.
+// test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([
-  'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
+  'chats.openDirectory', 'chats.revealFile', 'chats.keep',
   ...['open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close', 'activate', 'reloadFresh', 'zoom', 'historyMenu', 'tabMenu',
     'reopen', 'find', 'stopFind', 'answerDialog', 'chooseCertificate', 'handoff', 'takeOver', 'handBack', 'clearData', 'showDownload',
     'cancelDownload', 'addBookmark', 'updateBookmark', 'importBookmarks', 'removeBookmark', 'openBookmark'].map(name => `browser.${name}`),
@@ -475,11 +461,11 @@ export const DEMO_REFUSES = Object.freeze([
   'saveSettings', 'saveProvider', 'deleteProvider', 'enableProvider', 'setModelWindow', 'setBalancing', 'refreshProviderCatalogs',
   'addPermission', 'removePermission', 'movePermission', 'subagents.save', 'subagents.create', 'subagents.remove',
   'saveMemory', 'deleteMemory', 'undoMemory',
-  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
-  'scripts', 'script', 'deleteScript', 'exportScript', 'chooseScriptImport', 'importScript', 'restoreScript',
-  'changes', 'change', 'openChangeFolder', 'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
+  ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit', 'pstackCatalog', 'pstackPreview', 'pstackInstall'].map(name => `learning.${name}`),
+  'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
   ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
   ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),
+  ...['signIn', 'cancelSignIn', 'switchAccount', 'signOut'].map(name => `connections.github.${name}`),
   ...['download', 'cancel', 'remove', 'prepare', 'transcribe'].map(name => `dictation.${name}`),
 ]);
 

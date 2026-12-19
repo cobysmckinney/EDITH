@@ -25,7 +25,6 @@ const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { searchFilesTool, findFilesTool, globToRegExp, fileInfoTool, deletePathTool, movePathTool, makeDirectoryTool } = await import("../src/file-tools.js");
 const { validateToolArguments, extractToolInvocations, prepareToolCalls, BridgeProtocolError, buildRequestMessages, toolResultMessage, looksLikeDetachedToolRefusal } = await import("../src/protocol.js");
 const { loadCustomTools, readUserSkills } = await import("../src/extensions.js");
-const { readAgentsContext } = await import("../src/config.js");
 const { isHostRequestStart } = await import("../src/host-requests.js");
 const { finishReply } = await import("../src/api.js");
 const { atomicWriteFile, fileRevision } = await import("../src/file-writes.js");
@@ -431,6 +430,8 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
   ]) assert.ok(!looksLikeDetachedToolRefusal(text), text);
 });
 
+const reservedNames = ["script_run", "change_apply", "microsoft_graph", "open_remote_desktop", "propose_plan", "ask_bot", "submit_report", "__proto__"];
+
 test("custom registration rejects invalid/duplicate/builtin names and unsupported schemas", async () => {
   const module = (name, extra = "") => `export default {name:${JSON.stringify(name)}, description:"A test tool.", parameters:{type:"object",properties:{},additionalProperties:false},execute:()=>({ok:true})${extra}};`;
   const sources = {
@@ -439,11 +440,13 @@ test("custom registration rejects invalid/duplicate/builtin names and unsupporte
     "05-read.mjs": module("custom_read", ',effect:"read-only"'),
     "06-effect.mjs": module("bad_effect", ',effect:"harmless"'),
     "07-schema.mjs": 'export default {name:"bad_schema",description:"x",parameters:{type:"object",oneOf:[]},execute(){}};',
-    "08-prototype.mjs": module("__proto__"), "09-empty-name.mjs": module(""), "10-null-name.mjs": module(null),
+    "08-empty-name.mjs": module(""), "09-null-name.mjs": module(null),
   };
+  for (const name of reservedNames) sources[name + ".mjs"] = module(name);
   for (const [name, content] of Object.entries(sources)) writeFileSync(join(constants.TOOLS_DIR, name), content);
   const tools = await loadCustomTools();
-  assert.equal(tools.filter((tool) => tool.error).length, 8);
+  assert.equal(tools.filter((tool) => tool.error).length, Object.keys(sources).length - 2);
+  for (const name of reservedNames) assert.match(tools.find((tool) => tool.filename === name + ".mjs").error, /reserved/, name);
   assert.equal(tools.filter((tool) => tool.name === "unique").length, 1);
   assert.equal(tools.find((tool) => tool.name === "unique").definition.effect, "mutating");
   assert.equal(tools.find((tool) => tool.name === "custom_read").definition.effect, "read-only");
@@ -487,6 +490,7 @@ test("/tools new writes a template that loads cleanly and never overwrites a fil
   assert.throws(() => createCustomToolFile("foo"), /already exists/);
   assert.equal(readFileSync(path, "utf8"), "// mine\n");
   assert.throws(() => createCustomToolFile("read_file"), /built-in/);
+  for (const name of reservedNames) assert.throws(() => createCustomToolFile(name), /reserved/);
   assert.throws(() => createCustomToolFile("../escape"), /Usage/);
   assert.throws(() => createCustomToolFile(""), /Usage/);
   assert.match(customToolTemplate("bar"), /workspace[\s\S]*onOutput/);
@@ -781,20 +785,6 @@ test("a personal skill file that does not load is reported with its file name an
     for (const file of files) rmSync(join(constants.SKILLS_DIR, file), { force: true });
   }
   assert.equal(readUserSkillFiles().failures.some((failure) => files.includes(failure.filename)), false);
-});
-
-test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", () => {
-  const first = readAgentsContext();
-  assert.match(first.text, /fixture guidance/);
-
-  const second = readAgentsContext();
-  assert.equal(second.text, first.text);
-
-  writeFileSync(AGENTS_PATH, "fixture guidance, revised");
-  const third = readAgentsContext();
-  assert.match(third.text, /fixture guidance, revised/);
-  // What its caller reads, and nothing else (#687).
-  assert.deepEqual(Object.keys(third).sort(), ["text", "warnings"]);
 });
 
 // 21. Effects come from one source; schemas validate once; images read once.

@@ -18,7 +18,6 @@ export const v = Object.freeze({
   signIn: () => ['signIn'],
   credential: () => ['credential'],
   errorReport: () => ['errorReport'],
-  scriptImport: () => ['scriptImport'],
   samples: () => ['samples'],
   botInvites: max => ['botInvites', max],
   restartRestore: () => ['restartRestore'],

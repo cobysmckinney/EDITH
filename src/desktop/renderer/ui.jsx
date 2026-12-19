@@ -328,7 +328,7 @@ export function ConfirmButton({ children, confirmLabel, onConfirm, className = '
   </button>;
 }
 
-// A search box with its magnifier. inputRef: to focus it (Ctrl+K).
+// A search box with its magnifier. inputRef: to focus it from a shortcut.
 export function SearchField({ value, onChange, label, inputRef, ...input }) {
   return <label className="search-field hstack"><Icon name="search" size={15} />
     <input {...input} ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} aria-label={label} />

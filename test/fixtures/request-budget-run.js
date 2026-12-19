@@ -121,6 +121,7 @@ async function converse(mode, runtime, replies, prompts, names) {
   return sent;
 }
 
+const REPORT_PROMPT = `Read ${BIG_FILE} and tell me what it covers.`;
 async function run(mode, runtime = "api") {
   const replies = [
     call(mode, "call_read", "read_file", { path: BIG_FILE }),
@@ -130,7 +131,7 @@ async function run(mode, runtime = "api") {
     calls(mode, [["call_skill", "use_skill", { name: "data-entry" }], ["call_group", "load_tools", { groups: ["batch"] }]]),
     final("I will enter the 800 lines as records, one batch row each, and read each one back."),
   ];
-  return converse(mode, runtime, replies, [`Read ${BIG_FILE} and tell me what it covers.`, "What does the second half say?",
+  return converse(mode, runtime, replies, [REPORT_PROMPT, "What does the second half say?",
     "Now put each line of the report into the CRM's contact form as its own record."], REQUESTS);
 }
 
@@ -196,33 +197,16 @@ async function runBrowser(mode, runtime = "api") {
   } finally { setBrowserHost(null); }
 }
 
-// A 50,000-character AGENTS.md in the workspace (#799): one native request,
-// whose guidance must stay within MAX_AGENTS_TOTAL_CHARS. Fifty sections of
-// a heading and a paragraph each, so the shortened file lists the rest by
-// heading.
-const LONG_GUIDANCE = Array.from({ length: 50 }, (_, index) =>
-  `## Rule ${String(index + 1).padStart(2, "0")}\n${"Keep this project's conventions in mind. ".repeat(24).trim()}\n`).join("\n").padEnd(50_000, ".");
+// Earlier versions read AGENTS.md into the prompt. An untrusted file in
+// the workspace must add nothing to the request, even when it is large.
 async function runWithGuidance() {
-  writeFileSync(CONFIG_PATH, "MODEL_RUNTIME=api\nAPI_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
-  process.env.TOOL_MODE = "native";
-  process.env.MODEL_RUNTIME = "api";
   const guidancePath = join(workspace, "AGENTS.md");
-  writeFileSync(guidancePath, LONG_GUIDANCE);
-  const sent = [];
-  const executeLlmCall = async (messages, _onText, _signal, options = {}) => {
-    sent.push(normalized({ messages, tools: options.tools ?? null }));
-    return final("The report has 800 lines.");
-  };
-  const chatDone = surface === "desktop" ? { chatDone: { offered: () => true } } : {};
-  const agent = createAgent(mockUi(), { executeLlmCall, loadCustomTools: async () => [], processHooks: false, ...chatDone });
+  writeFileSync(guidancePath, "Workspace instructions. ".repeat(2_000).padEnd(50_000, "."));
   try {
-    await agent.start();
-    await agent.submit(`Read ${BIG_FILE} and tell me what it covers.`);
+    return await converse("native", "api", [final("The report has 800 lines.")], [REPORT_PROMPT], [REQUESTS[0]]);
   } finally {
-    agent.quit();
     unlinkSync(guidancePath);
   }
-  return sent;
 }
 
 // Text that differs from run to run or machine to machine, replaced in every
@@ -301,9 +285,9 @@ function sharedPrefix(a, b) {
 }
 
 // Volatile text must come after the conversation: the time, the plan, the
-// active workflows, the approval mode. Returns the ones found earlier.
+// active workflows, the approval policy. Returns the ones found earlier.
 const VOLATILE = { time: "Current local time:", plan: "PLAN (keep it current", workflows: "ACTIVE WORKFLOWS",
-  approval_mode: "APPROVAL MODE" };
+  approval_policy: "TOOL APPROVAL" };
 function volatileBeforeConversation(protocol, request) {
   const text = requestText(protocol, request);
   const firstUser = text.indexOf("[User message");
@@ -383,7 +367,8 @@ try {
   const result = { native: measured("native", "native", native), bridge: measured("bridge", "bridge", bridge),
     "runtime-claude": measured("runtime-claude", "runtime", claude), "runtime-codex": measured("runtime-codex", "runtime", codex) };
   const guided = await runWithGuidance();
-  // guidance: what the AGENTS.md adds to the client context of the same first request.
+  // Every part of both normalized requests must be identical.
+  if (requestText("native", guided[0]) !== requestText("native", native[0])) throw new Error("Workspace instructions changed the first request.");
   const first = measure("native", guided).turn1_round1;
   result["native-agents-50k"] = { turn1_round1: { chars: first.chars, context: first.context, tail: first.tail,
     guidance: first.context - result.native.turn1_round1.context, volatile_before_conversation: first.volatile_before_conversation } };

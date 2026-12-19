@@ -1,32 +1,26 @@
 import { isEnvisionAddress, apiDialect, checkEnvisionToken, envisionModel } from "./envision.js";
 import { runtimeKind } from "./model-runtimes/common.js";
-import {
-  readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
-} from "node:fs";
-import { dirname, relative } from "node:path";
+import { mkdirSync, lstatSync, realpathSync } from "node:fs";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
-  SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
-  MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
+  TOOLS_DIR, SUBAGENTS_DIR,
 } from "./constants.js";
-import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
+import { readSettings, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
 import { keyStore, keySavedNote } from "./key-store.js";
 import { palantirDialect, sameAddress, ENVISION_MODELS } from "./provider-presets.js";
-import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
-import { fitGuidance } from "./guidance-budget.js";
-import { retryWhileBusy } from "./store-file.js";
+import { botKnowledge, knowledgeDirectory } from "./bot-knowledge.js";
 import { defineStore } from "./core/store.js";
-import { atomicWriteFile } from "./file-writes.js";
-import { replaceableFile } from "./file-destination.js";
-import { workspaceDirectory } from "./workspace.js";
 
 export function ensureExtensionDirs() {
   try {
     mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-    mkdirSync(SKILLS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(TOOLS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 });
+    // A bot creates its folder on first use. A late refresh must not
+    // recreate it after the user removed the bot.
+    const { id, skills } = botKnowledge();
+    if (id === null) mkdirSync(knowledgeDirectory(skills), { recursive: true, mode: 0o700 });
   } catch {}
 }
 
@@ -212,12 +206,6 @@ export async function saveConfigAsync(config) {
   await configStore.updateAsync(configChange(config));
 }
 
-// Whether the config file is there at all (an empty one counts: its owner
-// emptied it, and it is not a new install).
-function configFileExists() {
-  try { lstatSync(CONFIG_PATH); return true; } catch { return false; }
-}
-
 // The file change that saves `config`, after checking it.
 function configChange(config) {
   for (const [key, value] of Object.entries(config)) {
@@ -227,14 +215,9 @@ function configChange(config) {
   }
   const inFile = keptInFile(config, readConfigFile());
   configDamage = null;
-  const fresh = !configFileExists();
 
   // A key the protected store took leaves the file (every line of it).
   return (text) => {
-    // A configuration Orion creates starts new chats in Asks first (#751).
-    // One that exists keeps its mode: without the key it stays Works on its
-    // own, the default every earlier release used (6.4 reads both the same).
-    if (fresh && !text.trim() && !Object.hasOwn(config, "CONFIRM_TOOLS")) config = { CONFIRM_TOOLS: "1", ...config };
     const written = new Set();
     const lines = configLines(text).flatMap((line) => {
       const key = configLineKey(line);
@@ -262,50 +245,6 @@ function keptInFile(changes, saved) {
   const items = secrets.map((key) => ({ name: secretName(key), value: String(changes[key] ?? ""), binding: secretBinding(key, after) }));
   const plain = store.keep(items, { sameBinding: sameAddress });
   return (key) => !secrets.includes(key) || plain.has(secretName(key));
-}
-
-export function normalizeGuidance(text) {
-  if (typeof text !== "string") throw new Error("AGENTS.md must be text.");
-  const normalized = text.replace(/\r\n?/g, "\n");
-  if (normalized.length > MAX_GUIDANCE_CHARS) {
-    throw new Error(`AGENTS.md is limited to ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.`);
-  }
-  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(normalized)) {
-    throw new Error("AGENTS.md must be plain text without terminal control codes.");
-  }
-  return normalized;
-}
-
-// The workspace AGENTS.md on its own, which is what the editor loads and
-// saves: the file of the folder the chat works in. Parent-scope files are
-// read-only from within Orion. An edit names its file once (path), so loading
-// and saving cannot end up in different folders.
-export function readWorkspaceGuidance(path = workspaceAgentsPath()) {
-  try {
-    if (statSync(path).size > MAX_GUIDANCE_CHARS * 4) {
-      throw new Error(`AGENTS.md is too large; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.`);
-    }
-    return normalizeGuidance(readFileSync(path, "utf8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return "";
-    throw err;
-  }
-}
-
-export function saveGuidance(text, expectedText, path = workspaceAgentsPath()) {
-  const normalized = normalizeGuidance(text);
-  if (expectedText !== undefined && readWorkspaceGuidance(path) !== expectedText) {
-    throw new Error("AGENTS.md changed on disk. Reopen Settings before saving.");
-  }
-
-  writeAgentsFile(path, normalized);
-  return normalized;
-}
-
-// AGENTS_ENABLED (or its old name NOTES_ENABLED); an invalid value is
-// reported by readTunables and counts as the default, on.
-export function guidanceSharingEnabled(config = readSavedConfig()) {
-  return readSetting("AGENTS_ENABLED", config);
 }
 
 // ---------------------------------------------------------------------------
@@ -338,9 +277,6 @@ export function readTunables(config = readSavedConfig()) {
     topP: values.TOP_P,
     maxTokens: values.MAX_TOKENS,
     reasoningEffort: values.REASONING_EFFORT,
-    confirmTools: values.CONFIRM_TOOLS,
-    confirmToolsSkip: values.CONFIRM_TOOLS_SKIP,
-    recoveryEnabled: values.RECOVERY_ENABLED,
     // Off by default: marking the static preamble as cacheable only helps
     // against a provider/gateway that understands Anthropic-style
     // cache_control blocks, and could confuse one that does not, so it is
@@ -362,11 +298,6 @@ export function readTunables(config = readSavedConfig()) {
       output: values.PRICE_OUTPUT_PER_MTOK,
     },
     schedulerEnabled: values.SCHEDULER_ENABLED,
-    // Keeps the PC from idle sleep while the desktop app has a chat working or
-    // a scheduled task running. The ORION_KEEP_AWAKE (or EDITH_KEEP_AWAKE)
-    // environment variable
-    // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
-    keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or
     // needs an answer while Orion is not in front (src/desktop/attention.js).
     notifyChats: values.NOTIFY_CHATS,
@@ -389,110 +320,6 @@ export function freshConfigWarnings(shown, warnings) {
   const previous = shown.warnings ?? new Set();
   shown.warnings = new Set(warnings);
   return warnings.filter((warning) => !previous.has(warning));
-}
-
-// ---------------------------------------------------------------------------
-// Hierarchical project guidance. Orion reads AGENTS.md from the workspace root
-// down to the current directory so a nested package with its own AGENTS.md is
-// honored, with the closest file applied last.
-// ---------------------------------------------------------------------------
-
-export function findAgentsFiles(startDirectory = workspaceDirectory()) {
-  return agentsPathChain(startDirectory)
-    .filter((candidate) => existsSync(candidate))
-    .slice(-MAX_AGENTS_FILES)
-    .map((candidate) => {
-      const stats = statSync(candidate);
-      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs };
-    });
-}
-
-// refreshGuidance() re-reads every AGENTS.md on every tool round of every
-// turn (up to MAX_AGENTS_FILES=8 files), though the content almost never
-// changes mid-turn. findAgentsFiles() already stats each candidate, so its
-// mtime and size are reused here (no extra syscall) to skip
-// re-reading/normalizing a file that hasn't changed since the last check.
-// The size is compared too: a file saved twice within one tick of the
-// file system's clock keeps its modified time.
-const agentsFileCache = new Map();
-
-function readAgentsFileCached({ path, mtimeMs, size }) {
-  const cached = agentsFileCache.get(path);
-  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.content;
-  const content = normalizeGuidance(readFileSync(path, "utf8"));
-  agentsFileCache.set(path, { mtimeMs, size, content });
-  return content;
-}
-
-// One AGENTS.md for a request: its text ("" when it says nothing), or the
-// warning for a file that cannot be included.
-function readAgentsSection(file) {
-  if (file.size > MAX_GUIDANCE_CHARS * 4) {
-    return { file, content: "", warning: `${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.` };
-  }
-  try {
-    const content = readAgentsFileCached(file);
-    return { file, content: content.trim() ? content : "" };
-  } catch (err) {
-    return { file, content: "", warning: `${file.path} could not be read: ${err.message}` };
-  }
-}
-
-// Returns the guidance text for a request: every AGENTS.md from the repository
-// root down to the workspace, labeled so the model can tell them apart, and
-// fitted to the total limit (src/guidance-budget.js): the closest file whole
-// where it fits, parents beyond the limit by their headings. A file not sent
-// whole is named in a warning.
-export function readAgentsContext(startDirectory = workspaceDirectory()) {
-  const read = findAgentsFiles(startDirectory).map(readAgentsSection);
-  const warnings = read.filter((entry) => entry.warning).map((entry) => entry.warning);
-  const sections = read.filter((entry) => entry.content).map(({ file, content }) => {
-    const depth = relative(startDirectory, dirname(file.path));
-    return { path: file.path, scope: depth === "" ? "workspace" : `parent scope ${depth}`, content };
-  });
-  const { text, shortened } = fitGuidance(sections);
-  for (const path of shortened) {
-    warnings.push(`${path} is not sent whole: with the AGENTS.md files closer to the workspace it passes the limit of ${MAX_AGENTS_TOTAL_CHARS.toLocaleString("en-US")} characters, so the rest is listed by heading.`);
-  }
-  return { text, warnings };
-}
-
-// AGENTS.md is the project's file, usually checked in and readable by
-// others, and often a link to a shared file; it is not one of Orion's
-// private files in ~/.edith. An existing one is checked like any file a tool
-// replaces (src/file-destination.js): nothing protects it from its own editor.
-const AGENTS_DESTINATION = {
-  protectionOf: () => "", isKind: () => true, extension: ".md",
-  refuse: (reason) => { throw new Error(`AGENTS.md was not saved. ${reason}`); },
-};
-
-// The file a save replaces (the one a link leads to) with what the writer
-// needs to keep its mode and owner, or null when there is no file yet.
-function existingAgentsFile(filePath) {
-  try { return replaceableFile(filePath, AGENTS_DESTINATION); }
-  catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new Error(`${filePath} is a link to a file that does not exist. Create that file or remove the link, then save again.`);
-    }
-    return null;
-  }
-}
-
-// Saved with the writer for the user's files (src/file-writes.js): through a
-// link, keeping the file's mode and owner; a new file gets an ordinary mode
-// and is never written over one that appeared meanwhile.
-export function writeAgentsFile(filePath, text) {
-  const normalized = normalizeGuidance(text);
-  const existing = existingAgentsFile(filePath);
-  if (!existing) mkdirSync(dirname(filePath), { recursive: true });
-  try {
-    retryWhileBusy(() => atomicWriteFile(existing?.writePath ?? filePath, normalized, existing?.previous ?? null));
-  } catch (error) {
-    if (error.code === "EEXIST") throw new Error("AGENTS.md changed on disk. Reopen Settings before saving.");
-    throw error;
-  }
-  return normalized;
 }
 
 export function normalizeToolMode(value) {

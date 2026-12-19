@@ -1,3 +1,4 @@
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync, chmodSync, symlinkSync, linkSync } from "node:fs";
@@ -91,7 +92,8 @@ for (const mode of ['native', 'bridge']) test(`${mode} memory tools retain scope
 });
 
 for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel', 'source-drift', 'destination-drift']) test(`${mode} linked row ${scenario} before dispatch never applies`, { skip: scenario === 'destination-drift' && symlinkSkip }, async () => {
-  process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
+  process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\n`);
+  await askBefore("edit_file");
   const source = join(workspace, `gate-${mode}-${scenario}.csv`), output = join(workspace, `gate-${mode}-${scenario}.txt`);
   writeFileSync(source, `id,destination\na,${output}\n`);
   const base = { path: source, id_column: 'id', method_version: 'v1', parameters: '{"output_path_column":"destination"}' };
@@ -125,7 +127,8 @@ for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel
 });
 
 for (const mode of ['native', 'bridge']) test(`${mode} denied linked row can be explicitly retried without replaying unknown effects`, async () => {
-  process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
+  process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\n`);
+  await askBefore("edit_file");
   const source = join(workspace, `retry-${mode}.csv`), output = join(workspace, `retry-${mode}.txt`);
   writeFileSync(source, `id,destination\na,${output}\n`);
   const base = { path: source, id_column: 'id', method_version: 'v1', parameters: '{"output_path_column":"destination"}' };
@@ -478,7 +481,7 @@ test("read-only calls in one turn run concurrently as a batch; a mutating call i
 });
 
 test("confirmation gates unknown/mutating custom tools and make_directory, but not trusted read-only", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("unknown_effect", "mutator", "make_directory");
   let writes = 0; let reads = 0; let count = 0;
   const ui = mockUi(); ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return false; };
   const { agent } = await agentWith(async () => {
@@ -497,8 +500,9 @@ test("confirmation gates unknown/mutating custom tools and make_directory, but n
   assert.equal(results.filter((result) => result.not_executed && /earlier operation/.test(result.error)).length, 3);
 });
 
-test("CONFIRM_TOOLS_SKIP exempts named mutating tools while leaving others gated, and ignores invalid names", async () => {
-  config("CONFIRM_TOOLS=1\nCONFIRM_TOOLS_SKIP=mutator, not valid!, make_directory\n");
+test("legacy confirmation settings cannot bypass an explicit rule", async () => {
+  config("CONFIRM_TOOLS=1\nCONFIRM_TOOLS_SKIP=unknown_effect\n");
+  await askBefore("unknown_effect");
   let mutatorRan = 0; let count = 0;
   const ui = mockUi(); ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return false; };
   const { agent } = await agentWith(async () => {
@@ -508,15 +512,14 @@ test("CONFIRM_TOOLS_SKIP exempts named mutating tools while leaving others gated
     return reply;
   }, [custom("mutator", () => { mutatorRan++; return { ok: true }; }, "mutating"), custom("unknown_effect", () => {})], ui);
   await agent.submit("skip fixture");
-  // mutator and make_directory are both listed in CONFIRM_TOOLS_SKIP and run
-  // without approval; unknown_effect is not listed and still requires it.
+  // A retired skip list cannot bypass an explicit rule.
   assert.equal(mutatorRan, 1);
   assert.deepEqual(ui.events.filter((e) => e[0] === "approval").map((e) => e[1]), ["unknown_effect"]);
-  assert.equal(ui.events.some((e) => e[0] === "message" && /CONFIRM_TOOLS_SKIP contains invalid tool name/.test(e[2])), true);
+  assert.equal(ui.events.some((e) => e[0] === "message" && /CONFIRM_TOOLS_SKIP/.test(e[2])), false);
 });
 
 test("cancellation during approval executes nothing and preserves every native result", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("mutator");
   const entered = Promise.withResolvers(); let ran = 0;
   const ui = mockUi(); ui.confirmTool = (_tool, context) => { entered.resolve(context.signal); return new Promise(() => {}); };
   const { agent } = await agentWith(async () => calls("mutator", "mutator"), [custom("mutator", () => { ran++; })], ui);
@@ -567,13 +570,19 @@ test("three identical failing operations stop with actionable error and valid na
   assert.deepEqual(problem[3], { retry: true });
 });
 
-test("AGENTS editor reads workspace baseline rather than aggregated scope labels", async () => {
-  writeFileSync(AGENTS_PATH, "workspace text\n");
-  writeFileSync(join(fixture, "AGENTS.md"), "parent text\n");
-  const ui = mockUi(); ui.editGuidance = async (original, save) => { assert.equal(original, "workspace text\n"); return save("updated workspace\n"); };
-  const { agent } = await agentWith(async () => final(), [], ui);
+test("a legacy setting cannot send folder instructions or enable the editor", async () => {
+  config("AGENTS_ENABLED=1\nNOTES_ENABLED=1\n");
+  writeFileSync(AGENTS_PATH, "private workspace instructions\n");
+  writeFileSync(join(fixture, "AGENTS.md"), "private parent instructions\n");
+  const requests = [];
+  const { agent } = await agentWith(async messages => { requests.push(JSON.stringify(messages)); return final(); });
   await agent.submit("/agents edit");
-  assert.equal(readFileSync(AGENTS_PATH, "utf8"), "updated workspace\n");
+  await agent.submit("/notes on");
+  await agent.submit("Say hello");
+  assert.equal(requests.length, 1);
+  assert.doesNotMatch(requests[0], /private (workspace|parent) instructions|PROJECT GUIDANCE/);
+  assert.equal(readFileSync(AGENTS_PATH, "utf8"), "private workspace instructions\n");
+  await agent.quit();
 });
 
 test("configuration warnings are surfaced and static/active budget failures do not lose task", async () => {
@@ -696,7 +705,7 @@ test("provider builder sanitizes fallback and probe definitions and preserves op
     assert.equal(payload.max_tokens, 100); assert.equal(payload.top_p, 0.8);
   }
   // The approval guidance goes in the turn context, after the conversation (#789).
-  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, {});
+  const context = buildRuntimeContext("bridge", [], TOOL_DEFINITIONS, {});
   assert.doesNotMatch(context, /approve each potentially mutating|Run commands autonomously/);
   const request = (value) => buildRequestMessages({ history: [{ role: "user", content: "hi" }], mode: "bridge", guidance: "", guidanceEnabled: false,
     skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: { "Tool approval": value }, turnState: { now: new Date(0) } }).at(-1).content;
@@ -898,7 +907,7 @@ test("an authoring interview saves only after a tool approval", async () => {
 
 for (const mode of ['native', 'bridge']) test(`${mode} denied skill review never installs a candidate`, async () => {
   process.env.TOOL_MODE = mode;
-  config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
+  config(`TOOL_MODE=${mode}\n`);
   const name = `denied-workflow-${mode}`;
   let calls = 0;
   const ui = mockUi();
@@ -1210,7 +1219,8 @@ for (const mode of ['native', 'bridge']) {
   });
 
   test(`${mode} rejects a pending approved action after steering, without undoing dispatched effects`, async () => {
-    process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
+    process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\n`);
+    await askBefore("old_destination");
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     let round = 0, dispatched = 0;
     const ui = mockUi();
@@ -1678,7 +1688,8 @@ for (const mode of ['native', 'bridge']) {
 }
 
 test("bridge requests share central approval and serialized bounded results", async () => {
-  process.env.TOOL_MODE = "bridge"; config("CONFIRM_TOOLS=1\n");
+  process.env.TOOL_MODE = "bridge";
+  await askBefore("mutation");
   let count = 0; let ran = 0;
   const { agent, ui } = await agentWith(async (_messages, _text, _signal, options) => {
     assert.equal(options.mode, "bridge");
@@ -1905,7 +1916,7 @@ test("approval prompt requires explicit y; anything else and abort deny (readlin
 });
 
 test("read-only connection probe also strips metadata and forwards request tuning", async () => {
-  config("CONFIRM_TOOLS=1\nREQUEST_RETRIES=0\nREQUEST_TIMEOUT_MS=9000\n");
+  config("REQUEST_RETRIES=0\nREQUEST_TIMEOUT_MS=9000\n");
   let count = 0;
   const { agent, ui } = await agentWith(async (_messages, _text, _signal, options) => {
     assert.equal(options.retries, 0); assert.equal(options.timeoutMs, 9000);

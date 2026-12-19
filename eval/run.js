@@ -121,8 +121,18 @@ function startRunProcess(task, fixture, env, { verbose, desktop }) {
 // has not reported STOP_GRACE_MS later is ended with everything it started
 // (a shell, Claude Code).
 function runWorker(task, fixture, env, { timeoutMs, verbose, tasksDir, vars = {}, desktop = null }) {
+  const child = startRunProcess(task, fixture, env, { verbose, desktop });
+  const reply = workerReply(child, timeoutMs);
+  child.send({ taskFile: join(tasksDir, `${task.id}.js`), taskId: task.id, vars, verbose });
+  return reply;
+}
+
+// The desktop host forwards the result before it closes the browser. Keep
+// the fixture until the worker exits and releases its working directory.
+// A result stops the task clock but cannot leave a stuck host unbounded.
+export function workerReply(child, timeoutMs) {
   return new Promise((resolveRun) => {
-    const child = startRunProcess(task, fixture, env, { verbose, desktop });
+    let reply = null;
     let settled = false;
     let timedOut = false;
     let grace = null;
@@ -134,17 +144,24 @@ function runWorker(task, fixture, env, { timeoutMs, verbose, tasksDir, vars = {}
       if (!timedOut) resolveRun(message);
       else resolveRun(message.type === "result" ? { ...message, timedOut: true } : { type: "error", error_kind: "timeout" });
     };
+    const stop = () => {
+      timedOut = true;
+      stopChildTree(child).finally(() => finish({ type: "error", error_kind: "timeout" }));
+    };
     const timer = setTimeout(() => {
       timedOut = true;
+      grace = setTimeout(stop, STOP_GRACE_MS);
       try { child.send({ type: "stop" }); } catch { /* already gone */ }
-      grace = setTimeout(() => {
-        stopChildTree(child).finally(() => finish({ type: "error", error_kind: "timeout" }));
-      }, STOP_GRACE_MS);
     }, timeoutMs);
-    child.on("message", (message) => { if (message?.type === "result" || message?.type === "error") finish(message); });
+    child.on("message", (message) => {
+      if (settled || reply || (message?.type !== "result" && message?.type !== "error")) return;
+      reply = message;
+      clearTimeout(timer);
+      grace ??= setTimeout(stop, STOP_GRACE_MS);
+    });
     child.on("error", () => finish({ type: "error", error_kind: "worker_failed" }));
-    child.on("exit", (code) => finish({ type: "error", error_kind: timedOut ? "timeout" : code ? "worker_exit" : "no_result" }));
-    child.send({ taskFile: join(tasksDir, `${task.id}.js`), taskId: task.id, vars, verbose });
+    child.once("exit", (code) => finish(code === 0 && reply ? reply :
+      { type: "error", error_kind: code === 0 ? "no_result" : "worker_exit" }));
   });
 }
 
@@ -164,7 +181,7 @@ async function runOnce(task, runIndex, options, context) {
     const message = await runWorker(task, fixture, env, { timeoutMs, verbose: options.verbose, tasksDir: context.tasksDir, vars, desktop: context.desktop });
     const base = { format: RESULT_FORMAT, task: task.id, run: runIndex, suite: options.suite, dry_run: options.dryRun,
       provider: provider.id, kind: provider.kind, model: provider.model, tool_mode: provider.toolMode,
-      approval_mode: task.approvalMode ?? "ask", orion: context.version, started_at: startedAt };
+      approval_mode: "auto", orion: context.version, started_at: startedAt };
     let record = message.type === "result" ? { ...base, ...message.result, ...(message.timedOut ? { pass: false, error_kind: "timeout" } : {}) }
       : { ...base, pass: false, false_success: false, error_kind: message.error_kind ?? "error" };
     // Every request the scripted model saw came through Orion's own

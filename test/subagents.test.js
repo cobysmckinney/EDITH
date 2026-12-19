@@ -3,6 +3,7 @@
 // read-only access, budgets, approvals labelled with the subagent, the
 // host's record of changes, source-checked findings, parallel runs and
 // cancellation.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
@@ -228,7 +229,7 @@ test("Orion's failed edit is settled by a subagent's later edit of the same file
 // ------------------------------------------------------ access and budget --
 
 test("a worker's run_shell is judged as the one-off workspace run it is, not in the chat's shell session (#389)", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("run_shell");
   const { api } = router({
     root: (messages) => {
       const results = messages.filter((message) => message.role === "tool").length;
@@ -251,7 +252,7 @@ test("a worker's run_shell is judged as the one-off workspace run it is, not in 
 });
 
 test("a worker's change is approved like Orion's own, labelled with the worker, and recorded by the host", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   const { api } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the out folder" }]),
     child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "out" }]) : report({ summary: "Created out." }),
@@ -320,7 +321,7 @@ test("a worker's read-only rounds save nothing; a round with a change saves befo
 });
 
 test("a denied change stops that line of work and the report is not complete", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the denied folder" }]),
     child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "denied" }]) : report({ status: "blocked", summary: "Approval denied." }),
@@ -358,7 +359,7 @@ test("a brief's fields reach the subagent in their own sections", async () => {
   agent.quit();
 });
 
-test("AGENTS.md goes to a worker, and to a read-only subagent only when its brief names a workspace file", async () => {
+test("folder instructions stay out of every subagent request, including work on named files", async () => {
   const guidance = "# Project rules\nAlways use tabs.\n";
   writeFileSync(join(workspace, "AGENTS.md"), guidance);
   writeFileSync(join(workspace, "notes.md"), "notes\n");
@@ -374,11 +375,10 @@ test("AGENTS.md goes to a worker, and to a read-only subagent only when its brie
     await agent.submit("Several things");
     const firstRequest = (task) => sent.find((entry) => entry.sub?.task === task).sub.text;
     assert.doesNotMatch(firstRequest("Look up the release date of the product on the web"), /PROJECT GUIDANCE FROM AGENTS.md/);
-    assert.match(firstRequest("Summarize the open questions"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    assert.doesNotMatch(firstRequest("Summarize the open questions"), /Always use tabs/);
     assert.doesNotMatch(firstRequest("Check https://example.com/page.html says 42"), /PROJECT GUIDANCE FROM AGENTS.md/);
-    assert.match(firstRequest("Tidy the folder"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
-    // The conversation itself still has it.
-    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
+    assert.doesNotMatch(firstRequest("Tidy the folder"), /Always use tabs/);
+    assert.doesNotMatch(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
     agent.quit();
   } finally {
     rmSync(join(workspace, "AGENTS.md"), { force: true });
@@ -386,38 +386,8 @@ test("AGENTS.md goes to a worker, and to a read-only subagent only when its brie
   }
 });
 
-test("with this repository's AGENTS.md, a researcher's round is at least 4,000 tokens (16,000 characters) smaller than a worker's", async () => {
-  const repository = new URL("../AGENTS.md", import.meta.url);
-  writeFileSync(join(workspace, "AGENTS.md"), readFileSync(repository, "utf8"));
-  try {
-    const { api, sent } = router({
-      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web" }]),
-      child: () => report({}),
-    });
-    const { agent } = await agentWith(api);
-    await agent.submit("Research it");
-    const researcher = sent.find((entry) => entry.sub);
-    const size = (entry) => JSON.stringify(entry.messages).length + JSON.stringify(entry.options?.tools ?? []).length;
-    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /PROJECT GUIDANCE FROM AGENTS.md/, "the conversation carries the guidance");
-    assert.doesNotMatch(researcher.sub.text, /PROJECT GUIDANCE FROM AGENTS.md/);
-    // The same researcher brief, naming a workspace file, carries it: the difference is the guidance.
-    const { api: api2, sent: sent2 } = router({
-      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web", context: "See AGENTS.md" }]),
-      child: () => report({}),
-    });
-    const { agent: agent2 } = await agentWith(api2);
-    await agent2.submit("Research it");
-    const withGuidance = sent2.find((entry) => entry.sub);
-    assert.ok(size(withGuidance) - size(researcher) >= 16_000, `${size(withGuidance) - size(researcher)} characters saved`);
-    agent.quit();
-    agent2.quit();
-  } finally {
-    rmSync(join(workspace, "AGENTS.md"), { force: true });
-  }
-});
-
 test("a read-only subagent's change is refused before anyone is asked", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("make_directory");
   writeProfile("auditor", "---\ndescription: Audits folders\ntools: read_file, make_directory\naccess: read-only\n---\nCheck the folder.\n");
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "auditor", task: "Create audit folder" }]),
@@ -501,7 +471,7 @@ test("subagents never get delegation, conversation tools or Orion's own configur
 });
 
 test("a subagent's call that would run as Administrator is refused before anyone is asked; the conversation's own still asks (#638)", async () => {
-  // A stand-in for a call marked elevated: run_shell_elevated's definition says so, a change_* call's assessment does.
+  // Mark the stand-in elevated, just like run_shell_elevated.
   let ran = 0;
   const raise = { name: "raise_rights", definition: { type: "function", elevated: true, alwaysConfirm: true,
     function: { name: "raise_rights", description: "Stand-in for a tool that runs as Administrator.", parameters: { type: "object", properties: {}, additionalProperties: false } } },

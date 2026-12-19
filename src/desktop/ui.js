@@ -13,6 +13,7 @@ import { createFileRecord } from './turn-files.js';
 import { isArtifactType } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
 import { configWarningList } from './config-warnings.js';
+import { botKnowledge } from '../bot-knowledge.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 function stepFailed(result) {
@@ -95,7 +96,9 @@ const LEARNED_KINDS = new Set(['skill', 'memory', 'merge', 'archive', 'curator',
 export function learnedNotice(notice, id) {
   const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
   return {
-    id, kind: LEARNED_KINDS.has(notice.kind) ? notice.kind : 'skill', status: notice.status === 'queued' ? 'queued' : 'applied',
+    // Undo always addresses the bot that learned it, including after a
+    // chat was detached or the user switched away during a review.
+    id, botId: botKnowledge().id, kind: LEARNED_KINDS.has(notice.kind) ? notice.kind : 'skill', status: notice.status === 'queued' ? 'queued' : 'applied',
     action: text(notice.action, 20), name: text(notice.name, 64), version: Number.isSafeInteger(notice.version) ? notice.version : null,
     suggestionId: text(notice.suggestionId, 40) || null, text: text(notice.text, 300),
   };
@@ -326,10 +329,6 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     pickModel(models) { return request('choice', { title: 'Choose a model', items: models.map(value => ({ key: value, label: value })) }); },
     pickSetting(items) { return request('choice', { title: 'Settings', items }); },
-    async editGuidance(initial, save) {
-      const value = await request('editor', { title: 'Workspace instructions', label: 'AGENTS.md', initial });
-      return value === null ? null : save(value);
-    },
     // Resolves true (once), "always" (and remember a rule) or false.
     // The prompt carries the formatted label (which leads with any risk
     // warning), the tool name, a short description, and the command-safety
@@ -338,10 +337,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // so the card shows "Runs as Administrator"; such prompts never offer
     // "Always allow". targets (run_remote) lists the target hosts.
     // agent: the subagent asking, shown on the card.
-    // plan: a plan-mode proposal (propose_plan); the card shows the plan.
     // alwaysScope: what "Always allow" saves, shown with it; alwaysUnavailable:
     // why it is not offered for this call.
-    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent, plan = false } = {}) {
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent } = {}) {
       if (signal?.aborted) return false;
       const findings = riskFindings(risk ?? tool?.risk);
       const admin = elevated === true || tool?.elevated === true;
@@ -358,8 +356,7 @@ export function createDesktopUI(send, onClose = () => {}) {
         ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
         ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
         ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
-        ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
-        ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) }, signal);
+        ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}) }, signal);
       return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
     },
     // This chat's elevated (Administrator) session started or ended.

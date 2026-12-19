@@ -1220,7 +1220,8 @@ test("the memory nudge appears in the turn context only after N turns without me
 
 test("learned notices are sanitized, become a chat row, and can be marked undone", () => {
   const notice = learnedNotice({ kind: "skill", status: "applied", action: "created", name: "restart-print-spooler", version: 1, text: "Orion learned a new skill: restart-print-spooler\u0000<b>", extra: "x" }, 7);
-  assert.deepEqual(Object.keys(notice).sort(), ["action", "id", "kind", "name", "status", "suggestionId", "text", "version"]);
+  assert.deepEqual(Object.keys(notice).sort(), ["action", "botId", "id", "kind", "name", "status", "suggestionId", "text", "version"]);
+  assert.equal(notice.botId, null);
   assert.equal(notice.text.includes("\u0000"), false);
   let chat = applyChatEvent({ ...createChat("chat-aaaaaaaaaaaa"), hydrated: true }, { type: "learned", notice });
   const entry = chat.entries.at(-1);

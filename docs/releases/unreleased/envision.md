@@ -1,1 +1,1 @@
-Choose Envision in setup or Settings → AI model to use GPT-5.6 Sol or Gemini 4 Argon with your query URL and bearer token. Envision replies in one block, supports text bridge tools and has an adjustable query timeout. Test capabilities checks instruction handling and tools with a simulated file listing.
+Saved Envision connections keep working with their query URL and bearer token. They support text bridge tools and an adjustable timeout. Test capabilities checks instruction handling and tools with a simulated file listing.

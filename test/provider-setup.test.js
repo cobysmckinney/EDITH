@@ -75,6 +75,37 @@ test("service presets name a base URL, a starting tool mode and where to get a k
   assert.equal(presetForUrl("https://api.anthropic.com/v1/"), "anthropic");
 });
 
+// The menus offer eight choices; a saved provider keeps a service no longer offered.
+test("the service menu offers the listed services and one Other choice for either format", async () => {
+  const { OFFERED_PRESETS, serviceMenu, serviceMenuValue, isOtherService, otherService, listsModels, canQueryModels, OTHER_GOOGLE_PRESET, presetForProvider } = await import("../src/provider-presets.js");
+  assert.deepEqual(serviceMenu().map((entry) => entry.name),
+    ["OpenAI", "OpenRouter", "Anthropic", "Google Gemini", "Palantir LLM Proxy", "Ollama", "LM Studio", "Other (OpenAI- or Google-compatible)"]);
+  assert.deepEqual(serviceMenu().map((entry) => entry.id), [...OFFERED_PRESETS, OTHER_PRESET]);
+  // Editing a saved Azure or Envision provider lists its service; Other is never listed twice.
+  assert.deepEqual(serviceMenu("azure").map((entry) => entry.id).slice(-2), ["azure", OTHER_PRESET]);
+  assert.deepEqual(serviceMenu("envision").map((entry) => entry.id).slice(-2), ["envision", OTHER_PRESET]);
+  assert.equal(serviceMenu(OTHER_GOOGLE_PRESET).length, OFFERED_PRESETS.length + 1);
+  assert.equal(serviceMenu("nope").length, OFFERED_PRESETS.length + 1);
+  assert.equal(presetForProvider({ apiUrl: "https://contoso-ai.openai.azure.com/openai/v1" }), "azure");
+  // Both formats of Other are one menu choice.
+  assert.equal(serviceMenuValue(OTHER_GOOGLE_PRESET), OTHER_PRESET);
+  assert.equal(serviceMenuValue("google"), "google");
+  assert.deepEqual([isOtherService(OTHER_PRESET), isOtherService(OTHER_GOOGLE_PRESET), isOtherService("google")], [true, true, false]);
+  assert.deepEqual([otherService("google"), otherService("openai"), otherService(undefined)], [OTHER_GOOGLE_PRESET, OTHER_PRESET, OTHER_PRESET]);
+  // Models are listed before one is chosen, except where there is no list to query.
+  assert.deepEqual(["openai", "palantir", "envision-google", "envision", "ollama", OTHER_GOOGLE_PRESET].map((id) => listsModels(findPreset(id))), [true, false, false, false, true, true]);
+  assert.equal(listsModels(null), true, "another OpenAI-compatible server");
+  const openai = findPreset("openai");
+  assert.equal(canQueryModels({ preset: openai, apiUrl: openai.apiUrl }), false, "no key yet");
+  assert.equal(canQueryModels({ preset: openai, apiUrl: openai.apiUrl, apiKey: " k " }), true);
+  assert.equal(canQueryModels({ preset: openai, apiUrl: openai.apiUrl, keySaved: true }), true, "the saved key for this address");
+  assert.equal(canQueryModels({ preset: findPreset("lmstudio"), apiUrl: findPreset("lmstudio").apiUrl }), true, "no key needed");
+  for (const apiUrl of ["", "https://", "https://x", "models.example/v1", "ftp://models.example/v1"]) {
+    assert.equal(canQueryModels({ preset: null, apiUrl, apiKey: "k" }), false, apiUrl);
+  }
+  assert.equal(canQueryModels({ preset: null, apiUrl: "http://192.168.1.5:8000/v1", apiKey: "k" }), true);
+});
+
 // #812: Azure OpenAI, commercial and Government, reached by resource name.
 test("Azure presets build the address from the resource name and recognise it again", async () => {
   const { hasResource, presetAddress, resourceOf } = await import("../src/provider-presets.js");
@@ -652,4 +683,16 @@ test("the desktop's window setter saves and clears one model's window, and refus
   await assert.rejects(providers.setProviderWindowAsync(p.id, "async-model", 12), /A context window is between/);
   await providers.setProviderWindowAsync(p.id, "async-model", null);
   assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows?.["async-model"], undefined);
+});
+
+test("editing a provider address clears an entered key before discovery can reach a different host", async () => {
+  const { editConnection, canQueryModels } = await import("../src/provider-presets.js");
+  const connection = { apiUrl: "https://one.example/v1", apiKey: "fixture", resource: "first" };
+  for (const field of ["apiUrl", "resource"]) {
+    const next = editConnection(connection, field, "https://tw");
+    assert.equal(next.apiKey, "");
+    assert.equal(canQueryModels({ preset: null, ...next }), false);
+  }
+  assert.equal(editConnection(connection, "model", "m").apiKey, "fixture");
+  assert.equal(canQueryModels({ preset: null, ...connection, apiUrl: "https://someone:pass@server.example" }), false);
 });

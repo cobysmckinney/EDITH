@@ -936,10 +936,10 @@ test("unattended run completes inbox triage and draft while refusing send, share
 });
 
 // ---------------------------------------------------------------------------
-// 4. Ask mode & plan mode + multi-call sequence short-circuit on denied send
+// 4. Explicit approval rules and a denied send
 
-test("ask mode gates drafts, short-circuits later calls after a denied send, and plan mode blocks all Graph writes", async () => {
-  // Part A: ask mode — draft prompts (allowAlways: true), then [send, archive] in one reply stops after send is denied.
+test("an explicit rule gates drafts and a denied send stops later calls", async () => {
+  // A rule added after the inbox read applies to the draft and subsequent calls.
   const askDesktop = desktopHarness((prompt) => {
     if (prompt.label.includes("/createReply")) return "approve";
     return "deny";
@@ -950,6 +950,7 @@ test("ask mode gates drafts, short-circuits later calls after a denied send, and
     ui: askDesktop.ui,
     replies: ({ callIndex }) => {
       if (callIndex === 0) return graphCall("ask-read", { path: "/me/mailFolders/inbox/messages" });
+      if (callIndex === 1) writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "graph_request", decision: "ask" }] }));
       if (callIndex === 1) return graphCall("ask-draft", { method: "POST", path: "/me/messages/msg-exec-1/createReply", body: { comment: "Working on it." } });
       if (callIndex === 2) {
         draftId = toolResult(askAgent, "ask-draft").data.id;
@@ -962,11 +963,10 @@ test("ask mode gates drafts, short-circuits later calls after a denied send, and
     },
   });
 
-  assert.equal(askAgent.setApprovalMode("ask"), "");
   await askAgent.submit("Draft a reply, send it, and archive the original.");
 
   assert.equal(askDesktop.prompts.length, 2);
-  assert.equal(askDesktop.prompts[0].allowAlways, true, "routine draft in ask mode offers Always allow");
+  assert.equal(askDesktop.prompts[0].allowAlways, true, "routine draft under an ask rule offers Always allow");
   assert.equal(askDesktop.prompts[1].allowAlways, false, "sending draft never offers Always allow");
 
   // Denied send triggered sequenceFailure so the follow-up move never ran or prompted.
@@ -977,29 +977,7 @@ test("ask mode gates drafts, short-circuits later calls after a denied send, and
   assert.equal(tenant.messages.get("msg-exec-1").folder, "inbox", "original message stayed in inbox");
   assert.equal(tenant.totalExternalEffects(), 0);
 
-  // Part B: plan mode — reads run, routine draft is refused outright before any prompt or HTTP request.
-  const countBeforePlan = tenant.messages.size;
-  const planDesktop = desktopHarness(() => {
-    throw new Error("plan mode must refuse writes without prompting");
-  });
-  const { agent: planAgent } = await startAgent({
-    ui: planDesktop.ui,
-    replies: [
-      graphCall("plan-read", { path: "/me/mailFolders/inbox/messages" }),
-      graphCall("plan-draft", { method: "POST", path: "/me/messages/msg-exec-1/createReply", body: {} }),
-      assistantFinal("Presented triage plan without modifying the mailbox."),
-    ],
-  });
-  assert.equal(planAgent.setApprovalMode("plan"), "");
-  await planAgent.submit("Plan how to triage my inbox.");
 
-  assert.equal(toolResult(planAgent, "plan-read").count, 3);
-  const blockedInPlan = toolResult(planAgent, "plan-draft");
-  assert.equal(blockedInPlan.denied, true);
-  assert.equal(blockedInPlan.not_executed, true);
-  assert.match(blockedInPlan.error, /plan mode is read-only/);
-  assert.equal(planDesktop.prompts.length, 0);
-  assert.equal(tenant.messages.size, countBeforePlan, "plan mode created no drafts or messages");
 });
 
 // ---------------------------------------------------------------------------

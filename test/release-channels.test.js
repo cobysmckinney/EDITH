@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { temporaryFolder } from './helpers/fixture-home.js';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
+import { assertRuntimePublished, ensureModulesArchive, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { join } from 'node:path';
@@ -173,10 +173,18 @@ test('a dependencies archive is used only when it is a zip', t => {
   assert.equal(isZipFile(tar), false);
   assert.equal(isZipFile(short), false);
   assert.equal(isZipFile(join(directory, 'missing.zip')), false);
-  const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
-  assert.match(script, /const building = join\(modulesCache, `building-\$\{name\}`\);/, 'the name it is built under ends in .zip');
-  assert.match(script, /zipDirectory\(work, "node_modules", building,[^\n]*\n\s*if \(!isZipFile\(building\)\) throw/);
-  assert.equal(script.includes('`${cached}.part`'), false);
+  const cached = join(directory, 'cached.zip');
+  const original = readdirSync(directory).sort();
+  assert.throws(() => ensureModulesArchive(cached, path => writeFileSync(path, readFileSync(tar))), /not a zip/);
+  assert.deepEqual(readdirSync(directory).sort(), original, 'a failed build leaves no partial file or work folder');
+  writeFileSync(cached, readFileSync(tar));
+  ensureModulesArchive(cached, path => {
+    assert.match(path, /\.zip$/, 'tar.exe picks its format from the extension');
+    writeFileSync(path, readFileSync(zip));
+  });
+  assert.deepEqual(readFileSync(cached), readFileSync(zip));
+  ensureModulesArchive(cached, () => assert.fail('a cached zip must be reused'));
+  assert.deepEqual(readdirSync(directory).sort(), [...original, 'cached.zip'].sort());
 });
 
 // Runs the tool the release script zips with: zip on Linux and macOS,

@@ -58,18 +58,18 @@ const definitions = [
     // The notebook is Orion's own validated record of the bot's lessons, not a
     // task effect: writing it must not leave a bot run Partial. A bot run
     // saves its own notebook without asking; anywhere else the notebook is
-    // the steps a bot will follow unattended, so a write follows the chat's
-    // approval mode (#993). Unattended runs other than the bot's own are
+    // the steps a bot will follow unattended, so a write follows approval
+    // rules (#993). Unattended runs other than the bot's own are
     // refused (assessUnattended).
     ["id", "notebook"], { approval: (args) => (isBotId(args?.id) && getActiveBotRun() === args.id ? "never" : undefined), evidence: false }),
-  definition("bot_delete", "Delete a bot, its scheduled tasks, notebook and run records. Saved conversations move to History. Confirm first.", ID, ["id"], {
+  definition("bot_delete", "Delete a bot, its scheduled tasks, notebook, personal skills, memories and run records. Saved conversations stay on disk. Confirm first.", ID, ["id"], {
     approval: "always",
     approvalDetail: args => {
       const bot = requireBot(args.id);
       const check = botRemovalCheck(bot);
       const count = check();
       deletionReviews.set(args, check);
-      return { approval_text: `Delete ${bot.name} and its ${count} scheduled ${count === 1 ? "task" : "tasks"}? Its notebook and run records will also be removed. Saved messages stay in History.` };
+      return { approval_text: `Delete ${bot.name} and its ${count} scheduled ${count === 1 ? "task" : "tasks"}? Its notebook, personal skills, memories and run records will also be removed. Saved messages stay on disk.` };
     },
   }),
 ];

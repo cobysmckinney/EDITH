@@ -2,11 +2,12 @@
 // shell command is tied to (folder, script content), how a file written
 // before rules recorded that is read, block rules that apply wherever they
 // stand, and the limit on allow rules.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, rmdirSync, symlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
 import { recordingUi } from "./helpers/agent-ui.js";
@@ -15,13 +16,14 @@ const { root: fixture, home, workspace } = agentFixture("approval-rules");
 const elsewhere = join(fixture, "elsewhere");
 mkdirSync(elsewhere);
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
+const { withStoreLock } = await import("../src/store-file.js");
 const { createAgent } = await import("../src/agent.js");
 const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { canonicalPath } = await import("../src/paths.js");
 const { WAITING_FOR_ANSWER } = await import("../src/approval-wording.js");
 const { WAITING_FOR_ANSWER: TERMINAL_WAITING_FOR_ANSWER } = await import("../src/terminal-ui-shared.js");
 const {
-  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, deniedEverywhere, describeRule, MAX_ALLOW_RULES, declareCommandTools,
+  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, removeApprovalRuleAsync, deniedEverywhere, describeRule, MAX_ALLOW_RULES, declareCommandTools,
 } = await import("../src/approvals.js");
 // run_remote (Windows admin pack) declares its command as one for other hosts;
 // the rules for such a tool are checked on every platform.
@@ -505,6 +507,99 @@ test("a file full of broken rules lists the first problems and counts the rest",
   assert.match(warnings[20], /10 more rules ignored/);
 });
 
+// A new installation has no rules. A damaged file may have held blocks,
+// so until the user reviews it the same default would be unsafe.
+test("a missing approvals file stays missing and permits routine changes", () => {
+  const path = join(fixture, "fresh.json");
+  assert.deepEqual(readApprovalRules(path), { rules: [], warnings: [], details: [] });
+  assert.deepEqual(loadApprovalRules(path), { rules: [], warnings: [] });
+  assert.equal(existsSync(path), false);
+});
+
+test("without a good backup a damaged file blocks every tool until Settings removes the recovery rule", async () => {
+  const path = join(fixture, "unrecoverable.json");
+  const damaged = '{"rules":[{"decision":"deny"';
+  writeFileSync(path, damaged);
+  writeFileSync(`${path}.bak`, "garbage");
+  const first = loadApprovalRules(path);
+  assert.match(first.warnings.join(" "), /kept as .*unreadable-/);
+  const copy = readdirSync(fixture).find((file) => file.startsWith("unrecoverable.json.unreadable-"));
+  assert.equal(readFileSync(join(fixture, copy), "utf8"), damaged);
+  assert.equal(decide(shell("echo routine"), first.rules, { confirmTools: false }).decision, "deny");
+  // Read another file to evict the cache, as if another process opened it.
+  const other = join(fixture, "other.json");
+  writeFileSync(other, '{"rules":[]}');
+  loadApprovalRules(other);
+  const settings = readApprovalRules(path);
+  assert.match(settings.warnings.join(" "), /blocked/i);
+  assert.equal(settings.rules[0].tool, "*");
+  assert.match(settings.rules[0].note, /remove/i);
+  assert.equal(decide({ name: "read_file" }, loadApprovalRules(path).rules, { readOnly: true, approval: "never" }).decision, "deny");
+  addApprovalRule({ tool: "delete_path", decision: "deny" }, path);
+  const updated = readApprovalRules(path);
+  await removeApprovalRuleAsync(1, updated.details[1].id, path);
+  assert.deepEqual(readApprovalRules(path).warnings, []);
+  const repaired = loadApprovalRules(path);
+  assert.equal(decide(shell("echo routine"), repaired.rules, { confirmTools: false }).decision, "allow");
+  assert.equal(decide({ name: "delete_path" }, repaired.rules, { confirmTools: false }).decision, "deny");
+});
+
+test("Settings can discover the damage first, without losing a saved block or trusting unreadable rules", () => {
+  const path = join(fixture, "settings-first.json");
+  const block = { tool: "run_shell", decision: "deny" };
+  addApprovalRule(block, path);
+  writeFileSync(path, "broken");
+  assert.deepEqual(readApprovalRules(path).rules, [block], "a good backup is restored as before");
+  assert.equal(decide(shell("echo routine"), loadApprovalRules(path).rules, { confirmTools: false }).decision, "deny");
+  rmSync(`${path}.bak`);
+  writeFileSync(path, '{"rules":{}}');
+  assert.match(readApprovalRules(path).warnings.join(" "), /blocked/i);
+  assert.equal(decide({ name: "read_file" }, loadApprovalRules(path).rules, { readOnly: true }).decision, "deny");
+});
+
+test("an inaccessible approvals path blocks tools and retries when the user repairs it", () => {
+  const parent = join(fixture, "unavailable");
+  const path = join(parent, "approvals.json");
+  mkdirSync(parent);
+  mkdirSync(path);
+  assert.match(readApprovalRules(path).warnings.join(" "), /blocked/i);
+  assert.equal(decide(shell("echo routine"), loadApprovalRules(path).rules, { confirmTools: false }).decision, "deny");
+  rmdirSync(path);
+  writeFileSync(path, '{"rules":[]}');
+  assert.deepEqual(loadApprovalRules(path).rules, []);
+  const impossible = join(path, "other.json");
+  assert.equal(decide(shell("echo routine"), loadApprovalRules(impossible).rules, { confirmTools: false }).decision, "deny");
+});
+
+test("a dangling link at the approvals path cannot be mistaken for a fresh install", () => {
+  const path = join(fixture, "broken-link.json");
+  symlinkSync(join(fixture, "missing-target"), path, windows ? "junction" : "file");
+  assert.match(readApprovalRules(path).warnings.join(" "), /blocked/i);
+  assert.equal(decide(shell("echo routine"), loadApprovalRules(path).rules, { confirmTools: false }).decision, "deny");
+});
+
+test("a broken rule list cannot silently allow actions while waiting for correction", async () => {
+  const path = join(fixture, "invalid-list.json");
+  const allow = { tool: "run_shell", decision: "allow" };
+  writeFileSync(path, JSON.stringify({ rules: [allow, { tool: "run_shell", decision: "deny", command: "(" }] }));
+  const settings = readApprovalRules(path);
+  assert.match(settings.warnings.join(" "), /blocked/i);
+  assert.equal(decide(shell("echo routine"), loadApprovalRules(path).rules, { confirmTools: false }).decision, "deny");
+  await removeApprovalRuleAsync(1, settings.details[1].id, path);
+  assert.deepEqual(loadApprovalRules(path).rules, [allow]);
+});
+
+test("a pending repair blocks tools and the next read retries after the writer releases its lock", () => {
+  const path = join(fixture, "waiting.json");
+  writeFileSync(path, "{}");
+  withStoreLock(path, () => {
+    assert.equal(decide(shell("echo routine"), loadApprovalRules(path).rules, { confirmTools: false }).decision, "deny");
+    assert.equal(readFileSync(path, "utf8"), "{}", "the reader respects the writer's lock");
+  });
+  assert.match(loadApprovalRules(path).warnings.join(" "), /kept as .*unreadable-/);
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).rules[0].decision, "deny");
+});
+
 // --- through the agent ---------------------------------------------------------
 
 function mockUi(answer) {
@@ -547,7 +642,7 @@ test("Always allow in a chat saves a rule for that folder: the same command runs
 
 test("a command whose scripts cannot be recorded is not offered Always allow, and the prompt says why", async () => {
   const command = windows ? "$tool = 'cmd'; & $tool /c echo ran" : "echo ran; ls ./*.sh 2>/dev/null || true";
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("run_shell");
   const { ui, result } = await runShell({ command }, true);
   assert.equal(ui.approvals.length, 1);
   assert.equal(ui.approvals[0].options.allowAlways, false);
@@ -559,7 +654,7 @@ test("a command whose scripts cannot be recorded is not offered Always allow, an
   assert.equal(TERMINAL_WAITING_FOR_ANSWER, WAITING_FOR_ANSWER);
   assert.ok(!ui.events.some((event) => event[0] === "setState" && /^Approval:/.test(event[1])));
   assert.match(result.stdout, /ran/);
-  assert.equal(existsSync(APPROVALS_PATH), false);
+  assert.deepEqual(JSON.parse(readFileSync(APPROVALS_PATH, 'utf8')).rules, [{ tool: 'run_shell', decision: 'ask' }]);
 });
 
 test("a block rule placed after an allow rule stops the call, and the user is told once why", async () => {

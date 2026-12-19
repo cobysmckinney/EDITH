@@ -1,6 +1,5 @@
-// A task row is shared by its owner's Tasks tab and the combined list.
+// Tasks are shown inside their owner's settings.
 import React from 'react';
-import { BotAvatar, BotOwner } from './BotAvatar.jsx';
 import { ExpandableRow } from './ui.jsx';
 import { jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText,
   describeSchedule } from './schedule-view.js';
@@ -8,7 +7,7 @@ import { RunControls, ScheduleFooter, useRunTime } from './ScheduleParts.jsx';
 import { botStatus, waitingReportsText } from './bots-view.js';
 
 // Opening a task marks its results seen. Reports from bots are read in chat.
-export function ScheduleRow({ entry, owner, focused, onAction, onEdit, onOpenSession }) {
+export function ScheduleRow({ entry, focused, onAction, onEdit, onOpenSession }) {
   const { type, item } = entry;
   const bot = type === 'bot' ? item : null;
   const job = bot ? null : item;
@@ -23,13 +22,12 @@ export function ScheduleRow({ entry, owner, focused, onAction, onEdit, onOpenSes
     controls={<div className="row-controls">
       <RunControls item={item} onAction={onAction} onEdit={onEdit} />
     </div>}
-    icon={owner && <BotAvatar id={owner.id} size={38} state={item.lastStatus === 'running' ? 'working' : 'still'} />}
     title={<><span>{bot ? 'Run bot instructions' : item.name}</span>
       {status && <span className={status.className}>{status.label}</span>}
       {fresh && <span className="tag tag-sage">{fresh}</span>}
       {health && <span className={healthTagClass(job)}>Health check</span>}</>}
     sub={<><div className="row-sub">
-      {owner && <><BotOwner bot={owner} /> · </>}{describeSchedule(item.schedule)}
+      {describeSchedule(item.schedule)}
       {health && healthSummaryText(job) && ` · Last: ${healthSummaryText(job)}`}
     </div>{failure && <div className="row-error">{failure}</div>}</>}>
     <p className="row-text">{bot ? bot.mission : health ? healthOptionsText(job) : job.prompt}</p>

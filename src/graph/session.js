@@ -4,7 +4,7 @@
 // store. Tokens stay in this module and the store. Nothing here returns one
 // to a tool result.
 import {
-  cloudNamed, normalizeClientId, normalizeTenant, normalizePermissions, scopeParameter, grantedOnlyScope, grantedPermissions,
+  cloudNamed, publicCloudName, normalizeClientId, normalizeTenant, normalizePermissions, scopeParameter, grantedOnlyScope, grantedPermissions,
   cloudForGraphHost, rescope, CLOUD_NAMES, DEFAULT_CLIENT_ID, DEFAULT_PERMISSIONS,
 } from "./clouds.js";
 import {
@@ -115,7 +115,7 @@ export function createGraphSession({
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn: Boolean(signInController), renewedAt: stale ? 0 : renewedAt };
   }
 
-  // GCC High (USGov) and DoD (USGovDoD) share one sign-in host, so signing in
+  // Both US Government clouds share one sign-in host, so signing in
   // as the wrong one succeeds, but its tokens are for the other cloud's Graph
   // and every mail or calendar call answers 401. The tenant's own discovery
   // document says which it is. Returns the cloud the tenant belongs to when
@@ -257,8 +257,8 @@ export function createGraphSession({
       renewed = await refreshTokens({ cloud: actual, tenant: request.tenant, clientId: request.clientId, refreshToken: signedIn.refreshToken, scope }, { fetch, signal, now });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new GraphAuthError(`This account's organization uses the ${actual.name} cloud, not ${request.cloud.name}, and Orion could not move the sign-in there ` +
-        `(${error.message}). Nothing was saved; sign in again with cloud ${actual.name}.`, { code: error.code || "wrong_cloud" });
+      throw new GraphAuthError(`This account uses the ${publicCloudName(actual.name)} cloud. Orion could not move the sign-in there ` +
+        `(${error.message}). Nothing was saved. Sign in again with cloud ${publicCloudName(actual.name)}.`, { code: error.code || "wrong_cloud" });
     }
     return { cloud: actual, scope, tokens: { ...renewed, refreshToken: renewed.refreshToken || signedIn.refreshToken, account: signedIn.account } };
   }

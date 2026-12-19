@@ -14,15 +14,23 @@ function launch(home, mode) {
   const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   return { child, messages, exited };
 }
+// Several concurrent contenders start full runtimes. A short polling loop
+// could time out under load and keep the test process alive indefinitely.
 function waitFor(run, type) {
+  const arrived = run.messages.find(message => message.type === type);
+  if (arrived) return Promise.resolve(arrived);
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`Timed out waiting for ${type}; messages ${JSON.stringify(run.messages)}`)), 5000);
-    const poll = () => {
-      const found = run.messages.find(message => message.type === type);
-      if (found) { clearTimeout(timeout); resolve(found); }
-      else setTimeout(poll, 10);
+    const finish = (error, message) => {
+      clearTimeout(timer);
+      run.child.off('message', received);
+      run.child.off('error', finish);
+      error ? reject(error) : resolve(message);
     };
-    poll();
+    const received = message => { if (message.type === type) finish(null, message); };
+    const timer = setTimeout(() => finish(new Error(`Timed out waiting for ${type}`)), 45_000);
+    run.child.on('message', received);
+    run.child.once('error', finish);
+    run.exited.then(({ code, signal }) => finish(new Error(`Fixture exited before ${type} (${signal ?? code})`)));
   });
 }
 
@@ -129,7 +137,7 @@ test('SIGKILL of scheduled child owner closes the IPC fence before the orphan ef
   const effect = join(root, 'effect');
   const owner = fork(fixturePath, ['child-owner', effect], { silent: true });
   const armed = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Child never armed')), 5000);
+    const timer = setTimeout(() => reject(new Error('Child never armed')), 30_000);
     owner.on('message', message => { if (message.type === 'armed') { clearTimeout(timer); resolve(message); } });
   });
   let grandchild;

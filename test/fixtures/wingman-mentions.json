@@ -15,7 +15,6 @@
   "src/image-store.js": 1,
   "src/key-backends.js": 2,
   "src/machine-policy.js": 1,
-  "src/scripts.js": 1,
   "src/search-terms.js": 1,
   "src/skill-metadata.js": 3,
   "src/update/admin-temp.js": 1,

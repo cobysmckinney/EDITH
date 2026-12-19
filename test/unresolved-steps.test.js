@@ -1,6 +1,7 @@
 // Unresolved steps (#794): before its answer the model is shown what the
 // task left unresolved, from Orion's own record of the task's changes,
 // never from the model's words. A clean task's requests carry nothing extra.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -38,7 +39,8 @@ const requestText = (messages) => JSON.stringify(messages);
 for (const mode of ["native", "bridge"]) {
   test(`${mode}: a denied call and an outcome-unknown call are listed before the answer; a clean task lists nothing`, async () => {
     process.env.TOOL_MODE = mode;
-    writeFileSync(CONFIG_PATH, `API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
+    writeFileSync(CONFIG_PATH, `API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=${mode}\n`);
+    await askBefore("submit_form", "remove_record");
     // A clean task first. Then one call per reply: a failed call stops the
     // rest of its reply before they begin.
     const replies = [

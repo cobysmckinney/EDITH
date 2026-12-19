@@ -30,6 +30,7 @@ export const hasTray = (platform = process.platform) => TRAY_PLATFORMS.has(platf
 // The desktop starts with no window, in the tray (the sign-in entry, and the
 // restart into an update while hidden).
 export const HIDDEN_FLAG = "--hidden";
+export const HIDDEN_RESTART_FLAG = "--tray-restart";
 export const startsHidden = (argv = process.argv) => Array.isArray(argv) && argv.includes(HIDDEN_FLAG);
 
 // Where the icon is, as people read it.
@@ -131,7 +132,7 @@ export function createResidentClaim(hold) {
 
 // The tray icon's menu (decision D2): Open, Pause scheduling, Quit.
 // paused: scheduled tasks and bots are turned off (SCHEDULER_ENABLED, the
-// same switch as Settings, Bots and tasks).
+// same switch as Settings, Behavior).
 export function trayMenuTemplate({ paused = false, runsDisabled = false, open, togglePause, quit }) {
   return [
     { label: "Open", click: () => open() },

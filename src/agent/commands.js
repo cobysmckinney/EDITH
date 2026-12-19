@@ -3,9 +3,9 @@
 // its handler and checks at startup that the two lists agree.
 import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
-import { DOCS_DIR, SKILLS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { DOCS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { botKnowledge, skillFolderLabel } from "../bot-knowledge.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
-import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
 import { checkAttachmentFiles, describeAttachments, MAX_ATTACHMENTS } from "../attachments.js";
@@ -14,8 +14,6 @@ import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
-import { DATA_DIR_LABEL } from "../data-dir.js";
-import { MODE_NAMES, modeName } from "../approval-wording.js";
 import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
 // A task id as Orion makes them (randomUUID).
@@ -53,7 +51,7 @@ export function installCommands(ctx) {
     ctx.operation.steeringRevision = (previousRevision ?? 0) + 1;
     ctx.operation.pendingUpdate = { taskId, text: message, status: 'received' };
     ctx.latestTaskUpdate = { taskId, text: message, status: 'received' };
-    if (!ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables)) {
+    if (!ctx.checkpoint()) {
       ctx.operation.pendingUpdate = previousPending;
       ctx.operation.steeringRevision = previousRevision;
       ctx.latestTaskUpdate = previousUpdate;
@@ -93,17 +91,8 @@ export function installCommands(ctx) {
     if (ctx.operation) return display("Busy", "Stop the current request before starting a new task.");
     ctx.cancelUnreadFollowUp();
     const closed = ctx.closeOpenTask();
-    ctx.checkpoint(readTunables().tunables);
+    ctx.checkpoint();
     return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
-  }
-
-  // The chat's approval mode (src/agent/modes.js). Allowed while working.
-  function modeCommand(argument) {
-    const named = (mode) => `${modeName(mode)} (${mode})`;
-    if (!argument) return display("Mode", `Approval mode: ${named(ctx.currentMode())}. Use /mode ask, /mode auto or /mode plan.`);
-    const problem = ctx.setApprovalMode(argument);
-    if (problem) return display("Mode", problem);
-    return display("Mode", `Approval mode: ${named(ctx.currentMode())}. ${MODE_NAMES[ctx.currentMode()].description}`);
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -149,7 +138,7 @@ export function installCommands(ctx) {
     if (!actions) return display("Scope", "Name an open action of the active task by its number in /task, or all. Nothing changed.");
     const previous = ctx.activeTaskEvidence.snapshot();
     for (const action of actions) ctx.activeTaskEvidence.exclude(action.id);
-    if (!ctx.checkpoint(readTunables().tunables)) {
+    if (!ctx.checkpoint()) {
       ctx.activeTaskEvidence = createTaskEvidence(previous.taskId, previous);
       return display("Scope", "Scope change was not saved; the actions remain open.");
     }
@@ -245,7 +234,7 @@ export function installCommands(ctx) {
     try {
       const result = undoSkillChange(name);
       return display("Skills", result.action === "removed"
-        ? `Removed the learned skill ${name}. Its text is kept in ${DATA_DIR_LABEL}/skills/.history/${name}.`
+        ? `Removed the learned skill ${name}. Its text is kept in ${skillFolderLabel()}/.history/${name}.`
         : `Restored ${name} to version ${result.version}.`);
     } catch (err) { return display("Skills", err.message); }
   }
@@ -253,14 +242,14 @@ export function installCommands(ctx) {
   async function skillsCommand(argument, { raw, offered }) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
-    if (arg === "path") return display("Skills Path", `Built-in skills ship with Orion. User skills: ${SKILLS_DIR}`);
+    if (arg === "path") return display("Skills Path", `Built-in skills ship with Orion. User skills: ${botKnowledge().skills}`);
     if (/^run\s/.test(arg)) return runSkillCommand(argument, offered);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
     // Files in ~/.edith/skills that did not load, with the reason.
     const skipped = ctx.skillWarnings ? `\n\nSkipped files:\n${ctx.skillWarnings}` : "";
     if (!ctx.userSkills.length) {
-      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${DATA_DIR_LABEL}/skills/ to define domain skills and workflows.${skipped}`);
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${skillFolderLabel()}/ to define domain skills and workflows.${skipped}`);
     }
     if (argument && arg !== "list") {
       const name = arg.replace(/^show\s+/, "");
@@ -269,15 +258,7 @@ export function installCommands(ctx) {
       return display("Skills", `Skill not found: ${argument}. Available: ${ctx.userSkills.map(s => s.name).join(", ")}`);
     }
     const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : s.learned ? `  [${s.learned.origin} v${s.learned.version}]` : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
-    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}${skipped}`);
-  }
-
-  async function agentsCommandReportingErrors(argument) {
-    try {
-      return await ctx.agentsCommand(argument);
-    } catch (err) {
-      return display("AGENTS", err.message);
-    }
+    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${botKnowledge().skills}${skipped}`);
   }
 
   function modelCommand(argument, { raw }) {
@@ -343,7 +324,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        `Orion reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
+        `Orion reads the source and saves one skill per procedure in ${skillFolderLabel()}.`);
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
@@ -378,9 +359,7 @@ export function installCommands(ctx) {
     "/skills": skillsCommand,
     "/author-skill": startAuthorSkill,
     "/learn": startLearn,
-    "/mode": modeCommand,
     "/subagents": subagentsCommand,
-    "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,
     "/activity": () => ui.toggleActivity(),
     "/attach": (argument) => ctx.attachCommand(argument),

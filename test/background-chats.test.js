@@ -2,6 +2,7 @@
 // an update), and a newer window that shows them and opens each one when it
 // is done. Two chat managers stand in for the two processes: real agents,
 // mock model clients, separate background registries.
+import { askBefore } from "./helpers/approval-rules.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
@@ -215,7 +216,8 @@ test("a later window does not apply a background result an earlier window alread
 
 test("a background task that needs an approval stops instead of waiting for a window", async () => {
   const env = setup();
-  writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nCONFIRM_TOOLS=1\n");
+  writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
+  await askBefore("fixture_write");
   const ran = [];
   const tool = { name: "fixture_write", execute: () => { ran.push(1); return { ok: true }; },
     definition: { type: "function", function: { name: "fixture_write", description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };

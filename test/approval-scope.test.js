@@ -3,6 +3,7 @@
 // it saves for file changes, dated notes, how rules read and move in
 // Settings, Rules, and the overwrite diff and delete size shown on file
 // change approvals (src/file-change-preview.js).
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
@@ -141,8 +142,8 @@ async function runTool(name, args, answer = false) {
   return { ui, result: results[0] };
 }
 
-test("Always allow on an edit in Ask mode states the folder scope, saves that rule, and later edits outside the folder ask", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+test("Always allow on an edit with an ask rule states the folder scope, saves that rule, and later edits outside the folder ask", async () => {
+  await askBefore("edit_file");
   const first = await runTool("edit_file", { path: "first.txt", old_str: "", new_str: "one" }, "always");
   assert.equal(first.ui.approvals.length, 1);
   const { options } = first.ui.approvals[0];
@@ -240,7 +241,7 @@ test("the Permissions view lists ids, exact commands and the known tool names", 
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "run_shell", command: "^npm test$", decision: "allow" }, { tool: "run_shell", command: "^git", decision: "ask" }] }));
   const view = data.permissionsView();
   assert.deepEqual(view.details, [{ id: ruleId(view.rules[0]), exactCommand: "npm test" }, { id: ruleId(view.rules[1]), exactCommand: null }]);
-  assert.ok(view.tools.includes("edit_file") && view.tools.includes("propose_plan") && view.tools.includes("delegate_task"));
+  assert.ok(view.tools.includes("edit_file") && !view.tools.includes("propose_plan") && view.tools.includes("delegate_task"));
   mkdirSync(join(CONFIG_DIR, "tools"), { recursive: true });
   writeFileSync(join(CONFIG_DIR, "tools", "my_tool.mjs"), "export default {};");
   assert.ok(data.permissionsView().tools.includes("my_tool"));
@@ -349,7 +350,7 @@ test("the edit_file and delete_path definitions supply these details through app
 
 for (const when of ["before", "during"]) {
   test(`delete reports that the file was gone ${when} approval`, async () => {
-    writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+    await askBefore("delete_path");
     const path = join(workspace, `gone-${when}.txt`);
     if (when === "during") writeFileSync(path, "before");
     const { result, ui } = await runTool("delete_path", { path }, () => {
@@ -364,7 +365,7 @@ for (const when of ["before", "during"]) {
 
 for (const change of ["edited file", "new file", "nested change", "replacement folder"]) {
   test(`a delete approval does not cover a later ${change}`, async () => {
-    writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+    await askBefore("delete_path");
     const path = join(workspace, change);
     const recursive = change === "nested change" || change === "replacement folder";
     const file = recursive ? join(path, "nested", "note.txt") : path;
@@ -390,7 +391,7 @@ for (const change of ["edited file", "new file", "nested change", "replacement f
 }
 
 test("a delete review counts a folder link without tracking or removing its contents", async () => {
-  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  await askBefore("delete_path");
   const path = join(workspace, "delete-with-link");
   const keep = join(elsewhere, "keep.txt");
   mkdirSync(path);

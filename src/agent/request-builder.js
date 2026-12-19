@@ -12,6 +12,7 @@ import { describeContextBudget } from "../context-window.js";
 import { addRequestExtras, buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
+import { botKnowledge } from "../bot-knowledge.js";
 import { featureContextCategories, featureTurnNotes, featureObservationKey } from "../features/index.js";
 import { stubStaleObservations } from "../stale-observations.js";
 import { imageMessagePath } from "../agent-tools.js";
@@ -44,8 +45,9 @@ export function installRequestBuilder(ctx) {
   // different history array) or a compaction (applyCompaction clears it).
   // Memories saved meanwhile are listed at the end of the request instead.
   function conversationMemory() {
-    if (ctx.memorySnapshot?.conversation !== ctx.conversation) {
-      ctx.memorySnapshot = { conversation: ctx.conversation, ...memorySnapshot() };
+    const botId = botKnowledge().id;
+    if (ctx.memorySnapshot?.conversation !== ctx.conversation || ctx.memorySnapshot?.botId !== botId) {
+      ctx.memorySnapshot = { conversation: ctx.conversation, botId, ...memorySnapshot() };
     }
     return { index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot) };
   }
@@ -79,13 +81,11 @@ export function installRequestBuilder(ctx) {
     const { mode, tunables } = turn;
     // The turn's provider and tool mode stay the same until it ends.
     const profile = turn.modelProfile ??= ctx.requestProfile(mode, tunables);
-    const confirm = ctx.confirmTools(tunables);
     const memory = conversationMemory();
-    const categories = { "Tool approval": confirm ? "required" : "autonomous (no host confirmation)",
-      "Approval mode": ctx.modeNote(tunables) ?? "",
+    const categories = { "Tool approval": ctx.approvalPolicy(),
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
-    // Feature blocks (schedules, hosts) are read once per turn, like guidance:
+    // Feature blocks (schedules, hosts) are read once per turn:
     // not every round, and another chat's change does not alter the prefix
     // mid-turn (#532).
     Object.assign(categories, turn.featureContext ??= featureContextCategories());
@@ -111,7 +111,7 @@ export function installRequestBuilder(ctx) {
         { key: featureObservationKey, mode: profile.observationStubs, oldResultChars: tunables.oldResultChars });
       const lean = leanResults(observed, taskStart, tunables, readOnlyCheck(turn.toolset.definitions));
       // taskStart: where the task's workflows are sent once (#792).
-      return buildRequestMessages({ history: lean, profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
+      return buildRequestMessages({ history: lean, profile, skills: ctx.userSkills,
         toolDefinitions: turn.toolset.definitions, categories, turnState, taskStart });
     };
     return { build };

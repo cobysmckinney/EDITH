@@ -1,3 +1,1 @@
-Switching to Plan stops pending changes. Updating a task invalidates
-stale approvals and Always allow requests. Rejecting a plan still asks
-Orion to stop after a mode switch.
+Updating a task cancels pending approvals for the previous instructions. A late reply cannot authorize an outdated step or save an Always allow rule for it.

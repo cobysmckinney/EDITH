@@ -6,7 +6,6 @@ import {
   configureScreenLockForTests, resetScreenLockState,
 } from "../src/screen-lock.js";
 import { installPowerAwareness } from "../src/desktop-power.js";
-import { readTunables } from "../src/config.js";
 
 test.afterEach(() => resetScreenLockState());
 
@@ -84,7 +83,7 @@ function fakeElectron({ idleState = "active" } = {}) {
 test("keep-awake starts while busy and stops when idle", () => {
   const { powerMonitor, powerSaveBlocker } = fakeElectron();
   let busy = false;
-  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, keepAwake: true, platform: "win32" });
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, platform: "win32" });
   try {
     assert.equal(powerSaveBlocker.started.size, 0);
     busy = true;
@@ -101,18 +100,36 @@ test("keep-awake starts while busy and stops when idle", () => {
   assert.equal(powerSaveBlocker.started.size, 0, "dispose releases the blocker");
 });
 
-test("keep-awake can be turned off and a throwing isBusy counts as idle", () => {
+test("resume restores a dropped wake lock, and idle retries a failed release", () => {
   const { powerMonitor, powerSaveBlocker } = fakeElectron();
-  const off = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => true, keepAwake: false, platform: "win32" });
-  off.notifyBusyChanged();
-  assert.equal(powerSaveBlocker.log.length, 0);
-  off.dispose();
-  const throwing = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => { throw new Error("x"); }, keepAwake: true, platform: "win32" });
+  let busy = true;
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy });
+  try {
+    assert.equal(powerSaveBlocker.started.size, 1);
+    powerSaveBlocker.started.clear();
+    powerMonitor.emit("resume");
+    powerMonitor.emit("resume");
+    assert.deepEqual([...powerSaveBlocker.started], [2], "only one replacement lock");
+    const stop = powerSaveBlocker.stop;
+    powerSaveBlocker.stop = () => { throw new Error("temporarily busy"); };
+    busy = false;
+    power.notifyBusyChanged();
+    assert.equal(powerSaveBlocker.started.size, 1);
+    powerSaveBlocker.stop = stop;
+    power.notifyBusyChanged();
+    assert.equal(powerSaveBlocker.started.size, 0);
+  } finally { power.dispose(); }
+  assert.equal(powerMonitor.listenerCount("resume"), 0);
+});
+
+test("a throwing isBusy counts as idle", () => {
+  const { powerMonitor, powerSaveBlocker } = fakeElectron();
+  const throwing = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => { throw new Error("x"); }, platform: "win32" });
   assert.equal(powerSaveBlocker.log.length, 0);
   throwing.dispose();
 });
 
-test("the keep-awake setting is read only while busy (#532)", () => {
+test("busy checks never consult the retired sleep preference", () => {
   const { powerMonitor, powerSaveBlocker } = fakeElectron();
   let busy = false, reads = 0;
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, keepAwake: () => { reads++; return true; }, platform: "win32" });
@@ -121,29 +138,16 @@ test("the keep-awake setting is read only while busy (#532)", () => {
     assert.equal(reads, 0, "an idle check does not read the config");
     busy = true;
     power.notifyBusyChanged();
-    assert.equal(reads, 1);
+    assert.equal(reads, 0);
     assert.equal(powerSaveBlocker.started.size, 1);
   } finally { power.dispose(); }
-});
-
-test("keep-awake setting defaults on and EDITH_KEEP_AWAKE overrides the saved value", () => {
-  const saved = process.env.EDITH_KEEP_AWAKE;
-  try {
-    delete process.env.EDITH_KEEP_AWAKE;
-    assert.equal(readTunables({}).tunables.keepAwake, true);
-    assert.equal(readTunables({ KEEP_AWAKE: "0" }).tunables.keepAwake, false);
-    process.env.EDITH_KEEP_AWAKE = "1";
-    assert.equal(readTunables({ KEEP_AWAKE: "0" }).tunables.keepAwake, true);
-  } finally {
-    if (saved === undefined) delete process.env.EDITH_KEEP_AWAKE; else process.env.EDITH_KEEP_AWAKE = saved;
-  }
 });
 
 test("lock events set the authoritative state and notify only on changes", async () => {
   configureScreenLockForTests({ platform: "win32", detect: async () => true });
   const { powerMonitor, powerSaveBlocker } = fakeElectron();
   const changes = [];
-  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => false, keepAwake: true,
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => false,
     platform: "win32", onLockChange: (locked) => changes.push(locked) });
   try {
     assert.equal(await isScreenLocked(), false, "the initial idle state seeds unlocked over the detector");
@@ -162,7 +166,7 @@ test("lock events set the authoritative state and notify only on changes", async
 test("starting while already locked is reported from the idle state", async () => {
   const { powerMonitor, powerSaveBlocker } = fakeElectron({ idleState: "locked" });
   const changes = [];
-  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => false, keepAwake: true,
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => false,
     platform: "win32", onLockChange: (locked) => changes.push(locked) });
   try {
     assert.equal(await isScreenLocked(), true);

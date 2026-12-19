@@ -58,6 +58,7 @@ const USGOV = clouds.cloudNamed("USGov");
 test("each cloud signs in and calls Graph on its own hosts", () => {
   assert.deepEqual(clouds.CLOUD_NAMES, ["Global", "USGov", "USGovDoD"]);
   assert.equal(clouds.cloudNamed().name, "Global");
+  assert.deepEqual(clouds.cloudNamed("USGovDedicated"), clouds.cloudNamed("USGovDoD"));
   assert.equal(clouds.cloudNamed("usgovdod").graph, "https://dod-graph.microsoft.us");
   assert.equal(clouds.cloudNamed("USGovDoD").login, "https://login.microsoftonline.us");
   assert.equal(clouds.cloudNamed("USGov").graph, "https://graph.microsoft.us");
@@ -776,7 +777,7 @@ test("a forced renewal after a new sign-in never waits for or reuses the earlier
   assert.deepEqual(answers.map(answer => answer.token), ["access-4", "access-4"]);
 });
 
-test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async () => {
+test("a dedicated cloud account signed in as USGov is moved to USGovDoD at sign-in", async () => {
   const { session, identity, store } = sessionWith();
   identity.state.graphHost = "dod-graph.microsoft.us";
   const outcome = await session.signIn({ cloud: "USGov" });
@@ -795,11 +796,11 @@ test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async (
   assert.equal(grant.cloud.graph, "https://dod-graph.microsoft.us");
 });
 
-test("a saved USGov sign-in whose tenant is DoD moves before its next renewal, once", async () => {
+test("a saved USGov sign-in whose tenant uses the dedicated cloud moves before its next renewal, once", async () => {
   const { session: first, identity, store } = sessionWith();
   await first.signIn({ cloud: "USGov" });
   assert.equal(store.saved.cloud, "USGov", "discovery said nothing: the cloud asked for stays");
-  // A later process, after Microsoft's discovery names the DoD Graph host.
+  // A later process, after Microsoft's discovery names the dedicated Graph host.
   identity.state.graphHost = "dod-graph.microsoft.us";
   const { session } = sessionWith({ identity, store });
   const grant = await session.accessToken();
@@ -2496,7 +2497,7 @@ test("sign-in, status and sign-out tools never carry a token, and the context li
   const session = fakeUiSession();
   const feature = featureWith(session);
   const { graph_status: status, graph_sign_in: signIn, graph_sign_out: signOut } = feature.handlers;
-  assert.deepEqual(status(), { signed_in: false, clouds: ["Global", "USGov", "USGovDoD"], note: "Call graph_sign_in to connect the user's Microsoft 365 account." });
+  assert.deepEqual(status(), { signed_in: false, clouds: ["Global", "USGov", "USGovDedicated"], note: "Call graph_sign_in to connect the user's Microsoft 365 account." });
   assert.equal(feature.context().text, "");
 
   const shown = [];
@@ -2504,12 +2505,12 @@ test("sign-in, status and sign-out tools never carry a token, and the context li
   const context = { ui: { message: (role, text) => messages.push([role, text]) }, onOutput: (text) => shown.push(text), headless: () => false };
   const result = await signIn({ cloud: "USGovDoD", scopes: ["Chat.Read"], granted_only: false }, context);
   assert.equal(result.action, "graph_signed_in");
-  assert.deepEqual([result.signed_in, result.account, result.cloud], [true, "ada@contoso.example", "USGovDoD"]);
+  assert.deepEqual([result.signed_in, result.account, result.cloud], [true, "ada@contoso.example", "USGovDedicated"]);
   assert.match(result.storage, /DPAPI/);
   assert.deepEqual([session.state.signIns[0].cloud, session.state.signIns[0].permissions, session.state.signIns[0].method], ["USGovDoD", ["Chat.Read"], "browser"]);
   assert.match(shown[0], /sign-in page opened in your browser/);
   assert.deepEqual(messages, []);
-  assert.equal(feature.context().text, "Signed in (USGovDoD). The user's mail, calendar, contacts, tasks and OneDrive are available through the graph tools (load_tools graph).");
+  assert.equal(feature.context().text, "Signed in (USGovDedicated). The user's mail, calendar, contacts, tasks and OneDrive are available through the graph tools (load_tools graph).");
   assert.doesNotMatch(feature.context().text, /ada@/);
 
   // The device code goes to the user's screen, not into the tool result.
@@ -2699,14 +2700,14 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   const controller = createConnectionsController({ connection });
   const idle = controller.view().microsoft;
   assert.deepEqual(idle, { signedIn: false, account: null, problem: "", saved: true, phase: "idle", method: null, code: null, error: "",
-    refreshedAt: null, refreshHours: 4, refreshError: "", clouds: ["Global", "USGov", "USGovDoD"], cloud: "Global" });
+    refreshedAt: null, refreshHours: 4, refreshError: "", clouds: ["Global", "USGov", "USGovDedicated"], cloud: "Global" });
   assert.throws(() => controller.signIn({ cloud: "Mars" }), /Unknown cloud/);
   assert.equal(session.state.signIns.length, 0);
 
   // A browser sign-in waits; the page sees the phase and can cancel.
   session.state.hold = true;
-  const waiting = controller.signIn({ cloud: "USGovDoD", grantedOnly: true }).microsoft;
-  assert.deepEqual([waiting.phase, waiting.method, waiting.cloud], ["signing-in", "browser", "USGovDoD"]);
+  const waiting = controller.signIn({ cloud: "USGovDedicated", grantedOnly: true }).microsoft;
+  assert.deepEqual([waiting.phase, waiting.method, waiting.cloud], ["signing-in", "browser", "USGovDedicated"]);
   assert.deepEqual([session.state.signIns[0].cloud, session.state.signIns[0].grantedOnly, session.state.signIns[0].permissions], ["USGovDoD", true, undefined]);
   assert.throws(() => controller.signIn({ cloud: "USGovDoD" }), /already waiting/);
   assert.equal(controller.cancelSignIn().microsoft.phase, "idle");
@@ -2720,7 +2721,7 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   session.state.renewedAt = Date.parse("2026-11-25T14:14:00Z");
   const connected = controller.view().microsoft;
   assert.deepEqual([connected.phase, connected.signedIn, connected.refreshedAt], ["idle", true, "2026-11-25T14:14:00.000Z"]);
-  assert.deepEqual(connected.account, { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", tenant: "tenant-guid", permissions: ["Mail.ReadWrite"],
+  assert.deepEqual(connected.account, { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDedicated", tenant: "tenant-guid", permissions: ["Mail.ReadWrite"],
     abilities: ["read and organize your mail and write drafts"], signedInAt: "2026-11-25T12:00:00.000Z" });
 
   // Check now.
@@ -2732,7 +2733,7 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
 
   // Sign out: nothing of the account is left, the cloud stays chosen.
   const out = (await controller.signOut()).microsoft;
-  assert.deepEqual([out.signedIn, out.account, out.refreshError, out.cloud], [false, null, "", "USGovDoD"]);
+  assert.deepEqual([out.signedIn, out.account, out.refreshError, out.cloud], [false, null, "", "USGovDedicated"]);
   session.state.refreshOutcome = null;
 
   // A sign-in started by a chat shows as waiting but is not this page's to start over.
@@ -2785,7 +2786,7 @@ test("the device code shown in Settings carries only an https sign-in address", 
 });
 
 test("Connections page wording follows the connection's state", () => {
-  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, storageNote, abilitiesNote } = connectionsView;
+  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, accountSummary, abilitiesNote } = connectionsView;
   const account = { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", permissions: [] };
   assert.equal(connectionState(null), "none");
   assert.equal(connectionState({ phase: "idle", account: null, signedIn: false }), "none");
@@ -2798,7 +2799,8 @@ test("Connections page wording follows the connection's state", () => {
   assert.equal(accountLabel(account), "Ada Lovelace (ada@contoso.example)");
   assert.equal(accountLabel({ username: "ada@contoso.example", name: "ada@contoso.example" }), "ada@contoso.example");
   assert.equal(accountLabel({}), "Signed in");
-  assert.equal(cloudLabel("USGovDoD"), "US Government (DoD)");
+  assert.equal(cloudLabel("USGovDedicated"), "US Government (dedicated)");
+  assert.equal(cloudLabel("USGovDoD"), "US Government (dedicated)");
   assert.equal(cloudLabel("Elsewhere"), "Elsewhere");
   assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "Orion renews this sign-in every 4 hours while it is running and before each use.");
   assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^Orion renews this sign-in every hour while it is running\. Last renewed \d/);
@@ -2806,8 +2808,8 @@ test("Connections page wording follows the connection's state", () => {
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
   assert.match(waitingText({ phase: "signing-in-chat" }), /A bot started a sign-in.*stop the bot’s task/);
-  assert.match(storageNote({ saved: true }), /stays after a restart/);
-  assert.match(storageNote({ saved: false }), /only until Orion closes/);
+  assert.equal(accountSummary({ saved: true, account }), "US Government (dedicated) · Saved on this computer");
+  assert.equal(accountSummary({ saved: false, account: { cloud: "Global" } }), "Microsoft 365 (commercial) · Kept until Orion closes");
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
   assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Orion can read your mail; Custom.Thing.");
   assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "Orion can Mail.Read.");

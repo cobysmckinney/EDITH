@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_DIR, TOOL_NAME_PATTERN } from "./constants.js";
-import { TOOL_DEFINITIONS } from "./tool-definitions.js";
+import { isReservedToolName } from "./tool-definitions.js";
 import { ensureExtensionDirs } from "./config.js";
 
 export function customToolTemplate(name) {
@@ -12,8 +12,8 @@ export function customToolTemplate(name) {
 //
 // Orion loads every .js and .mjs file in this folder (~/.edith/tools) and
 // reloads a file when you save it. A file that fails to load is left out of
-// the model's tools and reported once in Activity, and in Settings, Tools and folders
-// and updates, Custom tools (also by /tools status in the terminal).
+// the model's tools and reported once in Activity, and in Settings, Extensions,
+// Custom tools (also by /tools status in the terminal).
 //
 //   name         what the model calls: letters, digits and _, not the name
 //                of a built-in tool
@@ -21,7 +21,7 @@ export function customToolTemplate(name) {
 //                to decide (required)
 //   parameters   a JSON Schema object describing the arguments
 //   effect       "read-only": never changes anything, may run without asking;
-//                "mutating" (the default): asks as your approval mode says
+//                "mutating" (the default): follows your approval rules
 //   execute(args, context)  required; returns a JSON-serializable result.
 //                context.signal     an AbortSignal: stop when it aborts (Stop)
 //                context.workspace  the chat's working folder; use it instead
@@ -57,7 +57,7 @@ export function createCustomToolFile(name, { directory = TOOLS_DIR } = {}) {
   if (typeof name !== "string" || !TOOL_NAME_PATTERN.test(name)) {
     throw new Error("Usage: /tools new <name>  (1-64 letters, digits or _, starting with a letter or _)");
   }
-  if (TOOL_DEFINITIONS.some((definition) => definition.function.name === name)) throw new Error(`${name} is a built-in tool; choose another name.`);
+  if (isReservedToolName(name)) throw new Error(`${name} is a built-in or reserved tool name. Choose another name.`);
   if (directory === TOOLS_DIR) ensureExtensionDirs();
   const path = join(directory, `${name}.mjs`);
   try { writeFileSync(path, customToolTemplate(name), { flag: "wx" }); }

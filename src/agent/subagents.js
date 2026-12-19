@@ -19,7 +19,6 @@
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
 import { isReadOnlyTool, readOnlyCheck, TOOL_DEFINITIONS } from "../tool-definitions.js";
-import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
 import { CLIENT_NOTE_PREFIX, measureRequest, fitActiveTurn, leanResults } from "../context.js";
@@ -30,7 +29,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
 import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
-import { briefFields, briefSections, sendsGuidance } from "../subagents/brief.js";
+import { briefFields, briefSections } from "../subagents/brief.js";
 import { createToolset } from "./tool-groups.js";
 import { frameState } from "./turn-loop.js";
 import { unresolvedStepNotes } from "./unresolved-steps.js";
@@ -39,13 +38,13 @@ import { unresolvedStepNotes } from "./unresolved-steps.js";
 export const MAX_SUBAGENT_DEPTH = 1;
 
 // Subagents work on the task, never on Orion itself: no changes to Orion's
-// configuration, memory, skills, schedules, saved hosts or scripts, or this
+// configuration, memory, skills, schedules, saved hosts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task). A built-in or
 // feature tool is left out with subagents: false on its definition
 // (src/features/index.js); these are their names. A tool that elevates only
-// some of its calls (change_*) stays, and the dispatcher refuses those calls.
-export const SUBAGENT_EXCLUDED_TOOLS = new Set([...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+// some of its calls stays, and the dispatcher refuses those calls.
+export const SUBAGENT_EXCLUDED_TOOLS = new Set(TOOL_DEFINITIONS
   .filter((definition) => definition.subagents === false).map((definition) => definition.function.name));
 
 const nameOf = (definition) => definition.function?.name;
@@ -194,24 +193,22 @@ export function installSubagents(ctx) {
   // The child's checkpoint (see checkpointTools below): the conversation's
   // record is saved when the child has begun an action since the last save,
   // and once more at the next boundary for that action's outcome.
-  function childCheckpoint(child, parent) {
+  function childCheckpoint(child) {
     const begun = child.ownActions.size;
     if (begun > (child.savedActions ?? 0)) { child.savedActions = begun; child.owedSaves = 2; }
     if (!child.owedSaves) return Promise.resolve(true);
     child.owedSaves--;
-    return ctx.checkpointAsync(parent.tunables);
+    return ctx.checkpointAsync();
   }
 
-  // The child's own request inputs. Guidance (AGENTS.md) goes with it where
-  // it helps (child.guidance, src/subagents/brief.js); the skill index, plan
-  // and conversation-level notes do not. Its own unresolved steps do (#794).
+  // Each child gets its own unresolved steps, without the parent’s skill
+  // index, plan or conversation-level notes.
   function childRequestContext(child) {
     const { mode, tunables, toolset } = child;
     // A subagent on its own model is built for that model's provider.
     const profile = child.modelProfile ??= ctx.requestProfile(mode, tunables, child.apiOverrides?.selection ?? ctx.selection);
     const categories = {
-      "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
-        : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
+      "Tool approval": child.agent.readOnly ? "read-only" : ctx.approvalPolicy(),
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
       // Read once per subagent, not every round (#532).
@@ -221,7 +218,7 @@ export function installSubagents(ctx) {
       notes: unresolvedStepNotes(child.taskEvidence, { mode }) };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: child.guidance ? ctx.guidanceText : "", guidanceEnabled: ctx.guidanceEnabled,
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile,
       skills: [], toolDefinitions: toolset.definitions, categories, turnState, subagent: true }) };
   }
 
@@ -285,9 +282,6 @@ export function installSubagents(ctx) {
   function childAdmission(child) {
     return (tool) => {
       const { agent } = child;
-      // Switching the chat to plan mode stops a subagent's changes too.
-      const planned = ctx.admitInMode(tool, child);
-      if (planned) return planned;
       if (agent.readOnly && !isReadOnlyTool(tool.name, child.toolset.definitions, tool.args)) {
         return { error: `Not executed: the ${agent.label} subagent is read-only. Report what needs changing as a gap instead.`, not_executed: true, denied: true };
       }
@@ -315,9 +309,7 @@ export function installSubagents(ctx) {
       depth: parent.depth + 1,
       agent: { name: profile.name, label, readOnly: profile.readOnly, maxRounds: profile.maxRounds, maxToolCalls: profile.maxToolCalls },
       history: [{ role: "user", content: boardMessage ?? briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
-      // Invited bots get their own brief, never the lead's guidance or
-      // the machine-wide directory of schedules, hosts and connections.
-      guidance: !boardMessage && sendsGuidance(profile, brief),
+      // Invited bots get their own brief without global feature details.
       ...(boardMessage && { featureContext: {} }),
       mode,
       signal,
@@ -341,7 +333,7 @@ export function installSubagents(ctx) {
       // changes, exactly as it would Orion's. Only a batch that began an
       // action changes what the record holds: it is saved before the batch
       // and once after (its outcome); read-only rounds save nothing (#531).
-      checkpointTools: () => childCheckpoint(child, parent),
+      checkpointTools: () => childCheckpoint(child),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;

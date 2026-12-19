@@ -2,13 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { latestOnly } from './latest-only.js';
 import { EditorForm, inputsFor, useFields, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
-import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, OFFERED_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck,
+  serviceMenu, serviceMenuValue, isOtherService, otherService, canQueryModels, sameAddress, editConnection } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
 const api = window.orion;
-const FIRST_PRESET = PROVIDER_PRESETS[0];
+const FIRST_PRESET = findPreset(OFFERED_PRESETS[0]);
+// How long the form waits after the last change to the address or key
+// before it lists the models on its own.
+const QUERY_DELAY_MS = 700;
+const MANUAL_MODEL = '\u0000manual';
 const BLANK = { timeoutSeconds: String(ENVISION_TIMEOUT_SECONDS), envisionModels: [], kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
-const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
 function initialValues(provider) {
@@ -102,16 +106,58 @@ export function CheckResult({ check }) {
   return <p className={failed ? 'form-error check-result' : 'form-ok check-result'} role={failed ? 'alert' : 'status'}>{check.error || check.message}</p>;
 }
 
-// The models a check listed, filtered by what the model field holds.
-export function ModelChoices({ models, filter, onPick }) {
-  const needle = filter.trim().toLowerCase();
-  const matching = needle ? models.filter(model => model.toLowerCase().includes(needle)) : models;
-  if (!models.length) return null;
-  return <div className="model-choices" role="listbox" aria-label="Available models">
-    {matching.slice(0, SHOWN_MODELS).map(model => <button key={model} type="button" role="option" aria-selected={model === filter} onClick={() => onPick(model)}>{model}</button>)}
-    {!matching.length && <p className="model-choices-note caption">No listed model matches. You can still use this ID.</p>}
-    {matching.length > SHOWN_MODELS && <p className="model-choices-note caption">{matching.length - SHOWN_MODELS} more: type to narrow the list.</p>}
+// Lists the models on its own once the connection is complete (ready), and
+// again whenever it changes (signature), after a short pause in typing.
+// query: the listing check; it is not run for a connection that changed
+// before the pause ended.
+export function useModelQuery(ready, signature, query) {
+  useEffect(() => {
+    if (!ready) return undefined;
+    const timer = setTimeout(query, QUERY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [ready, signature]);
+}
+
+// The model: a dropdown of the listed models once a query found some, with
+// "Enter a model ID" for one the list leaves out; a typed ID otherwise.
+// A model that is not in the list (a saved one, say) shows as typed.
+//   onPick(model): a model chosen from the list; onChange(text): typing.
+export function ModelPicker({ id, models, value, querying, placeholder, required, onPick, onChange }) {
+  const [manual, setManual] = useState(false);
+  const listed = models?.length ? models : null;
+  const typed = value.trim();
+  if (listed && !manual && (!typed || listed.includes(typed))) {
+    return <select id={id} value={typed} required={required}
+      onChange={event => event.target.value === MANUAL_MODEL ? setManual(true) : onPick(event.target.value)}>
+      <option value="">Choose a model ({listed.length} listed)</option>
+      {listed.map(model => <option key={model} value={model}>{model}</option>)}
+      <option value={MANUAL_MODEL}>Enter a model ID…</option>
+    </select>;
+  }
+  return <div className="model-row">
+    <input id={id} value={value} onChange={event => onChange(event.target.value)} placeholder={querying ? 'Listing the models…' : placeholder}
+      autoComplete="off" spellCheck={false} required={required} />
+    {listed && <Button variant="text" small onClick={() => { setManual(false); if (!listed.includes(typed)) onChange(''); }}>Choose from the list</Button>}
   </div>;
+}
+
+// The service menu, and for "Other" the API format beside it. Both "Other"
+// formats are one menu choice (src/provider-presets.js).
+//   current: the saved provider's service, listed even when no longer offered.
+export function ServiceChoice({ id, label, hint, current, service, onChoose }) {
+  return <>
+    <Field label={label} hint={hint}>
+      <select id={id} value={serviceMenuValue(service)} onChange={event => onChoose(event.target.value)}>
+        {serviceMenu(current).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+    </Field>
+    {isOtherService(service) && <Field label="API format" hint="The request format the server speaks.">
+      <select id={`${id}-format`} value={service === OTHER_PRESET ? 'openai' : 'google'} onChange={event => onChoose(otherService(event.target.value))}>
+        <option value="openai">OpenAI-compatible (chat completions)</option>
+        <option value="google">Google-compatible (Gemini API)</option>
+      </select>
+    </Field>}
+  </>;
 }
 
 // Claude Code is the user's own install (#811): the editor says whether it
@@ -143,7 +189,7 @@ export function ProviderAddress({ preset, setup, ...input }) {
 
 function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode }) {
   const { values, setValues, change, input } = useFields(() => initialValues(provider));
-  const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
+  const { check, checking, models, resetCheck, testConnection } = useProviderCheck();
   // The person chose the tool mode: saving keeps it, with no check first.
   const [modeChosen, setModeChosen] = useState(false);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
@@ -152,13 +198,13 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => {
     resetCheck(key);
-    change(key, value);
+    setValues(previous => editConnection(previous, key, value));
     if (foundry && !modeChosen) change('toolMode', preset.toolMode);
   };
   const connection = inputsFor(values, changeConnection);
   // An Azure resource's name is part of its address.
   const changeResource = resource => {
-    setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
+    setValues(previous => ({ ...editConnection(previous, 'resource', resource), apiUrl: presetAddress(findPreset(previous.service), resource) }));
     resetCheck();
   };
   const chooseService = service => {
@@ -166,11 +212,22 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
     const next = findPreset(service);
     // A typed address stays while the choice is still one for a typed address.
     const typed = id => !findPreset(id) || findPreset(id).customAddress;
-    setValues(previous => ({ ...previous, service, apiUrl: !typed(service) ? presetAddress(next, previous.resource) : typed(previous.service) ? previous.apiUrl : '',
-      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: presetModel(next), apiKey: '', profile: '', contextTokens: '',
-      envisionModels: provider?.addedModels ?? [] }));
+    setValues(previous => {
+      // Another format for the same "Other" server keeps its key and model.
+      const sameServer = isOtherService(service) && isOtherService(previous.service);
+      return { ...previous, service, apiUrl: !typed(service) ? presetAddress(next, previous.resource) : typed(previous.service) ? previous.apiUrl : '',
+        toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: sameServer ? previous.model : presetModel(next), apiKey: sameServer ? previous.apiKey : '',
+        profile: '', contextTokens: sameServer ? previous.contextTokens : '', envisionModels: provider?.addedModels ?? [] };
+    });
     setModeChosen(false);
   };
+  // The models are listed as soon as the connection is complete: a local
+  // sign-in at once, an API service once it has an address and a key.
+  const [savedService] = useState(() => provider && (provider.kind ?? 'api') === 'api' ? presetForProvider(provider) : '');
+  const keySaved = Boolean(provider?.keyConfigured) && sameAddress(provider.apiUrl, values.apiUrl);
+  const queryReady = values.kind !== 'api' || canQueryModels({ preset, apiUrl: values.apiUrl, apiKey: values.apiKey, keySaved });
+  useModelQuery(queryReady, JSON.stringify([values.kind, values.service, values.apiUrl, values.apiKey]),
+    () => testConnection(connectionFields(''), 'Listing the models…'));
   const chooseKind = kind => {
     resetCheck();
     setValues(previous => ({ ...previous, kind, model: kind === 'api' ? presetModel(findPreset(previous.service)) : '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
@@ -197,8 +254,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
   };
   const pickModel = model => {
     setValues(previous => ({ ...previous, model, contextTokens: windowOf(provider, model) }));
-    setModels(null);
-    if (values.kind === 'api') runCheck(model);
+    if (values.kind === 'api' && model) runCheck(model);
   };
   const submit = async () => {
     // A local server being added: native mode when the check finds native
@@ -238,13 +294,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
           <option value="api">API endpoint and key</option><option value="codex">Codex — local ChatGPT sign-in</option><option value="claude">Claude Code — local sign-in</option>
         </select>
       </Field>
-      {values.kind === 'api' && <Field label="Service" hint={preset ? preset.keyHint : 'Any OpenAI-compatible server: enter its address and key.'}>
-        <select id="provider-service" value={values.service} onChange={event => chooseService(event.target.value)}>
-          {PROVIDER_PRESETS.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-          <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
-        </select>
-      </Field>}
-      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Orion uses that local sign-in. Check the connection to list the available models. Orion handles tool actions and permissions.</p>}
+      {values.kind === 'api' && <ServiceChoice id="provider-service" label="Service" hint={preset ? preset.keyHint : 'Any OpenAI-compatible server: enter its address and key.'}
+        current={savedService} service={values.service} onChoose={chooseService} />}
+      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Orion uses that local sign-in and lists its models. Orion handles tool actions and permissions.</p>}
       {values.kind === 'claude' && <ClaudeCodeNote status={claudeCode} />}
       <Field label="Name" hint="How it appears in the model picker.">
         <input {...input('name')} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
@@ -257,7 +309,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       </Field></div>}
       <div className="wide"><Field label={foundry ? 'Foundry token' : envision ? 'Bearer token' : 'API key'} hint={keyHint}>
         <input type="password" {...connection('apiKey')} autoComplete="off"
-          placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
+          placeholder={provider?.keyConfigured && provider.apiUrl === values.apiUrl ? 'Saved. Leave blank to keep it.' : envision || foundry ? 'Paste the token' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!keySaved && !preset?.keyless} />
       </Field></div>
       </>}
       <div className="wide check-row wrap-row">
@@ -274,12 +326,12 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
             setValues(previous => ({ ...previous, ...changes }));
           }} />
         : <>
-        <div className="model-row">
-          <input id="provider-model" value={values.model} onChange={event => { changeConnection('model', event.target.value); change('contextTokens', windowOf(provider, event.target.value)); }}
-            placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" required={foundry} />
-        </div>
-        {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-        <small>{foundry ? 'Check connection tests the entered model RID directly.' : models ? 'Choose a model; Orion then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small></>}
+        <ModelPicker id="provider-model" models={models} value={values.model} querying={checking} required={foundry}
+          placeholder={foundry ? 'Model RID' : 'Model ID'} onPick={pickModel}
+          onChange={model => { changeConnection('model', model); change('contextTokens', windowOf(provider, model)); }} />
+        <small>{foundry ? 'Check connection tests the entered model RID directly.' : models?.length ? 'Choose a model; Orion then checks its tool calls.'
+          : queryReady ? 'Orion lists the models when the connection answers. If it lists none, enter a model ID.'
+          : 'Orion lists the models once the address and key are entered, or enter a model ID.'}</small></>}
       </div>
       {values.kind === 'api' && <>
       {envision ? <Field label="Query timeout (seconds)" hint="Allow 1 to 300 seconds for a complete reply. A shorter global request timeout still applies.">

@@ -47,13 +47,30 @@ function installed({ checkout = false } = {}) {
 const run = (fixture, args, extra = {}) => {
   const lines = [];
   return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: fixture.folders, readLnk: () => new Map(),
-    processes: [], write: (text) => lines.push(text),
+    processes: [], removeSignIn: async () => false, write: (text) => lines.push(text),
     // Not run as an administrator, unless a test says so (CI's Windows runner is one).
     elevated: false,
     // A test never asks Windows for an administrator.
     elevate: async () => { throw new Error("a test asked for an administrator"); }, runAdmin: async () => { throw new Error("a test ran administrator steps"); },
     ...extra }).then((code) => ({ code, output: lines.join("\n") }));
 };
+
+test("a matching sign-in entry is removed only after uninstall is confirmed", async () => {
+  const fixture = installed();
+  const calls = [];
+  const removeSignIn = async ({ root }) => { calls.push(root); return true; };
+  const declined = await run(fixture, [], { removeSignIn, ask: async () => false });
+  assert.equal(declined.code, 1);
+  assert.deepEqual(calls, []);
+  const accepted = await run(fixture, ["--yes"], { removeSignIn });
+  assert.equal(accepted.code, 0, accepted.output);
+  assert.deepEqual(calls, [fixture.root]);
+
+  const elevated = installed();
+  const admin = await run(elevated, ["--yes"], { platform: "win32", elevated: true, removeSignIn, later: () => {} });
+  assert.equal(admin.code, 0, admin.output);
+  assert.deepEqual(calls, [fixture.root, elevated.root], "an elevated uninstall cleans this account’s matching entry");
+});
 
 test("uninstall removes the shortcut, runtime, command and install folder and keeps ~/.edith", async () => {
   const fixture = installed();
@@ -349,8 +366,10 @@ test("when nobody approves, the update task is left with the command that remove
 
 test("when nobody approves, the Program Files parts are left and the uninstall says how to remove them", async () => {
   const fixture = programFilesCopy();
+  let removed = false;
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
-    elevate: async () => ({ approved: false }) });
+    removeSignIn: async () => { removed = true; }, elevate: async () => ({ approved: false }) });
+  assert.equal(removed, false, "a declined administrator step preserves registration");
   assert.equal(code, 1, output);
   assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+HKLM:\\SOFTWARE\\Wingman\n\s+Remove them from an administrator PowerShell/);
   assert.match(output, /Orion was partly removed; its install folder needs an administrator/);

@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
-import { LEARNING_DIR } from "./skill-store.js";
-import { defineStore, jsonObjectParser } from "../core/store.js";
+import { botKnowledge, withBotKnowledge } from "../bot-knowledge.js";
+import { libraryStore } from "./library-store.js";
+import { jsonObjectParser } from "../core/store.js";
 
 export { LEARNING_MODES };
-const STATE_PATH = join(LEARNING_DIR, "state.json");
-const QUEUE_PATH = join(LEARNING_DIR, "suggestions.json");
 export const MAX_SUGGESTIONS = 50;
 
 // LEARNING=auto|suggest|off, LEARNING_DAILY_LIMIT (reflections per day),
@@ -45,8 +44,12 @@ function parseQueue(text) {
   return queue;
 }
 const compact = (value) => JSON.stringify(value);
-const stateStore = () => defineStore({ name: "learning-state", path: STATE_PATH, kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
-const queueStore = () => defineStore({ name: "learning-suggestions", path: QUEUE_PATH, parse: parseQueue, format: compact, empty: () => [] });
+function stateStore() {
+  return libraryStore({ name: "learning-state", path: join(botKnowledge().learning, "state.json"),
+    kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
+}
+const queueStore = () => libraryStore({ name: "learning-suggestions", path: join(botKnowledge().learning, "suggestions.json"),
+  parse: parseQueue, format: compact, empty: () => [] });
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -54,12 +57,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 // nothing) when the limit is reached.
 export function takeReflectionSlot(limit) {
   let taken = false;
-  stateStore().update((state) => {
+  // Curation and pending suggestions belong to the bot. Retain one daily
+  // model-call limit for the app, including its unattended work.
+  withBotKnowledge(null, () => stateStore().update((state) => {
     const count = state.day === today() ? Number(state.reflections) || 0 : 0;
     if (count >= limit) return undefined;
     taken = true;
     return { ...state, day: today(), reflections: count + 1 };
-  });
+  }));
   return taken;
 }
 

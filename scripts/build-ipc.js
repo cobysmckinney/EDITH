@@ -100,7 +100,10 @@ export function tableMarkdown(id, methods = IPC_METHODS) {
   const header = ['Method', ...(result ? [result] : []), 'Notes'];
   const rows = [];
   for (const method of methods.filter((entry) => entry.doc?.table === id)) {
-    const cell = `\`${signature(method)}\``;
+    // The heading already gives the outer namespace. Preserve deeper
+    // names so GitHub's status and sign-in cannot be mistaken for Microsoft's.
+    const nested = method.path.split('.').slice(1, -1);
+    const cell = `\`${[...nested, signature(method)].join('.')}\``;
     if (method.doc.joinPrevious) {
       if (!rows.length) throw new Error(`${method.path} joins the row above, but is first in table ${id}`);
       rows.at(-1)[0] += ` / ${cell}`;
@@ -112,9 +115,9 @@ export function tableMarkdown(id, methods = IPC_METHODS) {
 }
 
 const PATTERN_NAMES = {
-  CHAT_ID: 'a chat id', BOT_ID: 'a bot id', SCRIPT_NAME: 'a script name', CHANGE_ID: 'a change id', TAB_ID: 'a tab id',
+  CHAT_ID: 'a chat id', BOT_ID: 'a bot id', TAB_ID: 'a tab id',
   ARTIFACT_ID: 'an artifact id', BOOKMARK_ID: 'a bookmark id', DOWNLOAD_ID: 'a download id',
-  CERTIFICATE_REQUEST_ID: 'a certificate request id', HELP_TOPIC_ID: 'a Help topic id', IMPORT_TOKEN: 'an import token',
+  CERTIFICATE_REQUEST_ID: 'a certificate request id', HELP_TOPIC_ID: 'a Help topic id',
   PERMISSION_RULE_ID: 'a rule id',
 };
 const code = (text) => `\`${text}\``;
@@ -146,7 +149,6 @@ export function describeCheck([check, options = {}]) {
     case 'signIn': return `${code('{ cloud, tenant?, method?, grantedOnly? }')}: cloud ${either(SIGN_IN_CLOUDS.map(code))}; tenant text of at most 253 characters; method ${either(SIGN_IN_METHODS.map(code))}; grantedOnly a boolean`;
     case 'credential': return `${code('{ username, password }')} (text) or ${code('null')}`;
     case 'errorReport': return `${code('{ kind, area, name, frames, components }')}: kind ${either(RENDERER_ERROR_KINDS.map(code))}, area ${code(ERROR_AREA)}, a name of at most 40 characters, at most 25 frames and components of at most 200 characters each`;
-    case 'scriptImport': return `${code('{ name, description, overwrite? }')}: a script name and a description of at most 2000 characters`;
     case 'botInvites': return `up to ${options} distinct bot ids (including ${code('main')} for Orion)`;
     case 'samples': return `a ${code('Float32Array')} of 1 to ${MAX_DICTATION_SAMPLES} samples`;
     case 'restartRestore': return `${code('{ chatId, text }')}: a chat id (${code(CHAT_ID)}) and text of at most ${MAX_RESTORE_TEXT} characters, or ${code('null')}`;

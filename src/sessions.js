@@ -29,6 +29,7 @@ import { readStoredListing, writeStoredListing } from './session-listing-store.j
 import { isRecord as record } from './is-record.js';
 import { removeConversationResults, sweepToolResults } from './result-store.js';
 import { jobIdsForPruning } from './schedule.js';
+import { isBotId } from "./bot-tasks.js";
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
 export { SESSION_ID_PATTERN };
@@ -283,6 +284,7 @@ const LISTED_FIELDS = ["title", "customTitle", "savedAt", "model", "workspace", 
 function listedMetadata(id, session, messageCount) {
   const listed = {};
   for (const field of [...LISTED_FIELDS, ...featureSessionKeepFields()]) if (session[field] != null) listed[field] = session[field];
+  if (session.scheduled && session.scheduledBot !== undefined) listed.scheduledBot = session.scheduledBot;
   // Through JSON, like the file: a copy that holds exactly what was written.
   return { ...JSON.parse(JSON.stringify(listed)), recovery: session.recovery, owner: structuredClone(session.owner), kept: session.kept,
     id, file: sessionPath(id), messageCount };
@@ -435,6 +437,16 @@ function sessionFileNames() {
   catch (err) { if (err.code === "ENOENT") return []; throw err; }
 }
 
+// New runs name the bot as well as the job, so cancelling the job cannot
+// reassign its conversation. Explicit null belongs to the main Orion bot.
+// Older records only have the job and need a schedule lookup for recall.
+function scheduledFields(scheduled, scheduledBot) {
+  if (typeof scheduled !== "string" || !JOB_ID_PATTERN.test(scheduled)) throw new Error("Invalid scheduled job id.");
+  if (scheduledBot === undefined) return { scheduled };
+  if (scheduledBot !== null && !isBotId(scheduledBot)) throw new Error("Invalid scheduled bot id.");
+  return { scheduled, scheduledBot };
+}
+
 // Saves the conversation as a new session. A save never fails because of a
 // count: History's budget (pruneToBudget) removes the oldest conversations
 // that are not kept, and never one the user kept.
@@ -443,11 +455,11 @@ function sessionFileNames() {
 // (a chat closing with recovery turned off): unlike a save the user asked
 // for, it is replaced by a later record that holds the same conversation
 // (removeRedundantCopies).
-export function saveSession(state, { scheduledJob, automatic = false } = {}) {
+export function saveSession(state, { scheduledJob, scheduledBot, automatic = false } = {}) {
   const payload = serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() });
   if (scheduledJob !== undefined) {
-    if (typeof scheduledJob !== "string" || !JOB_ID_PATTERN.test(scheduledJob)) throw new Error("Invalid scheduled job id.");
-    return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, scheduled: scheduledJob });
+    const run = scheduledFields(scheduledJob, scheduledBot);
+    return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, ...run });
   }
   return writeSession(makeSessionId(), automatic ? { ...payload, automatic: true } : payload);
 }
@@ -541,7 +553,8 @@ function readStoredSession(id) {
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
   const session = { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
     recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
-    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}),
+    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled)
+      ? scheduledFields(payload.scheduled, payload.scheduledBot) : {}),
     ...(payload.automatic === true && payload.recovery !== true ? { automatic: true } : {}), kept: keptOf(payload) };
   return { raw: payload, session };
 }
@@ -790,7 +803,7 @@ function removeRedundantCopies(openChats) {
 // none of its records is held by a running Orion, reopened by an open desktop
 // chat or kept by a feature (a bot's chat conversation).
 
-// What History holds and what the budget allows (Settings, Tools and folders). Scheduled
+// Conversation storage and limits (Settings, Data and transfer). Scheduled
 // runs' sessions take space but are not counted as conversations.
 export function historyStorage() {
   const sessions = listSessions();
@@ -903,10 +916,10 @@ function assertRecoveryWritable(id, ownerToken) {
 function recoveryPayload(state, id, ownerToken) {
   if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
   assertRecoveryWritable(id, ownerToken);
-  const { scheduled, ...conversation } = state;
-  if (scheduled !== undefined && (typeof scheduled !== "string" || !JOB_ID_PATTERN.test(scheduled))) throw new Error("Invalid scheduled job id.");
+  const { scheduled, scheduledBot, ...conversation } = state;
+  const run = scheduled === undefined ? {} : scheduledFields(scheduled, scheduledBot);
   return { ...serializeSession({ ...conversation, conversationId: conversation.conversationId || id }), recovery: true,
-    ...(scheduled ? { scheduled } : {}), owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
+    ...run, owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
 }
 
 export function saveRecovery(state, id, ownerToken) {

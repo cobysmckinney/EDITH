@@ -39,11 +39,7 @@
 //                        | "invoke-command-string", line, text, constant?, variable? }]
 //     types:     [{ name, member, line }]            .NET type literals, casts and [T]::Member
 //     scriptBlocks: { count, maxDepth }, truncated, analyzer?: { available, diagnostics?, error? },
-//     with scriptInfo: true also
-//     parameters: [{ name, type (as written or null), static_type, mandatory, position, help_message,
-//                    validate_set, validate_range, validate_pattern, aliases, default (source text), line }]
-//     help:       { synopsis, description, parameters: { NAME: text }, examples } | null
-//     hasParamBlock }
+//     with readOnly: true also members, redirects, assignments }
 //
 // checkScript({ path?, text?, target_version? }, { signal }) returns the
 // check_script tool result (see scriptReport below for its fields).
@@ -294,8 +290,7 @@ export function parseWorkerInfo() {
 // The check target ("7" | "5.1") of a PowerShell edition ("core" | "desktop").
 export const targetForEdition = (edition) => (edition === "core" ? "7" : "5.1");
 
-// The PowerShell commands and saved scripts run in here, as the parser sees
-// it: { edition, label, target }.
+// PowerShell host the parser uses: { edition, label, target }.
 export function scriptHost() {
   return { edition: options.edition, label: options.label, target: targetForEdition(options.edition) };
 }
@@ -336,13 +331,13 @@ process.once("exit", () => { try { worker.child?.kill(); } catch {} });
 // ---------------------------------------------------------------------------
 // Parsing
 
-export async function parsePowerShell(text, { timeoutMs = defaultTimeout(), signal, resolveTypes = false, analyzer = false, scriptInfo = false, readOnly = false } = {}) {
+export async function parsePowerShell(text, { timeoutMs = defaultTimeout(), signal, resolveTypes = false, analyzer = false, readOnly = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };
   if (text.length > MAX_SCRIPT_CHARS) return { available: false, reason: `Script is larger than ${MAX_SCRIPT_CHARS} characters.` };
   const started = Date.now();
   const payload = { textB64: Buffer.from(text, "utf8").toString("base64"), resolveTypes: Boolean(resolveTypes), analyzer: Boolean(analyzer),
-    scriptInfo: Boolean(scriptInfo), readOnly: Boolean(readOnly), ...(resolveTypes && process.env.PSModulePath ? { modulePath: process.env.PSModulePath } : {}) };
+    readOnly: Boolean(readOnly), ...(resolveTypes && process.env.PSModulePath ? { modulePath: process.env.PSModulePath } : {}) };
   const outcome = await sendRequest(payload, { timeoutMs, signal });
   const elapsedMs = Date.now() - started;
   if (outcome.timeout) {
@@ -374,15 +369,9 @@ function normalizeParse(result = {}) {
     modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types), shadows: list(result.shadows),
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
-    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides),
+    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects),
       assignments: list(result.assignments) } : {}),
     ...(result.analyzer ? { analyzer: { ...result.analyzer, diagnostics: list(result.analyzer.diagnostics) } } : {}),
-    ...(result.parameters !== undefined ? {
-      parameters: list(result.parameters).map((parameter) => ({ ...parameter, aliases: list(parameter.aliases),
-        validate_set: parameter.validate_set == null ? null : list(parameter.validate_set),
-        validate_range: parameter.validate_range == null ? null : list(parameter.validate_range) })),
-      help: result.help ?? null, hasParamBlock: Boolean(result.hasParamBlock),
-    } : {}),
   };
 }
 
@@ -767,17 +756,12 @@ export async function checkScript(args = {}, { signal, cwd = workspaceDirectory(
   const target = args.target_version === undefined || args.target_version === null || args.target_version === "" ? hostTarget() : String(args.target_version);
   if (!["5.1", "7"].includes(target)) throw new Error('check_script target_version must be "5.1" or "7".');
   const { text, source } = readScriptInput(args);
-  const parsed = await parsePowerShell(text, { ...SCRIPT_REPORT_PARSE, signal });
+  const parsed = await parsePowerShell(text, { timeoutMs: CHECK_TIMEOUT_MS, resolveTypes: true, analyzer: true, signal });
   return scriptReport(parsed, { text, source, target, cwd, workspace });
 }
 
-// What checkScript's report needs from parsePowerShell; a caller that parses
-// a script for its own reasons (change_plan) adds these options and builds
-// the report from that one parse.
-export const SCRIPT_REPORT_PARSE = Object.freeze({ timeoutMs: CHECK_TIMEOUT_MS, resolveTypes: true, analyzer: true });
-
 // The check_script report of a script from its parse (above).
-export function scriptReport(parsed, { text, source = "text", target = hostTarget(), cwd = workspaceDirectory(), workspace = cwd } = {}) {
+function scriptReport(parsed, { text, source, target, cwd, workspace }) {
   const regex = classifyCommand(text, { shell: "powershell", cwd, workspace }).findings;
   if (!parsed.available) {
     return { ok: false, available: false, reason: parsed.reason, target_version: target, source, risks: regex,

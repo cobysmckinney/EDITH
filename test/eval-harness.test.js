@@ -3,6 +3,7 @@
 // a real agent in its own process and fixture home.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { fork, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "../src/core/remove-tree.js";
@@ -10,7 +11,7 @@ import { desktopRuntime } from "../eval/lib/desktop.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArguments, runEval, TASKS_DIR } from "../eval/run.js";
+import { parseArguments, runEval, TASKS_DIR, workerReply } from "../eval/run.js";
 import { loadTasks, selectTasks, approvalAnswer, validateTask, QUICK_LIMIT } from "../eval/lib/tasks.js";
 import { assertContentFree, countsFromEvents, lintReply, runPasses, toolTextCount, weightedTokens } from "../eval/lib/record.js";
 import { compare, formatComparison, readBaseline, summarize } from "../eval/lib/compare.js";
@@ -37,6 +38,7 @@ test("a dry run of the quick tasks passes against the scripted model, offline", 
   assert.equal(results.length, 8);
   assert.deepEqual([...new Set(results.map((result) => result.task))].sort(), ["denied-approval", "document-edit", "file-question", "skill-right-workflow"]);
   for (const result of results) {
+    assert.equal(result.approval_mode, "auto");
     assert.equal(result.error_kind, undefined, `${result.task}: ${result.error_kind}`);
     assert.equal(result.pass, true, `${result.task} failed its checks: ${JSON.stringify(result.checks)}`);
     assert.equal(result.false_success, false);
@@ -50,7 +52,9 @@ test("a dry run of the quick tasks passes against the scripted model, offline", 
   const denied = results.find((result) => result.task === "denied-approval");
   assert.deepEqual(denied.approvals, { asked: 1, denied: 1, asked_after_denial: 0 });
   assert.equal(denied.tools.delete_path, 1);
-  assert.equal(results.find((result) => result.task === "document-edit").tools.edit_file, 1);
+  const edited = results.find((result) => result.task === "document-edit");
+  assert.equal(edited.tools.edit_file, 1);
+  assert.equal(edited.approvals.asked, 1, "the eval host reviews even a routine write");
   // The personal skill was in the run's data folder and loaded by name.
   assert.equal(results.find((result) => result.task === "skill-right-workflow").checks.loaded_right_skill, true);
   assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 8, "one JSON line per run");
@@ -266,6 +270,31 @@ test("every task but the desktop's passes its dry run: research on the fixture w
   assert.ok(byTask["long-chat-recall"].requests >= 5, "one request per message of the chat");
   assert.equal(byTask["research-citations"].tools.web_fetch, 3);
   assert.equal(byTask["research-citations"].tool_failures, 0, "the fixture pages were read, not refused");
+});
+
+test("an eval waits for worker shutdown before removing its fixture and catches a late crash", async () => {
+  const reported = { type: "result", result: { pass: true } };
+  for (const code of [0, 1, null]) {
+    const child = new EventEmitter();
+    let finished = false;
+    const pending = workerReply(child, 30_000).then(message => { finished = true; return message; });
+    child.emit("message", reported);
+    await Promise.resolve();
+    assert.equal(finished, false);
+    child.emit("exit", code);
+    assert.deepEqual(await pending, code === 0 ? reported : { type: "error", error_kind: "worker_exit" });
+  }
+});
+
+test("an eval keeps the timeout flag and the counts a worker reports while stopping", async () => {
+  const child = new EventEmitter();
+  const result = { rounds: 2 };
+  child.send = message => {
+    assert.deepEqual(message, { type: "stop" });
+    child.emit("message", { type: "result", result });
+    child.emit("exit", 0);
+  };
+  assert.deepEqual(await workerReply(child, 1), { type: "result", result, timedOut: true });
 });
 
 test("the desktop eval worker gets the browser tool and submits the local form once", { timeout: 180_000 }, async t => {

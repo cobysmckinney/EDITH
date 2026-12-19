@@ -24,7 +24,7 @@ function wrap(value) {
   const overview = value.overview;
   value.overview = async (...args) => {
     const data = await overview(...args);
-    return window.a11yDemo.windows ? { ...data, policy: window.a11yDemo.policy, featurePacks: { windowsAdmin: true } } : data;
+    return window.a11yDemo.policy ? { ...data, policy: window.a11yDemo.policy } : data;
   };
   const providers = value.providers;
   value.useModel = async () => providers();
@@ -55,6 +55,7 @@ window.a11yDemo = {
     const [host, method] = {
       bot: [api.bots, 'create'], task: [api, 'createScheduledTask'], memory: [api, 'saveMemory'], rules: [api, 'permissions'],
       history: [api.browser, 'history'], provider: [api, 'checkProvider'], preferences: [api, 'setPreferences'], storage: [api, 'diagnostics'],
+      export: [api, 'dataExport'], preview: [api, 'dataImportPreview'], import: [api, 'dataImport'],
     }[kind];
     const original = host[method];
     const calls = window.a11yDemo.calls = [];
@@ -65,6 +66,46 @@ window.a11yDemo = {
       return promise;
     };
     calls.restore = () => { host[method] = original; };
+  },
+  // Record only which bot was requested. All reads still go through the
+  // demo backend. The pstack example is offline and installs nothing.
+  watchLibraries() {
+    const owners = window.a11yDemo.owners = {};
+    const { learning, memories, skills } = api;
+    const { view, pstackCatalog, pstackPreview, pstackInstall } = learning;
+    api.memories = id => { owners.memories = id; return memories(id); };
+    api.skills = id => { owners.skills = id; return skills(id); };
+    learning.view = id => { owners.learning = id; return view(id); };
+    learning.pstackCatalog = async () => ['example'];
+    learning.pstackPreview = async (id, name) => {
+      owners.preview = id;
+      return { id: 'review', name, content: '# Example\nShow <strong>exact text</strong>.' };
+    };
+    learning.pstackInstall = async (id, review) => { owners.install = { id, review }; };
+    owners.restore = () => {
+      Object.assign(api, { memories, skills });
+      Object.assign(learning, { view, pstackCatalog, pstackPreview, pstackInstall });
+    };
+  },
+  // No real sign-in. Long names and a second GitHub account exercise the
+  // compact layout and the action for changing accounts.
+  sampleAccounts() {
+    const { connections } = api;
+    const microsoft = connections.status;
+    const github = connections.github.status;
+    connections.status = async () => ({ microsoft: {
+      signedIn: true, saved: true, phase: 'idle', refreshHours: 4,
+      account: { name: 'Avery Reed', username: 'avery.reed@regional-planning.example', cloud: 'Global', abilities: ['read your mail', 'read your calendar'] },
+    } });
+    connections.github.status = async () => ({
+      installed: true, phase: 'idle', accounts: ['planning-team', 'avery-reed'].map((login, index) => ({
+        host: 'github.com', login, ok: true, active: index === 0, protocol: 'https', source: 'keyring', scopes: ['repo', 'workflow'],
+      })),
+    });
+    window.a11yDemo.restoreAccounts = () => {
+      connections.status = microsoft;
+      connections.github.status = github;
+    };
   },
   // Resolve one edit at a time without writing a settings file.
   async holdSettings() {

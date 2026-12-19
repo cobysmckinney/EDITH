@@ -60,7 +60,7 @@ test("every group names real tools, and core tools stay in the default set", nee
     "delegate_task", "view_image", "read_clipboard", "notify", "session_search", "shell_session", "load_tools"]) {
     assert.ok(visible.includes(core), core);
   }
-  for (const grouped of ["schedule_task", "list_scheduled_tasks", "health_check_run", "change_plan", "event_log_query", "script_run", "check_script", "batch_begin"]) {
+  for (const grouped of ["schedule_task", "list_scheduled_tasks", "health_check_run", "event_log_query", "check_script", "batch_begin"]) {
     assert.ok(!visible.includes(grouped), grouped);
   }
   assert.deepEqual(toolsets.normalizeToolGroups(["health", "nope", "health", 3]), ["health"]);
@@ -95,14 +95,14 @@ for (const mode of ["native", "bridge"]) {
       assert.ok(toolNames(first).includes("load_tools"));
       assert.ok(!healthTools.some((name) => toolNames(first).includes(name)));
       for (const name of healthTools) assert.ok(toolNames(second).includes(name), name);
-      assert.ok(!toolNames(second).includes("change_plan"));
+      assert.ok(!toolNames(second).includes("check_script"));
     } else {
       assert.doesNotMatch(promptText(first), /health_check_run \[read-only\]/);
       assert.match(promptText(second), /health_check_run \[read-only\]/);
     }
     // Loaded: the catalog drops the group and its guidance line appears.
     assert.doesNotMatch(promptText(second), /- health: Health checks/);
-    assert.match(promptText(second), /- changes: Safe system changes/);
+    assert.match(promptText(second), /- powershell: PowerShell checks/);
     assert.match(promptText(second), /System health: use health_check_run/);
     assert.match(toolResults(agent)[0], /tools_loaded/);
     // Later turns keep the group.
@@ -129,50 +129,50 @@ for (const mode of ["native", "bridge"]) {
 
   test(`${mode}: a direct call with invalid arguments is rejected against the real schema and loads nothing`, needsHealthGroup, async () => {
     config(mode);
-    const flow = recordingProvider(call(mode, "change_log", { limit: "many" }), final("fixed"));
+    const flow = recordingProvider(call(mode, "check_script", { text: 123 }), final("fixed"));
     const { agent } = await agentWith(flow.api);
-    await agent.submit("What did you change?");
+    await agent.submit("Check the command.");
     assert.equal(flow.sent.length, 2);
-    assert.match(promptText(flow.sent[1]), /- changes: Safe system changes/);
+    assert.match(promptText(flow.sent[1]), /- powershell: PowerShell checks/);
     if (mode === "native") {
       assert.match(toolResults(agent)[0], /not_executed/);
-      assert.ok(!toolNames(flow.sent[1]).includes("change_log"));
+      assert.ok(!toolNames(flow.sent[1]).includes("check_script"));
     } else {
-      assert.match(promptText(flow.sent[1]), /PROTOCOL ERROR|protocol error|change_log arguments/i);
+      assert.match(promptText(flow.sent[1]), /PROTOCOL ERROR|protocol error|check_script arguments/i);
     }
     agent.quit();
   });
 }
 
 test("loaded groups persist through save and resume, and /new resets them", needsHealthGroup, async () => {
-  const flow = recordingProvider(call("native", "load_tools", { groups: ["changes", "eventlog"] }), final("loaded"), final("resumed"), final("fresh"));
+  const flow = recordingProvider(call("native", "load_tools", { groups: ["eventlog", "powershell"] }), final("loaded"), final("resumed"), final("fresh"));
   const { agent, ui } = await agentWith(flow.api);
-  await agent.submit("Prepare to change a service");
-  assert.deepEqual(agent.sessionSnapshot().toolGroups, ["eventlog", "changes"]);
+  await agent.submit("Prepare to check a service");
+  assert.deepEqual(agent.sessionSnapshot().toolGroups, ["powershell", "eventlog"]);
   await agent.submit("/save");
   const saved = loadSession(listSessions().find((entry) => !entry.recovery && entry.title.startsWith("Prepare")).id);
-  assert.deepEqual(saved.toolGroups, ["eventlog", "changes"]);
+  assert.deepEqual(saved.toolGroups, ["powershell", "eventlog"]);
 
   await agent.submit("/tools");
   const status = ui.events.filter((event) => event[0] === "notice" || event[0] === "message").map((event) => event.slice(1).join(" ")).join("\n");
-  assert.match(status, /changes \[loaded\]/);
+  assert.match(status, /powershell \[loaded\]/);
   assert.match(status, /health \[on demand\]/);
 
   await agent.submit("/new");
   assert.deepEqual(agent.sessionSnapshot().toolGroups, []);
   await agent.submit(`/resume ${saved.id}`);
-  assert.deepEqual(agent.sessionSnapshot().toolGroups, ["eventlog", "changes"]);
+  assert.deepEqual(agent.sessionSnapshot().toolGroups, ["powershell", "eventlog"]);
   await agent.submit("Continue");
   const resumed = flow.sent.at(-1);
-  assert.ok(toolNames(resumed).includes("change_plan"));
+  assert.ok(toolNames(resumed).includes("check_script"));
   assert.ok(toolNames(resumed).includes("event_log_query"));
   assert.ok(!toolNames(resumed).includes("health_check_run"));
 
   await agent.submit("/new");
   await agent.submit("Something else");
   const fresh = flow.sent.at(-1);
-  assert.ok(!toolNames(fresh).includes("change_plan"));
-  assert.match(promptText(fresh), /- changes: Safe system changes/);
+  assert.ok(!toolNames(fresh).includes("check_script"));
+  assert.match(promptText(fresh), /- powershell: PowerShell checks/);
   agent.quit();
 });
 
@@ -210,7 +210,7 @@ test("a scheduled-run style agent (headless, clipboard excluded) can load groups
 
 test("unknown saved group ids are dropped on resume", needsHealthGroup, async () => {
   const { saveSession } = await import("../src/sessions.js");
-  const saved = saveSession({ messages: [{ role: "user", content: "Old work" }, { role: "assistant", content: "ok" }], toolGroups: ["health", "retired-group", "BAD id"] });
+  const saved = saveSession({ messages: [{ role: "user", content: "Old work" }, { role: "assistant", content: "ok" }], toolGroups: ["health", "scripts", "changes", "BAD id"] });
   const { agent } = await agentWith(recordingProvider(final()).api);
   await agent.submit(`/resume ${saved.id}`);
   assert.deepEqual(agent.sessionSnapshot().toolGroups, ["health"]);

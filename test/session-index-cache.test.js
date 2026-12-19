@@ -9,7 +9,7 @@ import { fixtureHome } from "./helpers/fixture-home.js";
 fixtureHome("session-index-cache", { env: { EDITH_LOG: "1" } });
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { saveSession } = await import("../src/sessions.js");
-const { searchConversations, searchSessions } = await import("../src/learning/session-index.js");
+const { searchSessions } = await import("../src/learning/session-index.js");
 const { INDEX_PATH, INDEX_VERSION, readIndex, forgetIndexedSessions } = await import("../src/learning/session-index-store.js");
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 
@@ -26,9 +26,9 @@ function indexReads(fn) {
 test("searches and deletes reuse the parsed index while its file is unchanged", () => {
   const printer = saveSession(conversation("the printer spooler keeps crashing"));
   const mail = saveSession(conversation("mailbox permission for the shared inbox"));
-  assert.equal(searchConversations("printer").results[0].id, printer.id);
+  assert.equal(searchSessions("printer").results[0].session_id, printer.id);
   assert.equal(indexReads(() => {
-    assert.equal(searchConversations("printer").results[0].id, printer.id);
+    assert.equal(searchSessions("printer").results[0].session_id, printer.id);
     assert.equal(searchSessions("mailbox").results[0].session_id, mail.id);
   }), 0, "an unchanged index is not read again");
   assert.equal(indexReads(() => assert.equal(forgetIndexedSessions(["never-indexed"]), 0)), 0);
@@ -39,7 +39,7 @@ test("searches and deletes reuse the parsed index while its file is unchanged", 
 
 test("an index another process wrote is read again", () => {
   saveSession(conversation("a conversation about invoices"));
-  searchConversations("invoices");
+  searchSessions("invoices");
   assert.ok(Object.keys(readIndex().docs).length > 0);
   fs.writeFileSync(INDEX_PATH, JSON.stringify({ version: INDEX_VERSION, docs: {} }));
   assert.deepEqual(readIndex().docs, {});

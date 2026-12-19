@@ -1,5 +1,5 @@
 // Client certificates in Orion's browser. A site that signs people in with a
-// certificate (a smart card such as a CAC or PIV card, or a certificate
+// certificate (a smart card or a certificate
 // installed on this computer) asks for one while the secure connection is
 // made. The operating system's certificate store offers what it holds, a
 // card's certificates among them, and the user picks one in the Browser

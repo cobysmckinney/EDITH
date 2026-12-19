@@ -6,6 +6,8 @@ Forwards all setup options and the exit code to install-orion.ps1 for older depl
 param(
   [switch]$PerUser,
   [switch]$AllUsers,
+  [switch]$SharedLaunchersOnly,
+  [switch]$SkipShortcuts,
   [switch]$Remove,
   [switch]$Data,
   [switch]$NoDeps,

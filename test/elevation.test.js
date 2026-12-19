@@ -402,7 +402,7 @@ test("admin_session status and close, and the tools are offered with guidance on
   assert.ok(names.includes("run_shell_elevated") && names.includes("admin_session"));
   const definition = TOOL_DEFINITIONS.find((item) => item.function.name === "run_shell_elevated");
   assert.equal(definition.alwaysConfirm, true);
-  assert.match(buildRuntimeContext("native", "", false, [], TOOL_DEFINITIONS, {}), /Access is denied/);
+  assert.match(buildRuntimeContext("native", [], TOOL_DEFINITIONS, {}), /Access is denied/);
   const { result } = await runTool("admin_session", { action: "status" }, mockUi(true));
   assert.equal(result.active, false);
   const closed = await runTool("admin_session", { action: "close" }, mockUi(true));

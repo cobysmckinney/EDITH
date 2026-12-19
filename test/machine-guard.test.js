@@ -8,7 +8,7 @@
 // guard refuses before anything happens, or on stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,28 @@ test("a test without its own fixture and the processes it starts use a temporary
   assert.equal(dirname(CONFIG_DIR), home, "the guard ran before paths were resolved");
   const child = spawnSync(process.execPath, ["-p", "require('node:os').homedir()"], { encoding: "utf8" });
   assert.equal(child.stdout.trim(), home);
+});
+
+test("desktop checks clean up after the runtime releases its profile, including failed launches", async () => {
+  const { desktopFixtureFolder, runDesktopFixture } = await import("../scripts/desktop-fixture.js");
+  for (const fail of [false, true]) {
+    let parent;
+    const launching = runDesktopFixture(["test/desktop-smoke.js", "--setup"], async (entry, { args }) => {
+      assert.equal(basename(entry), "desktop-smoke.js");
+      assert.equal(args[0], "--setup");
+      const { fixture, release } = desktopFixtureFolder("trial-", args);
+      parent = dirname(fixture);
+      assert.equal(dirname(parent), tmpdir());
+      assert.match(basename(parent), /^orion-ui-/);
+      release();
+      assert.ok(existsSync(fixture), "the launcher still owns the profile");
+      if (fail) throw new Error("fixture launch failure");
+    });
+    if (fail) await assert.rejects(launching, /fixture launch failure/);
+    else await launching;
+    assert.ok(!existsSync(parent));
+  }
+  await assert.rejects(runDesktopFixture(["entry.js", "--detach"]), /attached/);
 });
 
 test("desktop fixtures redirect launchers, file dialogs, downloads and temporary cleanup before startup", async () => {

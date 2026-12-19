@@ -79,9 +79,9 @@ test("scheduled, direct and command-line jobs stay paused without claiming their
   assert.equal((await runJobHere(id, { policy: restricted, createAgent: attempt })).outcome, "Blocked");
   assert.equal(effects, 0);
   assert.deepEqual(findJob(id), before);
-  const overview = overviewView(null, Date.now(), restricted);
+  const overview = overviewView(restricted);
   assert.deepEqual(overview.policy, restricted);
-  assert.equal(overview.next, null);
+  assert.equal(Object.hasOwn(overview, "next"), false);
   const { schedulerNotice } = await import("../src/desktop/renderer/schedule-view.js");
   const { botSidebarView, botStatus, upcomingDays } = await import("../src/desktop/renderer/bots-view.js");
   const { trayMenuTemplate } = await import("../src/desktop/tray-host.js");
@@ -125,7 +125,7 @@ async function attemptTool(name, { headless = false, policy = restricted } = {})
     },
   }));
   await agent.start();
-  agent.setApprovalMode("auto");
+  assert.equal(agent.approvalMode, "auto");
   await agent.submit("Try the fixture tool.");
   const result = agent.conversation.find(entry => entry.tool_call_id === "test");
   await agent.quit();

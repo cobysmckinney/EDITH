@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { groupByTurn, splitTurn, thinkingDuration, formatElapsed, formatStepDuration, appendCapped } from "../src/desktop/renderer/turns.js";
 import { foldSummary, liveLabel, outcomeView } from "../src/desktop/renderer/chat-store.js";
-import { groupHistory, historyRows } from "../src/desktop/renderer/history-view.js";
+import { otherBotWork } from "../src/desktop/renderer/bots-view.js";
 
-test("History groups active requests ahead of pins and leaves completed work in its saved period", () => {
+test("Orion’s bot menu offers live requests, active work, unread results and pins without completed work", () => {
   const chat = (id, createdAt, fields = {}) => ({ id, sessionId: id, createdAt, status: "idle", settled: false, ...fields });
   const list = [
     chat("a", 1), chat("b", 3, { status: "working" }), chat("c", 2), chat("d", 4, { status: "awaiting_approval" }),
@@ -13,14 +13,9 @@ test("History groups active requests ahead of pins and leaves completed work in 
     chat("k", 1, { status: "awaiting_approval" }), chat("l", 11, { status: "done", settled: true, settledAt: 5 }),
     chat("m", 0, { kept: true }), chat("n", -1, { kept: true, status: "working" }),
   ];
-  const saved = [...list].sort((a, b) => b.createdAt - a.createdAt).map(({ id, kept }) => ({ id, kept }));
-  const groups = groupHistory(historyRows(saved, list, []));
-  assert.deepEqual(groups.map(({ name, items }) => [name, items.map(item => item.id)]), [
-    ["Needs you", ["d", "k", "i"]], ["In progress", ["j", "b", "n"]], ["New results", ["h"]],
-    ["Pinned", ["m"]], ["Earlier", ["l", "g", "e", "c", "a", "f"]],
-  ]);
-  const archived = groups.at(-1).items.filter(item => !item.workId);
-  assert.deepEqual(archived.map(item => item.id), ["l", "g", "f"], "completed work is only in the archive");
+  const extra = otherBotWork(list, [], list[0]);
+  assert.deepEqual(extra.map(item => item.id), ["d", "k", "i", "j", "b", "n", "h", "m"]);
+  assert.equal(extra[0].label, "Needs approval");
 });
 
 import { validateTaskCorrection } from '../src/desktop/task-update.js';

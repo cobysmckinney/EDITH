@@ -38,19 +38,18 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Orion is configured. Up to 24 general sessions can be open, plus one for each specialist. |
-| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
+| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint, quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen. |
-| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion). |
-| `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Orion. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Orion needs room for more work, the oldest finished session closes if it is idle and off screen. |
+| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or Usage (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Orion mark it Done (see Done by Orion). |
+| `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation. The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [], invitees?)` | `undefined` | Starts a turn or slash command and resolves on acceptance. Watch events for completion. Optional invitees must match the @mentions in a plain message in order. They get the message text and the board for that request only. Plain messages including queued browser notes allow 50,000 characters. Send attachment ids only with messages, `/continue`, `/learn`, `/skills run` or `/author-skill`. A refusal leaves files staged. Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
-| `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
-| `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
+| `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, and the model's `Workspace` use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
 | `clearDirectory(chatId)` | `string | null` | Back to the bot’s working folder, or the default workspace if it uses Orion’s folder. Same rules as `pickDirectory`. |
 | `openDirectory(chatId)` | `true` | Opens the chat's folder (`meta.directory`), or the default workspace without one, in the file manager. The folder is the chat's own; the renderer sends none. Rejects when it no longer exists. |
 | `revealFile(chatId, fileId)` | `true` | "Show in folder" for a file a reply wrote: selects it in the file manager (`shell.showItemInFolder`), never opens it. `fileId` is an id from that chat's `turn-files` events; main looks the path up in the chat's own record. Rejects any id the chat did not record (`That file is not one this chat recorded.`) and a file that is gone. |
@@ -63,9 +62,8 @@ on `orion:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
+| `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from the conversation storage limit, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id. |
-| `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
 <!-- END GENERATED ipc -->
@@ -80,12 +78,12 @@ When an older desktop has reopened the same bot or session, the record
 in `chats` wins.
 `createScheduledTask(fields)` accepts an optional `botId` checked against
 the schedule under its lock. A missing or null owner means Orion. A task
-in `schedule().jobs` has its own id, timing, approval mode and history. A
+in `schedule().jobs` has its own id, timing and history. A
 specialist's task has a `botId`, and its reports and notifications lead to
-that bot. A `bots.action` of `profile` changes name, instructions and default
-run mode. A `timing` action changes only the original mission's schedule
+that bot. A `bots.action` of `profile` changes the name and instructions.
+Existing task restrictions survive profile and schedule edits. A `timing` action changes only the original mission's schedule
 (text, or null to stop scheduling it). Removing a profile stops and removes
-its own tasks, leaving saved conversations in History. The desktop sends
+its own tasks, retaining saved conversation records. The desktop sends
 `remove` with `{ tasks, taskIds, clearBrowser }` after review. The count
 and list include the bot’s id for a scheduled mission. Main compares the
 list before closing, before clearing and under the schedule lock. A change
@@ -100,7 +98,7 @@ A profile has a `workspace` and `computer: { ownFolder, ownBrowser }`.
 The user can restore the folder or reapply the settings to create an
 empty one. A link in the path is never replaced.
 `bots.create` can supply those two switches. An on-demand profile can also
-supply `firstTask` with a name, prompt, schedule and approval mode. The host
+supply `firstTask` with a name, prompt and schedule. The host
 assigns its owner and folder and stores both records in one change. The
 `computer` action accepts
 the same switches when the bot and its tasks are idle. The main process
@@ -139,22 +137,14 @@ reaches the chat the same way, open or closed; its report is one line saying
 what happened. Only when that record cannot be written is the outcome kept in
 memory for a chat that is open then.
 
-`sessions()` and the `sessions` event leave out a bot's conversation and the
-sessions of its runs while the bot exists; `openSession`/`resume` still open
-them by id (the Bots page's recent runs do).
-
-History (`window.orion`, all on History's rows, so never a bot's):
+Conversation storage and window preferences (`window.orion`)
 
 <!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
-| `searchSessions(query)` | `{ results: [{ id, snippet }], pending }` | Conversations whose saved text holds every word of `query` (1 to 500 characters; a word of 4+ letters also matches as a prefix), best first, at most 20. `id` is a row's id; `snippet` is plain, redacted text: render it as text. Each call indexes a bounded number of changed sessions; `pending > 0` means older ones are not indexed yet and searching again includes more. |
-| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Orion process holds it. |
-| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Orion process holds it. |
-| `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Tools and folders). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.orion/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
-| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
+| `historyStorage()` | `{ conversations, kept, bytes, unreadable: { count, folder }, limits: { conversations, bytes } }` | Conversation storage and limits in Settings, Data and transfer. Scheduled results also count toward storage. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme, botLooks, animateBots }` | The window's own preferences, from `~/.orion/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme?, botLooks?, animateBots? }` after checking every value. Avatar choices in `botLooks` map a bot id or `main` to a shape and color. Motion uses a boolean. A read returns null for either field until set, so this window can migrate older choices. |
 <!-- END GENERATED ipc -->
 
 Also on `orion.bots`: `view()` (bots with mission, notebook, recent runs and
@@ -190,39 +180,34 @@ schedule, prompt }`, checked as on creation; a health check
 takes `{ name, schedule }`; the id, run count and runs stay, and an
 unchanged schedule keeps the next run), `seen` (the row was expanded: its
 runs are no longer new) and `make-bot` (the task becomes a bot with the same
-id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
+id, runs and saved reports. The view has `bot` with
 its id). Health checks cannot become bots. The `schedule()` and bots views
 also have `background`: `{ supported, enabled, running, current?,
 switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
-while Orion is closed (the sign-in entry; `autostart.status()` reads it
-again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
-and resolves the new status). `scheduler.role` says which kind of process
+while Orion is closed. Installed copies register at sign-in and respect
+operating system startup settings. `autostart.status()` reads the current
+status. `scheduler.role` says which kind of process
 runs the scheduler: `desktop`, `terminal` or `background`.
 
-`overview(since)`: `next` `{ name, at, bot, id }` is the next task or bot to
-run; `recentRuns` the runs of tasks and bots that started after `since` (an
-ISO time the renderer keeps: when the window last lost focus; without it the
-last day), newest first, at most five, each `{ jobId, name, bot, outcome,
-started, session }`; `newResults` how many scheduled tasks have runs not
-looked at; `personalSkills` how many skills of their own the user has (the
-welcome brief counts them).
+`overview()` returns Orion's `memories` and `personalSkills` counts and, for a
+managed installation, `policy`. The welcome screen derives the next scheduled
+task and up to five recent results from the same bot and task views as the
+sidebar. Selecting the next task opens its owner's schedule.
 
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
 sessionId }`: the renderer opens that bot's chat (`botId`), else that
-task's run (`sessionId`), else that task on the Bots page (`jobId`), else the
-Bots page's Upcoming view.
+task’s report (`sessionId`), else that task (`jobId`) or Orion’s schedule.
 
-Global (not per chat) on `window.orion`: `sessions()`, `getSettings()`,
+Global (not per chat) on `window.orion`: `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
-`openFolder(name)`, `overview()`, `memories()`,
-`saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
-`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `reportRendererError(report)`, `learning.*` (see Learning loop) and
-the script library methods below. `reportRendererError` takes `{ kind, area,
+`openFolder(name, botId?)`, `overview()`, `schedule()`, `createScheduledTask(fields)`,
+`scheduleAction(id, action, payload)`, `autostart.status()`, `permissions()`, `addPermission(rule)`,
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)` and `reportRendererError(report)`.
+`reportRendererError` takes `{ kind, area,
 name, frames, components }`: `kind` `component` (an error boundary caught
 it), `script` (a window error) or `rejection` (an unhandled rejection),
 `area` the part of the window, `name` the error's type, and `frames` and
@@ -241,22 +226,26 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `dataExport(includeKeys)` shows a folder dialog in main and exports into a new
 `Orion export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
-`dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
-edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
-notMoved, dataFolder }` (`edith`: the release that wrote the export;
-`dataFolder`: Orion's data folder as people read it, such as `~/.orion`,
-also in `diagnostics()`): import itself refuses while Orion runs, so the page shows
-`command` to run in `terminal` ("PowerShell" on Windows, where the command
-runs the desktop runtime as Node; "a terminal" elsewhere) after closing Orion. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+`dataImportPreview()` opens a folder dialog and returns a review or `null` on cancellation.
+The review includes `{ id, folder, createdAt, edith, keysIncluded, categories: [{ label, conflict }], command, terminal, notMoved, dataFolder }`.
+The `edith` field identifies the source release. The terminal command is an optional
+alternative for a closed installation. `dataImport(id)` rechecks the reviewed files
+and conflicts before asking for native confirmation. After a clean shutdown a worker
+checks again, backs up replaced items and applies the import before relaunch.
+Main accepts only the current review id. The window cannot supply a folder or change
+what gets replaced. Exporting plain-text keys also requires native confirmation.
+
+`useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `orion.chats.routing(chatId)` and
 `orion.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
-`openFolder(name)` opens one of Orion's own folders by name: `skills`,
-`memory`, `debug`, `logs`, `attachments`, `runs`, `scripts`, `subagents`,
-`tools`, `changes` (only with the Windows admin pack), `downloads` (documents
-`web_fetch` saved) and `outputs` (full outputs of long commands).
+`openFolder(name, botId?)` opens one of Orion's own folders by name: `skills`,
+`memory`, `debug`, `logs`, `attachments`, `runs`, `subagents`,
+`tools`, `downloads` (documents
+`web_fetch` saved) and `outputs` (full outputs of long commands). Only
+`skills` and `memory` accept a bot id. An omitted id opens Orion's folder.
 
 `help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
 headings }]`, the commands first (from the command catalog, without the
@@ -303,7 +292,11 @@ it is rejected, and so is a removal or a move from an out-of-date list. Rules ad
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
-`memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
+The library methods take a bot id first. Pass `null` for Orion and the
+profile id for another bot. Main rejects an absent or unknown id before
+accessing files. `skills(botId)` includes the built-in skills and that
+bot's personal skills. `memories(botId)`, `saveMemory(botId, fields)` and
+`deleteMemory(botId, name, revision?)` return that bot's memories, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Orion's guess) or
@@ -314,7 +307,7 @@ that memory. `status` is
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
 conversation the learning loop took the memory from; `sessionId` is `null` when
 it is no longer saved, otherwise `chats.resume`/`openSession` open it.
-`undoMemory(name, version)` deletes a memory the learning loop created, with the
+`undoMemory(botId, name, version)` deletes a memory the learning loop created, with the
 `version` of its `learned` notice; it rejects when the memory changed since. If
 the memory had replaced another, that one is current again. Memory text is
 model-influenced: render it as plain text.
@@ -537,49 +530,6 @@ Settings, Subagents. Overrides live in `~/.orion/subagents/settings.json`
 
 `openFolder('subagents')` opens the personal subagents folder.
 
-### Script library (`window.orion`)
-
-Saved PowerShell scripts in `~/.orion/scripts` (see `src/scripts.js`). Names
-match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
-before it reaches the main process, which validates again. The renderer never
-runs a script: "Ask Orion to run" only prefills the composer with a
-`script_run` request, which then goes through the normal approval.
-
-<!-- BEGIN GENERATED ipc scripts: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
-| `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
-| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.orion/scripts/.archive`. |
-| `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
-| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Orion may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
-| `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
-| `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
-<!-- END GENERATED ipc -->
-
-`openFolder('scripts')` opens the library folder.
-
-### Recorded changes (`window.orion`)
-
-The Changes page: Orion's recorded system changes in `~/.orion/changes`
-(see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
-process imports only where the Windows admin pack is available; elsewhere the
-page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
-preload rejects anything else and the main process validates again. The page
-only reads: "Ask Orion to roll back" and "Ask Orion to verify" prefill the
-composer with a `change_rollback` / `change_verify` request, and
-`change_rollback` always asks the user before it changes anything.
-
-<!-- BEGIN GENERATED ipc changes: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `changes()` | `{ changes, total, folder }` | Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin. |
-| `change(id)` | change detail | Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback. |
-| `openChangeFolder(id)` | `true` | Opens that record's folder. |
-<!-- END GENERATED ipc -->
-
-`openFolder('changes')` opens the folder of all records (Windows only).
-
 ### Updates (`window.orion.updates`)
 
 Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
@@ -666,19 +616,24 @@ report action: nothing is sent anywhere.
 
 ### Connections (`window.orion.connections`)
 
-Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`
-over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
-of every chat. Every method resolves the same view; no token, code verifier
-or refresh token is ever part of it.
+Settings, Accounts uses `src/desktop/connections.js` and `src/graph/connection.js` for Microsoft 365.
+The same sign-in serves the `graph_*` tools of every chat. The nested `github` methods
+use the installed GitHub CLI. Switching accounts or signing out there also affects
+the user's terminal. The window receives no access token, code verifier or refresh token.
 
 <!-- BEGIN GENERATED ipc connections: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `{ microsoft }` | See the view below. Poll it (the page uses 700 ms) while `phase` is not `idle`. |
-| `signIn(options)` | `status()` result | `{ cloud: 'Global'\|'USGov'\|'USGovDoD', tenant?, method?: 'browser'\|'device_code', grantedOnly? }`; anything else is refused by the preload and again in main. Starts the sign-in and resolves at once with `phase: 'signing-in'`. The client id and permissions are never taken from the renderer. |
+| `signIn(options)` | `status()` result | `{ cloud: 'Global'\|'USGov'\|'USGovDedicated', tenant?, method?: 'browser'\|'device_code', grantedOnly? }`; the previous identifier for the dedicated cloud is also accepted. Starts the sign-in and resolves at once with `phase: 'signing-in'`. The client id and permissions are never taken from the renderer. |
 | `cancelSignIn()` | `status()` result | Ends a sign-in started here. One started by `graph_sign_in` in a chat belongs to that chat. |
 | `signOut()` | `status()` result | Removes the sign-in from this computer. |
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
+| `github.status()` | `{ installed, accounts, problem, phase, code, url, error }` | `accounts`: `[{ host, login, active, ok, source, protocol, scopes, problem }]`, as gh reports them. Runs `gh auth status`; while `phase` is `signing-in` it returns the waiting sign-in without asking gh again. |
+| `github.signIn()` | `github.status()` result | Starts `gh auth login --web` for github.com and resolves at once with `phase: 'signing-in'` and, once gh prints them, the one-time `code` and the `url` to enter it at. |
+| `github.cancelSignIn()` | `github.status()` result | Stops a waiting GitHub sign-in. |
+| `github.switchAccount(host, login)` | `github.status()` result | Makes an account gh is already signed in to the active one for its host (`gh auth switch`). Main checks the host and login again. |
+| `github.signOut(host, login)` | `github.status()` result | Removes gh's sign-in for that account on this computer (`gh auth logout`); the account on GitHub is untouched. |
 <!-- END GENERATED ipc -->
 
 `microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
@@ -737,13 +692,9 @@ tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
 `Another task is running...` while another chat works. Memory, schedule, skills
 and permissions can change at any time.
 
-The window's own settings save at any time, also while chats work:
-`maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
-start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
-it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
-`ORION_KEEP_AWAKE` or `EDITH_KEEP_AWAKE` overrides it, and
-`keepAwakeVariable` names the one that does, else `''`), `notifyChats` (`NOTIFY_CHATS`, see Telling
-the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
+The window saves `maxWorkingChats` (1–16, default 8, `MAX_WORKING_CHATS`),
+`notifyChats` (`NOTIFY_CHATS`, see Telling the user) and `onClose`
+(`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
 Closing the window). A request that also changes any other setting follows
 the rule above.
 
@@ -776,7 +727,7 @@ batched per chat). Events without `chatId` are global.
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
                   settledByModel, // Orion marked it Done (see Done by Orion)
-                  kept,         // pinned: first in Chats, never removed from History
+                  kept,         // pinned and exempt from automatic conversation pruning
                   background,   // true while another Orion process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
@@ -796,13 +747,13 @@ batched per chat). Events without `chatId` are global.
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
-  `conversationId` links loaded work to its History group even with recovery disabled.
+  `conversationId` links saves and checkpoints for the same conversation.
   `createdAt` and `lastActivity` (ms since the epoch) are saved with the
   open-chat list, so the order of the chats and their ages survive a restart.
-  Renaming a chat names its conversation too: History lists it under that name
-  after the chat closes and after a restart. See Telling the user for the taskbar
+  Renaming a chat also updates the saved conversation title. See Telling the user for the taskbar
   flash and notifications.
-- `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
+- `transfer-closing` tells the window to show that closing will wait for the
+  current setup transfer to finish.
 - `dictation-stop` is sent when the user closes the window to the tray.
   The composer releases the microphone and discards unfinished dictation.
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
@@ -818,7 +769,7 @@ batched per chat). Events without `chatId` are global.
 | type | payload |
 | --- | --- |
 | `initialize` | `{ commands: [{ command, description, usage, desktop? }] }` the slash commands, everyday ones first, each subcommand after its command. `desktop: false` marks one the app has a control for (or `/exit`): leave it out of the command menu, but still treat it as a command (while a task runs it is refused, not sent as a follow-up). |
-| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
+| `meta` | `{ meta: { toolMode, approvalMode, directory, skillCount? }, model }`. Interactive chats always report `auto` in `approvalMode`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
 | `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `ORION`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `ORION` is Orion's reply; `EDITH`, which releases before 27.1 sent, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `ORION` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
@@ -826,7 +777,7 @@ batched per chat). Events without `chatId` are global.
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
 | `step-start` / `step-finish` | `{ id, label, target?, parent?, agent?, speaker? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A bot board post carries `speaker` (a bot id or `main`) for its avatar. Its detail is plain text. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
-| `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
+| `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Orion assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.orion.setModelWindow(providerId, model, tokens)` saves it. |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
@@ -834,9 +785,9 @@ batched per chat). Events without `chatId` are global.
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
 | `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
 | `open-schedule` | `{}` `/schedule` was typed with nothing after it: show the Bots page's Upcoming view, the bots and scheduled tasks by their next run. Nothing is added to the conversation. Not replayed. |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Orion asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). An approval Orion can describe carries `effect: { kind, title, what, where, undo, undoable, count? }`, built by Orion's code from the call's arguments and the risk findings, never from text the model wrote (src/approval-effect.js): `kind` is one of a fixed list and `title` the fixed headline for it ("Orion wants to delete files"); `what` (at most 300 characters) says what happens, naming only the files, folders or pages acted on; `where` (at most 400) the folder, site or account; `undo` (at most 200) whether and how it can be undone, with `undoable` `'yes'`, `'no'` or `'unknown'`; `count` the number of items when known. Every field is one line of plain text with control and direction-changing characters removed (src/approval-wording.js `effectView`, applied again in the renderer). Show What, Where and Undo first, as plain text, with `title` as the heading. With an `effect` comes `reason` (at most 400 characters): the model's own explanation, the prose of the reply that made the call. Show it last, quoted and labelled "Orion's own explanation", never as the heading or merged into the effect. An approval without `effect` keeps `title`, `description` and `label` as before. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Orion asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). An approval Orion can describe carries `effect: { kind, title, what, where, undo, undoable, count? }`, built by Orion's code from the call's arguments and the risk findings, never from text the model wrote (src/approval-effect.js): `kind` is one of a fixed list and `title` the fixed headline for it ("Orion wants to delete files"); `what` (at most 300 characters) says what happens, naming only the files, folders or pages acted on; `where` (at most 400) the folder, site or account; `undo` (at most 200) whether and how it can be undone, with `undoable` `'yes'`, `'no'` or `'unknown'`; `count` the number of items when known. Every field is one line of plain text with control and direction-changing characters removed (src/approval-wording.js `effectView`, applied again in the renderer). Show What, Where and Undo first, as plain text, with `title` as the heading. With an `effect` comes `reason` (at most 400 characters): the model's own explanation, the prose of the reply that made the call. Show it last, quoted and labelled "Orion's own explanation", never as the heading or merged into the effect. An approval without `effect` keeps `title`, `description` and `label` as before. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
-| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
+| `learned` | `{ notice: { id, botId, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. Use `botId` to open or undo changes in the bot that learned them. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(botId, name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(botId, name, version)`); a memory the loop rewrote in place has no Undo. |
 | `artifact` | `{ artifact, show, card }` a document the chat created or showed (`Artifact`, see Artifacts). Keep the chat's list of artifacts by `id` (a later event for the same `id` is its new version). `card: true`: add its card to the reply in progress, shown under the answer; one card per artifact in a reply, with its newest version. `show: true`: open the Artifacts panel on it, for a live event only (not one from a snapshot). After a `/resume`, the conversation's artifacts arrive again with `show` and `card` false. A `reset` empties the list. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
@@ -861,9 +812,8 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 4, 1-16;
-  Settings, Bots and tasks). Submitting past it is refused with a message that says
-  so and names Settings, Bots and tasks.
+- Working chats: `MAX_WORKING_CHATS` in `~/.orion/config` (default 8, range 1–16).
+  When the limit is reached the message points to Settings, Behavior, Concurrent tasks.
 - The clipboard tools use Electron's clipboard in this process
   (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing
@@ -900,7 +850,7 @@ the others stop them. Otherwise closing the window does not stop work.
 
 - No chat has a task running: every chat quits (bounded, 15 s) and the
   process exits. A chat that only shows a prompt outside a task
-  (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
+  (a `/settings` or `/model` picker or first-run setup)
   has no task: its prompt is dismissed and it reopens as an ordinary chat.
 - A chat has a task running: the process keeps running without a window
   (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
@@ -950,23 +900,27 @@ A window opened while another process is finishing chats restores them with
 
 After a qualifying task (see `src/learning/digest.js`) each chat runs one background
 reflection model call and sends a `learned` event when it created, updated or
-queued something. Methods (global; arguments validated in the preload and again in
-`src/desktop/learning-data.js`):
+queued something. Every method takes that bot's id first (`null` for Orion).
+The preload and main validate arguments. The bot's chat and scheduled tasks
+share its skills, memories, version history, suggestions and usage counts.
 
 <!-- BEGIN GENERATED ipc learning: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.orion/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.orion/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
-| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
-| `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
-| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
-| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.orion/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
-| `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
-| `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
-| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+| `pstackCatalog()` | skill names | Only on request, from the public Cursor pstack repository. |
+| `pstackPreview(botId, name)` | review | Checks the Markdown and returns the source, text, any problem and a one-use review id. Never executes plugin code. |
+| `pstackInstall(botId, id)` | skill name and version | Creates only the reviewed skill for its original bot. Refuses an existing name. |
+| `view(botId)` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.orion/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in this bot's skills folder that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
+| `history(botId, name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
+| `undo(botId, name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
+| `restore(botId, name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
+| `archive(botId, name)` / `unarchive(botId, name)` | `{ action, name }` | Moves to or from `.archive` in this bot's skills folder; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
+| `decide(botId, suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
+| `source(botId, name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
+| `edit(botId, name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (Versions and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Orion's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
 <!-- END GENERATED ipc -->
 
-A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
+A suggestion in `view(botId).suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
 skill. A suggested skill (new, update or merge) also has `editable: true` and `diff`: a plain-text line diff of
 `preview` against the skill it would change (`- ` removed, `+ ` added, two spaces unchanged), empty for a new skill.
 Show `diff` and `preview` as text, never as markup: they are written by the model.
@@ -1002,7 +956,6 @@ in main.
 | `chats.submit(chatId, text, attachmentIds = [], invitees?)` | `chats:submit` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `invitees`: up to 4 distinct bot ids (including `main` for Orion) (optional) | |
 | `chats.cancel(chatId)` | `chats:cancel` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.setReasoning(chatId, visible)` | `chats:set-reasoning` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `visible`: a boolean | Invalid reasoning setting. |
-| `chats.setMode(chatId, mode)` | `chats:set-mode` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `mode`: `'ask'`, `'auto'` or `'plan'` | Invalid mode. |
 | `chats.pickDirectory(chatId)` | `chats:pick-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.clearDirectory(chatId)` | `chats:clear-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.openDirectory(chatId)` | `chats:open-directory` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
@@ -1020,15 +973,10 @@ in main.
 | `chats.removeAttachment(chatId, id)` | `chats:remove-attachment` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.keep(chatId, kept)` | `chats:keep` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `kept`: a boolean | Invalid keep request. |
 | `chats.resume(chatId, sessionId, here = false)` | `chats:resume` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
-| `chats.deleteSession(chatId, sessionId)` | `sessions:delete` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.usage(chatId)` | `chats:usage` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.onEvent(cb)` | `event` (subscription) | none | |
 | `chats.routing(chatId)` | `chats:routing` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `chats.context(chatId)` | `chats:context` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
-| `sessions()` | `sessions` | none | |
-| `searchSessions(query)` | `sessions:search` | `query`: text of at most 500 characters, not blank | Search for 1 to 500 characters. |
-| `renameSession(id, title)` | `sessions:rename` | `id`: text; `title`: text of at most 200 characters | Invalid name. |
-| `keepSession(id, kept)` | `sessions:keep` | `id`: text; `kept`: a boolean | Invalid keep request. |
 | `historyStorage()` | `sessions:storage` | none | |
 | `preferences()` | `preferences:get` | none | |
 | `setPreferences(changes)` | `preferences:set` | `changes`: an object | Invalid preferences. |
@@ -1094,30 +1042,23 @@ in main.
 | `subagents.create(fields)` | `subagent-create` | none | |
 | `subagents.remove(name)` | `subagent-delete` | `name`: text | Invalid subagent. |
 | `customTools()` | `custom-tools` | none | |
-| `memories()` | `memories` | none | |
-| `saveMemory(fields)` | `memory-save` | `fields`: an object | Invalid memory. |
-| `deleteMemory(name, revision?)` | `memory-delete` | `name`: text of 1 to 64 characters; `revision`: text of 64 to 64 characters (optional) | Invalid memory. |
-| `undoMemory(name, version)` | `memory-undo` | `name`: text; `version`: a safe integer | Invalid memory. |
-| `skills()` | `skills` | none | |
-| `learning.view()` | `learning` | none | |
-| `learning.history(name)` | `learning-history` | `name`: text | Invalid skill. |
-| `learning.undo(name, version?)` | `learning-undo` | `name`: text; `version`: `null` or a safe integer (default `null`) | Invalid skill. |
-| `learning.restore(name, version)` | `learning-restore` | `name`: text; `version`: a safe integer | Invalid version. |
-| `learning.archive(name)` | `learning-archive` | `name`: text | Invalid skill. |
-| `learning.unarchive(name)` | `learning-unarchive` | `name`: text | Invalid skill. |
-| `learning.decide(suggestionId, decision, text?)` | `learning-suggestion` | `suggestionId`: text; `decision`: `'approve'` or `'reject'`; `text`: `null` or text (default `null`); `text` other than `null` only when `decision` is `'approve'` | Invalid suggestion. |
-| `learning.source(name)` | `learning-source` | `name`: text | Invalid skill. |
-| `learning.edit(name, text, version)` | `learning-edit` | `name`: text; `text`: text; `version`: a safe integer | Invalid skill edit. |
-| `scripts()` | `scripts` | none | |
-| `script(name, version?)` | `script` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`); `version`: an integer (optional) | Invalid script. |
-| `deleteScript(name)` | `script-delete` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`) | Invalid script. |
-| `exportScript(name)` | `script-export` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`) | Invalid script. |
-| `chooseScriptImport()` | `script-import-choose` | none | |
-| `importScript(token, { name, description, overwrite })` | `script-import` | `token`: an import token (`/^[0-9a-f]{32}$/`); `fields`: `{ name, description, overwrite? }`: a script name and a description of at most 2000 characters (default `{}`) | Invalid import. |
-| `restoreScript(name, version)` | `script-restore` | `name`: a script name (`/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/`); `version`: an integer, at least 1 | Invalid script. |
-| `changes()` | `changes` | none | |
-| `change(id)` | `change` | `id`: a change id (`/^CHG-\d{8}-\d{3,}$/`) | Invalid change. |
-| `openChangeFolder(id)` | `change-folder` | `id`: a change id (`/^CHG-\d{8}-\d{3,}$/`) | Invalid change. |
+| `memories(botId)` | `memories` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`) | |
+| `saveMemory(botId, fields)` | `memory-save` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `fields`: an object | Invalid memory. |
+| `deleteMemory(botId, name, revision?)` | `memory-delete` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text of 1 to 64 characters; `revision`: text of 64 to 64 characters (optional) | Invalid memory. |
+| `undoMemory(botId, name, version)` | `memory-undo` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `version`: a safe integer | Invalid memory. |
+| `skills(botId)` | `skills` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`) | |
+| `learning.pstackCatalog()` | `pstack-catalog` | none | |
+| `learning.pstackPreview(botId, name)` | `pstack-preview` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text of 1 to 57 characters | Invalid pstack skill. |
+| `learning.pstackInstall(botId, id)` | `pstack-install` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `id`: text of 36 to 36 characters | Invalid pstack review. |
+| `learning.view(botId)` | `learning` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`) | |
+| `learning.history(botId, name)` | `learning-history` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
+| `learning.undo(botId, name, version?)` | `learning-undo` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `version`: `null` or a safe integer (default `null`) | Invalid skill. |
+| `learning.restore(botId, name, version)` | `learning-restore` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `version`: a safe integer | Invalid version. |
+| `learning.archive(botId, name)` | `learning-archive` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
+| `learning.unarchive(botId, name)` | `learning-unarchive` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
+| `learning.decide(botId, suggestionId, decision, text?)` | `learning-suggestion` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `suggestionId`: text; `decision`: `'approve'` or `'reject'`; `text`: `null` or text (default `null`); `text` other than `null` only when `decision` is `'approve'` | Invalid suggestion. |
+| `learning.source(botId, name)` | `learning-source` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text | Invalid skill. |
+| `learning.edit(botId, name, text, version)` | `learning-edit` | `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`); `name`: text; `text`: text; `version`: a safe integer | Invalid skill edit. |
 | `schedule()` | `schedule` | none | |
 | `createScheduledTask(fields)` | `schedule-create` | none | |
 | `scheduleAction(id, action, payload = null)` | `schedule-action` | `id`: text; `action`: text | Invalid scheduled task action. |
@@ -1127,14 +1068,12 @@ in main.
 | `bots.action(id, action, payload = null)` | `bot-action` | `id`: text; `action`: text | Invalid bot action. |
 | `bots.notebookHistory(id)` | `bot-notebook-history` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
 | `bots.chat(id)` | `bot-chat` | `id`: a bot id (`/^[a-f0-9]{8}$/`) | Invalid bot. |
-| `autostart.status()` | `autostart` | none | |
-| `autostart.set(enabled)` | `autostart-set` | `enabled`: a boolean | Invalid setting. |
 | `ready()` | `ready` | none | |
 | `forceQuit()` | `force-quit` | none | |
 | `debug()` | `debug` | none | |
-| `openFolder(name)` | `open-folder` | none | |
+| `openFolder(name, botId = null)` | `open-folder` | `name`: text; `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`) (default `null`) | Invalid folder. |
 | `openExternal(url)` | `open-external` | `url`: text of at most 2048 characters | Invalid link. |
-| `overview(since = null)` | `overview` | `since`: text of at most 40 characters, anything else sent as `null` (default `null`) | |
+| `overview()` | `overview` | none | |
 | `help.topics(query = '')` | `help:topics` | `query`: text of at most 100 characters (default `''`) | Invalid help search. |
 | `help.topic(id)` | `help:topic` | `id`: a Help topic id (`/^[a-z0-9-]{1,64}$/`) | Unknown help topic. |
 | `zoom(direction)` | `zoom` | `direction`: `'in'`, `'out'` or `'reset'` | Invalid text size change. |
@@ -1148,6 +1087,7 @@ in main.
 | `uncleanExit.dismiss()` | `unclean-exit-dismiss` | none | |
 | `dataExport(includeKeys)` | `data-export` | `includeKeys`: a boolean | Invalid export. |
 | `dataImportPreview()` | `data-import-preview` | none | |
+| `dataImport(id)` | `data-import` | `id`: text of 36 to 36 characters | Invalid import review. |
 | `tour.status()` | `tour-status` | none | |
 | `tour.markSeen()` | `tour-seen` | none | |
 | `updates.status()` | `update-status` | none | |
@@ -1159,10 +1099,15 @@ in main.
 | `updates.retry(restore?)` | `update-retry` | `restore`: `{ chatId, text }`: a chat id (`/^chat-[0-9a-f]{12}$/`) and text of at most 100000 characters, or `null` (default `null`) | Invalid restart request. |
 | `updates.dismissFallback()` | `update-dismiss-fallback` | none | |
 | `connections.status()` | `connections` | none | |
-| `connections.signIn(options)` | `connection-sign-in` | `options`: `{ cloud, tenant?, method?, grantedOnly? }`: cloud `Global`, `USGov` or `USGovDoD`; tenant text of at most 253 characters; method `browser` or `device_code`; grantedOnly a boolean (default `{}`) | Invalid sign-in request. |
+| `connections.signIn(options)` | `connection-sign-in` | `options`: `{ cloud, tenant?, method?, grantedOnly? }`: cloud `Global`, `USGov`, `USGovDedicated` or `USGovDoD`; tenant text of at most 253 characters; method `browser` or `device_code`; grantedOnly a boolean (default `{}`) | Invalid sign-in request. |
 | `connections.cancelSignIn()` | `connection-cancel` | none | |
 | `connections.signOut()` | `connection-sign-out` | none | |
 | `connections.refresh()` | `connection-refresh` | none | |
+| `connections.github.status()` | `github-accounts` | none | |
+| `connections.github.signIn()` | `github-sign-in` | none | |
+| `connections.github.cancelSignIn()` | `github-cancel` | none | |
+| `connections.github.switchAccount(host, login)` | `github-switch` | `host`: text of 1 to 253 characters; `login`: text of 1 to 39 characters | Invalid GitHub account. |
+| `connections.github.signOut(host, login)` | `github-sign-out` | `host`: text of 1 to 253 characters; `login`: text of 1 to 39 characters | Invalid GitHub account. |
 | `dictation.status()` | `dictation-status` | none | |
 | `dictation.download()` | `dictation-download` | none | |
 | `dictation.cancel()` | `dictation-cancel` | none | |

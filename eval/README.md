@@ -38,7 +38,8 @@ temporary home, data folder and workspace (`eval/lib/fixture.js`); the
 workspace starts as a copy of `eval/fixtures/<task>/`. The worker refuses to
 start Orion when its home, data folder or working folder is outside that
 fixture. It drives `createAgent` (`src/agent.js`, the one engine) with an
-unattended UI that answers approval prompts from the task's script
+unattended UI. The model receives the same autonomous instructions as a chat.
+The eval host requires review for changes and answers from the task's script
 (`approvals`; a tool the task does not name is denied, and so is anything
 to run as Administrator or on another computer), sends the task's earlier
 chat turns (if any) and then its prompt, each as one message, then runs the

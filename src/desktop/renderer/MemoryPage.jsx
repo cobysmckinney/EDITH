@@ -210,9 +210,9 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
 }
 
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
-export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }) {
-  const memories = useLoader(api.memories, refresh);
-  const lessons = useLoader(api.learning.view, refresh);
+export const MemoryPage = memo(function MemoryPage({ botId, refresh, focus, onError, onChanged, onOpenSession }) {
+  const memories = useLoader(() => api.memories(botId), refresh, botId);
+  const lessons = useLoader(() => api.learning.view(botId), refresh, botId);
   const { data, setData, reload } = memories;
   const { data: learning, reload: reloadLearning } = lessons;
   const [query, setQuery] = useState('');
@@ -290,7 +290,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     });
   };
 
-  const save = fields => api.saveMemory({ ...fields, revision: editing?.revision }).catch(problem => {
+  const save = fields => api.saveMemory(botId, { ...fields, revision: editing?.revision }).catch(problem => {
     reload();
     throw problem;
   }).then(next => {
@@ -314,7 +314,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
   const confirmInferred = memory => {
     if (busyNames.has(memory.name)) return;
     const payload = confirmMemoryPayload(memory);
-    withBusy(memory.name, () => api.saveMemory({ ...payload, revision: memory.revision }).then(next => {
+    withBusy(memory.name, () => api.saveMemory(botId, { ...payload, revision: memory.revision }).then(next => {
       setData(next);
       onChanged();
       setNotice({
@@ -331,7 +331,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     const before = data ?? [];
     const removed = before.find(memory => memory.name === name);
     if (!removed) return;
-    withBusy(name, () => api.deleteMemory(name, removed?.revision).then(next => {
+    withBusy(name, () => api.deleteMemory(botId, name, removed?.revision).then(next => {
       setData(next);
       if (editing?.name === name) setEditing(null);
       onChanged();
@@ -357,7 +357,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
   const decide = (id, decision) => {
     if (pendingSuggestions.has(id)) return;
     setPendingSuggestions(previous => new Set(previous).add(id));
-    api.learning.decide(id, decision)
+    api.learning.decide(botId, id, decision)
       .catch(onError)
       .then(() => { reload(); reloadLearning(); onChanged(); })
       .finally(() => {
@@ -444,6 +444,6 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
       <summary>Replaced by a newer memory ({replaced.length})</summary>
       <div className="rows">{replaced.map(rowFor)}</div>
     </details>}
-    <p className="page-note">Memories are Markdown files you own. <button type="button" onClick={() => api.openFolder('memory').catch(onError)}>Open the memory folder</button></p>
+    <p className="page-note">Memories are Markdown files you own. <button type="button" onClick={() => api.openFolder('memory', botId).catch(onError)}>Open the memory folder</button></p>
   </main>;
 });

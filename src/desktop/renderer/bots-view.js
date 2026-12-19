@@ -67,6 +67,29 @@ export function taskCountText(bot, empty = 'No scheduled tasks') {
   return count === 0 ? empty : count === 1 ? '1 task' : `${count} tasks`;
 }
 
+// Derive the welcome brief from the live roster. In particular, a task
+// converted to a bot keeps its id but immediately gets a different owner.
+const RUN_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+export function welcomeSchedule({ entries, profiles }, since, now = Date.now()) {
+  let next = null;
+  for (const { item, owner } of entries) {
+    if (!owner || !item.enabled || !RUN_TIME.test(item.nextRunAt) || (next && item.nextRunAt >= next.at)) continue;
+    next = { name: item.name, at: item.nextRunAt, bot: owner.id !== MAIN_BOT, id: owner.id };
+  }
+  const after = RUN_TIME.test(since) ? since : new Date(now - 86_400_000).toISOString();
+  const recentRuns = [];
+  // Each profile already holds the eight newest results across its tasks.
+  for (const profile of profiles) {
+    const bot = profile.id !== MAIN_BOT;
+    for (const { started, session, outcome, taskName, taskId } of profile.recentRuns ?? []) {
+      if (!RUN_TIME.test(started) || started <= after) continue;
+      recentRuns.push({ jobId: bot ? profile.id : taskId, name: taskName ?? profile.name, bot, outcome, started, session });
+    }
+  }
+  recentRuns.sort((a, b) => b.started.localeCompare(a.started));
+  return { next, recentRuns: recentRuns.slice(0, 5) };
+}
+
 // --- All tasks and Upcoming ---------------------------------------------------
 // A bot and a scheduled task stay two things in schedule.json, each with its
 // own tools and its own view from main (api.bots.view, api.schedule). The
@@ -209,14 +232,32 @@ export const orion = ORION_BOT;
 export function mainConversation(list, bots, selected, previous) {
   const regular = chatsWithoutBots(list, bots);
   const shown = regular.find(chat => chat.id === selected);
-  // A completed entry explicitly reopened in History stays selected. Work
+  // A completed conversation opened explicitly stays selected. Work
   // that finished automatically while we were away can move out of view.
   const last = regular.find(chat => chat.id === previous?.id && (!chat.settled || previous.settled));
   return shown ?? last ?? regular.filter(chat => !chat.settled)
     .reduce((recent, chat) => !recent || chat.lastActivity > recent.lastActivity ? chat : recent, null);
 }
 
-// There is one stop per bot, even when History has many saved sessions.
+// A bot can still have several live conversations after an upgrade or a
+// notification. Offer pending work and drafts without scanning saved data.
+export function otherBotWork(list, bots, primary, savedDraft) {
+  const items = [];
+  for (const chat of chatsWithoutBots(list, bots)) {
+    if (chat.id === primary?.id) continue;
+    const draft = savedDraft?.(chat.id);
+    const unsent = draft?.text?.trim() || (draft?.attachments?.length ? 'Attachment' : '');
+    if (chat.settled && !unsent) continue;
+    const status = chatStatusView(chat);
+    const rank = ['attention', 'error', 'working', 'done'].indexOf(status.tone);
+    if (rank < 0 && !unsent && !chat.kept) continue;
+    items.push({ id: chat.id, title: chatTitle(chat), label: status.label || (unsent ? 'Draft' : 'Pinned'),
+      rank: rank < 0 ? 4 : rank, at: chat.lastActivity || chat.createdAt || 0 });
+  }
+  return items.sort((a, b) => a.rank - b.rank || b.at - a.at);
+}
+
+// There is one stop per bot, independent of how many chats are open.
 export function botForShortcut(bots, selected = MAIN_BOT, action, index) {
   const ids = [MAIN_BOT, ...(bots ?? []).map(bot => bot.id)];
   if (action === 'chat-number') return ids[index] ?? null;

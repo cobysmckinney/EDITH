@@ -13,7 +13,7 @@ import { MAX_INVITES, ORION_BOT, botRosterHandles, botMentions } from '../bot-me
 import { botComputer, checkBotFolder, computerSettings, checkProfileKey } from '../bot-computer.js';
 import { hasBotProfile } from './browser-profiles.js';
 import { listSessions } from '../sessions.js';
-import { desktopTask, schedulerView, shortText, jobModeView, jobTimingView, editorApprovalMode } from './data.js';
+import { desktopTask, schedulerView, shortText, jobModeView, jobTimingView } from './data.js';
 
 export const validBotId = isBotId;
 export const computerFor = id => id == null ? null : botComputer(findBot(id));
@@ -58,7 +58,7 @@ export function invitedBots(text, sender, ids) {
     if (!profile) return { id, name, handle };
     let directory;
     try { directory = defaultFolder(profile) ?? profile.workspace; }
-    catch { throw new Error('A mentioned bot’s folder is unavailable. Check its Computer in Manage bots.'); }
+    catch { throw new Error('A mentioned bot’s folder is unavailable. Right-click the bot and choose Computer.'); }
     return { id, name, handle, directory, mission: profile.prompt, notebook: readNotebook(id) };
   });
   return { lead, members, text: text.trim() };
@@ -79,7 +79,7 @@ export const botChatDirectory = Object.freeze({
   },
   defaultFolder(id) {
     const bot = findBot(id);
-    if (!bot) throw new Error('This bot is unavailable. Check Manage bots.');
+    if (!bot) throw new Error('This bot is unavailable. Choose another bot in the sidebar.');
     try { return defaultFolder(bot); }
     catch { throw new Error('This bot’s folder is unavailable. Open Manage, then Computer to check it.'); }
   },
@@ -155,7 +155,7 @@ export async function createBotFromDesktop(fields, workspace) {
   const firstTask = fields.firstTask == null ? null : desktopTask(fields.firstTask);
   if (firstTask && (fields.firstTask.botId != null || fields.schedule !== null)) throw new Error('Invalid starter task.');
   const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace,
-    computer: fields.computer, approvalMode: editorApprovalMode(fields.approvalMode), firstTask });
+    computer: fields.computer, approvalMode: 'auto', firstTask });
   return { ...botsView(), created: bot.id };
 }
 
@@ -211,10 +211,10 @@ export async function botActionFromDesktop(id, action, payload, { checkIdle, com
     await updateBotAsync(id, { schedule: payload });
   } else if (action === 'profile') {
     checkFields({ ...payload, schedule: null });
-    await updateBotAsync(id, { name: payload.name, mission: payload.mission, approvalMode: editorApprovalMode(payload.approvalMode) });
+    await updateBotAsync(id, { name: payload.name, mission: payload.mission });
   } else if (action === 'edit') {
     checkFields(payload);
-    await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
+    await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule });
   } else if (action === 'notebook') {
     const text = record(payload) ? payload.text : payload;
     if (!shortText(text, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');

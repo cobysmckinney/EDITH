@@ -623,7 +623,7 @@ test("a post that could not be saved is not placed: postMessage says so and the 
 });
 
 for (const recovery of [0, 1]) {
-  test(`a report id stays with its conversation across a resume with recovery ${recovery}`, async () => {
+  test(`a report id stays with its conversation across a resume with legacy RECOVERY_ENABLED=${recovery}`, async () => {
     mkdirSync(CONFIG_DIR, { recursive: true });
     writeFileSync(CONFIG_PATH, `RECOVERY_ENABLED=${recovery}\n`);
     const id = "1234abcd:2026-04-05T08:00:00.000Z";
@@ -645,7 +645,7 @@ for (const recovery of [0, 1]) {
   });
 }
 
-test("with recovery off a report is delivered only after the chat can reopen with it", async (t) => {
+test("a report is delivered only once persisted even with legacy recovery opt-out", async (t) => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
   const { agent, ui } = await chatAgent();
@@ -659,7 +659,7 @@ test("with recovery off a report is delivered only after the chat can reopen wit
   try {
     assert.equal(agent.postMessage(report(1)), true);
     const first = agent.reopenSessionId;
-    assert.notEqual(first, agent.recoveryId);
+    assert.equal(first, agent.recoveryId);
     assert.equal(sessions.loadSession(first).messages.at(-1).content, "Report 1.");
     failing = true;
     assert.equal(agent.postMessage(report(2)), false);
@@ -671,11 +671,11 @@ test("with recovery off a report is delivered only after the chat can reopen wit
     assert.deepEqual(sessions.loadSession(latest).messages, agent.conversation);
     assert.equal(agent.persistConversation({ unsavedOnly: true }), latest);
     assert.deepEqual(shown(ui), ["Report 1.", "Report 2."]);
-    assert.equal(sessions.sessionExists(agent.recoveryId), false);
+    assert.equal(sessions.sessionExists(agent.recoveryId), true);
   } finally { mock.mock.restore(); syncBuiltinESMExports(); await agent.quit(); }
 });
 
-test("switching recovery in either direction keeps the most recently saved report available for reopening", async () => {
+test("editing legacy recovery settings preserves the latest report for reopening", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   const recovery = enabled => writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=" + Number(enabled) + "\n");
   recovery(true);
@@ -689,7 +689,7 @@ test("switching recovery in either direction keeps the most recently saved repor
     assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 1.");
     assert.equal(agent.postMessage(report(2)), true);
     const latest = agent.reopenSessionId;
-    assert.notEqual(latest, agent.recoveryId);
+    assert.equal(latest, agent.recoveryId);
     recovery(true);
     assert.equal(agent.reopenSessionId, latest);
     assert.equal(sessions.loadSession(agent.reopenSessionId).messages.at(-1).content, "Report 2.");
@@ -699,7 +699,7 @@ test("switching recovery in either direction keeps the most recently saved repor
   } finally { await agent.quit(); }
 });
 
-test("enabling recovery before the first checkpoint keeps the only saved report", async () => {
+test("the very first report always creates a checkpoint", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=0\n");
   const { agent } = await chatAgent();
@@ -708,7 +708,7 @@ test("enabling recovery before the first checkpoint keeps the only saved report"
     const first = agent.reopenSessionId;
     writeFileSync(CONFIG_PATH, "RECOVERY_ENABLED=1\n");
     assert.equal(agent.reopenSessionId, first);
-    assert.equal(sessions.sessionExists(agent.recoveryId), false);
+    assert.equal(sessions.sessionExists(agent.recoveryId), true);
   } finally { await agent.quit(); }
 });
 

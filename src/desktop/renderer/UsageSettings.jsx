@@ -95,12 +95,12 @@ function ModelTable({ report }) {
 }
 
 // Token usage across every chat and scheduled run, over a chosen period:
-// Settings, Usage (a report, not a place of its own).
+// available directly from the sidebar.
 export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
   const usage = useLoader(() => api.usageReport(period), refresh, period);
   const report = usage.data;
-  return <div id="settings-usage">
+  return <div id="usage-report">
     <p className="settings-intro">Includes messages, helpers and scheduled runs. Orion estimates tokens when a provider omits them.</p>
     <div className="page-toolbar">
       <div className="segmented" role="group" aria-label="Period">
@@ -114,7 +114,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         <UsageChart report={report} />
         <ModelTable report={report} />
         {report.totals.estimated > 0 && <p className="page-note">
-          {report.totals.estimated === 1 ? 'One request' : `${report.totals.estimated.toLocaleString('en-US')} requests`} went to a provider that reports no token counts, such as Envision. Their tokens are estimated from the text, at about four characters a token.
+          {report.totals.estimated === 1 ? 'One request' : `${report.totals.estimated.toLocaleString('en-US')} requests`} went to a provider that reports no token counts. Their tokens are estimated from the text, at about four characters a token.
         </p>}
         {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
         {report.priced && !report.totals.priced && <p className="page-note">Some requests in this period had no prices, so the total cost is unavailable.</p>}

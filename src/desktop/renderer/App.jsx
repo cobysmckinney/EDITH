@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { CloseButton } from './Icons.jsx';
+import { BotProfiles } from './BotAvatar.jsx';
 import { botForShortcut, botForSummary, orion } from './bots-view.js';
 import { Sidebar, SidebarOpenerContext } from './Sidebar.jsx';
 import { ChatView } from './ChatView.jsx';
@@ -17,7 +18,6 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { FirstRun } from './FirstRun.jsx';
 import { Announcer } from './Announcer.jsx';
-import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
 import { createUpdateActions, updateControls } from './update-actions.js';
@@ -100,16 +100,13 @@ function useStartupNotice(ready, offerTour, showCard) {
 }
 
 // First-run setup (#755): the three screens take the window until setup is
-// done, unless the person chose Settings instead (guided: false). The
-// mode chosen on the last screen (Asks first or Works on its own) is saved
-// as the default for new chats, as Settings saves it.
+// done, unless the person chose Settings instead (guided: false).
 function useFirstRun({ store, handlers, navigate }) {
   const [guided, setGuided] = useState(true);
-  const finish = useCallback(async mode => {
-    await api.saveSettings(modeSettings(mode));
+  const finish = useCallback(async () => {
     await handlers.finishSetup();
   }, []);
-  const openSettings = useCallback(() => { setGuided(false); navigate('settings', 'models'); }, []);
+  const openSettings = useCallback(tab => { setGuided(false); navigate('settings', tab); }, []);
   const resumeGuided = useCallback(() => setGuided(true), []);
   return { shown: store.setupRequired && guided, finish, openSettings, resumeGuided };
 }
@@ -135,11 +132,11 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
-// Undo returns completed work from History.
+// Undo brings completed work back into the conversation.
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
-    <span>{notice.byOrion ? <>Orion marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
+    <span>{notice.byOrion ? <>Orion marked "{notice.title}" Done.</> : <>"{notice.title}" is Done.</>}</span>
     <Button id="done-undo" variant="text" small onClick={onUndo}>Undo</Button>
     <CloseButton label="Dismiss" onClick={onDismiss} />
   </div>;
@@ -163,14 +160,14 @@ export function App() {
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
   const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
-  const overview = useOverview(refresh);
   const { bots: sidebarBots, mainBot, reloadBots, directory, timetable } = useBots(refresh);
+  const { overview, reloadOverview } = useOverview(refresh, directory);
   // The chats, each with what its browser waits on the user for (#809): a
   // chat out of view whose page needs the user is marked Needs you; the
   // panel stays with the chat in view. A working chat whose tab the user
   // took over says Paused (#848).
   const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting, browser.view.paused), [store.list, browser.view.waiting, browser.view.paused]);
-  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
+  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sidebarOverlay, solo } = layout;
   const requests = usePageRequests({ page, report, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
@@ -187,7 +184,7 @@ export function App() {
   const windowsKey = unknownWindows(store.chats).map(item => `${item.providerId}\n${item.model}`).join('\n');
   const windowsUnknown = useMemo(() => unknownWindows(storeRef.current.chats), [windowsKey]);
 
-  useChatEvents(dispatch);
+  useChatEvents(dispatch, setToast);
   useSnapshots(store, dispatch);
   const start = useCallback(async () => {
     const { activeChatId, restore: handed } = await api.ready();
@@ -215,7 +212,6 @@ export function App() {
   }));
   const update = useMemo(() => updateControls(store.updateStatus, pendingUpdate, updateActions), [store.updateStatus, pendingUpdate, updateActions]);
   useEffect(() => {
-    handlers.refreshSessions().catch(report);
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
     updateActions.load().catch(() => {});
@@ -265,7 +261,6 @@ export function App() {
       case 'toggle-sidebar': layout.toggleSidebar(); break;
       case 'toggle-browser': layout.toggleBrowser(); break;
       case 'find-bot': layout.findBot(); break;
-      case 'history': requests.searchHistory(); break;
       case 'settings': navigate('settings', undefined, 'search'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
       case 'zoom-in': case 'zoom-out': case 'zoom-reset':
@@ -275,7 +270,7 @@ export function App() {
   });
   // Orion marked a chat Done: the notice offers Undo (#748).
   useEffect(() => { if (store.doneByOrion) handlers.showDoneByOrion(store.doneByOrion); }, [store.doneByOrion]);
-  // Leaving the chat for a page (Settings, History, ...) counts as leaving it.
+  // Leaving the chat for a page (Settings, Usage, ...) counts as leaving it.
   useEffect(() => { api.chats.inView?.(page === 'chat')?.catch?.(() => {}); }, [page]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
@@ -329,15 +324,16 @@ export function App() {
     return <FirstRunWindow firstRun={firstRun} providers={providers} onProvidersChanged={setProviders}
       launched={launched} version={store.updateStatus?.current?.version} onSplashGone={setSplashGone} />;
   }
-  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={requests.displayed.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
+  return <BotProfiles preferences={requests.displayed.preferences} saved={requests.loads.appearance.data} onPreferences={requests.savePreferences}>
+    <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={requests.displayed.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
     <MinuteClock><div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     {!sidebarOverlay && page === 'chat' && chat && <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>}
     <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
+    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
-      onSearch={requests.searchHistory} onNavigate={navigate} onOpenBot={handlers.openBot} onRunBot={handlers.runBot}
+      onNavigate={navigate} onOpenBot={handlers.openBot} onOpenWork={handlers.openWork}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
     </ErrorBoundary>
     {sidebarOverlay && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
@@ -361,8 +357,7 @@ export function App() {
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} profiles={directory.profiles} mainBot={mainBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
-              composeRequest={requests.composeRequest?.chatId === chat.id ? requests.composeRequest : null} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
-              revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
+              composeRequest={requests.composeRequest?.chatId === chat.id ? requests.composeRequest : null} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0} /></ErrorBoundary>
             : <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
               {launched
                 ? <><p className="page-note">Choose a bot to get started.</p>
@@ -370,9 +365,9 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
+          <SectionPage page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
-            mainChat={layout.main} providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
+            providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>
@@ -389,9 +384,10 @@ export function App() {
     </ErrorBoundary>
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {handlers.workspacePrompt && <WorkspacePrompt onCancel={handlers.cancelWorkspacePrompt}
-      onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true, handlers.workspacePrompt.query)} />}
+      onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true)} />}
     {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
-  </div></MinuteClock></WhatsNewContext.Provider></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
+  </div></MinuteClock></WhatsNewContext.Provider></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>
+  </BotProfiles>;
 }
 
 // The window while first-run setup is shown (#755): only its screens, with no

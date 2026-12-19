@@ -11,7 +11,7 @@ import { isOrionPrivateFile } from "../shareable-files.js";
 import { writeOutputFile } from "../output-files.js";
 import { dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { MAX_DOCUMENT_BYTES } from "../constants.js";
-import { cloudNamed } from "./clouds.js";
+import { cloudNamed, publicCloudName } from "./clouds.js";
 import { batchRequests, classifyGraphRequest, HEADER_NAMES, isGraphBatch, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
 import { lacksPermission, permissionDescription, requiredPermission } from "./permissions.js";
@@ -264,7 +264,7 @@ function missingPermissionResult(required, cloudName) {
       "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
       `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
     missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),
-    sign_in_arguments: { cloud: cloudName, scopes: [permission] }, not_executed: true,
+    sign_in_arguments: { cloud: publicCloudName(cloudName), scopes: [permission] }, not_executed: true,
   };
 }
 

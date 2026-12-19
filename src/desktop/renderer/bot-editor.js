@@ -54,7 +54,7 @@ function unusedFace({ shape, color }, reserved) {
 
 export function briefingTask(form) {
   if (form.label !== 'Briefing' || form.daily === false) return null;
-  return { name: 'Daily brief', schedule: scheduleFrom({ kind: 'daily', time: form.time }), approvalMode: 'ask',
+  return { name: 'Daily brief', schedule: scheduleFrom({ kind: 'daily', time: form.time }), approvalMode: 'auto',
     prompt: 'Prepare today’s brief using my instructions and connected sources. Read and summarize only. Do not send messages or make changes.' };
 }
 
@@ -67,7 +67,7 @@ export function editorForm(entry, lookFor, duplicate = false, starters = BOT_STA
   const base = { ...whenFromSchedule(null), learns: true, approvalMode: 'auto', computer: { ownFolder: true, ownBrowser: true } };
   if (!item) return { ...base, ...starters.find(option => option.label === custom.label) };
   const look = lookFor(item.id);
-  if (duplicate) return { ...base, look, name: item.name.slice(0, MAX_NAME_CHARS - ' copy'.length).toWellFormed() + ' copy', instructions: item.mission, approvalMode: 'ask' };
+  if (duplicate) return { ...base, look, name: item.name.slice(0, MAX_NAME_CHARS - ' copy'.length).toWellFormed() + ' copy', instructions: item.mission, approvalMode: 'auto' };
   const bot = entry.type === 'bot';
   return { ...whenFromSchedule(item.schedule), look, name: item.name, learns: bot,
     instructions: (bot ? item.mission : item.prompt) ?? '',

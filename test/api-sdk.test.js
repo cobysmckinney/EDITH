@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeLlmCall, fetchAvailableModels, streamDeadline } from '../src/api.js';
+import { executeLlmCall, fetchAvailableModels, fetchModelListing, streamDeadline } from '../src/api.js';
 import { readTunables } from '../src/config.js';
 import { createBalancer } from '../src/load-balancer.js';
 
@@ -210,6 +210,22 @@ test('model discovery uses SDK auth and the explicit setup endpoint; changes are
   assert.deepEqual(seen, [['https://setup.invalid/v1/models', 'Bearer setup-key'], ['https://changed.invalid/v1/models', 'Bearer changed-key']]);
   globalThis.fetch = async () => Response.json({ error: { message: 'Not supported' } }, { status: 404 });
   await assert.rejects(fetchAvailableModels(), /\/model <model-id>/);
+});
+
+test('only the Anthropic catalog gets the version and expanded page, still through the SDK', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, request) => {
+    const headers = new Headers(request.headers);
+    seen.push([String(url), headers.get('anthropic-version'), headers.get('authorization'), request.redirect]);
+    return Response.json({ data: [{ id: 'claude-test' }] });
+  };
+  const api = 'https://api.anthropic.com/v1';
+  assert.deepEqual(await fetchAvailableModels(undefined, api, 'test-key'), ['claude-test']);
+  assert.deepEqual(await fetchModelListing(api + '/', 'test-key'), [{ id: 'claude-test' }]);
+  await fetchAvailableModels(undefined, 'https://api.anthropic.com.example.org/v1', 'other-key');
+  const expected = [api + '/models?limit=1000', '2026-10-21', 'Bearer test-key', 'error'];
+  assert.deepEqual(seen.slice(0, 2), [expected, expected]);
+  assert.deepEqual(seen[2].slice(0, 3), ['https://api.anthropic.com.example.org/v1/models', null, 'Bearer other-key']);
 });
 
 // 8. The idle timeout restarts on progress; the overall cap still applies.

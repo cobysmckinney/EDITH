@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporaryFolder, removeTree } from "./helpers/fixture-home.js";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
@@ -14,7 +14,7 @@ import { signReleaseFolder } from "../scripts/release-sign.js";
 import { sourceAssetName } from "../scripts/release-build.js";
 import { zipFiles } from "../scripts/zip.js";
 import { bridgeReleases, bridgeTarget, importState, publishState, readBridge, readLive, renewState, sourceUrl, withdrawState } from "../scripts/release-state.js";
-import { assembleSite } from "../scripts/release-pages.js";
+import { assembleSite, cachedFile, pruneCache } from "../scripts/release-pages.js";
 import { stateManifest } from "../scripts/release-build.js";
 
 const keys = generateReleaseKeyPair();
@@ -179,6 +179,27 @@ test("bridge-target moves /content/ to a published stable, released now, and kee
   assert.deepEqual(bridgeReleases(state, { publicKeys, now: NOW }).map(({ raw }) => raw.commit), ["bbbbbbbbbbbb", "aaaaaaaaaaaa", "ebf3893fa462"]);
   assert.deepEqual(bridgeReleases(state, { publicKeys, now: NOW + 31 * DAY }).map(({ raw }) => raw.commit), ["bbbbbbbbbbbb", "aaaaaaaaaaaa"], "after 30 days its files leave");
   await assert.rejects(bridgeTarget(state, bytes, signature, options), /already serves bbbbbbbbbbbb/);
+});
+
+test("Pages keeps unrelated files and cleans up interrupted downloads", async t => {
+  const cache = temporaryFolder("orion-pages-cache-", t);
+  const kept = sha("needed"), stale = sha("old");
+  writeFileSync(join(cache, kept), "needed");
+  writeFileSync(join(cache, stale), "old");
+  writeFileSync(join(cache, "notes.txt"), "keep");
+  mkdirSync(join(cache, "other"));
+  pruneCache(cache, new Set([kept]));
+  assert.ok(!existsSync(join(cache, stale)));
+  const download = async (_url, path) => { writeFileSync(path, "partial"); throw new Error("interrupted"); };
+  await assert.rejects(cachedFile({ url: "fixture", sha256: stale, size: 9 }, cache, { download }), /interrupted/);
+  assert.deepEqual(readdirSync(cache).sort(), [kept, "notes.txt", "other"].sort());
+  const link = join(cache, "shared");
+  const outside = temporaryFolder("orion-other-cache-", t);
+  writeFileSync(join(outside, stale), "old");
+  symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  pruneCache(link, new Set());
+  await assert.rejects(cachedFile({ url: "fixture", sha256: stale, size: 3 }, link, { download }), /link or junction/);
+  assert.equal(readFileSync(join(outside, stale), "utf8"), "old");
 });
 
 test("the Pages site serves the envelopes, the bridge and every bridge release's files, each checked", async (t) => {

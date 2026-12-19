@@ -10,7 +10,7 @@ Short guides for the things people most often ask Orion to do. The desktop's Hel
 - [Undo something](undo-something.md): what can be undone, and where to look
 - [What Orion can and cannot see](what-it-can-see.md): files, the browser, and what never leaves this computer
 - [Make documents and files](documents-and-files.md): reports, PDFs, slides and spreadsheets in the Files panel
-- [How much Orion asks](how-much-it-asks.md): Asks first, Works on its own, Plans first, and approvals
+- [How much Orion asks](how-much-it-asks.md) explains required approvals and saved rules.
 - [Do a task regularly](do-a-task-regularly.md): bots and scheduled tasks
 - [Work in Microsoft 365](connect-microsoft-365.md): mail, calendar, files and tasks
 - [Keep Orion up to date](keep-up-to-date.md): updates and the beta channel

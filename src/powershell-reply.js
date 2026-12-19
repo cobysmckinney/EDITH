@@ -1,12 +1,9 @@
-// The one reply format of the admin pack's PowerShell programs (safe-change
-// programs, the UAC launcher, script_test's framework and Pester runs): the
-// program prints its result as one line
+// The UAC launcher prints its PowerShell result on a single line.
 //
 //   EDITH-REPLY:<compressed JSON>
 //
-// on stdout, after anything else it printed, and Orion reads the last such
-// line. Text printed earlier (a script's own output, or a line that only
-// looks like a reply) never wins over the program's own last line.
+// Orion reads only the last matching line on stdout. Earlier output that
+// looks like a reply cannot replace the program's own result.
 //
 // Results too large for stdout (event logs, check batches, run_remote's
 // per-host results) are written to a result.json file instead: see
@@ -28,21 +25,10 @@ function lastReplyLine(stdout) {
   return null;
 }
 
-export const hasReply = (stdout) => lastReplyLine(stdout) !== null;
-
 // { value } for the last reply line, { missing: true } when there is none,
 // or { unreadable: text } when that line is not JSON.
 export function readReply(stdout) {
   const line = lastReplyLine(stdout);
   if (line === null) return { missing: true };
   try { return { value: JSON.parse(line) }; } catch { return { unreadable: line.slice(0, 300) }; }
-}
-
-// Every readable reply line, in order: a program that replies once per item
-// (src/changes-powershell.js targetsProgram). Lines that are not JSON are
-// left out.
-export function readReplies(stdout) {
-  return String(stdout ?? "").split(/\r?\n/).filter((line) => line.startsWith(REPLY_MARK)).flatMap((line) => {
-    try { return [JSON.parse(line.slice(REPLY_MARK.length))]; } catch { return []; }
-  });
 }

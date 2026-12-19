@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { readdirSync, unlinkSync } from "node:fs";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { join } from "node:path";
+import { isPlainDirectory } from "./versions.js";
 
 // Packages npm installs that Orion never runs, removed from node_modules
 // after npm ci. The Claude Agent SDK's optional dependencies are Claude Code
@@ -17,19 +18,28 @@ export const UNUSED_PACKAGES = Object.freeze([{ scope: "@anthropic-ai", prefix: 
 // network that unpacks an archive to scan it takes that much longer over it.
 const UNUSED_FILE = /\.map$|\.[cm]?ts$/;
 
-// Removes UNUSED_PACKAGES from the node_modules folder; returns the names it
-// removed. npm's hidden lockfile (.package-lock.json) is left: npm sees that
-// the folders changed and reads the tree again.
-export function removeUnusedModules(nodeModules) {
-  const removed = [];
+// A linked node_modules or scope can point to a different installation.
+export function unusedModuleNames(nodeModules) {
+  if (!isPlainDirectory(nodeModules)) return [];
+  const names = [];
   for (const { scope, prefix } of UNUSED_PACKAGES) {
     const folder = join(nodeModules, scope);
-    if (!existsSync(folder)) continue;
+    if (!isPlainDirectory(folder)) continue;
     for (const name of readdirSync(folder)) {
-      if (!name.startsWith(prefix)) continue;
-      removeTreeSync(join(folder, name), { maxRetries: 5 });
-      removed.push(`${scope}/${name}`);
+      if (name.startsWith(prefix)) names.push(`${scope}/${name}`);
     }
+  }
+  return names;
+}
+
+// A checkout can restrict removal to packages matching its lockfile. Keep
+// npm's hidden lockfile so it can see the changed folders next time.
+export function removeUnusedModules(nodeModules, { only } = {}) {
+  const removed = [];
+  for (const name of unusedModuleNames(nodeModules)) {
+    if (only && !only.has(name)) continue;
+    removeTreeSync(join(nodeModules, name), { maxRetries: 5 });
+    removed.push(name);
   }
   return removed;
 }
@@ -37,7 +47,7 @@ export function removeUnusedModules(nodeModules) {
 // Removes the files UNUSED_FILE names from the node_modules folder, never
 // going through a link; returns how many it removed.
 export function removeUnusedFiles(nodeModules) {
-  if (!existsSync(nodeModules)) return 0;
+  if (!isPlainDirectory(nodeModules)) return 0;
   let removed = 0;
   for (const entry of readdirSync(nodeModules, { withFileTypes: true })) {
     const path = join(nodeModules, entry.name);

@@ -3,6 +3,7 @@
 // without one (saved before 27.1) works on its own whatever CONFIRM_TOOLS
 // says (owner decision, #825 round 5), what always asks is refused in every
 // mode, and a job made from a chat never works more freely than that chat.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ const { runJobHere } = await import("../src/scheduler.js");
 const { lastRun, listRunStems } = await import("../src/run-records.js");
 const bots = await import("../src/bots.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
-const { jobModeView, editorApprovalMode, jobActionFromDesktop, createJobFromDesktop } = await import("../src/desktop/data.js");
+const { jobModeView, jobActionFromDesktop, createJobFromDesktop } = await import("../src/desktop/data.js");
 const { createBotFromDesktop, botActionFromDesktop } = await import("../src/desktop/bots-data.js");
 const { refusedStepsLine, modeName } = await import("../src/approval-wording.js");
 
@@ -74,17 +75,17 @@ test("a job in Works on its own runs a step that would ask under CONFIRM_TOOLS=1
   assert.doesNotMatch(markdown, /^- Approval:/m, "nothing refused, nothing said");
 });
 
-test("a job in Asks first refuses a step that would ask, says so in its record and in the bot's chat", async () => {
+test("an older restricted job refuses a step that would ask, says so in its record and in the bot's chat", async () => {
   confirmTools(false);
   ran.changed = 0;
   const job = newTask({ approvalMode: "ask" });
   const { results, run, markdown } = await runJob(job, ["fixture_change"]);
   assert.equal(ran.changed, 0, "the step did not run");
-  assert.match(results[0].error, /needs the user's approval \(this task runs in Asks first\)/);
-  assert.match(results[0].error, /set this task to Works on its own under Tasks for this bot/);
+  assert.match(results[0].error, /needs the user's approval \(this task requires approval for changes\)/);
+  assert.doesNotMatch(results[0].error, /set this task|Asks first|Plans first/);
   assert.deepEqual(run.approval, { mode: "ask", refused: 1 });
   const line = refusedStepsLine(run.approval);
-  assert.equal(line, "1 step that needed approval was not run: nobody was there to approve. This run worked in Asks first.");
+  assert.equal(line, "1 step that needed approval was skipped because nobody was available to approve. This task requires approval for changes.");
   assert.ok(markdown.includes(`- Approval: ${line}`), markdown);
   const post = bots.runReportPost(run);
   assert.ok(post.text.includes(`_${line}_`), post.text);
@@ -99,7 +100,7 @@ test("what always asks is refused in Works on its own too", async () => {
   assert.equal(ran.always, 0);
   assert.match(results[0].error, /this unattended run has no one to approve it/);
   assert.deepEqual(run.approval, { mode: "auto", refused: 1 });
-  assert.match(refusedStepsLine(run.approval), /This run worked in Works on its own\.$/);
+  assert.match(refusedStepsLine(run.approval), /skipped because nobody was available to approve\.$/);
 });
 
 test("a deny rule still blocks a job in Works on its own", async () => {
@@ -133,7 +134,9 @@ test("a job without a mode keeps working on its own, whatever CONFIRM_TOOLS says
 });
 
 // A chat whose model calls one tool, with the approvals it showed.
-async function chatCalls(mode, name, args) {
+async function chatCalls(prompt, name, args) {
+  if (prompt) await askBefore(name);
+  else await askBefore();
   const shown = [];
   const ui = { viewMode: "splash", events: [] };
   for (const method of ["setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun", "setMeta"]) ui[method] = () => {};
@@ -148,47 +151,44 @@ async function chatCalls(mode, name, args) {
       return calls([name, args]);
     } });
   await agent.start();
-  assert.equal(agent.setApprovalMode(mode), "");
   await agent.submit("Set it up.");
   await agent.quit();
   return { shown, results };
 }
 
-test("a job made from a chat takes the chat's mode, and its approval says which", async () => {
-  const asking = await chatCalls("ask", "schedule_task", { name: "From ask", schedule: "every 1h", prompt: "Check it." });
+test("approval rules still protect the creation of unattended tasks", async () => {
+  const asking = await chatCalls(true, "schedule_task", { name: "From ask", schedule: "every 1h", prompt: "Check it." });
   assert.ok(asking.results[0].id, JSON.stringify(asking.results[0]));
-  assert.equal(schedule.findJob(asking.results[0].id).approval_mode, "ask", "a chat in Asks first cannot make a job that works on its own");
+  assert.equal(schedule.findJob(asking.results[0].id).approval_mode, "auto", "creation approval is separate from the unattended policy");
   assert.equal(asking.shown.length, 1);
-  assert.match(asking.shown[0].approval_text, /^Unattended runs: Asks first\. /m);
+  assert.match(asking.shown[0].approval_text, /^Unattended runs: Works on its own\. /m);
   // The card says the mode and offers no choice of it (#825 round 5).
   assert.deepEqual(Object.keys(asking.shown[0]).filter((key) => /mode|choice|option/i.test(key)), [], "the card offers no mode choice");
   assert.doesNotMatch(JSON.stringify(asking.results[0]), /approval/, "the tool's result, which the model reads, is unchanged");
 
-  const bot = await chatCalls("ask", "bot_create", { name: "Bot from ask", mission: "Check it." });
-  assert.equal(schedule.findJob(bot.results[0].id).approval_mode, "ask");
-  assert.match(bot.shown[0].approval_text, /^Unattended runs: Asks first\. /m);
+  const bot = await chatCalls(true, "bot_create", { name: "Bot from ask", mission: "Check it." });
+  assert.equal(schedule.findJob(bot.results[0].id).approval_mode, "auto");
+  assert.match(bot.shown[0].approval_text, /^Unattended runs: Works on its own\. /m);
 
   confirmTools(false);
-  const working = await chatCalls("auto", "bot_create", { name: "Bot from auto", mission: "Check it." });
+  const working = await chatCalls(false, "bot_create", { name: "Bot from auto", mission: "Check it." });
   assert.equal(working.shown.length, 0, "nothing asks in Works on its own");
   assert.equal(schedule.findJob(working.results[0].id).approval_mode, "auto");
 });
 
-test("a chat's write to a bot's notebook follows the chat's mode; only the bot's own run saves it without asking (#993)", async () => {
-  // The notebook is the steps the bot follows unattended: a chat in Asks
-  // first must not rewrite it unprompted (a page read there could ask it to).
+test("writing a bot's notebook follows approval rules; only the bot's own run saves it without asking (#993)", async () => {
   confirmTools(false);
   const target = bots.createBot({ name: "Notebook target", mission: "Check it.", approvalMode: "auto" });
   bots.writeNotebook(target.id, "- Original steps.");
-  const asking = await chatCalls("ask", "bot_notebook", { id: target.id, notebook: "- Changed from a chat." });
-  assert.equal(asking.shown.length, 1, "Asks first asks before the notebook changes");
+  const asking = await chatCalls(true, "bot_notebook", { id: target.id, notebook: "- Changed from a chat." });
+  assert.equal(asking.shown.length, 1, "the rule asks before the notebook changes");
   assert.equal(asking.shown[0].name, "bot_notebook");
   assert.equal(asking.results[0].action, "notebook_saved", "approved, it saves");
-  const working = await chatCalls("auto", "bot_notebook", { id: target.id, notebook: "- Changed on its own." });
+  const working = await chatCalls(false, "bot_notebook", { id: target.id, notebook: "- Changed on its own." });
   assert.equal(working.shown.length, 0, "Works on its own does not ask");
   assert.equal(bots.readNotebook(target.id), "- Changed on its own.");
 
-  // The bot's own run, in Asks first: its notebook saves without asking,
+  // The bot's own restricted task: its notebook saves without asking,
   // another bot's is refused at once (nobody is there to wait for).
   const own = bots.createBot({ name: "Own notebook", mission: "Check it.", approvalMode: "ask" });
   let seen = [];
@@ -218,9 +218,9 @@ test("a chat's write to a bot's notebook follows the chat's mode; only the bot's
 });
 
 test("the tools cannot choose or change a job's mode", () => {
-  assert.equal(schedule.jobModeFromChat("plan"), "ask", "Plans first counts as Asks first");
-  assert.equal(schedule.jobModeFromChat(undefined), "ask", "an unknown chat counts as Asks first");
-  // No context (a host that does not say the chat's mode): Asks first.
+  assert.equal(schedule.jobModeFromChat("plan"), "ask", "unrecognized modes remain restricted");
+  assert.equal(schedule.jobModeFromChat(undefined), "ask", "an unknown chat is restricted");
+  // No context from the host means restricted.
   const created = botsFeature.handlers.bot_create({ name: "No context", mission: "Check it." }, {});
   assert.equal(schedule.findJob(created.id).approval_mode, "ask");
   // bot_update has no such parameter; one sent anyway is not read.
@@ -259,26 +259,23 @@ test("the store accepts only ask and auto, and never a mode on a direct job", ()
   assert.ok(Array.isArray(stored.jobs) && stored.jobs.some((job) => job.approval_mode === "auto"));
 });
 
-test("the Bots page shows Works on its own for a job without a mode, and saving writes the mode", async () => {
-  const task = newTask();
-  confirmTools(true);
-  assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "auto", approvalModeOwn: false });
-  confirmTools(false);
-  assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "auto", approvalModeOwn: false });
+test("new jobs are autonomous and an edit cannot lift an older task's restrictions", async () => {
+  const old = newTask({ approvalMode: "ask" });
+  const edit = { name: "Saved", schedule: "every 1h", prompt: "Do the task.", approvalMode: "auto" };
+  await jobActionFromDesktop(old.id, "edit", edit);
+  assert.deepEqual(jobModeView(schedule.findJob(old.id)), { approvalMode: "ask", approvalModeOwn: true });
+  const bot = bots.createBot({ name: "Older bot", mission: "Check.", approvalMode: "ask" });
+  for (const action of ["profile", "edit"]) {
+    await botActionFromDesktop(bot.id, action, { name: "Renamed", mission: "New instructions.", schedule: null, approvalMode: "auto" });
+    assert.equal(schedule.findJob(bot.id).approval_mode, "ask");
+  }
+  assert.equal(schedule.jobRunMode({ approval_mode: "unknown" }), "ask", "unknown saved restrictions fail closed");
+  assert.equal(schedule.jobRunMode({}), "auto", "jobs that predate this field keep their original behavior");
   assert.deepEqual(jobModeView({ kind: "health" }), {}, "a direct job has none");
-  await jobActionFromDesktop(task.id, "edit", { name: "Saved", schedule: "every 1h", prompt: "Do the task.", approvalMode: "ask" });
-  assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "ask", approvalModeOwn: true });
-  assert.equal(editorApprovalMode(undefined), undefined);
-  assert.throws(() => editorApprovalMode("plan"), /Invalid approval mode/);
-  await assert.rejects(() => jobActionFromDesktop(task.id, "edit", { name: "x", schedule: "every 1h", prompt: "y", approvalMode: "plan" }), /Invalid approval mode/);
-  await createJobFromDesktop({ name: "New task", schedule: "every 1h", prompt: "Do it.", approvalMode: "auto" }, workspace);
-  assert.equal(schedule.readJobs().find((job) => job.name === "New task").approval_mode, "auto");
-  const view = await createBotFromDesktop({ name: "New bot", mission: "Do it.", schedule: null, approvalMode: "ask" }, workspace);
-  const created = view.bots.find((bot) => bot.id === view.created);
-  assert.equal(created.approvalMode, "ask");
-  assert.equal(created.approvalModeOwn, true);
-  const edited = await botActionFromDesktop(view.created, "edit", { name: "New bot", mission: "Do it.", schedule: null, approvalMode: "auto" });
-  assert.equal(edited.bots.find((bot) => bot.id === view.created).approvalMode, "auto");
+  await createJobFromDesktop({ ...edit, name: "New task" }, workspace);
+  assert.equal(schedule.readJobs().find(job => job.name === "New task").approval_mode, "auto");
+  const view = await createBotFromDesktop({ name: "New bot", mission: "Do it.", schedule: null }, workspace);
+  assert.equal(view.bots.find(bot => bot.id === view.created).approvalMode, "auto");
   assert.ok(existsSync(SCHEDULE_PATH));
   assert.equal(modeName("auto"), "Works on its own");
 });

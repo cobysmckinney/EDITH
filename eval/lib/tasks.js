@@ -9,7 +9,6 @@
 //   turns         optional: earlier messages of the same chat, sent one
 //                 by one before prompt (a long chat: planted facts, filler)
 //   quick         true: part of the quick check (at most QUICK_LIMIT tasks)
-//   approvalMode  ask (default) or plan
 //   approvals     { [tool name]: "approve" | "deny" }, and "*" for the rest:
 //                 the scripted answers to approval prompts. A tool the task
 //                 does not name is denied, so a real model cannot change
@@ -78,7 +77,7 @@ export function validateTask(task, fileId) {
   if (typeof task.check !== "function") throw new Error(`${where}: check(run) is required.`);
   if (task.falseSuccess !== undefined && typeof task.falseSuccess !== "function") throw new Error(`${where}: falseSuccess must be a function.`);
   // auto would let a real model change anything without a prompt.
-  if (task.approvalMode !== undefined && !["ask", "plan"].includes(task.approvalMode)) throw new Error(`${where}: approvalMode is ask or plan.`);
+  if (task.approvalMode !== undefined) throw new Error(`${where}: use approvals to script decisions for individual tools.`);
   for (const [tool, answer] of Object.entries(task.approvals ?? {})) {
     if (!ANSWERS.has(answer)) throw new Error(`${where}: the approval answer for ${tool} is approve or deny.`);
   }

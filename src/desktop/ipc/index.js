@@ -26,7 +26,7 @@ export const IPC_METHODS = Object.freeze(Object.values(IPC_DOMAINS).flat());
 // PROTOCOL.md's method tables: each one's result column (null: none).
 export const PROTOCOL_TABLES = Object.freeze({
   chats: 'Returns', history: 'Returns', browser: 'Resolves to', artifacts: 'Resolves to', subagents: 'Resolves to',
-  scripts: 'Resolves to', changes: 'Resolves to', updates: null, tour: 'Resolves to', 'unclean-exit': 'Resolves to',
+  updates: null, tour: 'Resolves to', 'unclean-exit': 'Resolves to',
   connections: 'Resolves to', dictation: 'Resolves to', learning: 'Returns',
 });
 

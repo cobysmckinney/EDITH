@@ -26,8 +26,8 @@ test('desktop settings expose key presence only and reject invalid writes', () =
   assert.equal(snapshot.keyConfigured, true);
   assert.equal(snapshot.toolMode, 'bridge', 'the default matches the runtime default');
   assert.equal(JSON.stringify(snapshot).includes('private-key'), false);
-  assert.deepEqual(desktopSettingsChanges({ confirmTools: true, recoveryEnabled: false }),
-    { CONFIRM_TOOLS: '1', RECOVERY_ENABLED: '0' });
+  assert.throws(() => desktopSettingsChanges({ agentsEnabled: true }), /Invalid settings request/);
+  assert.throws(() => desktopSettingsChanges({ recoveryEnabled: false }), /Invalid settings request/);
   // Endpoint, key and tool mode are provider fields; general settings refuse them.
   for (const key of ['apiUrl', 'apiKey', 'toolMode']) assert.throws(() => desktopSettingsChanges({ [key]: 'x' }), /Invalid settings request/);
   assert.throws(() => desktopSettingsChanges({ searchKey: 'a\nINJECTED=1' }), /single-line/);
@@ -380,13 +380,11 @@ test('cancel and window close deny pending approvals', async () => {
   assert.equal(await ui.confirmTool({ name: 'test' }), false);
 });
 
-test('settings and guidance changes return to the existing agent interface', async () => {
+test('Settings returns the selected option and has no folder editor', async () => {
   const { ui, events } = harness();
   const picker = ui.pickSetting([{ key: 'model', label: 'Model' }]);
   ui.answer(events.at(-1).id, 'model'); assert.equal(await picker, 'model');
-  let saved;
-  const edit = ui.editGuidance('Old', draft => { saved = draft; return draft; });
-  ui.answer(events.at(-1).id, 'New'); assert.equal(await edit, 'New'); assert.equal(saved, 'New');
+  assert.equal(ui.editGuidance, undefined);
 });
 
 test('tool warnings stay in activity but failures remain visible and metadata is recorded', () => {

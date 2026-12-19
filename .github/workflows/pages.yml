@@ -10,7 +10,7 @@ name: Pages
 #                             against its signed manifest, and the signed
 #                             desktop runtime at its old address
 # The release and management workflows start it after they change
-# release-state; it also runs daily and when site/ changes on master.
+# release-state. It also runs daily and when site/public changes on master.
 #
 # It runs from next, which has the scripts that build the site, and takes the
 # site's own pages (site/public: the pages and install scripts) from master,
@@ -23,7 +23,7 @@ name: Pages
 on:
   push:
     branches: [master]
-    paths: ['site/**']
+    paths: ['site/public/**']
   schedule:
     - cron: '23 14 * * *'
   workflow_dispatch:
@@ -81,19 +81,20 @@ jobs:
         with:
           node-version: '24'
       # Downloads are kept by SHA-256, so a daily build does not fetch the
-      # bridge's archives again.
+      # bridge's archives again. Only the format-2 bridge, retained targets
+      # and runtime use this cache. A new beta envelope needs no new copy.
       - name: Restore the downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: release/cache/pages
-          key: pages-files-${{ hashFiles('release/state/live/**', 'release/state/bridge.json', 'src/desktop/electron-runtime.json') }}
+          key: pages-files-${{ hashFiles('release/state/live/stable.json', 'release/state/live/beta.json', 'release/state/bridge.json', 'src/desktop/electron-runtime.json') }}
           restore-keys: pages-files-
       - name: Assemble the site and the /content/ bridge
         run: node scripts/release-pages.js --state release/state --site release/site/site/public --out _site --cache release/cache/pages --max-mb 900
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site/
-          retention-days: 7
+          retention-days: 2
 
   deploy:
     name: Deploy

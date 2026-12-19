@@ -34,7 +34,6 @@ const { withoutDoneText } = await import("../src/agent/mark-done.js");
 const { isHostRequestStart, mayStartHostRequest } = await import("../src/host-requests.js");
 const { failureKind } = await import("../src/diagnostics.js");
 const { tokenize } = await import("../src/search-terms.js");
-const { scriptOrigin } = await import("../src/scripts.js");
 const { isReplyRole } = await import("../src/ui-roles.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { replyMarkdown, conversationMarkdown } = await import("../src/desktop/renderer/copy-markdown.js");
@@ -254,12 +253,6 @@ test("bot notebook versions are read under all three headers", () => {
   assert.equal(newest.at, "2026-12-11T10:00:00.000Z");
   assert.equal(newest.text, "## Steps\n- two");
   assert.equal(oldest.text, "## Steps\n- one");
-});
-
-test("script origins use the value older releases understand on disk", () => {
-  assert.equal(scriptOrigin("orion"), "edith");
-  assert.equal(scriptOrigin("wingman"), "edith");
-  for (const origin of ["edith", "user", "learned", undefined]) assert.equal(scriptOrigin(origin), origin);
 });
 
 test("the UI recognizes replies from every release", () => {

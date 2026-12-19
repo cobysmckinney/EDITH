@@ -15,7 +15,8 @@
 // about its work, corrects it, or has it do the task while they watch. The
 // report of every unattended run is placed in that chat (unreportedRuns).
 import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
-import { removeTreeSync } from "./core/remove-tree.js";
+import { removeTree, removeTreeSync } from "./core/remove-tree.js";
+import { knowledgeRoot } from "./bot-knowledge.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
@@ -257,22 +258,29 @@ export function botRemovalCheck(bot, review, profile) {
   };
 }
 
-// Deletes the bot and everything it kept. A run it has in progress is stopped
-// and leaves no record or notification behind; the records of its earlier
-// runs are removed with the job (removeScheduledJob).
+// Delete the bot's library, notebooks and run records. Saved conversations
+// stay in the session store with their original owner. Stop active runs
+// before removing files (removeScheduledJob).
 export function deleteBot(id, check) {
   const bot = requireBot(id);
+  const root = knowledgeRoot(id);
   const removed = removeScheduledJob(id, check ?? botRemovalCheck(bot));
   for (const store of botStores(id)) withStoreLock(store.path(), store.remove);
   removeTreeSync(historyDirectory(id));
+  withStoreLock(root, () => removeTreeSync(root));
   return removed;
 }
 
 export async function deleteBotAsync(id, check) {
   const bot = requireBot(id);
+  const root = knowledgeRoot(id);
   const removed = await removeScheduledJobAsync(id, check ?? botRemovalCheck(bot));
   for (const store of botStores(id)) await withStoreLockAsync(store.path(), store.remove);
-  removeTreeSync(historyDirectory(id));
+  // Wait for any pending save. The job is gone, so later saves are
+  // refused and we can remove large libraries without holding the lock.
+  await withStoreLockAsync(root, () => {});
+  await removeTree(historyDirectory(id));
+  await removeTree(root);
   return removed;
 }
 

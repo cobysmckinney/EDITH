@@ -1,5 +1,6 @@
 // Several chats (agents) running at once in one process, as the desktop app
 // runs them: no Electron, real agents, mock model clients.
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -109,7 +110,7 @@ test("two chats run at once with independent conversations, events and recovery 
 });
 
 test("approvals are per chat: answering or cancelling one never touches the other", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("fixture_write");
   const ran = [];
   let count = 0;
   const tool = custom("fixture_write", () => { ran.push(++count); return { ok: true }; });
@@ -176,7 +177,7 @@ test("the working-chat limit is enforced and global settings wait for every chat
   const third = await newChat(manager);
   const runs = [manager.submit(first, "hold one").done, manager.submit(second, "hold two").done];
   await until(() => manager.list().working === 2, "two working");
-  assert.throws(() => manager.submit(third, "one more"), /2 tasks are already running.*Concurrent tasks in Settings, Bots and tasks/);
+  assert.throws(() => manager.submit(third, "one more"), /2 tasks are already running.*Concurrent tasks in Settings, Behavior/);
   // The question asked on close names the chats with a task, by title only.
   assert.deepEqual(manager.runningTasks().map(({ id, waiting }) => [id, waiting]), [[first, false], [second, false]]);
   assert.throws(() => manager.submit(first, "again"), /Finish or stop the current task first/);
@@ -190,7 +191,7 @@ test("the working-chat limit is enforced and global settings wait for every chat
   manager.assertNoneWorking();
   await manager.command(third, "/model other-model");
   assert.equal(process.env.MODEL, "other-model");
-  assert.equal(normalizeMaxWorking("3"), 3); assert.equal(normalizeMaxWorking("0"), 4); assert.equal(normalizeMaxWorking(99), 16);
+  assert.equal(normalizeMaxWorking("3"), 3); assert.equal(normalizeMaxWorking("0"), 8); assert.equal(normalizeMaxWorking(99), 16);
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
@@ -454,7 +455,7 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await manager.submit(opened.id, "what did you find?").done;
   assert.match(requests.at(-1), /BOT CHAT\\nThis conversation is the user's chat with their bot \\"Inbox triage\\"/);
   assert.throws(() => manager.settle(opened.id), /stays with its bot/);
-  await assert.rejects(manager.deleteChat(opened.id), /delete the saved conversation in History/);
+  await assert.rejects(manager.deleteChat(opened.id), /Open the bot settings to remove it/);
   assert.equal(saved.chats.find((chat) => chat.id === opened.id).botId, bot.id, "the open-chat list remembers the bot");
 
   // An unattended run reports into the bot's chat, which then shows as unread.
@@ -839,7 +840,7 @@ test("there is no Clear: at the limit the chat made Done longest ago closes to m
 });
 
 test("chats idle long enough become Done by themselves, never while working, waiting (in the chat or its browser), unread, pinned or shown (#748, #809)", async () => {
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("fixture_write");
   let clock = Date.parse("2026-12-01T09:00:00.000Z");
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
@@ -909,7 +910,7 @@ test("Delete closes the chat without saving it and deletes every record of its c
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("with recovery off, Delete also deletes the conversation's /save from History (#908)", async () => {
+test("Delete removes the checkpoint and the conversation's /save (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
   // History as the desktop lists it: grouped, without the conversation id.
@@ -919,7 +920,7 @@ test("with recovery off, Delete also deletes the conversation's /save from Histo
   await manager.command(first, "/save");
   const { conversationId } = manager.get(first).agent;
   const records = () => listSessions().filter((item) => item.conversationId === conversationId).map((item) => item.id);
-  assert.equal(records().length, 1, "the /save is in History");
+  assert.equal(records().length, 2, "both the checkpoint and the /save are there");
   assert.equal((await manager.deleteChat(first)).deleted, true);
   assert.deepEqual(records(), [], "nothing of the conversation is left in History");
   await manager.quitAll({ timeoutMs: 2000 });
@@ -953,14 +954,14 @@ test("the open-chat list switches from a save to recovery only once the running 
   } finally { reply.resolve(); await manager.quitAll({ timeoutMs: 2000 }); }
 });
 
-test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
+test("a legacy recovery opt-out cannot leave a reopened chat without its session (#908)", async () => {
   config("RECOVERY_ENABLED=0\n");
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
   const { manager, first } = await managerWith(async () => final("noted"), { store });
   await manager.submit(first, "a long unsaved conversation").done;
   const { recoveryId } = manager.get(first).agent;
-  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), false, "nothing written while recovery was off");
+  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), true, "the checkpoint exists before quitting");
   config("RECOVERY_ENABLED=1\n");
   await manager.quitAll({ timeoutMs: 2000 });
   const listed = saved.chats.find((chat) => chat.id === first).sessionId;

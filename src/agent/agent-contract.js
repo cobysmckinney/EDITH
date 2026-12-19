@@ -9,7 +9,7 @@
 // other function to itself. test/agent-contract.test.js checks that every
 // ctx.<name>(...) call in the agent modules names a function some module
 // shares, so a function renamed on one side only fails the tests instead of
-// silently switching off what it does (approval modes, the quota pause, the
+// silently switching off what it does (approval rules, the quota pause, the
 // learning loop, ...). Callers therefore call these functions directly,
 // never with optional chaining; `?.` is kept for optional UI methods and
 // for state that may be absent.

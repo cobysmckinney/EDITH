@@ -173,7 +173,7 @@ test("stopping the task hands an unread follow-up back as cancelled", async () =
 
 for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
   const ending = paused ? "stopping a paused task" : "a failed request";
-  test(`${ending} returns an unread follow-up without replaying it (recovery ${recovery ? "on" : "off"})`, async (t) => {
+  test(`${ending} returns an unread follow-up without replaying it (legacy recovery setting ${recovery ? "on" : "off"})`, async (t) => {
     config(`RECOVERY_ENABLED=${recovery ? 1 : 0}\n`);
     const entered = Promise.withResolvers(), release = Promise.withResolvers(), followUps = [], outcomes = [];
     const ui = mockUi({ followUp: (event) => followUps.push(event), endRun: (outcome) => outcomes.push(outcome) });
@@ -227,7 +227,7 @@ for (const command of ["/task new", "/learn how to file reports", "/author-skill
     release.resolve();
     await run;
     assert.equal(agent.sessionSnapshot().openTask.outcome, "Paused");
-    if (command === "/stop") await agent.submit("/mode ask"); // cancels the timer, but the task is still paused
+    if (command === "/stop") await agent.submit("/task"); // cancels the timer, but the task is still paused
     // Fail while preparing the linked turn, just before it takes ownership
     // of the saved follow-up. The desktop still returns the text on finish.
     if (command === "Failed continuation") {

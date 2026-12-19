@@ -5,7 +5,7 @@
 // It follows the same rules as edit_file: the destination must not be one of
 // Orion's protected paths (also through a link), an existing file is
 // replaced only with overwrite: true, a hard-linked file never, and the call
-// follows the chat's approval mode, with the destination and an outline of
+// follows the approval rules, with the destination and an outline of
 // the document in the approval. Before anything is written, the document is
 // read back with the strict readers extract_document uses; a file they would
 // refuse or read differently is never saved.

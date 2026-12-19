@@ -60,7 +60,7 @@ test("consecutive requests share at least their target prefix", () => {
 
 // volatile_known_before_conversation lists what is still early today, with
 // the issue that moves it; an entry that is no longer seen must go.
-test("volatile text (time, plan, workflows, approval mode) comes after the conversation", () => {
+test("volatile text (time, plan, workflows, approval policy) comes after the conversation", () => {
   const known = new Set(Object.keys(fixture.volatile_known_before_conversation ?? {}));
   const seen = new Set();
   const early = matching(measured, "*.*.*").flatMap(([path, entry]) => entry.volatile_before_conversation

@@ -1,4 +1,4 @@
-# Wingman PowerShell parse worker. Runs in the PowerShell run_shell uses
+# Orion PowerShell parse worker. Runs in the PowerShell run_shell uses
 # (PowerShell 7, or Windows PowerShell 5.1 where 7 is not installed), so it
 # must itself parse and run in both: no 7-only syntax here, and 7-only AST
 # types are recognised by name, never by type literal.
@@ -7,15 +7,11 @@
 # [System.Management.Automation.Language.Parser]::ParseInput; it never runs,
 # dot-sources or imports them. Get-Command / Get-Module -ListAvailable are
 # used only to describe names (and are cached), in forms that import no module
-# (Find-CommandInfo). To read whether a command has -WhatIf, only a module in a
-# folder an administrator controls is imported; any other module's script
-# files are parsed instead (Test-ModuleFunctionWhatIf).
+# (Find-CommandInfo).
 #
-# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false,"readOnly":false}
+# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"readOnly":false}
 # readOnly adds what the read-only test needs (src/read-only-commands.js):
-# method calls, file redirections, assignment targets, -WhatIf overrides, and
-# per command its text, offsets, -WhatIf:$false and (with resolveTypes)
-# whether it has -WhatIf.
+# method calls, file redirections and assignment targets.
 # Reply:    "\u0001EDITH " + {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -38,17 +34,9 @@ $MaxItems = 500
 $aliasTable = @{}
 foreach ($alias in (Get-Alias)) { $aliasTable[$alias.Name.ToLowerInvariant()] = $alias.Definition }
 $kindCache = @{}
-$whatIfCache = @{}
-# -WhatIf as PowerShell accepts it: the name, a prefix of it, or the alias -wi.
-$whatIfName = '^(wi|wh(a(t(i(f)?)?)?)?)$'
 $moduleCache = @{}
 $analyzerAvailable = $null
 
-# Folders only an administrator can write: a module found there may be
-# imported to read a command's parameters.
-$trustedModuleRoots = @([Environment]::SystemDirectory, $PSHOME,
-  [Environment]::GetFolderPath('ProgramFiles'), [Environment]::GetFolderPath('ProgramFilesX86')) |
-  Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
 $commandPrecedence = @{ 'Alias' = 0; 'Function' = 1; 'Filter' = 1; 'Cmdlet' = 2 }
 
 # Looks a command name up without importing anything. Get-Command with an
@@ -65,56 +53,9 @@ function Find-CommandInfo([string]$name) {
     if ($null -eq $best -or $commandPrecedence[$type] -lt $commandPrecedence[[string]$best.CommandType]) { $best = $candidate }
   }
   if ($best) { return $best }
-  # Local to this function: Wingman's own commands still load as usual.
+  # Local to this function: Orion's own commands still load as usual.
   $PSModuleAutoLoadingPreference = 'None'
   return Get-Command -Name $name -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-}
-
-# A command from a module that is not loaded has no parameters yet. Its module
-# is imported only from a folder in $trustedModuleRoots (importing one already
-# loaded changes nothing). In PowerShell 7 it is imported with
-# -SkipEditionCheck: a Windows PowerShell module from System32 is otherwise
-# loaded through Windows PowerShell compatibility, which starts powershell.exe
-# (blocked by policy on some machines, and never started by Wingman there).
-function Get-ImportedCommandInfo($info) {
-  $module = $info.Module
-  if (-not $module -or -not $module.Path) { return $info }
-  $path = [IO.Path]::GetFullPath($module.Path)
-  if (-not ($trustedModuleRoots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { return $info }
-  $importArguments = @{ Name = $path; ErrorAction = 'Stop' }
-  if ($PSVersionTable.PSVersion.Major -ge 6) { $importArguments.SkipEditionCheck = $true }
-  try { Import-Module @importArguments } catch { return $info }
-  $imported = Get-Command -Name ($module.Name + '\' + $info.Name) -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($imported) { return $imported }
-  return $info
-}
-
-# Whether a module function that was not imported declares
-# [CmdletBinding(SupportsShouldProcess)], read by parsing the module's script
-# files (never running them). Bounded: 50 files of up to 2 MB.
-function Test-ModuleFunctionWhatIf($info) {
-  $base = [string]$info.Module.ModuleBase
-  if (-not $base -or -not [IO.Directory]::Exists($base)) { return $false }
-  try { $files = @([IO.Directory]::GetFiles($base, '*.ps*1', [IO.SearchOption]::AllDirectories) | Where-Object { $_ -match '\.psm?1$' } | Select-Object -First 50) }
-  catch { return $false }
-  foreach ($file in $files) {
-    if ((New-Object System.IO.FileInfo $file).Length -gt 2MB) { continue }
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
-    $definitions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $info.Name }, $true)
-    foreach ($definition in $definitions) {
-      $paramBlock = $definition.Body.ParamBlock
-      if (-not $paramBlock) { continue }
-      foreach ($attribute in $paramBlock.Attributes) {
-        if ($attribute.TypeName.Name -notmatch '^(System\.Management\.Automation\.)?CmdletBinding(Attribute)?$') { continue }
-        foreach ($argument in $attribute.NamedArguments) {
-          if ($argument.ArgumentName -ne 'SupportsShouldProcess') { continue }
-          if ($argument.ExpressionOmitted -or $argument.Argument.Extent.Text -match '^(\$true|1)$') { return $true }
-        }
-      }
-    }
-  }
-  return $false
 }
 
 function Get-CommandKind([string]$name) {
@@ -140,37 +81,6 @@ function Get-CommandKind([string]$name) {
   # A name not found now may be a module installed later: look again next time.
   if ($kind -ne 'unknown') { $kindCache[$key] = $kind }
   return $kind
-}
-
-# Whether a command declares -WhatIf (request.readOnly with resolveTypes):
-# change_preview runs only those under -WhatIf. Native programs never do.
-function Test-CommandWhatIf([string]$name) {
-  $key = $name.ToLowerInvariant()
-  if ($whatIfCache.ContainsKey($key)) { return $whatIfCache[$key] }
-  $result = $false
-  $found = $false
-  if ($name -notmatch '[*?\[\]]') {
-    try {
-      $info = Find-CommandInfo $name
-      # An alias's ResolvedCommand would import its target's module: look the definition up instead.
-      if ($info -and [string]$info.CommandType -eq 'Alias') { $info = Find-CommandInfo ([string]$info.Definition) }
-      if ($info) { $info = Get-ImportedCommandInfo $info }
-      $found = [bool]$info
-      if ($info -and [string]$info.CommandType -notin 'Application', 'ExternalScript' -and $info.Parameters -and $info.Parameters.ContainsKey('WhatIf')) { $result = $true }
-      # A function whose module was not imported has no parameters to read.
-      elseif ($info -and [string]$info.CommandType -in 'Function', 'Filter' -and $info.Module) { $result = Test-ModuleFunctionWhatIf $info }
-    } catch { $result = $false }
-  }
-  if ($found) { $whatIfCache[$key] = $result }
-  return $result
-}
-
-# -WhatIf:$false (or any value but $true) written on the command.
-function Test-WhatIfDisabled($command) {
-  foreach ($element in $command.CommandElements) {
-    if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -match $whatIfName -and $element.Argument -and $element.Argument.Extent.Text -notmatch '^(\$true|1)$') { return $true }
-  }
-  return $false
 }
 
 function Test-ModuleAvailable([string]$name) {
@@ -295,81 +205,12 @@ function Get-Depth($node) {
   return $depth
 }
 
-# Script-level param() block and comment-based help (request.scriptInfo).
-function Get-AttributeValue($expression) {
-  if ($null -eq $expression) { return $null }
-  try { return $expression.SafeGetValue() } catch { return (Get-ShortText $expression.Extent.Text 200) }
-}
-
-function Get-ScriptParameters($ast) {
-  $list = @()
-  if (-not $ast.ParamBlock) { return , $list }
-  foreach ($parameter in $ast.ParamBlock.Parameters) {
-    $info = @{ name = $parameter.Name.VariablePath.UserPath; type = $null; static_type = $parameter.StaticType.FullName
-      mandatory = $false; position = $null; help_message = $null; validate_set = $null; validate_range = $null
-      validate_pattern = $null; aliases = @(); default = $null; line = $parameter.Extent.StartLineNumber }
-    if ($parameter.DefaultValue) { $info.default = Get-ShortText $parameter.DefaultValue.Extent.Text 200 }
-    foreach ($attribute in $parameter.Attributes) {
-      if ($attribute -is [System.Management.Automation.Language.TypeConstraintAst]) {
-        if (-not $info.type) { $info.type = $attribute.TypeName.FullName }
-        continue
-      }
-      if (-not ($attribute -is [System.Management.Automation.Language.AttributeAst])) { continue }
-      $attributeName = ($attribute.TypeName.FullName -replace '^System\.Management\.Automation\.', '' -replace 'Attribute$', '').ToLowerInvariant()
-      switch ($attributeName) {
-        'parameter' {
-          foreach ($named in $attribute.NamedArguments) {
-            $argumentName = $named.ArgumentName.ToLowerInvariant()
-            $value = if ($named.ExpressionOmitted) { $true } else { Get-AttributeValue $named.Argument }
-            if ($argumentName -eq 'mandatory') { $info.mandatory = [bool]$value }
-            elseif ($argumentName -eq 'position') { $info.position = $value }
-            elseif ($argumentName -eq 'helpmessage') { $info.help_message = [string]$value }
-          }
-        }
-        'validateset' { $info.validate_set = @($attribute.PositionalArguments | ForEach-Object { [string](Get-AttributeValue $_) }) }
-        'validaterange' { $info.validate_range = @($attribute.PositionalArguments | ForEach-Object { Get-AttributeValue $_ }) }
-        'validatepattern' { if ($attribute.PositionalArguments.Count) { $info.validate_pattern = [string](Get-AttributeValue $attribute.PositionalArguments[0]) } }
-        'alias' { $info.aliases = @($attribute.PositionalArguments | ForEach-Object { [string](Get-AttributeValue $_) }) }
-      }
-    }
-    $list += , $info
-  }
-  return , $list
-}
-
-function Get-ScriptHelp($ast) {
-  $help = $null
-  try { $help = $ast.GetHelpContent() } catch { $help = $null }
-  if (-not $help) { return $null }
-  $parameterHelp = @{}
-  foreach ($key in $help.Parameters.Keys) { $parameterHelp[$key] = Get-ShortText $help.Parameters[$key] 500 }
-  return @{ synopsis = (Get-ShortText $help.Synopsis 500); description = (Get-ShortText $help.Description 2000)
-    parameters = $parameterHelp; examples = @($help.Examples).Count }
-}
-
 # File redirections (request.readOnly): > file, 2>> file, also > $null.
-function Get-FileRedirections($ast) {
-  $list = @()
+function Get-FileRedirections($ast, $result) {
+  $list = New-Object System.Collections.Generic.List[object]
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
-    if ($list.Count -ge $MaxCommands) { break }
-    $list += , @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = (Get-ShortText $node.Location.Extent.Text 200) }
-  }
-  return , $list
-}
-
-# What can switch a -WhatIf dry run off without a visible -WhatIf:$false
-# (request.readOnly): an assignment to $WhatIfPreference or
-# $PSDefaultParameterValues (or to a WhatIf entry of any table), and a
-# hashtable with a WhatIf key (splatted).
-function Get-WhatIfOverrides($ast) {
-  $list = @()
-  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-    if ($node.Left.Extent.Text -match 'WhatIf|PSDefaultParameterValues') { $list += , @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200) } }
-  }
-  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
-    foreach ($pair in $node.KeyValuePairs) {
-      if (([string]$pair.Item1.Extent.Text).Trim([char]39, [char]34) -match $whatIfName) { $list += , @{ line = $pair.Item1.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200) } }
-    }
+    if ($list.Count -ge $MaxCommands) { $result.truncated = $true; break }
+    $list.Add(@{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = (Get-ShortText $node.Location.Extent.Text 200) })
   }
   return , $list
 }
@@ -378,30 +219,36 @@ function Get-WhatIfOverrides($ast) {
 # variable by its path ($x is "x", $env:Path "env:Path", ${C:\x.txt}
 # "C:\x.txt"); a property, an element or anything else is target 'other'.
 # ++ and --, the variable of a foreach loop and a parameter are set too.
-function Get-Assignments($ast) {
-  $list = @()
+function Get-Assignments($ast, $result) {
+  $list = New-Object System.Collections.Generic.List[object]
   $nodes = $ast.FindAll({ param($node)
       $node -is [System.Management.Automation.Language.AssignmentStatementAst] -or $node -is [System.Management.Automation.Language.UnaryExpressionAst] -or
       $node -is [System.Management.Automation.Language.ForEachStatementAst] -or $node -is [System.Management.Automation.Language.ParameterAst] }, $true)
   foreach ($node in $nodes) {
-    # 'other' is never read-only, so what is left out is not passed.
-    if ($list.Count -ge $MaxCommands) { $list += , @{ line = $node.Extent.StartLineNumber; text = '(more assignments)'; target = 'other'; variable = $null }; break }
     $left = $null
     if ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) { $left = $node.Left }
     elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) { $left = $node.Variable }
     elseif ($node -is [System.Management.Automation.Language.ParameterAst]) { $left = $node.Name }
     elseif ([string]$node.TokenKind -match 'PlusPlus|MinusMinus') { $left = $node.Child }
     if ($null -eq $left) { continue }
+    if ($list.Count -ge $MaxCommands) { $result.truncated = $true; break }
+    $shown = Get-ShortText $node.Extent.Text 200
     # $a, $b = ... sets each; [int]$a = ... sets $a.
     $pending = New-Object System.Collections.Stack
     $pending.Push($left)
     while ($pending.Count -gt 0) {
       $part = $pending.Pop()
-      if ($part -is [System.Management.Automation.Language.ArrayLiteralAst]) { foreach ($item in $part.Elements) { $pending.Push($item) }; continue }
+      if ($part -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+        foreach ($item in $part.Elements) {
+          if ($list.Count + $pending.Count -ge $MaxCommands) { $result.truncated = $true; break }
+          $pending.Push($item)
+        }
+        continue
+      }
       if ($part -is [System.Management.Automation.Language.AttributedExpressionAst]) { $pending.Push($part.Child); continue }
-      $entry = @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = 'other'; variable = $null }
+      $entry = @{ line = $node.Extent.StartLineNumber; text = $shown; target = 'other'; variable = $null }
       if ($part -is [System.Management.Automation.Language.VariableExpressionAst]) { $entry.target = 'variable'; $entry.variable = $part.VariablePath.UserPath }
-      $list += , $entry
+      $list.Add($entry)
     }
   }
   return , $list
@@ -625,11 +472,11 @@ function Test-OutsideOwnFunctions($node) {
 }
 
 function Invoke-Parse($request) {
-  # Names resolve against Wingman's module path as it is now, not as it was
+  # Names resolve against Orion's module path as it is now, not as it was
   # when the worker started.
   if ($request.modulePath -and $request.modulePath -ne $env:PSModulePath) {
     $env:PSModulePath = [string]$request.modulePath
-    $kindCache.Clear(); $whatIfCache.Clear(); $moduleCache.Clear()
+    $kindCache.Clear(); $moduleCache.Clear()
   }
   $bytes = [Convert]::FromBase64String([string]$request.textB64)
   $text = $utf8.GetString($bytes)
@@ -676,12 +523,6 @@ function Invoke-Parse($request) {
       $elements += , $info
     }
     $entry = @{ line = $command.Extent.StartLineNumber; invocation = $operator; elements = $elements; depth = (Get-Depth $command) }
-    if ($request.readOnly) {
-      $entry.text = Get-ShortText $command.Extent.Text 200
-      $entry.start = $command.Extent.StartOffset
-      $entry.end = $command.Extent.EndOffset
-      $entry.whatifDisabled = Test-WhatIfDisabled $command
-    }
     if ($null -eq $written) {
       $entry.name = Get-ShortText $first.Extent.Text 120
       $entry.resolved = $null
@@ -718,10 +559,7 @@ function Invoke-Parse($request) {
       $entry.resolved = $resolved
       $ownFrom = $ownFunctions[$resolved.ToLowerInvariant()]
       if ($null -ne $ownFrom -and $ownFrom -le $command.Extent.StartOffset -and -not (Test-OutsideOwnFunctions $command)) { $entry.kind = 'script-function' }
-      elseif ($request.resolveTypes) {
-        $entry.kind = Get-CommandKind $resolved
-        if ($request.readOnly) { $entry.whatif = Test-CommandWhatIf $resolved }
-      }
+      elseif ($request.resolveTypes) { $entry.kind = Get-CommandKind $resolved }
       else { $entry.kind = $null }
       $lower = $resolved.ToLowerInvariant()
       if ($lower -eq 'invoke-expression') {
@@ -755,7 +593,7 @@ function Invoke-Parse($request) {
   }
 
   # [Type]::Member(...) calls, type literals and casts.
-  $types = @()
+  $types = New-Object System.Collections.Generic.List[object]
   $seenTypes = @{}
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeExpressionAst] -or $node -is [System.Management.Automation.Language.TypeConstraintAst] }, $true)) {
     $typeName = $node.TypeName.FullName
@@ -768,9 +606,10 @@ function Invoke-Parse($request) {
       }
     }
     $typeKey = "$typeName::$member".ToLowerInvariant()
-    if ($seenTypes.ContainsKey($typeKey) -or $types.Count -ge $MaxItems) { continue }
+    if ($seenTypes.ContainsKey($typeKey)) { continue }
+    if ($types.Count -ge $MaxItems) { $truncated = $true; continue }
     $seenTypes[$typeKey] = $true
-    $types += , @{ name = $typeName; member = $member; line = $node.Extent.StartLineNumber }
+    $types.Add(@{ name = $typeName; member = $member; line = $node.Extent.StartLineNumber })
   }
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
     $memberName = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { '' }
@@ -818,14 +657,8 @@ function Invoke-Parse($request) {
   }
   if ($request.readOnly) {
     $result.members = $members
-    $result.redirects = Get-FileRedirections $ast
-    $result.assignments = Get-Assignments $ast
-    $result.whatifOverrides = Get-WhatIfOverrides $ast
-  }
-  if ($request.scriptInfo) {
-    $result.parameters = Get-ScriptParameters $ast
-    $result.help = Get-ScriptHelp $ast
-    $result.hasParamBlock = [bool]$ast.ParamBlock
+    $result.redirects = Get-FileRedirections $ast $result
+    $result.assignments = Get-Assignments $ast $result
   }
   if ($request.analyzer) { $result.analyzer = Invoke-Analyzer $text }
   return $result

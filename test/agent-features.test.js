@@ -1,3 +1,4 @@
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
@@ -38,7 +39,7 @@ async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
 }
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
-test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal tools skip approval", () => {
+test("approval rules: deny wins, allow/ask refine defaults, and internal tools skip approval", () => {
   const { rules, warnings } = parseRules({ rules: [
     { tool: "run_shell", command: "^git status$", decision: "allow" },
     { tool: "run_shell", command: "rm -rf", decision: "deny" },
@@ -74,7 +75,7 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   agent.quit();
 
   rmSync(APPROVALS_PATH);
-  config("CONFIRM_TOOLS=1\n");
+  await askBefore("run_shell");
   const ui = mockUi();
   ui.confirmTool = async (tool, context) => { ui.events.push(["approval", tool.name, context.allowAlways]); return "always"; };
   const flow = recordingProvider(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
@@ -84,17 +85,16 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   assert.equal(toolResults(second)[0].exit_code, 0);
   const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
   assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow",
-    note: `From an approval, ${today()}` }]);
-  assert.equal(loadApprovalRules().rules.length, 1);
+    note: `From an approval, ${today()}` }, { tool: "run_shell", decision: "ask" }]);
+  assert.equal(loadApprovalRules().rules.length, 2);
   second.quit();
 });
 
 test("a tool with several operations can say which of them never ask", async () => {
-  config("CONFIRM_TOOLS=1\n");
   const ran = [];
   const shelf = custom("shelf", (args) => { ran.push(args.operation); return { ok: true }; });
   // Putting something on the shelf is the tool's own note; a faulty rule asks.
-  shelf.definition.approval = (args) => { if (args.operation === "broken") throw new Error("no rule"); return args.operation === "add" ? "never" : undefined; };
+  shelf.definition.approval = (args) => { if (args.operation === "broken") throw new Error("no rule"); return args.operation === "add" ? "never" : "always"; };
   const flow = recordingProvider(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
   const { agent, ui } = await agentWith(flow.api, [shelf]);
   await agent.submit("tidy the shelf");

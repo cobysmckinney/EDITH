@@ -2,7 +2,15 @@
 
 ## Skills
 
-A skill (workflow) is Markdown instructions Orion follows for a kind of task. Six ship with Orion: ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.orion/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
+A skill is a set of Markdown instructions a bot can follow for a recurring task. Every bot has six built-in skills for ticket triage, web research, inbox triage, data entry, weekly reviews and troubleshooting.
+
+Right-click a bot in the sidebar to open **Skills** or **Memory**. Its chat and scheduled tasks share its personal skills, memories and suggestions. Ask the bot a question such as “What did we decide about the May digest?” to recall its past conversations and scheduled work.
+
+Your existing skills and memories stay with Orion in `~/.orion/skills` and `~/.orion/memory`. Each additional bot starts with empty folders under `~/.orion/bots/<id>/`. You can give two bots different instructions under the same skill name.
+
+**Add from pstack** in the bot's Skills page lists the public [Cursor pstack workflows](https://github.com/cursor/plugins/tree/main/pstack/skills). Selecting one fetches its Markdown for review. Adding it saves the reviewed copy as `pstack-<name>`. Each bot keeps its own versions. Orion checks the instructions before saving and refuses unsafe workflows, names already in use and skills longer than 12,000 characters. It does not install plugin code or fetch related files. Ask for these skills by name.
+
+In a chat, use `/skills` to list workflows and `/skills run <name> <task>` to start one.
 
 ```
 /skills run ticket-triage Review the unassigned queue; propose changes only.
@@ -19,15 +27,17 @@ summary: Reconciles the ledger and sends the close report.
 
 Without them the title is the skill's first `# heading`, else its id, and the summary is its description, else its first paragraph. Both are worked out on this computer, never by the model, and only the Skills page shows them; Orion keeps them when it updates a learned skill but never writes them itself. A skill saved by `/learn` also shows the source it was learned from.
 
-Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Each request carries at most 6,000 characters of selected workflow text: one workflow at a time, those loaded with `use_skill` first; one that does not fit is named instead, and a personal skill longer than that is read from its file when the task needs it. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.orion/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
+Name a workflow in your message or use `/skills run` to select it. The model can also select a workflow from the bot’s catalog with `use_skill`. Each request carries up to 6,000 characters of selected instructions. A longer personal skill can be read from its file as needed. Other skills appear as short catalog entries.
+
+Choose a different name for a personal variant of a built-in skill. If a file exceeds 32,000 characters or has a malformed `edith-skill-metadata` block, Activity explains why the file was skipped. The `/skills` command lists it under Skipped files.
 
 ## Learning skills from your work
 
-Orion learns from its own work. After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or "remember how to do this", one background model call (same provider and model, at most 2,000 output tokens) reviews a redacted record of the task and may create or update a skill in `~/.orion/skills` or save a memory.
+After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or “remember how to do this”, one background model call reviews a redacted record of the task. It uses the same provider and model with up to 2,000 output tokens and may create or update a personal skill or save a memory for that bot.
 
-Learned skills carry their origin, version and usage counts in front matter; earlier versions stay in `~/.orion/skills/.history`. Skills containing secrets, approval bypasses or Orion settings are rejected; built-in skills are never changed. `/skills undo <name>` restores a skill's previous version. `/skills curate` merges near-duplicate learned skills and archives those unused for 60 days in `~/.orion/skills/.archive` (nothing is deleted). A merge is written from the full text of the skills it replaces; when they are too long together to send in one pass, the merge is queued for review on the Skills page instead of applied.
+Learned skills carry their origin, version and usage counts in front matter. Earlier versions stay in `.history` in that bot’s skills folder. Orion rejects skills containing secrets, approval bypasses or Orion settings and keeps built-in skills unchanged. Use `/skills undo <name>` to restore a previous version. The `/skills curate` command merges near-duplicate learned skills and moves those unused for 60 days to `.archive`. If the full text of a proposed merge is too long for one pass, the bot queues it for review under **Skills**.
 
-`LEARNING` (auto, suggest or off in Settings, Learning details) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Orion recall earlier conversations by keyword (its index is in `~/.orion/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
+`LEARNING` and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much the bots learn. They share a daily review limit. The `session_search` tool refreshes a local keyword index in `~/.orion/index` and searches the current bot’s sessions. Deleting or pruning a session removes it from the index.
 
 ## Learning from documents: /learn
 
@@ -39,21 +49,21 @@ Learned skills carry their origin, version and usage counts in front matter; ear
 /learn how I just filed that expense report
 ```
 
-The source is whatever you describe: a folder of SOPs or manuals, one document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow you spell out, what was just done in the conversation, or attached files. There is no separate import step: `/learn` starts an ordinary task, and Orion reads the source with its usual tools, one document at a time, and saves one skill per procedure (usually one per SOP) in `~/.orion/skills` with `save_skill`.
+You can describe a folder of manuals, a document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow, work from the conversation or attached files. During the task the bot reads one document at a time with its usual tools and uses `save_skill` to save one skill per procedure in its skills folder.
 
 Each skill has the built-in workflows' shape (When to use, Before starting, Procedure, Pitfalls, Verification), ends with the document it came from, and keeps the source's order, roles, thresholds and required approvals as steps where Orion stops and asks; nothing the source does not say is added. Orion then follows a learned skill whenever a task matches it.
 
-Saves follow the chat's approval mode: in ask mode every skill is shown first; in auto mode they are saved and listed in the report. Skills are saved only while the `/learn` task runs (`/continue` keeps it; any other message ends it); outside it, `save_skill` always asks. Learning a changed source again updates the same skills, and earlier versions stay in their history (`/skills undo <name>`). The background learning loop never rewrites a `/learn` skill (it may suggest a change for your review) and `/skills curate` never merges or archives one. In the desktop app, Skills, Learn from documents starts the command.
+During a `/learn` task, the bot saves skills automatically subject to your safety rules and lists them in its report. Continue with `/continue`. A new message ends the learning task. Outside that task, `save_skill` asks for confirmation. Learning a changed source again updates the same skills and keeps earlier versions for `/skills undo <name>`. Background reviews can suggest changes to a skill learned from a source, but only you can approve them. The curator leaves these skills alone. In the desktop app, open **Skills** and choose **Learn from documents**.
 
 ## Teaching a skill: /author-skill
 
-`/author-skill <name> [description]` teaches Orion a new skill by describing the task in conversation. Orion asks follow-up questions (and may explore a live application or website itself) until it understands the task, then saves `~/.orion/skills/<name>.md` with `save_skill`, with your approval. The name is lowercase letters, digits and dashes. Like a learned skill, it is refused if it holds a password, key or token, tells Orion to skip approvals, or changes Orion's own settings, and it is saved with a history (`/skills undo <name>`). Existing skills are never overwritten.
+Use `/author-skill <name> [description]` to teach a bot a new skill in conversation. The bot asks follow-up questions until it understands the task, then asks permission to save `<name>.md` in its skills folder. Use lowercase letters, digits and dashes in the name. The same safety checks and undo command apply as for other learned skills. Existing skills keep their contents.
 
 ## Subagents
 
 `delegate_task` hands a self-contained task to a subagent. A subagent is a second run of Orion's engine inside the conversation's request: it has its own context (only the brief Orion writes for it), its own tools and budget, and it runs the same model loop, approvals, task evidence and protocol checks as Orion itself. Only its report enters the conversation, so bulky reading and long tool sequences do not crowd it. Several `delegate_task` calls in one reply run at the same time (at most four).
 
-The brief has fields, each in its own section of the subagent's first message: `task` (the goal), `context` (known facts, exact paths and addresses, what was tried or ruled out), `constraints` (scope, what not to touch, sources to prefer) and `report` (what the report must answer). Orion is told to give reading of more than two pages, or of one long document, to the researcher. The project's AGENTS.md goes to a subagent that can make changes, and to a read-only one only when its brief names a file or folder in the workspace: a researcher reading the web does not need it.
+The brief has fields, each in its own section of the subagent's first message: `task` (the goal), `context` (known facts, exact paths and addresses, what was tried or ruled out), `constraints` (scope, what not to touch, sources to prefer) and `report` (what the report must answer). Orion is told to give reading of more than two pages, or of one long document, to the researcher.
 
 Built-in subagents:
 
@@ -65,7 +75,7 @@ A subagent finishes with `submit_report`: status (complete, partial or blocked),
 
 What Orion enforces for every subagent:
 
-- its toolset: never `delegate_task`, `update_plan`, `task_notes`, `use_skill`, `ask_user`, memory writes, schedules, saved hosts, scripts, skills, the elevated shell or the batch ledger; `run_shell` runs one-off processes and never touches the chat's persistent session; a call that would run as Administrator (a `change_*` step of a change that needs admin while Orion is not elevated) is refused without asking, and the subagent reports it for the main conversation to do;
+- Subagents cannot use `delegate_task`, `update_plan`, `task_notes`, `use_skill`, `ask_user`, memory writes, schedules, saved host edits, skill edits, the elevated shell or the batch ledger. Their `run_shell` calls run in one-off processes. Orion refuses calls that require elevation and leaves them for the main conversation.
 - read-only access: a change is refused before anyone is asked;
 - its budget of replies and tool calls;
 - the desktop: one subagent at a time per request may use the computer and clipboard tools;
@@ -88,12 +98,4 @@ max_tool_calls: 40               (optional, up to 200)
 Instructions for the subagent.
 ```
 
-Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A model is used only when a saved, enabled provider serves it; otherwise the chat's model runs the subagent. Built-in names are reserved. `/subagents` lists them all. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (`~/.orion/subagents/settings.json`).
-
-## Project guidance (AGENTS.md)
-
-When it is on (`AGENTS_ENABLED`, `/agents on|off`), Orion sends the AGENTS.md files from the workspace root down to the current folder before each request, with the closest one last. Use them for project architecture, formatting and task instructions. A request carries at most 20,000 characters of them: the closest file whole when it fits (otherwise its opening part), and the files above it whole while the total allows, beyond that by their headings only, with a note to read the rest from the file. Activity names a file that is not sent whole, once. This is project guidance, not a replacement system prompt: the provider's own identity, policy and formatting instructions remain in force.
-
-A desktop chat that works in a chosen folder reads the guidance of that folder and the folders above it, and `/agents` shows and edits that folder's file. `/agents` edits only the current workspace's file; guidance from folders above is not copied into it. The model cannot write any AGENTS.md it is given: `edit_file`, `move_path` and `delete_path` refuse them. Change them with `/agents` or an editor.
-
-The old `~/.orion/notes.md` file is kept but no longer sent automatically; if it exists and AGENTS.md does not, Settings offers to import it.
+Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A subagent can use a model from a saved, enabled provider or fall back to the chat’s model. Built-in names are reserved. Use `/subagents` to see the list. In Settings, Extensions you can turn off delegation or individual subagents and change their model and budget (`~/.orion/subagents/settings.json`).

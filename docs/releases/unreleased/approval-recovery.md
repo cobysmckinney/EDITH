@@ -1,0 +1,1 @@
+Orion blocks tool calls when it cannot read your approval rules or a rule is invalid. A damaged file is restored from its backup when possible. Without a usable backup, Settings → Rules shows a recovery block. Recreate your rules there and remove the block to resume without restarting.

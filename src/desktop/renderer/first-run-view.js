@@ -1,23 +1,37 @@
 // First run in three screens (#755, board M5): Welcome, Connect, and how
-// much Orion should ask. What the screens offer and send, apart from
+// to get started. What the screens offer and send, apart from
 // React. Pure; unit-tested in Node.
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, presetConnection, formKey } from '../../provider-presets.js';
-import { MODE_NAMES } from '../../approval-wording.js';
+import { OTHER_GOOGLE_PRESET, OTHER_NAME, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, presetConnection, formKey, serviceMenu, isOtherService, canQueryModels } from '../../provider-presets.js';
 
-export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ask']);
+export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ready']);
 
-// The services Connect offers, in order: the API presets (Google-compatible
-// servers among them), any other OpenAI-compatible server, then the two
-// local sign-ins.
+// The services Connect offers, in order: the offered API services, any
+// other OpenAI- or Google-compatible server (one choice, with its API
+// format beside it), then the two local sign-ins.
 //   kind: the provider's connection ('api', 'codex' or 'claude').
 export const FIRST_RUN_SERVICES = Object.freeze([
-  ...PROVIDER_PRESETS.map(preset => Object.freeze({ id: preset.id, name: preset.name, kind: 'api' })),
-  Object.freeze({ id: OTHER_PRESET, name: 'Other server', kind: 'api' }),
+  ...serviceMenu().map(entry => Object.freeze({ ...entry, kind: 'api' })),
   Object.freeze({ id: 'codex', name: 'Codex', kind: 'codex' }),
   Object.freeze({ id: 'claude', name: 'Claude Code', kind: 'claude' }),
 ]);
 
-export const serviceOf = id => FIRST_RUN_SERVICES.find(service => service.id === id) ?? FIRST_RUN_SERVICES[0];
+// A service by id. A Google-compatible "Other" server is the Other choice
+// in its other format; a preset no longer offered is still known by id.
+export function serviceOf(id) {
+  const listed = FIRST_RUN_SERVICES.find(service => service.id === id);
+  if (listed) return listed;
+  if (id === OTHER_GOOGLE_PRESET) return Object.freeze({ id, name: OTHER_NAME, kind: 'api' });
+  const preset = findPreset(id);
+  return preset ? Object.freeze({ id, name: preset.name, kind: 'api' }) : FIRST_RUN_SERVICES[0];
+}
+
+// Whether Connect can list the models on its own: a local sign-in at once,
+// an API service once its address and key are in.
+export function modelQueryReady(values) {
+  const service = serviceOf(values.service);
+  if (service.kind !== 'api') return true;
+  return canQueryModels({ preset: findPreset(service.id), apiUrl: connectionAddress(values), apiKey: values.apiKey });
+}
 
 // The form's starting values: the first preset, nothing typed.
 export const BLANK_CONNECTION = Object.freeze({ service: FIRST_RUN_SERVICES[0].id, apiUrl: '', resource: '', apiKey: '', model: '' });
@@ -28,7 +42,7 @@ export function connectionAddress(values) {
   const service = serviceOf(values.service);
   if (service.kind !== 'api') return '';
   const preset = findPreset(service.id);
-  if (service.id === OTHER_PRESET || service.id === 'envision' || preset?.customAddress) return String(values.apiUrl ?? '').trim();
+  if (isOtherService(service.id) || service.id === 'envision' || preset?.customAddress) return String(values.apiUrl ?? '').trim();
   return presetAddress(preset, values.resource);
 }
 
@@ -40,7 +54,7 @@ export function missingForCheck(values) {
   const preset = findPreset(service.id);
   if (hasResource(preset) && !connectionAddress(values)) return 'Enter the resource name.';
   if (service.id === 'envision' && !connectionAddress(values)) return 'Enter the complete Envision query URL.';
-  if ((service.id === OTHER_PRESET || preset?.customAddress) && !connectionAddress(values)) return 'Enter the server address.';
+  if ((isOtherService(service.id) || preset?.customAddress) && !connectionAddress(values)) return 'Enter the server address.';
   if (!preset?.keyless && !String(values.apiKey ?? '').trim()) return service.id === 'palantir' || service.id === 'envision-google' ? 'Paste the Foundry token.' : 'Paste the key.';
   return '';
 }
@@ -82,7 +96,7 @@ export function saveFields(values, check) {
 function providerName(service) {
   if (service.kind === 'codex') return 'Codex';
   if (service.kind === 'claude') return 'Claude Code';
-  return service.id === OTHER_PRESET || findPreset(service.id)?.customAddress ? '' : service.name;
+  return isOtherService(service.id) || findPreset(service.id)?.customAddress ? '' : service.name;
 }
 
 // Whether a check result lets Continue go on: the address answered and the
@@ -96,25 +110,8 @@ export function checkPassed(check) {
 export const NO_KEY_REQUEST = [
   "I'd like to use Orion, a general-purpose AI agent, on my computer.",
   'It needs access to an AI model service that you approve:',
-  '• the service\'s address (an OpenAI-compatible endpoint, for example an Azure OpenAI resource)',
+  '• the service\'s address (an OpenAI- or Google-compatible endpoint)',
   '• a key for it',
   '• which model to use',
   'Orion keeps the key on this computer and sends my requests only to that service.',
 ].join('\n');
-
-// How much Orion asks, chosen on the third screen: the same two choices as
-// The default approval mode in Settings. Asks first is chosen for you (#751).
-// Plans first is a chat's mode, chosen in each chat's message box, not a
-// default (PLANS_FIRST_NOTE says so on the screen).
-export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto'].map(id => Object.freeze({
-  id, label: MODE_NAMES[id].label, description: id === 'ask' ? `${MODE_NAMES[id].description} Recommended.` : MODE_NAMES[id].description,
-})));
-export const DEFAULT_FIRST_RUN_MODE = 'ask';
-export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Orion looks around and shows a plan before it changes anything, is available below the message box.`;
-
-// What the third screen saves: new chats start in Asks first unless
-// Works on its own was chosen (CONFIRM_TOOLS, as Settings, Asking and
-// safety saves it). No other setting.
-export function modeSettings(mode) {
-  return { confirmTools: mode !== 'auto' };
-}

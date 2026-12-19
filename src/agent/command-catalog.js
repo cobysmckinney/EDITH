@@ -1,7 +1,7 @@
 // The one list of slash commands. The REPL picker, the desktop command menu,
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
-import { CONFIG_PATH, LEGACY_NOTES_PATH } from "../constants.js";
+import { CONFIG_PATH } from "../constants.js";
 import { KEEP_PLAIN_COPIES } from "../key-store.js";
 import { SETTINGS, describeSettingRange, formatSettingValue } from "../settings-registry.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
@@ -15,7 +15,7 @@ export const COMMANDS = [
   { name: "/help", description: "Browse all commands", help: "Show this help. In the desktop app, opens Help on the commands." },
   { name: "/new", description: "Start fresh with an empty message history", help:
     "Clear the current message context. Use /task new to keep earlier messages.\n" +
-    "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
+    "Saved configuration, selected model and workspace files remain." },
   { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
     "Show the active task, its objective and its open actions (numbered for\n" +
     "/scope-drop). After an unfinished task (stopped, a limit, an error, open\n" +
@@ -36,7 +36,7 @@ export const COMMANDS = [
     "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save and pin these messages", help:
     `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and pin it:\n` +
-    "History never removes a pinned conversation to stay within its budget." },
+    "Pinned conversations stay saved when Orion makes room for newer ones." },
   { name: "/sessions", description: "List or delete saved sessions", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
     "List saved conversations (pinned ones say so) and recovery checkpoints, or\n" +
     "delete a saved record." },
@@ -45,12 +45,10 @@ export const COMMANDS = [
     "Use --here to accept a different workspace. The current model and endpoint\n" +
     "stay unchanged. Check uncertain tool outcomes before continuing. Orion\n" +
     "restores the tool mode for this session.\n" +
-    "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
-    "conversation is kept until you delete it, within History's budget (the\n" +
-    "oldest conversations not pinned go first; /save pins one).\n" +
-    `Set RECOVERY_ENABLED=0 in ${DATA_DIR_LABEL}/config to disable future checkpoints.` },
+    "Orion saves progress automatically at each tool step and turn. Older\n" +
+    "conversations expire when storage fills up. Use /save to pin one." },
   { name: "/settings", description: "Configure Orion", help:
-    "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
+    "Open Settings. Change API URL, API key, model or tool mode." },
   { name: "/config", description: `Show or change a setting in ${DATA_DIR_LABEL}/config`, usage: "[all|<KEY> [value|default]]", help:
     `Every setting in ${DATA_DIR_LABEL}/config is known to Orion. /config lists the ones that\n` +
     "differ from their defaults and where each comes from (the file or the\n" +
@@ -66,7 +64,7 @@ export const COMMANDS = [
   { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]", help:
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
     "Includes ticket triage, research, inbox triage, data entry, weekly review\n" +
-    `and troubleshooting. Personal workflows live in ${DATA_DIR_LABEL}/skills.\n` +
+    "and troubleshooting. /skills path shows this bot's skills folder.\n" +
     "Orion also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
     `in ${DATA_DIR_LABEL}/config). /skills undo <name> restores a skill's previous version;\n` +
     "/skills curate merges near-duplicate learned skills and archives unused ones.",
@@ -81,8 +79,8 @@ export const COMMANDS = [
     "Teach Orion a new reusable skill by describing the task in conversation\n" +
     "instead of recording one. Orion interviews you with follow-up questions\n" +
     "(and may look at a website itself in its browser) until it understands\n" +
-    "the task, then writes\n" +
-    `${DATA_DIR_LABEL}/skills/<name>.md. The name is lowercase letters, digits and\n` +
+    "the task, then writes <name>.md in this bot's skills folder.\n" +
+    "The name is lowercase letters, digits and\n" +
     "dashes (for example weekly-report). The skill passes the same safety\n" +
     "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
     "it again. Keep answering normally; there is no separate stop step." },
@@ -95,26 +93,14 @@ export const COMMANDS = [
     "  /learn https://docs.example.com/returns-policy, focus on refunds\n" +
     "  /learn how I just filed that expense report\n" +
     "Orion reads the source one document at a time and saves one skill per\n" +
-    `procedure in ${DATA_DIR_LABEL}/skills, each naming the document it came from. It keeps\n` +
+    "procedure in this bot's skills folder, naming its source. It keeps\n" +
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
-    "follows the current approval mode. In ask mode you see every skill first.\n" +
+    "uses your approval rules.\n" +
     "Skills with passwords or keys, or that tell Orion to skip approvals, are refused.\n" +
     "Afterwards Orion follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
-  { name: "/mode", description: "Choose when to ask for approval", usage: "[ask|auto|plan]", help:
-    "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
-    "changes run without asking. plan (Plans first): read-only. Orion investigates and\n" +
-    "presents a plan. Approve it and Orion switches to auto to carry out the plan.\n" +
-    "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
-    "runs. The default follows CONFIRM_TOOLS (ask when set, else auto).\n" +
-    "Saved with the conversation.",
-  picker: [
-    { command: "/mode ask", description: "Asks first: approve every change" },
-    { command: "/mode auto", description: "Works on its own: run changes without asking" },
-    { command: "/mode plan", description: "Plans first: read-only, then run the plan on approval" },
-  ] },
   { name: "/subagents", description: "Browse the subagents Orion can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "Orion hands self-contained work to subagents with delegate_task. Each works in\n" +
     "its own context with its own tools and budget and returns a checked report.\n" +
@@ -123,15 +109,12 @@ export const COMMANDS = [
     `Add your own as ${DATA_DIR_LABEL}/subagents/<name>.md: front matter (description, tools:\n` +
     "read-only | all | names, access: read-only | act, model, max_rounds,\n" +
     "max_tool_calls) followed by the subagent's instructions.\n" +
-    "In the desktop app, Settings, Subagents switches delegation or single subagents\n" +
+    "In the desktop app, Settings, Extensions switches delegation or single subagents\n" +
     `off and changes their model and budget (${DATA_DIR_LABEL}/subagents/settings.json).`,
   picker: [
     { command: "/subagents list", description: "List subagents" },
     { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },
   ] },
-  { name: "/agents", aliases: ["/notes"], description: "Manage workspace instructions", helpUsage: "/agents [status|edit|on|off|path]", help:
-    "Inspect or manage the current workspace AGENTS.md.\n" +
-    "/notes remains as a compatibility alias and points here." },
   { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test|new <name>]", help:
     "Inspect/change the host protocol or run a read-only connection test.\n" +
     "Bridge mode asks the Orion client for local operations using machine-readable text;\n" +
@@ -199,7 +182,7 @@ export const COMMAND_DETAILS = COMMANDS.flatMap(commandDetails);
 // keep catalog order), each subcommand right after its command. Commands the
 // desktop has a control for, and /exit, carry desktop: false; the menu leaves
 // them out, but the composer still knows them as commands.
-const DESKTOP_FIRST = ["/task", "/continue", "/schedule", "/btw", "/mode", "/skills", "/learn", "/model", "/models", "/usage", "/context",
+const DESKTOP_FIRST = ["/task", "/continue", "/schedule", "/btw", "/skills", "/learn", "/model", "/models", "/usage", "/context",
   "/stop", "/help", "/docs", "/save", "/new", "/sessions", "/resume", "/status", "/thinking", "/activity"];
 const desktopRank = (entry) => { const rank = DESKTOP_FIRST.indexOf(entry.name); return rank < 0 ? DESKTOP_FIRST.length : rank; };
 export const DESKTOP_COMMAND_DETAILS = COMMANDS
@@ -248,7 +231,7 @@ Ctrl+D             Quit from an empty prompt
 
 EXTENSIBILITY (${DATA_DIR_LABEL})
 
-${DATA_DIR_LABEL}/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
+/skills path       Find this bot's folder for .md and .txt skill files.
 ${DATA_DIR_LABEL}/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
                    /tools new <name> writes a template; load errors show in Activity.
 ${DATA_DIR_LABEL}/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
@@ -258,17 +241,7 @@ CONFIG TUNING
 
 ${CONFIG_TUNING}
 
-PROJECT GUIDANCE
-
-Orion reads AGENTS.md from the current working folder and from the folders
-above it, before each request when AGENTS is enabled. /agents path shows the
-file /agents edits. The model cannot change these files itself. This is
-project guidance, not a replacement system prompt. The provider's own identity,
-policy, and formatting instructions remain in force. Orion describes its local
-client operations as the user-operated local file/code environment available to that prompt.
-
-The old ${LEGACY_NOTES_PATH} file is preserved but no longer injected automatically.
-If it exists and AGENTS.md does not, Settings offers an import action.
+API KEYS
 
 API keys typed into Orion are kept in the system's protected store where there
 is one (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux),

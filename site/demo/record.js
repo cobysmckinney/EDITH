@@ -1,5 +1,5 @@
 // Records the website demo from the real desktop app:
-//   node src/desktop/launch.js site/demo/record.js      (npm run site:record)
+//   npm run site:record
 // Like test/desktop-smoke.js it starts the actual desktop entrypoint against
 // an isolated home folder, a local scripted model and a local search
 // backend; tools run for real inside that folder. It saves what the UI
@@ -10,9 +10,8 @@
 import { app, BrowserWindow } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { removeTreeSync } from '../../src/core/remove-tree.js';
-import { useDesktopFixture } from '../../scripts/desktop-fixture.js';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { desktopFixtureFolder, useDesktopFixture } from '../../scripts/desktop-fixture.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -26,7 +25,7 @@ const realHome = os.homedir();
 const realUser = os.userInfo().username;
 
 const realTemp = os.tmpdir();
-const fixture = mkdtempSync(join(realTemp, 'orion-site-'));
+const { fixture, release: releaseFixture } = desktopFixtureFolder('orion-site-');
 const home = join(fixture, 'alex');
 mkdirSync(home);
 os.homedir = () => home;
@@ -203,8 +202,8 @@ try {
     const calls = {
       overview: () => api.overview(), providers: () => api.providers(), providerModels: () => api.providerModels('default'),
       routing: () => api.chats.routing(chatId), context: () => api.chats.context(chatId), chatUsage: () => api.chats.usage(chatId),
-      bots: () => api.bots.view(), memories: () => api.memories(), schedule: () => api.schedule(), skills: () => api.skills(),
-      learning: () => api.learning.view(), tour: () => api.tour.status(), updates: () => api.updates.status(),
+      bots: () => api.bots.view(), memories: () => api.memories(null), schedule: () => api.schedule(), skills: () => api.skills(null),
+      learning: () => api.learning.view(null), tour: () => api.tour.status(), updates: () => api.updates.status(),
       settings: () => api.getSettings(), permissions: () => api.permissions(), subagents: () => api.subagents.view(),
       'usage-24h': () => api.usageReport('24h'), 'usage-7d': () => api.usageReport('7d'),
       'usage-30d': () => api.usageReport('30d'), 'usage-90d': () => api.usageReport('90d'),
@@ -274,8 +273,7 @@ try {
 } finally {
   clearTimeout(timeout);
   server.close();
-  // Not a recursive rmSync: the fixture holds the ~/.edith junction (#967).
-  try { removeTreeSync(fixture, { maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold a file; it is a temp folder */ }
+  releaseFixture();
   app.exit(status);
 }
 }

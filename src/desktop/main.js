@@ -11,9 +11,10 @@ import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
-import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy } from '../machine-policy.js';
 import * as learning from './learning-data.js';
+import { createDesktopTransfers } from './data-move.js';
+import { createPstackImporter, pstackCatalog } from './pstack.js';
 import * as bots from './bots-data.js';
 import { ownerOf } from '../bot-tasks.js';
 import * as subagents from './subagents-data.js';
@@ -23,12 +24,12 @@ import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createPreferences } from './preferences.js';
 import { createLaunchTimings } from './launch-timings.js';
-import { saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
+import { saveConfigAsync, readSavedConfig, readTunables } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
+import { installRoot, isInstalledCopy, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
 import { adoptOwnProfile } from './profile.js';
 import { PREVIOUS_INSTALL } from '../legacy-names.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
@@ -53,6 +54,7 @@ import { saveRestartRestore, takeRestartRestore, restartWaitsMessage } from './r
 import { createTourStore } from './tour.js';
 import { releaseNotesOf } from '../update/release.js';
 import { createConnectionsController } from './connections.js';
+import { createGitHubAccounts } from '../github/accounts.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
@@ -84,9 +86,8 @@ import { notifyExecute } from '../notify.js';
 import { createQuitTeardown, trackQuitRequests } from './quit-teardown.js';
 import { HOST_CHECK_MS, closeOutcome, createHostCheck, createTrayIcon, firstCloseToTray, hasScheduledWork, hasTray, quitPromptOptions,
   createResidentClaim, startsHidden, trayExplanation, trayMenuTemplate, trayPlace } from './tray-host.js';
-import { backgroundWanted, holdDaemon } from '../scheduler-daemon.js';
+import { holdDaemon } from '../scheduler-daemon.js';
 import { readJobs } from '../schedule.js';
-import { coalesced } from './coalesce.js';
 import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
 import { startWatchdog } from '../watchdog.js';
 import { livePowerShellHosts } from '../ps-session.js';
@@ -107,7 +108,7 @@ const appIcon = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
 // inBackground: the window closed while chats were working; they finish
 // here, then Orion exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, transfers, browser, artifacts, dictation, power, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 // The tray host (./tray-host.js), on Windows and macOS: inTray while the
 // window is hidden and Orion goes on in the tray. STARTED_HIDDEN: the
 // sign-in entry (or a hidden restart into an update) started it so.
@@ -117,6 +118,7 @@ let window, chats, updates, browser, artifacts, dictation, closing = false, inBa
 // lease first, #779).
 const TRAY = hasTray();
 const STARTED_HIDDEN = TRAY && startsHidden();
+let openedDuringStartup = false;
 let inTray = false, relaunchHidden = false, restoreMaximized = false, trayIcon = null, hostCheck = null;
 // What the next window brings back after Restart (#998): set by the window's
 // Restart or Try again just before the restart (restoreForNextWindow), and
@@ -145,26 +147,12 @@ function handle(name, handler) {
   ipcMain.handle(`${CHANNEL_PREFIX}${name}`, (event, ...args) => {
     // A request that arrives while the window closes runs nothing: its
     // answer has nowhere to go, and a destroyed window cannot be read.
-    if (!window || window.isDestroyed()) return undefined;
+    if (closing || transfers?.pending || !window || window.isDestroyed()) return undefined;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
       throw new Error('Untrusted desktop request.');
     }
     return handler(...checkArguments(method, args));
   });
-}
-
-// The Scripts page's data module, imported only where the Windows admin
-// pack (and its script library) is available.
-function scriptsData() {
-  if (!windowsAdminAvailable()) return Promise.reject(new Error('The script library is not available on this platform.'));
-  return import('./scripts-data.js');
-}
-
-// The Changes page's data module (recorded changes), imported only where the
-// Windows admin pack is available. It only reads records.
-function changesData() {
-  if (!windowsAdminAvailable()) return Promise.reject(new Error('Recorded changes are not available on this platform.'));
-  return import('./changes-data.js');
 }
 
 // Sends to the renderer only while the window and its contents are alive.
@@ -177,15 +165,15 @@ function sendEvent(event) {
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
-// "Run when Orion is closed" (src/desktop/autostart.js): the sign-in entry
+// The installed copy's automatic sign-in entry (src/desktop/autostart.js)
 // runs the install folder's launcher, so it survives updates. Its status is
 // read from the system at most every STATUS_TTL_MS (the Schedule and Bots
 // views show it) and again after every change.
-const signInStart = createSignInStart({ root: installRoot(PACKAGE_ROOT) });
+const signInStart = createSignInStart({ root: isInstalledCopy(LAUNCHED_RELEASE.install) ? LAUNCHED_RELEASE.install : null });
 const STATUS_TTL_MS = 30_000;
 let signInStatus = null;
-function backgroundStatus({ fresh = false } = {}) {
-  if (fresh || !signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
+function backgroundStatus() {
+  if (!signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
     signInStatus = { at: Date.now(), value: signInStart.status().catch(() => ({ supported: false, enabled: false, running: false, reason: 'Could not be read.' })) };
   }
   return signInStatus.value;
@@ -245,7 +233,7 @@ else {
 // Another sign-in start (--hidden) leaves it as it is.
 app.on('second-instance', (_event, argv) => {
   if (startsHidden(argv)) return;
-  bringWindowForward();
+  if (!bringWindowForward()) openedDuringStartup = true;
 });
 
 // Shows the window, out of the tray when it was there. False without one.
@@ -395,7 +383,7 @@ const attention = createAttentionNotifier({
 // The window's own preferences (./preferences.js): automatic Done and
 // whether usage figures show.
 const preferences = createPreferences();
-// How often idle chats are checked for automatic Done (Settings, Bots and tasks).
+// How often idle chats are checked for automatic Done (Settings, Behavior).
 const AUTO_DONE_CHECK_MS = 60 * 60 * 1000;
 let autoDoneTimer = null;
 
@@ -414,12 +402,11 @@ function createChats() {
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
-    onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
     conversations: { history: () => sessionList() },
     // The Browser panel shows the tabs of the chat in view (#808): which chat
     // that is comes from here, never from the renderer's browser calls.
-    onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
+    onStatus: view => { power?.notifyBusyChanged(); attention.status(view); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: (chatId, options) => browser?.endChat(chatId, options),
     resetBrowser: chatId => browser?.endChat(chatId),
@@ -457,16 +444,9 @@ function desktopHealthFacts() {
     app_cpu_percent: metrics.reduce((sum, metric) => sum + (metric.cpu?.percentCPUUsage ?? 0), 0) };
 }
 
-// bytes: what the conversation takes on disk, every record of it together.
-// kept: History's budget never removes it. customTitle: the title is a name
-// the user gave it. directory: the folder it worked in, when one was chosen.
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, conversationId, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
-  ({ id, ids, conversationId, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
-// History. A bot's chat and the sessions of its runs are left out: they are
-// reached from the bot.
-const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
-// Once per turn of the event loop, however many changes asked for it (#527).
-const sendSessions = coalesced(() => sendEvent({ type: 'sessions', sessions: sessionList() }));
+// Resolve aliases only on a request to keep or delete one conversation.
+// A launch, save or selection no longer scans every saved conversation.
+const sessionList = () => groupSessionsByConversation(bots.withoutBotSessions(listSessions()));
 const checkSessionId = id => {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
@@ -495,7 +475,7 @@ function installChatHandlers() {
     markLaunch('renderer_ready');
     rendererDidMount();
     const activeChatId = chats.start({
-      onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
+      onReady: () => markLaunch('active_chat_ready'),
       onSetupRequired: error => {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
@@ -521,7 +501,6 @@ function installChatHandlers() {
         (options.activate !== undefined && typeof options.activate !== 'boolean')) throw new Error('Invalid chat options.');
     return chats.create(options);
   });
-  // The manager reports its own History changes (onSessionsChanged).
   handle('chats:close', chatId => chats.close(chatId));
   handle('chats:rename', (chatId, title) => chats.rename(chatId, title));
   // Which providers this chat's requests use (balancing, usage limits). No keys.
@@ -544,12 +523,11 @@ function installChatHandlers() {
   }));
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
-  handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
+  handle('chats:open-session', async (id, here = false) => { checkSessionId(id); return chats.openSession(id, { here }); });
   handle('chats:submit', (...args) => chats.submitDraft(...args));
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
-  handle('chats:set-mode', (chatId, mode) => chats.setMode(chatId, mode));
   handle('chats:set-reasoning', (chatId, visible) => {
     if (typeof visible !== 'boolean') throw new Error('Invalid reasoning setting.');
     return chats.get(chatId).ui.setReasoningVisible(visible);
@@ -652,12 +630,8 @@ function installAttachmentHandlers() {
 // Saved sessions. Saving, resuming and deleting run as commands in a chat,
 // which must be idle; a session already open in another chat is focused there.
 function installSessionHandlers() {
-  handle('sessions', sessionList);
-  // Search inside conversations, rename, Keep and the budget (./history.js).
-  installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
-  // The rules are the chat manager's (resumeInto, deleteConversation).
+  installHistoryHandlers({ handle, chats, sessionList });
   handle('chats:resume', (chatId, id, here = false) => chats.resumeInto(chatId, id, { here }));
-  handle('sessions:delete', (chatId, id) => chats.deleteConversation(chatId, id));
 }
 
 // Model, provider, endpoint and tool mode are process-wide: they change only
@@ -668,7 +642,7 @@ function installSettingsHandlers() {
   const settingsSnapshot = () => {
     const saved = readSavedConfig();
     const chat = chats.configured ? chats.settingsChat() : null;
-    return { ...desktopSettingsSnapshot(saved, process.env, guidanceSharingEnabled()),
+    return { ...desktopSettingsSnapshot(saved, process.env),
       ...(machinePolicy().disableScheduledRuns ? { runsDisabled: true } : {}),
       ...(chat?.agent.ready ? { toolMode: chat.agent.toolMode } : {}) };
   };
@@ -676,7 +650,7 @@ function installSettingsHandlers() {
   // Endpoint, key and tool mode belong to providers (provider-save/use-model).
   handle('save-settings', orderedSettingsWriter(async values => {
     const changes = desktopSettingsChanges(values);
-    // The window's own settings (chats at once, keep awake, notifications,
+    // The window's own settings (chats at once, notifications,
     // closing) also change while chats work: raising the limit is how a
     // chat that was refused starts.
     if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
@@ -729,7 +703,7 @@ function restartFromWindow(scheduler, restore, start) {
 }
 
 // Whether closing this window starts the new release (startNewWindow).
-const relaunchPending = () => relaunchRequested && Boolean(readEnv(process.env, 'NODE'));
+const relaunchPending = () => relaunchRequested && !stopEverything && Boolean(readEnv(process.env, 'NODE'));
 
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
@@ -783,6 +757,14 @@ function installConnectionHandlers() {
   handle('connection-cancel', () => connections.cancelSignIn());
   handle('connection-sign-out', () => connections.signOut());
   handle('connection-refresh', () => connections.refresh());
+  // Settings, Accounts, GitHub: the user's own gh, never a token (src/github/accounts.js).
+  const github = createGitHubAccounts();
+  onQuit(github.dispose);
+  handle('github-accounts', () => github.view());
+  handle('github-sign-in', () => github.signIn());
+  handle('github-cancel', () => github.cancelSignIn());
+  handle('github-switch', (host, login) => github.switchAccount(host, login));
+  handle('github-sign-out', (host, login) => github.signOut(host, login));
 }
 
 // Where a native page (a browser tab, an artifact) is drawn: an area inside
@@ -914,7 +896,7 @@ function installBrowserHandlers() {
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
 // by every chat.
-function installDataHandlers() {
+function installDataHandlers(scheduler) {
   // Packs go to ~/.edith/debug like automatic ones; the path is reported
   // in Activity instead of interrupting with a save dialog.
   handle('debug', async () => {
@@ -923,10 +905,10 @@ function installDataHandlers() {
     return path;
   });
   // Only Orion's own folders can be opened, by name.
-  const openFolder = async name => {
-    if (!Object.hasOwn(data.FOLDERS, name)) throw new Error('Unknown folder.');
-    mkdirSync(data.FOLDERS[name], { recursive: true, mode: 0o700 });
-    const problem = await shell.openPath(data.FOLDERS[name]);
+  const openFolder = async (name, botId = null) => {
+    const folder = data.desktopFolder(name, botId);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const problem = await shell.openPath(folder);
     if (problem) throw new Error(problem);
     return true;
   };
@@ -948,36 +930,21 @@ function installDataHandlers() {
     return helpTopics(query);
   });
   handle('help:topic', id => helpTopic(id));
-  // since: when the renderer last showed the welcome brief (data.overviewView checks it).
-  handle('overview', since => data.overviewView(since));
-  // "Run when Orion is closed": the renderer sends only a boolean.
-  handle('autostart', () => backgroundStatus({ fresh: true }));
-  handle('autostart-set', async enabled => {
-    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
-    await (enabled ? signInStart.enable() : signInStart.disable());
-    sendEvent({ type: 'schedule-changed' });
-    return backgroundStatus({ fresh: true });
-  });
+  handle('overview', () => data.overviewView());
   handle('usage-report', period => data.usageReportView(period));
-  // A memory's "learned in" conversation is one History can open: not a bot's.
-  const openableSessions = () => bots.withoutBotSessions(listSessions());
-  handle('memories', () => data.memoriesView(openableSessions()));
-  handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
-  handle('memory-delete', (name, revision) => data.deleteMemoryFromDesktop(name, openableSessions(), revision));
-  handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
+  handle('memories', data.forBot(data.memoriesView));
+  handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
+  handle('memory-delete', data.forBot((name, revision) => data.deleteMemoryFromDesktop(name, undefined, revision)));
+  handle('memory-undo', data.forBot(data.undoLearnedMemoryFromDesktop));
   handle('schedule', () => withBackground(data.scheduleView()));
   handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
   handle('schedule-action', async (id, action, payload = null) => {
     const view = await data.jobActionFromDesktop(id, action, payload);
-    // The task is a bot now: its runs leave History with it.
-    if (action === 'make-bot' || action === 'remove') sendSessions();
     return withBackground(view);
   });
-  // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
-  // one, with its conversation back in History. Open bot chats are given any
-  // run report they are still owed.
+  // Detach deleted bots and deliver outstanding reports to open bot chats.
   handle('bots', () => {
-    if (chats.forgetMissingBots()) sendSessions();
+    chats.forgetMissingBots();
     chats.deliverBotReports();
     return withBackground(bots.botsView());
   });
@@ -988,57 +955,25 @@ function installDataHandlers() {
     const controls = action === 'remove' ? { closeBot: chats.closeBot, clearBotProfile: browser.clearBotProfile }
       : action === 'computer' ? chats.computerChange(id) : undefined;
     const view = await bots.botActionFromDesktop(id, action, payload, controls);
-    if (action === 'remove') sendSessions();
     return withBackground(view);
   });
   // Shows the chat with a bot (its last conversation, or a new one).
-  handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
-  handle('skills', () => data.skillsView());
+  handle('bot-chat', id => chats.openBot(id));
+  handle('skills', data.forBot(data.skillsView));
+  const pstack = createPstackImporter();
+  handle('pstack-catalog', () => pstackCatalog());
+  handle('pstack-preview', data.forBot(pstack.preview));
+  handle('pstack-install', data.forBot(pstack.install));
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
-  handle('learning', () => learning.learningView());
-  handle('learning-history', name => learning.historyView(name));
-  handle('learning-undo', (name, version = null) => learning.undoFromDesktop(name, version));
-  handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
-  handle('learning-archive', name => learning.archiveFromDesktop(name));
-  handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
-  handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
-  handle('learning-source', name => learning.sourceFromDesktop(name));
-  handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
-  // Script library (Windows admin pack): loaded on first use, refused elsewhere.
-  handle('scripts', async () => (await scriptsData()).scriptsView());
-  handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
-  handle('script-delete', async name => (await scriptsData()).deleteScriptFromDesktop(name));
-  // The export path comes from a save dialog shown here, never from the renderer.
-  handle('script-export', async name => {
-    const scripts = await scriptsData();
-    const detail = scripts.scriptView(name);
-    const { canceled, filePath } = await dialog.showSaveDialog(window, {
-      title: `Export ${detail.name}`, defaultPath: `${detail.name}.ps1`,
-      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
-    });
-    return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
-  });
-  // Import: the file is chosen in an open dialog shown here. The renderer gets
-  // what the file holds and a one-time token; it never supplies a path.
-  handle('script-import-choose', async () => {
-    const scripts = await scriptsData();
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      title: 'Import a PowerShell script', buttonLabel: 'Review', properties: ['openFile'],
-      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
-    });
-    return canceled || !filePaths[0] ? null : scripts.previewScriptImport(filePaths[0]);
-  });
-  handle('script-import', async (token, fields) => (await scriptsData()).importScriptFromDesktop(token, fields));
-  handle('script-restore', async (name, version) => (await scriptsData()).restoreScriptFromDesktop(name, version));
-  // Recorded changes (Windows admin pack): read-only, refused elsewhere.
-  handle('changes', async () => (await changesData()).changesView());
-  handle('change', async id => (await changesData()).changeView(id));
-  // One record's folder; the path comes from the validated id, never the renderer.
-  handle('change-folder', async id => {
-    const problem = await shell.openPath((await changesData()).changeFolder(id));
-    if (problem) throw new Error(problem);
-    return true;
-  });
+  handle('learning', data.forBot(learning.learningView));
+  handle('learning-history', data.forBot(learning.historyView));
+  handle('learning-undo', data.forBot(learning.undoFromDesktop));
+  handle('learning-restore', data.forBot(learning.restoreVersionFromDesktop));
+  handle('learning-archive', data.forBot(learning.archiveFromDesktop));
+  handle('learning-unarchive', data.forBot(learning.unarchiveFromDesktop));
+  handle('learning-suggestion', data.forBot(learning.suggestionFromDesktop));
+  handle('learning-source', data.forBot(learning.sourceFromDesktop));
+  handle('learning-edit', data.forBot(learning.editFromDesktop));
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));
@@ -1066,22 +1001,24 @@ function installDataHandlers() {
   });
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
-  // Settings, Tools and folders: moving Orion's data to another computer. Folders come
-  // from dialogs shown here, never from the renderer; null when cancelled.
-  handle('data-export', async includeKeys => {
-    if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose where to save the export',
-      buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    const { exportForDesktop } = await import('../data-transfer.js');
-    return exportForDesktop(filePaths[0], includeKeys);
+  transfers = createDesktopTransfers({
+    choose: async kind => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, kind === 'export'
+        ? { title: 'Choose where to save the export', buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] }
+        : { title: 'Choose an Orion export', properties: ['openDirectory'] });
+      return canceled ? null : filePaths[0];
+    },
+    confirm: async options => (await dialog.showMessageBox(window, options)).response === 1,
+    checkReady: () => {
+      if (closing || relaunchRequested || stopEverything || window.isDestroyed()) throw new Error('Orion is closing.');
+      if (!readEnv(process.env, 'NODE')) throw new Error('This copy cannot restart itself. Use the terminal command below.');
+      if (chats.anyWorking() || scheduler.runInFlight) throw new Error('Finish or stop ongoing work before importing.');
+    },
+    restart: () => restartFromWindow(scheduler, null, () => restartIntoUpdate(scheduler)),
   });
-  handle('data-import-preview', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an Orion export', properties: ['openDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    const { importPreviewForDesktop } = await import('../data-transfer.js');
-    return importPreviewForDesktop(filePaths[0]);
-  });
+  handle('data-export', transfers.save);
+  handle('data-import-preview', transfers.preview);
+  handle('data-import', transfers.apply);
   // Subagent overrides apply from each chat's next model round.
   // A personal subagent's access can depend on a custom tool it lists.
   handle('subagents', async () => subagents.subagentsView(undefined, await data.loadedCustomToolDefinitions()));
@@ -1270,7 +1207,7 @@ function installTrayHost(scheduler) {
     runInFlight: () => scheduler.running,
     updateReady: () => Boolean(updates?.view().ready),
     scheduledWork: scheduledWorkExists,
-    residentByChoice: () => STARTED_HIDDEN && backgroundWanted(),
+    residentByChoice: () => STARTED_HIDDEN,
     restart: () => {
       relaunchHidden = true;
       recordDiagnostic('desktop_tray', { outcome: 'idle_restart' });
@@ -1281,11 +1218,12 @@ function installTrayHost(scheduler) {
   const checking = setInterval(() => hostCheck.check(), HOST_CHECK_MS);
   checking.unref?.();
   onQuit(() => { clearInterval(checking); trayIcon.destroy(); resident.release(); });
-  if (STARTED_HIDDEN) enterTray();
+  if (STARTED_HIDDEN && !openedDuringStartup) enterTray();
 }
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  if (STARTED_HIDDEN && await signInStart.shouldSkipSignIn() && !openedDuringStartup) return exitApp(0);
   // Written once, before anything makes this install look used (setup, a
   // conversation): whether a new install shows usage figures (./preferences.js).
   await preferences.ensure().catch(error => recordDiagnostic('store_write_failed', { store: 'desktop-preferences', error }));
@@ -1367,11 +1305,9 @@ app.whenReady().then(async () => {
   if (uncleanExit) uncleanNotice = reportUncleanExit(uncleanExit, { restored: hadOpenChats });
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost, bots.computerFor(ownerOf(job))) });
-  // A run that needs the model waits for the network after sleep (#777).
-  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
+  function scheduleEvent({ type, job, result, removed }) {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
-    if (type === 'finished') sendSessions();
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
     // A bot deleted while it ran has no chat left to report to.
@@ -1380,24 +1316,30 @@ app.whenReady().then(async () => {
       chats.botRunFinished(botId, { taskName: job.ownerBotId ? job.name : undefined,
         outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
-  } });
+  }
+  // A run that needs the model waits for the network after sleep (#777).
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob,
+    networkReady: providerReachable, onEvent: scheduleEvent, onRunStateChange: () => power?.notifyBusyChanged() });
   onQuit(() => scheduler.stop());
   // Waking from sleep: a run waiting for the network counts its wait from now.
   const schedulerResumed = () => scheduler.resumed();
   powerMonitor.on('resume', schedulerResumed);
   onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
-  // With "Run when Orion is closed" on, the background scheduler takes over
-  // when this window goes (Linux; on Windows and macOS Orion stays in the
-  // tray instead); an entry left pointing elsewhere, or an older release's
-  // `scheduler --sign-in` entry, is rewritten now.
+  // On Linux the standalone scheduler takes over when the window closes.
+  // Windows and macOS keep scheduled work in this process in the tray.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
-  signInStart.repair().catch(() => {});
+  signInStart.repair().then(changed => {
+    if (!changed) return;
+    signInStatus = null;
+    sendEvent({ type: 'schedule-changed' });
+  }).catch(error => recordDiagnostic('sign_in_registration_failed', { phase: 'desktop', error }));
   if (TRAY) installTrayHost(scheduler);
-  // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
-  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
-    isBusy: () => chats.anyWorking() || scheduler.running,
+  // Cover chat work and scheduled tasks, including work hosted in the tray.
+  // An idle check for due tasks does not need a wake lock.
+  power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
+    isBusy: () => scheduler.runInFlight || chats.anyWorking(),
     onLockChange: (locked) => globalActivity(locked
-      ? 'Screen locked: Orion keeps working on non-screen steps; desktop actions wait until you unlock.'
+      ? 'Screen locked. Orion can keep working in the background.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
   // Stalls and process health of this process (../watchdog.js). A computer
@@ -1414,7 +1356,7 @@ app.whenReady().then(async () => {
   installSettingsHandlers();
   installUpdateHandlers(scheduler);
   installConnectionHandlers();
-  installDataHandlers();
+  installDataHandlers(scheduler);
   installBrowserHandlers();
   installArtifactHandlers();
   installDictationHandlers();
@@ -1428,7 +1370,7 @@ app.whenReady().then(async () => {
     closing = true;
     stopEverything = true;
     const exit = () => exitApp(0);
-    chats.quitAll({ timeoutMs: 1500 }).then(exit, exit);
+    Promise.allSettled([chats.quitAll({ timeoutMs: 1500 }), transfers.whenIdle()]).then(exit);
     return true;
   });
   // Closing the window while chats work keeps them going without a window
@@ -1454,10 +1396,24 @@ app.whenReady().then(async () => {
     browser.continueWithoutWindow();
     window.destroy();
   };
-  let choosing = false;
+  let choosing = false, closingAfterTransfer = false;
   window.on('close', event => {
-    if (closing) return;
+    // Repeated closes must not interrupt a transfer, especially a rollback.
+    if (transfers?.pending && closing) { event.preventDefault(); return; }
+    if (closing) { if (transfers.busy) event.preventDefault(); return; }
     event.preventDefault();
+    // Wait for file copies and cleanup even on Quit. A confirmed import
+    // deliberately closes the window from inside apply(), before it returns.
+    if (transfers.busy && !transfers.pending) {
+      if (closingAfterTransfer) return;
+      closingAfterTransfer = true;
+      sendEvent({ type: 'transfer-closing' });
+      transfers.whenIdle().then(() => {
+        closingAfterTransfer = false;
+        if (!closing && !window.isDestroyed()) window.close();
+      });
+      return;
+    }
     // A quit (Ctrl+C, the launcher) does not wait for an open question.
     if (stopEverything) { closeWindow('stop'); return; }
     if (choosing) return;
@@ -1487,17 +1443,29 @@ app.whenReady().then(async () => {
     updates.dispose();
     // The composer is going away, even if chats continue in this process.
     dictation.dispose();
-    if (outcome === 'background') { continueInBackground({ relaunching }); return; }
+    if (outcome === 'background') {
+      if (transfers.pending) transfers.finish(false).catch(error => dialog.showErrorBox('Import cancelled', error.message));
+      continueInBackground({ relaunching });
+      return;
+    }
     // Restart to update starts the new release only once this one has let go
     // of what the two would share: its chats, the scheduler lock, the
     // background scheduler's place and the browser profile (#914). The
     // browser's hidden window goes first, so closing this one ends Orion.
-    const finish = async () => {
+    const finish = async chatsClosed => {
       try {
-        if (relaunching) await scheduler.idle({ timeoutMs: 10_000 });
+        const idle = relaunching && await scheduler.idle({ timeoutMs: 10_000 });
         await trayClosed;
         browser.dispose();
         artifacts.dispose();
+        if (transfers.pending) {
+          flushLedger();
+          const result = await transfers.finish(idle && chatsClosed === true && !stopEverything, app.getAppMetrics().map(item => item.pid));
+          if (result) await dialog.showMessageBox(window, result);
+        }
+      } catch (error) {
+        if (error.incomplete) relaunchRequested = false;
+        if (transfers.pending || relaunching) dialog.showErrorBox('Orion could not finish restarting', error.message);
       } finally {
         startNewWindow();
         if (!window.isDestroyed()) window.destroy();

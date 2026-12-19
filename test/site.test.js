@@ -1063,8 +1063,8 @@ test("the demo answers requests it has no recording for, and refuses what it can
 // The damaged-file notices (#778) are part of the renderer the demo bundles;
 // the demo's pages get the fields they are drawn from, as the app gives
 // them, and nothing in the demo is damaged, so neither notice shows.
-test("the demo's History, Schedule and Bots pages get the app's damaged-file notice fields, with nothing to report", async () => {
-  const { unreadableSessionsText } = await import("../src/desktop/renderer/history-view.js");
+test("the demo’s conversation storage and bot views get the app's damaged-file notice fields, with nothing to report", async () => {
+  const { unreadableSessionsText } = await import("../src/unreadable-sessions.js");
   const { scheduleFileNoticeText } = await import("../src/desktop/renderer/schedule-view.js");
   const { api } = createDemoBackend(recording);
   const storage = await api.historyStorage();
@@ -1098,7 +1098,8 @@ test("the landing page describes Orion bots, scopes, commands and supported plat
   assert.match(page, /Schedules by bot/);
   assert.match(page, /All bots run under your computer account/);
   assert.doesNotMatch(page, /Ask, Auto or Plan/);
-  assert.match(page, /Asks first, Works on its own or Plans first/);
+  assert.doesNotMatch(page, /Asks first|Plans first/);
+  assert.match(page, /Orion works on its own/);
   assert.match(page, /Node\.js 24 or newer/);
   assert.match(page, /<code>orion<\/code> command/);
 });

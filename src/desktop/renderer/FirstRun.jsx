@@ -3,17 +3,17 @@ import { Icon } from './Icons.jsx';
 import { LogoMark } from './Logo.jsx';
 import { inputsFor, useSubmission } from './EditorForm.jsx';
 import { Button, FormError, CopyButton, Field } from './ui.jsx';
-import { CheckResult, ModelChoices, ClaudeCodeNote, ProviderAddress, useProviderCheck } from './ProvidersSettings.jsx';
-import { presetModel, findPreset, hasResource } from '../../provider-presets.js';
+import { CheckResult, ModelPicker, ClaudeCodeNote, ProviderAddress, useModelQuery, useProviderCheck } from './ProvidersSettings.jsx';
+import { presetModel, findPreset, hasResource, isOtherService, otherService, serviceMenuValue, OTHER_PRESET, editConnection } from '../../provider-presets.js';
 import {
-  FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed,
-  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
+  FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed, connectionAddress, modelQueryReady,
+  NO_KEY_REQUEST,
 } from './first-run-view.js';
 
 const api = window.orion;
 
 // First run in three screens (#755, board M5): what Orion is, connecting a
-// model, and how much it asks. It takes the whole window until setup is
+// model, and getting started. It takes the whole window until setup is
 // done; "Set up in Settings instead" leaves it for the full provider form
 // (Settings, Models), the path earlier releases had. Microsoft 365 and
 // browser sign-ins are not part of it: they are offered when first needed.
@@ -26,18 +26,36 @@ function Heading({ children }) {
   return <h1 id="first-run-title" ref={heading} tabIndex={-1}>{children}</h1>;
 }
 
-function WelcomeScreen({ onNext }) {
+function WelcomeScreen({ onNext, onImport }) {
   return <>
     <Heading>Welcome to Orion</Heading>
     <p className="first-run-lead">Research a question, prepare a document or handle a task on the web.</p>
     <ul className="first-run-list">
       <li><Icon name="folder" />Attach files or choose a folder to work in.</li>
       <li><Icon name="globe" />Watch Orion browse and take over at any time.</li>
-      <li><Icon name="shield" />Orion asks before making changes unless you choose otherwise.</li>
+      <li><Icon name="shield" />Orion handles routine changes and asks before sensitive actions.</li>
     </ul>
     <div className="first-run-actions">
       <Button id="first-run-start" variant="primary" onClick={onNext}>Get started</Button>
+      <Button id="first-run-import" onClick={onImport}>Import setup</Button>
     </div>
+  </>;
+}
+
+// The service, and for "Other" its API format: both formats are one choice.
+function FirstRunService({ service, hint, onChoose }) {
+  return <>
+    <Field label="AI service" hint={hint}>
+      <select id="first-run-service" value={serviceMenuValue(service)} onChange={event => onChoose(event.target.value)}>
+        {FIRST_RUN_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+    </Field>
+    {isOtherService(service) && <Field label="API format" hint="The request format the server speaks.">
+      <select id="first-run-format" value={service === OTHER_PRESET ? 'openai' : 'google'} onChange={event => onChoose(otherService(event.target.value))}>
+        <option value="openai">OpenAI-compatible (chat completions)</option>
+        <option value="google">Google-compatible (Gemini API)</option>
+      </select>
+    </Field>}
   </>;
 }
 
@@ -50,30 +68,36 @@ function WelcomeScreen({ onNext }) {
 // state (#997).
 function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onBack, onSettings }) {
   const [values, setValues] = useState(BLANK_CONNECTION);
-  const { check, checking, models, setModels, resetCheck, testConnection } = useProviderCheck();
+  const { check, checking, models, resetCheck, testConnection } = useProviderCheck();
   const service = serviceOf(values.service);
   const preset = service.kind === 'api' ? findPreset(service.id) : null;
 
   const foundry = service.id === 'palantir' || service.id === 'envision-google';
 
-  // Another service starts from nothing, so a key is never sent where it was not typed for.
+  // Another service starts from nothing, so a key is never sent where it was
+  // not typed for. Another API format for the same "Other" server keeps it.
   const chooseService = id => {
     resetCheck();
-    setValues({ ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) });
+    setValues(previous => isOtherService(id) && isOtherService(previous.service) ? { ...previous, service: id }
+      : { ...BLANK_CONNECTION, service: id, model: presetModel(findPreset(id)) });
     setError('');
   };
-  const connection = inputsFor(values, (key, value) => {
+  // The models are listed as soon as the connection is complete.
+  useModelQuery(modelQueryReady(values), JSON.stringify([values.service, connectionAddress(values), values.apiKey]),
+    () => testConnection(checkFields(values, ''), 'Listing the models…'));
+  const changeField = (key, value) => {
     resetCheck(key);
-    setValues(previous => ({ ...previous, [key]: value }));
-  });
+    setValues(previous => editConnection(previous, key, value));
+  };
+  const connection = inputsFor(values, changeField);
+  const changeModel = model => changeField('model', model);
 
   // Google and services with a fixed list test the given model directly.
   const runCheck = (model = preset?.models || preset?.dialect === 'google' ? values.model.trim() : '') =>
     testConnection(checkFields(values, model), model ? `Checking the connection with ${model}…` : 'Checking the connection…', missingForCheck(values));
   const pickModel = model => {
     setValues(previous => ({ ...previous, model }));
-    setModels(null);
-    if (service.kind === 'api') runCheck(model);
+    if (service.kind === 'api' && model) runCheck(model);
   };
 
   const { submit, error, setError, saving } = useSubmission(async () => {
@@ -95,11 +119,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
 
   return <form onSubmit={submit} aria-labelledby="first-run-title">
     <Heading>Connect a model</Heading>
-    <Field label="AI service" hint={preset?.keyHint}>
-      <select id="first-run-service" value={values.service} onChange={event => chooseService(event.target.value)}>
-        {FIRST_RUN_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-      </select>
-    </Field>
+    <FirstRunService service={values.service} hint={preset?.keyHint} onChoose={chooseService} />
     {service.kind === 'codex' && <p className="first-run-hint">Install Codex and run codex login on this computer. Orion uses that sign-in. Test lists the available models.</p>}
     {service.kind === 'claude' && <div className="first-run-hint"><ClaudeCodeNote status={claudeCode} /></div>}
     <div className="first-run-fields">
@@ -122,10 +142,11 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
         </select>
         <small>Text only. Tools use the text bridge. Test sends “Reply with OK” to this model.</small>
       </> : <>
-      <input id="first-run-model" {...connection('model')}
-        placeholder={foundry ? 'Model RID' : models ? 'Type to search the list' : 'Model ID'} autoComplete="off" spellCheck={false} />
-      {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Orion then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
+      <ModelPicker id="first-run-model" models={models} value={values.model} querying={checking}
+        placeholder={foundry ? 'Model RID' : 'Model ID'} onPick={pickModel} onChange={changeModel} />
+      <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models?.length ? 'Choose a model; Orion then checks that it can use tools.'
+        : modelQueryReady(values) ? 'Orion lists the models when the service answers. If it lists none, enter a model ID.'
+        : 'Orion lists the models once the key is entered, or enter a model ID.'}</small></>}
     </div>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
@@ -151,26 +172,17 @@ function NoKeyScreen({ onBack }) {
   </>;
 }
 
-// How much Orion asks: Asks first is chosen for you (#751).
-function AskScreen({ onFinish }) {
-  const [mode, setMode] = useState(DEFAULT_FIRST_RUN_MODE);
+function ReadyScreen({ onFinish }) {
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState('');
   const finish = async () => {
     setFinishing(true); setError('');
-    try { await onFinish(mode); } catch (problem) { setError(problem.message); setFinishing(false); }
+    try { await onFinish(); } catch (problem) { setError(problem.message); setFinishing(false); }
   };
   return <>
-    <Heading>How much should Orion ask?</Heading>
-    <p className="first-run-lead">You can change this below the message box whenever you need to.</p>
-    <fieldset className="first-run-modes">
-      <legend className="sr-only">How much Orion asks</legend>
-      {FIRST_RUN_MODES.map(entry => <label key={entry.id} className={`first-run-mode${entry.id === mode ? ' selected' : ''}`}>
-        <input type="radio" name="first-run-mode" value={entry.id} checked={entry.id === mode} onChange={() => setMode(entry.id)} />
-        <span><strong>{entry.label}</strong><small>{entry.description}</small></span>
-      </label>)}
-    </fieldset>
-    <p id="first-run-plans-note" className="first-run-hint">{PLANS_FIRST_NOTE}</p>
+    <Heading>Ready to start</Heading>
+    <p className="first-run-lead">Orion works on its own and asks before sensitive actions. You can stop a task at any time.</p>
+    <p className="first-run-hint">Right-click a bot to manage its tasks, skills and memory.</p>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
       <Button id="first-run-finish" variant="primary" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Orion'}</Button>
@@ -179,22 +191,22 @@ function AskScreen({ onFinish }) {
 }
 
 // providers: the providers view (its claudeCode says whether Claude Code is
-// installed). onProvidersChanged(view) after Connect saved one; onFinish(mode)
+// installed). onProvidersChanged(view) after Connect saved one; onFinish()
 // ends setup (a promise; its failure is shown); onUseSettings leaves for
-// Settings, Models.
+// the selected Settings tab.
 export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSettings }) {
   const [screen, setScreen] = useState('welcome');
-  const step = screen === 'welcome' ? 1 : screen === 'ask' ? 3 : 2;
+  const step = screen === 'welcome' ? 1 : screen === 'ready' ? 3 : 2;
   const [savedId, setSavedId] = useState(null);
-  const connected = view => { onProvidersChanged(view); setScreen('ask'); };
+  const connected = view => { onProvidersChanged(view); setScreen('ready'); };
   return <main className="first-run" aria-labelledby="first-run-title" data-screen={screen}>
     <div className="first-run-card">
       <div className="first-run-steps spread subtext"><LogoMark size={36} />Step {step} of 3</div>
-      {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} />}
+      {screen === 'welcome' && <WelcomeScreen onNext={() => setScreen('connect')} onImport={() => onUseSettings('system')} />}
       {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} savedId={savedId} onSaved={setSavedId} onConnected={connected} onNoKey={() => setScreen('no-key')}
-        onBack={() => setScreen('welcome')} onSettings={onUseSettings} />}
+        onBack={() => setScreen('welcome')} onSettings={() => onUseSettings('models')} />}
       {screen === 'no-key' && <NoKeyScreen onBack={() => setScreen('connect')} />}
-      {screen === 'ask' && <AskScreen onFinish={onFinish} />}
+      {screen === 'ready' && <ReadyScreen onFinish={onFinish} />}
     </div>
   </main>;
 }

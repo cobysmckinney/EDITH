@@ -45,7 +45,7 @@ test("the deployment example is a working Windows policy", () => {
   assert.ok(policy.managed && !policy.invalid);
   assert.equal(toolDisabled("run_shell_elevated", policy), true);
   assert.equal(toolDisabled("run_remote", policy), false);
-  assert.deepEqual(policy.requireApproval, ["run_remote", "script_run"]);
+  assert.deepEqual(policy.requireApproval, ["run_remote"]);
   assert.ok(policy.disableCustomTools && policy.disableScheduledRuns);
 });
 
@@ -134,7 +134,8 @@ test("Set-DetectionVersion is the same text in install.ps1 and in the elevated u
 });
 
 test("install-orion.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
-  assert.match(setupPs1, /return \[bool\]\(\(whoami \/groups\) -match 'S-1-16-\(12288\|16384\)'\)/);
+  assert.ok(setupPs1.includes("Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'"));
+  assert.ok(setupPs1.includes("return [bool]((& $whoami /groups) -match 'S-1-16-(12288|16384)')"));
   assert.match(setupPs1, /\[switch\]\$AllUsers/);
   assert.ok(installPs1.includes("if ($administrator -and -not $perUser -and $setupText -match '\\[switch\\]\\$AllUsers') { $setupArguments += '-AllUsers' }"));
   // A setup whose runtime would not start fails a run from a file (exit 1).
@@ -145,6 +146,10 @@ test("uninstalling a copy for every user removes the detection value once its fo
   const script = adminRemovalScript(["C:\\Program Files\\Wingman\\electron"], 4321, { detectionRoot: "C:\\Program Files\\Wingman\\app" });
   assert.ok(script.includes("$detectionMain = Join-Path 'C:\\Program Files\\Wingman\\app' 'src\\main.js'"), script);
   assert.ok(script.includes(`if (-not (Test-Path -LiteralPath $detectionMain)) { ${detectionRemovalLine()} }`), script);
+  assert.match(script, /\$signInName = 'Orion scheduler'/);
+  assert.ok(script.includes("HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"));
+  assert.ok(script.includes("[regex]::Escape($detectionMain)"));
+  assert.match(script, /Remove-ItemProperty -LiteralPath \$signInKey -Name \$signInName/);
   assert.doesNotMatch(adminRemovalScript(["C:\\Program Files\\Wingman\\electron"], 4321), /HKLM/, "only for a copy for every user");
 });
 
@@ -166,7 +171,7 @@ function programFilesCopy() {
 test("uninstall lists the detection value for a copy under Program Files, and asks Windows for an administrator", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [], removeSignIn: async () => false,
     platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));
@@ -180,7 +185,7 @@ test("uninstall lists the detection value for a copy under Program Files, and as
 test("run as an administrator already (SYSTEM, from a deployment tool), uninstall asks nobody", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [], removeSignIn: async () => false,
     platform: "win32", canChange: () => true, later: () => {}, remove: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));
@@ -218,7 +223,86 @@ test("install.ps1 looks for a copy for every user before installing one for this
   assert.match(installPs1, /if \(\$machineCopy\) \{\r?\n\s+Write-Host '    For every user: Orion is installed under Program Files, so Windows asks for an administrator to update it\.'/);
 });
 
+test("a one-prompt machine setup uses the release in Program Files and avoids duplicate personal shortcuts", () => {
+  const install = psFunctionBody("Invoke-InstallerElevated");
+  assert.ok(install.includes("$machineApp = Join-Path $orionFolder ''app''"));
+  assert.ok(install.includes("Join-Path (Get-ActiveCopy $machineApp) ''scripts\\install-orion.ps1''"));
+  assert.ok(install.indexOf("$process.ExitCode -eq 0") < install.indexOf("& `$sharedSetup -AllUsers -SharedLaunchersOnly"));
+  assert.ok(install.includes("$LASTEXITCODE -ne 0 -or $result[-1] -ne ''Orion shared launchers installed''"));
+  assert.ok(setupPs1.includes("return 'Orion shared launchers installed'"));
+  assert.ok(installPs1.indexOf("function Get-ActiveCopy {") < installPs1.indexOf("function Invoke-InstallerElevated("));
+  assert.ok(installPs1.includes("$script:sharedLaunchers -and $setupText -match"));
+  assert.match(setupPs1, /if \(\$SharedLaunchersOnly\) \{\s+Install-SharedLaunchers \$root \$repo \$Runtime\s+return/);
+  assert.doesNotMatch(setupPs1, /\$env:PUBLIC|\(whoami /i);
+});
+
 for (const host of everyPowerShell()) {
+test("uninstall only unregisters this installed launcher after removal (" + host.image + ")", windowsOnly, () => {
+  const script = adminRemovalScript([], 4321, { detectionRoot: "C:\\Program Files\\Wingman\\app" });
+  // Isolate the exact check from the uninstaller, replacing both registry
+  // cmdlets with test helpers before PowerShell sees the program.
+  const cleanup = script.match(/^if \(\$detectionMain -ieq [\s\S]*?^\}/m)?.[0];
+  assert.ok(cleanup);
+  const fixture = cleanup.replaceAll("Get-ItemProperty", "Read-TestStartup").replaceAll("Remove-ItemProperty", "Remove-TestStartup");
+  const result = runText(host, [
+    "$ErrorActionPreference = 'Stop'",
+    "function Test-Path { $exists }",
+    "function Read-TestStartup { @{ 'Orion scheduler' = $value } }",
+    "function Remove-TestStartup { Write-Host $case }",
+    "function Check-Registration {",
+    fixture,
+    "}",
+    "foreach ($installParent in @('C:\\Program Files\\Wingman', 'C:\\Apps\\Wingman')) {",
+    "  $detectionMain = Join-Path $installParent 'app\\src\\main.js'",
+    "  $run = Join-Path $installParent 'electron\\pinned\\electron.exe'",
+    "  $argsText = (@($run, $detectionMain) | ForEach-Object { if ($_ -match '\\s') { '\"' + $_ + '\"' } else { $_ } }) -join ' '",
+    "  $command = $argsText + ' desktop --hidden'",
+    "  $case = 'still installed'; $exists = $true; $value = $command; Check-Registration",
+    "  $case = 'removed ' + $installParent; $exists = $false; Check-Registration",
+    "  $case = 'different executable'; $value = $command.Replace('electron.exe', 'other.exe'); Check-Registration",
+    "  $case = 'different copy'; $value = $command.Replace('app\\src', 'other\\src'); Check-Registration",
+    "  $case = 'different arguments'; $value = $command + ' --custom'; Check-Registration",
+    "}",
+  ].join("\r\n"));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["removed C:\\Program Files\\Wingman", "removed C:\\Apps\\Wingman"]);
+});
+
+test(`shared launcher setup checks the runtime and registers only the installed copy (${host.image})`, windowsOnly, () => {
+  const setup = setupPs1.match(/^function Set-OrionSignIn \{[\s\S]*?^function Install-SharedLaunchers \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(setup);
+  // The actual setup functions, with no filesystem or registry writes.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    setup,
+    "$ProgramFilesFolder = 'C:\\Program Files'; $AllUsers = $true; $installed = $true",
+    "$machine = Join-Path $ProgramFilesFolder 'Wingman\\app'; $personal = 'C:\\Users\\A\\Programs\\Orion'",
+    "$runtimeDir = 'C:\\Program Files\\Wingman\\electron\\pinned'; $exe = Join-Path $runtimeDir 'electron.exe'",
+    "function Get-RuntimeFolder { $runtimeDir }",
+    "function Read-RuntimeManifest { 'pinned' }",
+    "function Assert-AdminOnlyFolders { if ($args[0].Count -ne 2) { throw 'unchecked' } }",
+    "function Get-ShortcutFolders { if (-not $args[0]) { throw 'personal folder' }; 'desktop','programs' }",
+    "function New-OrionShortcut { Write-Host ('shortcut ' + $args[0]) }",
+    "function Test-InstalledCopy { $installed }",
+    "function Test-Path { $true }",
+    "function New-Item { throw 'no writes' }",
+    "function New-ItemProperty { param($LiteralPath, $Name, $Value) Write-Host ($LiteralPath + '|' + $Name + '|' + $Value) }",
+    "try { Install-SharedLaunchers $machine $machine 'C:\\Users\\A\\electron.exe'; exit 8 } catch { Write-Host 'refused wrong runtime' }",
+    "try { Install-SharedLaunchers $personal $machine $exe; exit 9 } catch { Write-Host 'refused wrong root' }",
+    "Install-SharedLaunchers $machine $machine $exe",
+    "Set-OrionSignIn $machine $exe $machine $false",
+    "Set-OrionSignIn $personal $exe $personal $false",
+    "$installed = $false; Set-OrionSignIn $machine $exe $machine $true",
+  ].join("\r\n");
+  const result = runText(host, script);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+    'refused wrong runtime', 'refused wrong root', 'shortcut desktop', 'shortcut programs',
+    'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|Orion scheduler|"C:\\Program Files\\Wingman\\electron\\pinned\\electron.exe" "C:\\Program Files\\Wingman\\app\\src\\main.js" desktop --hidden',
+    'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|Orion scheduler|"C:\\Program Files\\Wingman\\electron\\pinned\\electron.exe" C:\\Users\\A\\Programs\\Orion\\src\\main.js desktop --hidden',
+  ]);
+});
+
 // Select-InstallMode's text, run in this PowerShell with each account.
 test(`install.ps1 picks for every user when the account can be an administrator, else for this user (${host.image})`, windowsOnly, () => {
   const body = psFunctionBody("Select-InstallMode");

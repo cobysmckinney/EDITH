@@ -141,25 +141,22 @@ const conversations = {
 };
 
 async function managerWithSessions() {
-  let sessionsChanged = 0;
   const manager = chats.createChatManager({
-    createAgent, send: () => {}, conversations, onSessionsChanged: () => { sessionsChanged++; },
+    createAgent, send: () => {}, conversations,
     agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] },
   });
   const first = manager.start();
   await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
-  return { manager, first, changes: () => sessionsChanged };
+  return { manager, first };
 }
 
 test("Save, Resume and Delete keep their rules in the chat manager", async () => {
-  const { manager, first, changes } = await managerWithSessions();
+  const { manager, first } = await managerWithSessions();
   await manager.submit(first, "remember the blue folder").done;
-  const before = changes();
   const listed = new Set(conversations.all().map((item) => item.id));
   await manager.command(first, "/save", { housekeeping: true });
   const savedId = conversations.all().find((item) => !listed.has(item.id))?.id;
   assert.ok(savedId, "the new save is listed");
-  assert.ok(changes() > before, "History hears of it");
 
   // Resuming a session another chat shows activates that chat instead.
   const { id: second } = manager.create();

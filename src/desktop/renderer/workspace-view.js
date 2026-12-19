@@ -2,16 +2,14 @@
 // can be tested without React: the place a request opens, and which chat a
 // new conversation or a command may use. The right panel's rules are in
 // panel-view.js; useWorkspaceLayout (workspace-layout.js) holds the state.
-import { isPlace, placeOffered } from './nav-view.js';
+import { isPlace } from './nav-view.js';
 
-// The place to show after a request for one (null: none). A place this
-// platform does not offer (Scripts and Changes without the Windows admin
-// pack) is not opened; featurePacks: the overview's, null until it arrives.
-export function placeToShow(target, featurePacks) {
-  return isPlace(target) && placeOffered(target, featurePacks) ? target : null;
+// Return null when a navigation target isn't available.
+export function placeToShow(target) {
+  return isPlace(target) ? target : null;
 }
 
-// Opening History can reuse a blank Orion session. A draft, including
+// Resuming a conversation can reuse a blank Orion session. A draft, including
 // a staged file, stays attached to its original session.
 export function reusableChat({ chats, list, selectedChatId }, draft) {
   const current = chats[selectedChatId];

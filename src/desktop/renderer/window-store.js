@@ -2,7 +2,7 @@
 // process, the data the window loads for it, and how a problem is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
-import { botRoster } from './bots-view.js';
+import { botRoster, welcomeSchedule } from './bots-view.js';
 import { scheduleLoadError } from './schedule-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
@@ -31,7 +31,7 @@ export function storeReducer(store, action) {
 // Subscribes to every chat's events. Streamed text is batched to at most one
 // store update per frame; any other event flushes the batch first, so events
 // still apply in order.
-export function useChatEvents(dispatch) {
+export function useChatEvents(dispatch, setToast) {
   useEffect(() => {
     let queue = [], frame = 0;
     const flush = () => {
@@ -41,6 +41,7 @@ export function useChatEvents(dispatch) {
       dispatch({ type: 'events', events, now: Date.now() });
     };
     const unsubscribe = api.chats.onEvent(event => {
+      if (event?.type === 'transfer-closing') { setToast('Orion will close when the setup transfer finishes.'); return; }
       queue.push(event);
       if (event?.type === 'append') { if (!frame) frame = requestAnimationFrame(flush); return; }
       flush();
@@ -121,7 +122,7 @@ const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 
 // The welcome brief, which lists the runs since the user last left this window.
-export function useOverview(refresh) {
+export function useOverview(refresh, { entries, profiles }) {
   const [overviewSince, setOverviewSince] = useState(readWelcomeSince);
   useEffect(() => {
     const leave = () => writeWelcomeSince(new Date().toISOString());
@@ -131,7 +132,10 @@ export function useOverview(refresh) {
     window.addEventListener('focus', back);
     return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
   }, []);
-  return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
+  const { data, reload } = useLoader(api.overview, refresh, overviewSince);
+  const overview = useMemo(() => data && { ...data, ...welcomeSchedule({ entries, profiles }, overviewSince) },
+    [data, entries, profiles, overviewSince]);
+  return { overview, reloadOverview: reload };
 }
 
 // A locked schedule returns empty lists with an error. A failed read must
@@ -159,7 +163,8 @@ export function useBots(refresh) {
   const { data, reload } = directory;
   const { data: schedule, reload: reloadSchedule } = timetable;
   const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;
-  const roster = useMemo(() => ({ ...directory, ...botRoster(data, tasks) }), [directory, tasks]);
+  const members = useMemo(() => botRoster(data, tasks), [data, tasks]);
+  const roster = useMemo(() => ({ ...directory, ...members }), [directory, members]);
   const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), [reload, reloadSchedule]);
   return { bots: roster.bots, mainBot: roster.mainBot, reloadBots, directory: roster, timetable };
 }

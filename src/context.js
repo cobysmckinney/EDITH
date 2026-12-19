@@ -472,7 +472,7 @@ function fitHistory(history, size, charsBefore, extra, budget, keepRecent, readO
   const fits = (items, share = 1) => size(items) <= budget * share && extra(items);
   if (charsBefore <= budget && extra(history)) return null;
   if (size([]) > budget) {
-    throw new Error("Static prompt/tool definitions exceed MAX_CONTEXT_CHARS. Reduce guidance, skills or tools, or increase the budget.");
+    throw new Error("Static prompt/tool definitions exceed MAX_CONTEXT_CHARS. Reduce skills or tools, or increase the budget.");
   }
   let activeStart = history.length - 1;
   while (activeStart > 0 && !isRealUserMessage(history[activeStart])) activeStart--;

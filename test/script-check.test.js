@@ -537,16 +537,15 @@ test("the worker describes a module's command without importing (running) the mo
     assert.equal(parsed.ok, true);
     const byName = Object.fromEntries(parsed.commands.map((command) => [command.name, command]));
     assert.equal(byName["Invoke-OrionProbe"].kind, "function");
-    assert.equal(byName["Invoke-OrionProbe"].whatif, true, "-WhatIf is read by parsing the module, not importing it");
+
     // An alias a module exports names no target until the module is imported:
     // Windows PowerShell 5.1 finds it in the .psm1 and describes it as a
     // command; PowerShell 7 does not see it at all (unknown, so refused as
-    // read-only). Either way it conservatively has no -WhatIf.
+    // read-only).
     assert.equal(byName.iwp.kind, parsed.parser === "7" ? "unknown" : "cmdlet");
-    assert.equal(byName.iwp.whatif, false);
-    assert.equal(byName["Get-OrionProbe"].whatif, false);
     assert.equal(byName["Get-ChildItem"].kind, "cmdlet");
-    assert.equal(byName["Set-Content"].whatif, true, "built-in modules still answer -WhatIf");
+    assert.equal(byName["Set-Content"].kind, "cmdlet");
+    assert.equal(byName["Get-OrionProbe"].kind, "function");
     assert.equal(byName.whoami.kind, "application");
     assert.equal(existsSync(marker), false, "the module's code never ran");
   } finally {

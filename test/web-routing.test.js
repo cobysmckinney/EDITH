@@ -64,16 +64,16 @@ test("the browser feature declares the route for its own tool and group", () => 
 });
 
 test("the always-sent instructions name the browser tool only where the run has it (#828)", () => {
-  const terminal = buildRuntimeContext("native", "", true, [], TOOL_DEFINITIONS);
+  const terminal = buildRuntimeContext("native", [], TOOL_DEFINITIONS);
   assert.match(terminal, /- Web: use web_search and web_fetch for public information\.\n/);
   assert.doesNotMatch(terminal, /computer tool|Cua|- Desktop:/);
 
-  const desktop = withOwnBrowser(() => buildRuntimeContext("native", "", true, [], withBrowserTool));
+  const desktop = withOwnBrowser(() => buildRuntimeContext("native", [], withBrowserTool));
   assert.match(desktop, /much faster than the browser tool \(Orion's own browser\), which is for logged-in sites and interaction/);
   assert.doesNotMatch(desktop, /computer tool|Cua|- Desktop:/);
 
   // The process has a browser, but this run's tools do not include it.
-  const withoutTool = withOwnBrowser(() => buildRuntimeContext("native", "", true, [], TOOL_DEFINITIONS));
+  const withoutTool = withOwnBrowser(() => buildRuntimeContext("native", [], TOOL_DEFINITIONS));
   assert.match(withoutTool, /for public information\.\n/);
 });
 

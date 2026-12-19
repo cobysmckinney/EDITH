@@ -2,8 +2,43 @@
 // A different userData alone still lets startup refresh this checkout's
 // shortcuts and terminal commands, or prune the user's temporary files.
 // Set these paths before importing the desktop. Children get the same home.
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { removeTree, removeTreeSync } from "../src/core/remove-tree.js";
+import { isEntryPoint } from "../src/entry-point.js";
+
+const PARENT = "--orion-fixture-parent=";
+
+// Chromium keeps parts of its profile open until Electron exits. The
+// attached launcher waits for that exit, then removes only its own folder.
+// Keep screenshots and the design review in the caller's usual temp folder.
+export async function runDesktopFixture([entrypoint, ...args], launch) {
+  if (!entrypoint || args.includes("--detach")) throw new Error("A desktop check needs an attached entrypoint.");
+  const parent = mkdtempSync(join(tmpdir(), "orion-ui-"));
+  try {
+    await launch(resolve(entrypoint), { args: [...args, PARENT + parent] });
+  } finally {
+    await removeTree(parent, { maxRetries: 8, retryDelay: 100 });
+  }
+}
+
+// Even when run directly, create a fresh child folder. Never take a
+// directory to clean from an argument.
+export function desktopFixtureFolder(prefix, args = process.argv) {
+  const parent = args.findLast(arg => arg.startsWith(PARENT))?.slice(PARENT.length);
+  const fixture = mkdtempSync(join(parent || tmpdir(), prefix));
+  const release = () => {
+    if (parent) return;
+    try { removeTreeSync(fixture); } catch { /* a direct launch may still hold a profile lock */ }
+  };
+  return { fixture, release };
+}
+
+if (isEntryPoint(import.meta.url)) {
+  const { launchDesktop } = await import("../src/desktop/launch.js");
+  await runDesktopFixture(process.argv.slice(2), launchDesktop);
+}
 
 export function useDesktopFixture(app, root, { home = root, env = process.env } = {}) {
   const folder = (...parts) => {

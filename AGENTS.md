@@ -74,7 +74,7 @@ DATA_DIR_LABEL in text and protect all names in safety checks
   for the user's star in the panel and the browser tool: addresses without
   credentials, titles and notes, never page content, kept apart from the
   profile. Show a bookmark's host beside its title.
-  A site that asks for a client certificate (a smart card such as a CAC, or
+  A site that asks for a client certificate (a smart card, or
   one in the operating system's store; src/browser/client-certificates.js)
   waits for the user to choose it in the Browser panel. Never choose one for
   them or let the browser tool answer, never send one without asking, and
@@ -255,9 +255,8 @@ DATA_DIR_LABEL in text and protect all names in safety checks
   overwritten: it is set aside as <file>.unreadable-<time> (a conversation
   moves to sessions/unreadable), config-class stores are restored from
   <file>.bak, and it is reported as `store_unreadable` with the store's name
-  only. The user sees a quiet notice where it matters: History counts the
-  conversations that could not be read, and the Bots page (where Upcoming
-  lists the schedule) says when schedule.json was set aside.
+  only. Settings, Data and transfer counts unreadable conversations.
+  Each bot’s settings report when schedule.json was set aside.
   Channel switches: a beta user who switches back to stable runs older code
   on newer data. Writers keep top-level fields they do not know, format
   changes are additive, and a breaking change uses a new file name.
@@ -285,11 +284,13 @@ DATA_DIR_LABEL in text and protect all names in safety checks
   against the request's time budget (src/agent/request.js).
 - Everything a bot does shows in the chat with that bot. The report of each
   unattended run is placed in that chat's conversation (agent.postMessage,
-  src/agent/host-posts.js; src/bots.js records which runs it was given), and
-  History leaves out a bot's conversation and its runs' sessions while the bot
-  exists. Runs still send their notification.
-- Built-in tools live in src/; user extensions live in ~/.orion/skills and
-  ~/.orion/tools
+  src/agent/host-posts.js). src/bots.js records which reports it received.
+  Scheduled tasks still send notifications. Recall is scoped to the owning
+  bot for both conversations and unattended work.
+- Built-in tools live in src/ and user tools in ~/.orion/tools. Use
+  src/bot-knowledge.js to resolve each bot’s skills, memory and learning
+  records. Orion retains the original folders. Specialists have their own
+  libraries under ~/.orion/bots/<id>.
 - `/learn <source>` (src/learning/from-source.js) has Orion read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what
@@ -297,7 +298,7 @@ DATA_DIR_LABEL in text and protect all names in safety checks
   cannot drop them. `save_skill` takes model-chosen names only while that task
   is the active one, runs every skill through the learning safety checks, and
   writes through the versioned skill store (history, undo). Its saves follow
-  the approval mode; outside `/learn`, `save_skill` always asks. The learning
+  the applicable approval rules. Outside `/learn`, `save_skill` always asks. The learning
   loop and the curator never rewrite, merge or archive a skill that has a
   `source`.
 - Self-contained capabilities (shell session, health, remote hosts, the CSV
@@ -313,18 +314,18 @@ DATA_DIR_LABEL in text and protect all names in safety checks
   (~/.orion/graph); they never reach tool results, the renderer or
   diagnostics, and the access token goes only to the signed-in cloud's Graph
   host. src/graph/policy.js decides what a request does: reads run, routine
-  writes to the user's own data follow the approval mode, and anything that
+  writes to the user's own data follow approval rules, and anything that
   reaches other people or cannot be undone always asks and is refused
   unattended. A new kind of write is "always asks" until added to that list.
   src/graph/connection.js is the one connection of a process: the tools,
-  Settings, Connections (src/desktop/connections.js) and the 4-hourly refresh
+  Settings, Accounts (src/desktop/connections.js) and the 4-hourly refresh
   (the feature's `background` hook, started by the desktop, terminal and
   scheduler processes) all go through it. The renderer starts and ends
   sign-ins and reads a plain view; it never chooses the client id or
   permissions and never sees a token.
   Never read ~/.wingman/connections.json or its counterpart in any other data
   folder (the retired connector’s tokens).
-- Windows IT-admin features (changes, health, Windows events, scripts,
+- Windows IT-admin features (health, Windows events,
   elevation, remote hosts) form the Windows admin pack: feature modules with
   `platforms: ["win32"]`, imported only by src/features/windows-admin.js and
   only on Windows. Core code must not import their modules (src/script-check.js

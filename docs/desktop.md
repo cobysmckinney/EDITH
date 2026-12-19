@@ -2,7 +2,7 @@
 
 Open the Orion shortcut, or run `npm start desktop` from a checkout. The desktop shares configuration, workspace, tools, skills and saved work with the [terminal](terminal.md).
 
-On first launch, choose a [model service](providers.md) and paste its key, or use Codex or Claude Code signed in on this computer. Choose **Asks first** (the default) or **Works on its own**. You can change the default in Settings, Asking and safety, or choose **Plans first** below the message box.
+On first launch, choose a [model service](providers.md). Enter the address and key if your service needs them. Choose from the available models or type a model ID when the service can’t list them. You can also use a local Codex or Claude Code sign-in.
 
 **I don't have a key** offers a request you can send to whoever runs the service. **Set up in Settings instead** opens AI model in Settings. The banner there offers **Set up step by step** to return.
 
@@ -12,22 +12,22 @@ Start by messaging **Orion**. You can use this one bot for everything. If you wa
 
 - Select a bot to go straight to its messages. You can keep typing where you left off. **Find a bot** (Ctrl+Shift+K) matches names, @handles and instructions, even with the sidebar hidden. Enter opens the first match. Use ↑ and ↓ to choose a different bot.
 - Ctrl+1 through Ctrl+9 switch to bots in sidebar order, starting with Orion. Ctrl+Tab and Ctrl+Shift+Tab move forward and back. **Compact bot list** leaves just the avatars.
-- A bot's row shows what it's doing or when it runs next. Select **⋯** on the row to manage it. **Manage bots** lists the main bot, specialists and scheduled tasks. Start a search with a bot’s @handle to see its own tasks. You can add more words to narrow the list. Matching names have a suffix, so you can tell the bots apart.
-- **History** keeps your earlier work. **Tools** opens search (Ctrl+K), **Upcoming**, [Skills](skills-and-subagents.md), [Memory](web-and-memory.md) and, on Windows, **Scripts** and **Changes**.
+- Right-click a bot or point to it and select **⋯**. Open **Bot settings**, **Scheduled tasks**, [Skills](skills-and-subagents.md), [Memory](web-and-memory.md) or **Computer** for that bot. Specialists also have **Notebook** and **Duplicate bot**.
+- Choose **Usage** in the sidebar to review tokens and cost across conversations, helpers and scheduled tasks. To find earlier work, ask the bot you worked with to recall it.
 - **Help** and **Settings** sit above the update notice. Use the back arrow, Escape or Ctrl+W to return.
 
 Use **Find a setting** in **Settings**. Try “notifications”, “schedule”, “backup” or a key such as `MAX_WORKING_CHATS`. Press Enter for the first match, use the arrow keys to pick another or press Escape to clear your search. Search jumps directly to common controls and includes Advanced settings. The search uses a built-in list of names and terms. Saved values stay out of the search.
 
 - **General** changes the theme, avatar motion, text size, notifications, dictation and what happens when you close the window.
-- **Bots and tasks** starts with the selected bot. **Profile**, **Tasks** and **Computer** open that bot’s settings. Go back to return here. **All bots** controls scheduled runs and how many requests can run at once. You can still send messages when schedules are paused. Further down, choose how work moves to History, whether to show cost and usage, how to save progress and whether to include folder instructions.
-- **Asking and safety** sets the default approval mode and links to saved rules.
+- **Data and transfer** shows storage totals and includes **Move to another computer**. Use **Export…** to save your setup, then **Import…** on the destination computer to review what will change.
+- **Rules** controls which actions require your approval and which to block.
 - **AI model** manages providers, the default model, Claude Code and context windows Orion cannot detect.
-- **Accounts** connects Microsoft 365.
+- **Accounts** manages Microsoft 365 and the [GitHub CLI accounts](guide/getting-started.md#connect-github) shared with your terminal.
 - **Updates** shows the running release, notes, channel and automatic updates.
 
-Under **Advanced** you'll find **Model details** (long conversations, context windows, token counts and prices), **Subagents**, **Web search**, **Rules**, **Tools and folders** (storage, moving to another computer and custom tools), **Usage** (tokens used by each session, helper and scheduled run) and **Learning details**.
+Expand **Advanced** for **Behavior**, **Model details**, **Web search** and **Extensions**. **Behavior** lets you pause all scheduled tasks, change the default limit of eight concurrent tasks, set how Orion learns and show usage under replies. Pausing schedules leaves your bots available for messages.
 
-The arrow keys, Home and End move along the tabs. A link to a tab from before 27.1 still opens the right place (Models is AI model, Connections is Accounts, Permissions is Rules, System is Tools and folders). When the settings file (`~/.orion/config`) has a value Orion cannot use, a key it does not know, or could not be read, Settings lists the problems above every tab and the Settings button in the sidebar has a dot. Saved API keys are never sent back to the window.
+Use the arrow keys, Home or End to move between tabs. If Orion detects a problem in `~/.orion/config`, a dot appears on **Settings** and a warning explains what needs attention. The window never receives saved API keys.
 
 **The update line**, at the foot of the sidebar under Settings, is where an update waits for you; nothing appears above the conversation. It says one of: **Orion 27.2 is ready** with **Restart** ("Restart after tasks finish."), **Orion 27.2 is available** ("An administrator needs to install it.") with **Install…**, or **Updating to Orion 27.2…** with its step and percent. It never takes the keyboard. Its **×** ("Remind me in 3 days") hides it for three days; a release ready for two days turns the line amber, and after seven days it has no ×. With a window open Orion never restarts without your click; with no window open and nothing working, Orion in the notification area restarts into the update by itself.
 
@@ -37,7 +37,7 @@ Restart (here or in Settings, Updates) brings back the selected bot, the text in
 
 An empty message area shows the bot's face, a message box and a few ways to start. Orion shows today's date, upcoming work, recent results, memories and skills. A specialist shows its instructions. Pick a suggestion to fill the message box, then edit it before sending. The optional tour covers messaging, watching work, answering questions and switching bots. In Settings, open Updates and choose **Take the tour** to replay it or **Feature guide** to explore individual topics.
 
-The header shows the bot's name and status. **Stop** interrupts work. Under **⋯** you can copy messages, check activity and diagnostics or see usage. A specialist also has a **Notebook** and **Run history**. Its messages and reports stay with the bot, even after you end a session.
+The header shows the bot’s name and status. **Stop** interrupts work. The **⋯** menu lets you copy messages, check activity and diagnostics, see usage or open this bot’s skills and memory. A specialist’s messages, notebook and reports stay with it when you end a session.
 
 Open **Browser** or **Files** beside the bot’s messages. Use the switch at the top of the panel to change views. **Expand** fills the window, and the back arrow returns to the bot. If a request needs an answer, the panel offers a way back to it.
 
@@ -45,15 +45,11 @@ Closing the panel with × or Ctrl+W keeps the pages open. Switching bots shows t
 
 ### Returning to earlier work
 
-Use **Done** when Orion has finished a request. Your work stays in **History** and Orion is ready for something else. Choose Undo on the notice or reopen the entry and send another message to continue. **Pin** keeps the work in History. **Rename in History** changes its title without changing the bot's name. **Delete** removes the saved conversation after confirmation. Files saved in your folders stay.
+Open the bot that handled the request and ask about the topic. For example, “Find the travel options we compared last week. Which one was refundable?” The bot can search its own saved conversations and scheduled work.
 
-**History** puts work that needs you first, including approvals, questions, browser requests and errors. Work in progress, new results and drafts appear above pinned and dated entries. This includes work left open by older versions. Select an entry to return to it in Orion. You can search by title or by words in the messages. Matches inside a message show a short excerpt.
+A bot waiting for an answer shows it in the sidebar. If a bot has other work open, use **⋯** on its row to switch to it. Open **Scheduled tasks** on that bot to check task reports.
 
-Each saved entry shows its folder, model and message count when available. A clock marks scheduled runs. Resuming the same work keeps one entry and deleting it removes all its recovery records. Only the bot on screen loads its messages at launch. The others load when you open or use them.
-
-In Settings, Bots and tasks, **Messages and History**, change **Move idle work to History** (seven days by default) or turn it off. **Let Orion mark work Done** lets Orion mark a request complete after you read the reply in the focused window and leave it. Sending a message before you leave cancels that. The notice offers Undo, and History records **Done by Orion**.
-
-Neither setting moves a specialist's messages, pinned work, work on screen, a running request, an unread result or anything waiting for you.
+Orion saves progress automatically. For conversations with Orion, use **Pin** in the chat’s **⋯** menu to protect messages from cleanup. **Rename conversation** changes the title, and **Delete** removes the saved conversation after confirmation. Files you saved in your folders stay there. See [Automatic recovery](context-and-recovery.md#automatic-recovery).
 
 Help (at the foot of the sidebar, or `/help` and `/docs`) opens on a home page: a search box, six "How do I…" cards (ask for research, use a website, check my inbox each morning, teach it a procedure, undo something, what it can and cannot see), the other short guides, then Reference (commands, keyboard shortcuts and this manual by topic) and, folded at the end, the pages for administrators and developers. Type to narrow the topics and headings; **Help home** brings the home page back. The guides are the files in [docs/guide](guide/README.md).
 
@@ -69,11 +65,11 @@ Attach files with the paperclip's Attach files…, by dropping them on the compo
 
 The microphone under the message box dictates on this computer once you have downloaded the dictation model; audio and transcripts never leave the machine.
 
-The mode chip under the message box sets the [approval mode](approvals.md), also while a task runs: **Asks first** (Ask), **Works on its own** (Auto) or **Plans first** (Plan); its menu says what each does.
+Orion works on its own. For steps that need your approval, a card appears above the message box. You can review [how approvals work](approvals.md) or open **Settings → Rules** to set limits.
 
 ## Working in a folder
 
-"Work in a folder…" in the paperclip's menu chooses a folder for the bot, and the folder shows as a chip under the message box. Orion then works there: relative paths, `run_shell`, the model's workspace and AGENTS.md guidance all use the folder. The chip's × goes back to the default workspace, the directory Orion was started from, which is also where bots without a folder work.
+Choose **Work in a folder…** from the paperclip menu. The folder appears under the message box. Relative paths and shell commands then start there. Use **×** to return to the bot’s usual working folder.
 
 The folder stays with the saved conversation across restarts and `/new`. You can only change it while the bot is idle. Changing it ends the current shell session, so the next command starts in the new folder. Open (the folder's name, or Open Orion's workspace without a chosen folder) in the paperclip's menu shows that folder in the file manager.
 
@@ -83,7 +79,7 @@ Each reply shows the work as it happens: one row per tool call with its status, 
 
 Text typed while a task runs is sent as a follow-up (`/update`, without attachments): it shows as queued until Orion reads it before its next action, several unread follow-ups are combined, and one the task never read (it was stopped first) goes back to the message box. `/btw <question>` asks a side question: the answer slides up from the message box (Esc or × closes it, which also stops a question still being answered) and is not added to the conversation.
 
-When Orion needs one fact from you mid-task it asks with a question card, and the bot's status reads "Needs your answer". While a question or an approval waits, the status line says "Waiting for your answer" and the message box has no Send: answer the card above. Your answer goes back into the same task; skipping it lets Orion go on with a stated assumption. Approval cards offer "Always allow", which saves a rule in `~/.orion/approvals.json` (see [Approvals and modes](approvals.md)).
+If Orion needs information, it asks in the chat and marks the bot as waiting for you. Answer the card above the message box. Skipping a question lets the bot continue with a stated assumption. If you choose **Always allow…** on an approval, review the permission before saving it as a [rule](approvals.md#approval-rules).
 
 Stop cancels a task. Cancelling does not undo an action already sent, or prove it did not happen: check uncertain effects.
 
@@ -93,7 +89,7 @@ A reply whose tools created, changed, moved, copied or downloaded files lists th
 
 Activity and diagnostics, in the bot's ⋯ menu, opens a drawer: what Orion did (the live log) first, then how full the context window is, token usage for the conversation, today and recent days, and debug packs. "Show reasoning in replies" there (or `/thinking`) opens reasoning by default. Debug packs save themselves when something fails; Save snapshot adds one now and Open shows `~/.orion/debug` (see [Troubleshooting](troubleshooting.md)).
 
-Turn on **Show usage and cost** under **Settings → Bots and tasks → Messages and History** to see token counts under replies and in the bot’s ⋯ menu. This setting is off on new installations. Settings and the Activity drawer always offer usage details.
+Choose **Usage** in the sidebar for totals across your work. To see token counts under replies and in a bot’s **⋯** menu, turn on **Show usage and cost** in **Settings → Advanced → Behavior → Replies**. This setting starts off.
 
 Add token prices in **Settings → Advanced → Model details** for estimates. A dash means some requests in the total had no prices. A complete estimate of zero shows $0.00. The `/usage` command shows tokens for the last request, the conversation, today and the last 7 and 30 days, including the cached share. Daily totals are kept in `~/.orion/usage.json`.
 
@@ -103,7 +99,7 @@ Open **Browser** in the selected bot’s header to browse beside your messages. 
 
 - **Find a page.** Enter a URL or a web search. Suggestions include the bot’s open tabs, shared bookmarks and pages visited in this profile. Choose **Ask** to put your words in the message box for review.
 - **Work on a page.** Choose **Ask about this page** below an idle page, finish your request and send it. The draft references the tab without copying its URL or text. Keep the tab open until the bot finishes.
-- **Take over.** Click or type in the page yourself. Use **Take over** to pause the bot on that tab, then **Hand back** with an optional note. When the bot asks you to sign in, select **Done, continue** or **I can’t do this**. A banner links to a request in another tab. Only you can choose a client certificate. For a smart card such as a CAC, the operating system asks for the PIN.
+- **Take over.** Click or type in the page yourself. Use **Take over** to pause the bot on that tab, then **Hand back** with an optional note. When the bot asks you to sign in, select **Done, continue** or **I can’t do this**. A banner links to a request in another tab. Only you can choose a client certificate. For a smart card, the operating system asks for the PIN.
 - **Manage sign-ins.** Click the bot’s name at the top of Browser. New specialists start with separate profiles. **Computer settings** lets a specialist use the shared profile instead. **Clear browsing data** signs out of sites and clears history for every bot using the selected profile.
 - **Save a page.** Press the star to bookmark the current page or edit its name, note and folder. A new tab shows the four most recently saved pages. Search all bookmarks in the address bar or choose **Bookmarks** to filter by folder or by **Saved by a bot**. **Library** also holds tabs, history and downloads. The **Bot** label marks bookmarks saved by a bot. Check the site beneath each title. Bookmarks survive clearing a profile. A bot with its own folder keeps downloads in its Downloads subfolder. Other downloads go to your usual Downloads folder.
 
@@ -178,7 +174,6 @@ Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in th
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+Shift+B | Open or close the bot’s browser |
 | Ctrl+Shift+K | Find a bot |
-| Ctrl+K | Search history |
 | Ctrl+, | Settings |
 | Ctrl+/ | The list of shortcuts (Help) |
 | Ctrl+= / Ctrl+- | Larger or smaller text (kept across launches; also Settings, General, Appearance) |

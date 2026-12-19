@@ -38,6 +38,12 @@ export const CHANNELS = Object.freeze(["stable", "beta"]);
 const COMMIT = /^[0-9a-f]{7,40}$/;
 export const COMPLETE_MARKER = ".complete";
 
+// A signed release ships with release.json. Never register a checkout for
+// sign-in or treat it as an installed copy on removal.
+export function isInstalledCopy(root) {
+  return existsSync(join(root, "release.json")) && !existsSync(join(root, ".git"));
+}
+
 export const versionsDir = (root) => join(root, "versions");
 export const versionPath = (root, commit) => join(versionsDir(root), commit);
 export const activePath = (root) => join(versionsDir(root), "active.json");

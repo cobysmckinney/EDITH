@@ -1,3 +1,4 @@
+import { askBefore } from "./helpers/approval-rules.js";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -172,8 +173,8 @@ test("/continue of the /learn task keeps saving; /new ends it", async () => {
   await agent.quit();
 });
 
-test("in ask mode every /learn save is shown first, and a denial saves nothing", async () => {
-  config("CONFIRM_TOOLS=1\n");
+test("an ask rule shows every /learn save first, and a denial saves nothing", async () => {
+  await askBefore("save_skill");
   const ui = mockUi();
   const answers = [true, false];
   ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name, tool.approval_text ?? ""]); return answers.shift(); };

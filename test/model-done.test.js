@@ -17,7 +17,6 @@ const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
 const { createModelDone, windowInFront } = await import("../src/desktop/chats/model-done.js");
 const { preferencesView, checkPreferenceChanges } = await import("../src/desktop/preferences.js");
-const { rowPlace } = await import("../src/desktop/renderer/history-view.js");
 const { createStore, receiveEvents, undoShowsChat } = await import("../src/desktop/renderer/chat-store.js");
 mkdirSync(CONFIG_DIR);
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
@@ -247,10 +246,7 @@ test("Settings: the switch is on by default and saved as a boolean", () => {
   assert.throws(() => checkPreferenceChanges({ modelDone: "off" }), /Invalid Done setting/);
 });
 
-test("the window: History says Done by Orion and the notice event reaches the store", () => {
-  assert.equal(rowPlace({ done: true, byOrion: true }), "Done by Orion");
-  assert.equal(rowPlace({ done: true, auto: true, byOrion: true }), "Done automatically after idle days");
-  assert.equal(rowPlace({ done: true }), "");
+test("the Done by Orion notice reaches the window store", () => {
   const store = receiveEvents(createStore(), [{ type: "done-by-orion", id: "chat-aaaaaaaaaaaa", title: "Report" }]);
   assert.deepEqual(store.doneByOrion, { chatId: "chat-aaaaaaaaaaaa", title: "Report", serial: 1 });
   assert.equal(receiveEvents(store, [{ type: "done-by-orion", id: "chat-aaaaaaaaaaaa", title: "Report" }]).doneByOrion.serial, 2);

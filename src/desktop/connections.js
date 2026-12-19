@@ -3,7 +3,7 @@
 // bounded view of it. It never sees a token, and nothing it sends reaches the
 // sign-in without being checked here.
 import { sharedGraphConnection, configuredCloud } from '../graph/connection.js';
-import { CLOUD_NAMES, cloudNamed, normalizeTenant } from '../graph/clouds.js';
+import { PUBLIC_CLOUD_NAMES, publicCloudName, cloudNamed, normalizeTenant } from '../graph/clouds.js';
 import { SIGN_IN_METHODS } from '../graph/session.js';
 import { describePermissions } from '../graph/permissions.js';
 import { isAdminConsentError } from '../graph/oauth.js';
@@ -32,7 +32,7 @@ function failureText(problem, { grantedOnly = false } = {}) {
 function accountView(account) {
   if (!account) return null;
   const permissions = (Array.isArray(account.permissions) ? account.permissions : []).slice(0, 100).map(name => text(name, 80));
-  return { username: text(account.username, 256), name: text(account.name, 256), cloud: text(account.cloud, 20), tenant: text(account.tenant, 256),
+  return { username: text(account.username, 256), name: text(account.name, 256), cloud: text(publicCloudName(account.cloud), 20), tenant: text(account.tenant, 256),
     permissions, abilities: describePermissions(permissions).map(phrase => text(phrase, 120)), signedInAt: text(account.signed_in_at, 40) };
 }
 
@@ -73,7 +73,7 @@ export function createConnectionsController({ connection = sharedGraphConnection
       phase: phase(signingIn), method: waiting()?.method ?? null, code: waiting()?.code ?? null, error: text(error, 600),
       refreshedAt: isoTime(renewedAt), refreshHours: Math.round(connection.intervalMs / 360_000) / 10,
       refreshError: check?.state === 'unreachable' ? text(check.message, 300) : '',
-      clouds: [...CLOUD_NAMES], cloud: lastCloud || configuredCloud(),
+      clouds: [...PUBLIC_CLOUD_NAMES], cloud: publicCloudName(lastCloud || configuredCloud()),
     };
   }
 

@@ -79,15 +79,13 @@ export function installRootFrame(ctx) {
       onToolOutcome(tool, result) {
         if (tool.name === DELEGATE_TOOL_NAME && result?.status !== "complete") current.helpersPartial = true;
       },
-      checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(turn.tunables, history, tools, resultStart, nextIndex, mode),
+      checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(history, tools, resultStart, nextIndex, mode),
       views: { response: () => createResponseView(ui, mode === "bridge"), thinking: () => createThinkingView(ui) },
       requestContext: () => ctx.rootRequestContext(turn),
       compact: (buildMessages, measuredTools) => ctx.compactRootHistory(turn, buildMessages, measuredTools),
       // The conversation is what sessions and recovery checkpoints save.
       storage: SESSION_LIMITS,
       policy: rootPolicy,
-      // Plan mode refuses changes before anyone is asked (src/agent/modes.js).
-      admit: (tool) => ctx.admitInMode(tool, turn),
     };
     return turn;
   }
@@ -170,13 +168,12 @@ export function installRootFrame(ctx) {
     }
   }
 
-  // Extensions and guidance do not change within a turn; they are read once
+  // Extensions do not change within a turn. They are read once
   // per turn rather than once per model round. Provider tool definitions can
   // (load_tools), so buildTurnRequest asks the toolset on every request.
   async function refreshTurnContext(turn) {
     await ctx.refreshExtensions(turn.current);
     ctx.checkCurrent(turn.current);
-    ctx.refreshGuidance();
     await ctx.refreshContextBudget(turn);
   }
 
@@ -250,7 +247,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     current.pendingUpdate = null;
     ctx.latestTaskUpdate = { taskId: update.taskId, text: update.text, status: 'applied' };
     turn.history.push({ role: 'user', content: update.text, sent_at: new Date().toISOString() });
-    if (!ctx.checkpoint(turn.tunables)) {
+    if (!ctx.checkpoint()) {
       turn.history.pop();
       ctx.latestTaskUpdate = prior;
       current.pendingUpdate = update;

@@ -3,6 +3,7 @@
 // given; writes follow edit_file's protection and no-overwrite rules, and
 // the approval shows the destination and an outline. (Microsoft Office is
 // not part of these tests: they prove what Orion's readers see.)
+import { askBefore } from "./helpers/approval-rules.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, linkSync } from "node:fs";
@@ -372,7 +373,8 @@ const toolResults = (messages) => messages.filter((message) => message.role === 
 // The model saves one document; the user answers the approval with `decision`.
 async function saveInChat(args, decision) {
   mkdirSync(CONFIG_DIR, { recursive: true });
-  writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\nCONFIRM_TOOLS=1\n");
+  writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n");
+  await askBefore("write_document");
   let last = [];
   const api = async (messages) => {
     last = messages;

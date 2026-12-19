@@ -10,7 +10,7 @@ import { outcomeTone } from "./outcomes.js";
 import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalLines, terminalPrompts, editGuidanceExternally, problemText,
+  toolFinishedOutput, showToolOutput, approvalText, optionAnswer, learnedText, continuationText, terminalLines, terminalPrompts, problemText,
 } from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
@@ -72,7 +72,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   let activityVisible = false;
   let viewMode = "splash";
   let phase = "Ready";
-  let guidanceEnabled = true;
   let toolMode = "bridge";
   let statusLineActive = false;
   let streaming = false;
@@ -324,7 +323,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     pendingInput() { return lineBuffer.length; },
 
     setMeta(meta = {}) {
-      if (typeof meta.guidanceEnabled === "boolean") guidanceEnabled = meta.guidanceEnabled;
       if (meta.toolMode) toolMode = meta.toolMode;
       if (Number.isInteger(meta.skillCount)) skillCount = meta.skillCount;
     },
@@ -385,7 +383,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     },
 
     showStatus() {
-      out(statusText({ phase, run, elapsedMs: run ? Date.now() - run.started : 0, toolMode, guidanceEnabled }));
+      out(statusText({ phase, run, elapsedMs: run ? Date.now() - run.started : 0, toolMode }));
     },
 
     enterConversation() {
@@ -566,14 +564,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (answer === null || !answer.trim()) return null;
       const index = Number(answer.trim()) - 1;
       return items[index]?.key ?? null;
-    },
-
-    // AGENTS.md is edited in $EDITOR while the screen is released.
-    editGuidance(text, save) {
-      return editGuidanceExternally(text, save, {
-        out,
-        suspend: async (callback) => { screen?.suspend(); try { return callback(); } finally { screen?.resume(); } },
-      });
     },
 
     close() {

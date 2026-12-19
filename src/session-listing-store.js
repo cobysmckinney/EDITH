@@ -18,8 +18,8 @@ import { atomicWrite } from "./learning/skill-store.js";
 export const LISTING_PATH = join(CONFIG_DIR, "index", "session-list.json");
 // Raise when the listed fields or the rules that validate a session change:
 // entries written by another version are then read from the files again.
-// 2: entries hold only the listed fields, not the task state (#525).
-export const LISTING_VERSION = 2;
+// 3: scheduled runs can name their owning bot separately from the job.
+export const LISTING_VERSION = 3;
 
 // The stored entries as [file name, { key, metadata }] pairs; none when the
 // file is missing, damaged or from another version. An entry without the id

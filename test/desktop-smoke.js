@@ -12,7 +12,7 @@ import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { removeTreeSync } from '../src/core/remove-tree.js';
-import { useDesktopFixture } from '../scripts/desktop-fixture.js';
+import { desktopFixtureFolder, useDesktopFixture } from '../scripts/desktop-fixture.js';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -315,13 +315,16 @@ const setupMode = process.argv.includes('--setup');
 const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
-const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
+const { fixture, release: releaseFixture } = desktopFixtureFolder('edith-desktop-smoke-');
 const screenshotDirectory = process.env.ORION_TEST_SCREENSHOT_DIR ||
   (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
 useDesktopFixture(app, fixture);
+// Opening Accounts may run gh auth status. Keep it off real sign-ins.
+process.env.GH_CONFIG_DIR = join(fixture, 'gh');
+for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete process.env[key];
 const server = createServer((request, response) => {
   let body = '';
   request.on('data', chunk => { body += chunk; });
@@ -367,32 +370,10 @@ writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- 
 // A hand-written personal skill for the Skills page editor.
 mkdirSync(join(fixture, '.edith/skills'), { recursive: true });
 writeFileSync(join(fixture, '.edith/skills/smoke-steps.md'), '# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n');
-// A saved script with two versions for the Scripts page. The code contains
-// markup that must show as text.
-mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
-const smokeScript = version => `param([Parameter(Mandatory)][string]$Name)\r\nWrite-Output "<b>hi</b> $Name v${version}"\r\n`;
-for (const version of [1, 2]) writeFileSync(join(fixture, `.edith/scripts/Get-Smoke/versions/${version}.ps1`), smokeScript(version));
-writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/script.ps1'), smokeScript(2));
-writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringify({
-  name: 'Get-Smoke', description: 'Says hi for the smoke test.', tags: ['smoke'], version: 2, sha256: 'x', origin: 'edith',
-  parameters: [{ name: 'Name', type: 'string', mandatory: true, default: null, help: 'Who to greet' }],
-  requires: { admin: { required: true, reasons: ['test'] } }, risks: [{ category: 'delete', label: 'Recursive delete', reason: 'fixture' }],
-  created: '2026-09-20T10:00:00.000Z', updated: '2026-09-21T10:00:00.000Z', runs: 2, failures: 1,
-  last_run: { at: '2026-09-21T10:00:00.000Z', ok: false, exit: 1, version: 2 },
-  versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
-// A recorded change for the Changes page (Windows admin pack). Its title and
-// script contain markup that must show as text.
-mkdirSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts'), { recursive: true });
-writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/change.json'), JSON.stringify({
-  id: 'CHG-20260921-001', title: 'Smoke <b>change</b>', reason: 'fixture', host: 'localhost', status: 'verify_failed', requires_admin: false,
-  created_at: '2026-09-21T10:00:00.000Z', updated_at: '2026-09-21T10:05:00.000Z',
-  targets: [{ index: 0, type: 'registry', path: 'HKCU:\\Software\\EDITH-Smoke', label: 'registry HKCU:\\Software\\EDITH-Smoke' }],
-  scripts: { apply: 'scripts/apply.ps1', verify: 'scripts/verify.ps1', rollback: null }, snapshots: {},
-  history: [{ at: '2026-09-21T10:00:00.000Z', event: 'planned', status: 'planned' }, { at: '2026-09-21T10:05:00.000Z', event: 'verify_failed', status: 'verify_failed' }] }));
-writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/apply.ps1'), "Set-ItemProperty -Path 'HKCU:\\Software\\EDITH-Smoke' -Name Note -Value '<b>x</b>'");
-writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/verify.ps1'), 'exit 1');
-writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.stringify({ from: 'before', to: 'after', at: '2026-09-21T10:05:00.000Z', count: 1,
-  targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
+// Give individual operations a review rule in this disposable home. The
+// same interactive chat stays autonomous before, during and after the test.
+const askFor = (...rules) => writeFileSync(join(fixture, '.edith/approvals.json'),
+  JSON.stringify({ rules: rules.map(rule => ({ decision: 'ask', ...rule })) }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_DIALECT', 'API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 let lastWait = '';
@@ -577,12 +558,20 @@ try {
     const visit = async (name, path = '/site/orders?bot=') => {
       const url = new URL(path + name, endpoint).href;
       const tab = await js(`window.orion.browser.open(${JSON.stringify(url)})`);
+      const opened = `window.orion.browser.state().then(view => view.tabs.some(tab => tab.url === ${JSON.stringify(url)}))`;
+      try { await until(opened); }
+      catch (error) {
+        const { tabs, ownBrowser } = await browserState();
+        const states = tabs.map(({ id, loading, failed, crashed, unloaded, loadStage }) => ({
+          expected: id === tab, loading, error: failed?.error, crashed, unloaded, loadStage,
+        }));
+        throw new Error(`${error.message} (ownBrowser=${ownBrowser}, tabs=${JSON.stringify(states)})`);
+      }
       await until(`${history}.then(urls => urls.includes(${JSON.stringify(url)}))`);
       return { tab, url, session: tabContents(url).session };
     };
     const computer = async () => {
-      await clickBot('.chat-header .manage-bot');
-      await clickBot('.bot-sections button:last-child');
+      await botOptions(id, 'Computer');
       await until("!!document.querySelector('#bot-computer')?.offsetWidth");
     };
     const switchBoth = async () => {
@@ -726,8 +715,7 @@ try {
       ${colorOf(row)} === '#ffcc88' && ${colorOf('.chat-heading')} === '#ffcc88'`);
     assert.equal(await js("document.getElementById('input').value"), 'Keep this draft with this bot');
 
-    await clickBot('.chat-header .manage-bot');
-    await clickBot('.bot-sections button:nth-child(3)');
+    await botOptions(id, 'Notebook');
     await until("!!document.querySelector('.bot-section .row-actions button')");
     await clickBot('.bot-section .row-actions button');
     await fill('.bot-notebook-editor', 'A preference for this bot only.');
@@ -750,7 +738,7 @@ try {
     for (const [name, kind] of [['Daily research', 'daily'], ['Weekly check', 'weekly']]) {
       await clickBot('#new-task');
       await until("!!document.querySelector('.task-dialog[open] .when-fields select')");
-      assert.equal(await js("document.getElementById('task-approval-mode').value"), 'ask');
+      assert.equal(await js("!!document.getElementById('task-approval-mode')"), false);
       assert.equal(await js("!!document.getElementById('bot-learns')"), false);
       await fill(task + ' input', name);
       await fill(task + ' textarea', 'Review the new documents.');
@@ -785,20 +773,20 @@ try {
     await clickBot(task + ' [type=submit]');
     await until("!document.querySelector('.task-dialog[open]') && document.querySelectorAll('.bots-page .row').length === 3");
     await clickBot('.bot-sections button:first-child');
-    await fill('#bot-approval-mode', 'ask');
+    assert.equal(await js("!!document.getElementById('bot-approval-mode')"), false);
     assert.equal(await js("document.querySelector('.bot-editor input').value"), 'Updated form bot');
     await clickBot('.bot-editor [type=submit]');
     await until("document.getElementById('chat-title')?.textContent === 'Updated form bot'");
     const saved = `window.orion.bots.view().then(view => view.bots.find(bot => bot.id === ${JSON.stringify(id)}))`;
     const bot = await js(saved);
-    assert.deepEqual([bot.name, bot.schedule, bot.approvalMode, bot.notebook], ['Updated form bot', '0 8 * * 1-5', 'ask', 'A preference for this bot only.']);
+    assert.deepEqual([bot.name, bot.schedule, bot.approvalMode, bot.notebook], ['Updated form bot', '0 8 * * 1-5', 'auto', 'A preference for this bot only.']);
     await checkBotComputer(id, saved, bot);
-    await clickBot('.chat-header .manage-bot');
-    await clickBot('.profile-header [title="Pause schedule"]');
-    await until("!!document.querySelector('.profile-header [title=\"Resume schedule\"]')");
-    assert.equal((await js(saved)).enabled, false);
-    await clickBot('.profile-header [title="Resume schedule"]');
-    await until("!!document.querySelector('.profile-header [title=\"Pause schedule\"]')");
+    await botOptions(id, 'Scheduled tasks');
+    const mission = '.row[data-task-id="' + id + '"]';
+    await clickBot(mission + ' [title="Pause schedule"]');
+    await clickBot(mission + ' [title="Resume schedule"]');
+    await until(`${saved}.then(bot => bot.enabled)`);
+    await clickBot('.bot-sections button:first-child');
     assert.equal((await js(saved)).enabled, true);
     await clickBot('.bot-editor .delete-profile');
     await until("document.querySelector('.delete-bot')?.textContent.includes('3 tasks') && !!document.querySelector('#delete-bot-browser')");
@@ -814,7 +802,7 @@ try {
     await until("document.querySelector('.bot-editor input')?.value === 'Updated form bot copy'");
     assert.equal(await js("!!document.querySelector('.when-fields select')"), false);
     assert.equal(await js("document.querySelector('.bot-editor textarea').value"), 'Check the smoke fixture.');
-    assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'ask');
+    assert.equal(await js("!!document.getElementById('bot-approval-mode')"), false);
     assert.ok(await js("!!document.querySelector('.custom-shape[aria-pressed=true]') && !!document.querySelector('.custom-color[aria-pressed=true]')"));
     await clickBot('.custom-shape');
     await until("document.querySelector('.look-controls input[aria-label=Tilt]')?.value === '-19'");
@@ -922,15 +910,23 @@ try {
     for (let i = 0; i < 40; i++) { if (check(await copied())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
     return false;
   };
-  // A place opens from its labelled row in the sidebar, in the main area.
-  const openTools = async () => {
-    await js("document.querySelector('.sidebar-tools > button[aria-expanded=false]')?.click()");
-    await until("!!document.querySelector('.sidebar-tools [role=menu]')");
-  };
+  const optionsMenu = '.header-menu.bot-options';
+  async function botOptions(id, label) {
+    const row = '#bots-list [data-bot-id="' + id + '"]';
+    await until(`!!document.querySelector('${row}')`);
+    await js(`document.querySelector('${row}').dispatchEvent(new MouseEvent('contextmenu',
+      { button: 2, bubbles: true, cancelable: true, clientX: 36, clientY: 100 }))`);
+    await until(`!!document.querySelector('${optionsMenu} [role=menuitem]')`);
+    if (!label) return;
+    const item = `[...document.querySelectorAll('${optionsMenu} [role=menuitem]')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+    await until(`!!${item}`);
+    await js(`${item}.click()`);
+    await until(`!document.querySelector('${optionsMenu}')`);
+  }
   const openPlace = async id => {
-    if (!await js(`!!document.getElementById('nav-${id}')`)) await openTools();
-    await js(`document.getElementById('nav-${id}').click()`);
-    await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id === 'upcoming' ? 'bots' : id)}`);
+    if (['skills', 'memory'].includes(id)) await botOptions('main', id === 'skills' ? 'Skills' : 'Memory');
+    else await clickBot('#nav-' + id);
+    await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
   const closeBotConversation = async () => {
     await js("document.getElementById('chat-menu-toggle').click()");
@@ -1026,7 +1022,7 @@ try {
     }
     assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
     assert.match(await js("document.getElementById('pack-path').textContent"), /orion-debug-.+-incident-renderer_gone\.txt$/);
-    assert.equal(await js("window.orion.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
+    assert.equal(await js("window.orion.chats.list().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
     await shot('crash-page');
     const realQuit = app.quit;
     let quitAsked = false;
@@ -1042,17 +1038,21 @@ try {
     assert.match(window.webContents.getURL(), /\/dist\/index\.html$/);
   }
   const chatItem = id => `document.querySelector('[data-chat-id=${JSON.stringify(id)}]')`;
-  // Only bots are navigation destinations. Earlier work, including a
-  // request still in flight from an older window, stays available in History.
+  // The menu also points to work from a previous window that needs attention.
   const selectedIs = id => `document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(id)}`;
   const workIsOpen = id => `window.orion.chats.list().then(view => view.chats.some(item => item.id === ${JSON.stringify(id)} && !item.settled))`;
   async function openEarlier(id) {
     if (await js(`!!${chatItem(id)}`)) await js(`${chatItem(id)}.querySelector('.chat-open').click()`);
     else {
-      await openPlace('history');
-      const row = `document.querySelector('.session-row[data-work-id=${JSON.stringify(id)}] .session-open')`;
-      await until(`!!${row}`);
-      await js(`${row}.click()`);
+      await botOptions('main');
+      const row = `document.querySelector('.bot-options [data-work-id=${JSON.stringify(id)}]')`;
+      if (await js(`!!${row}`)) await js(`${row}.click()`);
+      else {
+        // Idle, unpinned fixture conversations have no navigation entry.
+        await key({ key: 'Escape' }, "document.activeElement");
+        await js(`window.orion.chats.activate(${JSON.stringify(id)})`);
+        await clickBot('#bots-list [data-bot-id=main] .chat-open');
+      }
     }
     await until(`${selectedIs(id)} && !!document.getElementById('conversation')`);
   }
@@ -1139,7 +1139,7 @@ try {
     await until(`document.querySelectorAll('.help-topic').length < ${everything} && [...document.querySelectorAll('.help-topic')].some(node => node.textContent === 'Bots and scheduled tasks')`);
     assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
     await shot('help');
-    // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.
+    // Ctrl+/ shows shortcuts and Ctrl+Shift+K finds a bot.
     await key({ key: '/', ctrlKey: true });
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Keyboard shortcuts'");
     // Help's home (#758): six "How do I…" cards first, and the pages for
@@ -1153,8 +1153,8 @@ try {
     await js("document.querySelector('#help-home .help-card[data-topic=\"research\"]').click()");
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Ask for research'");
     assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
-    await key({ key: 'k', ctrlKey: true });
-    await until("document.activeElement?.getAttribute('aria-label') === 'Search history'");
+    await key({ key: 'K', ctrlKey: true, shiftKey: true });
+    await until("document.activeElement?.id === 'sidebar-search'");
     await js(`${chatItem(chatId)}.querySelector('.chat-open').click()`);
     await until("!!document.getElementById('conversation')");
     assert.equal(await messages(), before, '/help added nothing to the conversation');
@@ -1584,13 +1584,13 @@ try {
     // Orion works in the browser. A malformed call is refused unasked; every
     // change is approved by what it does, not by a bare ref.
     const browserChat = await selectedChat();
-    await js(`window.orion.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
+    askFor(...['open', 'type', 'click'].map(operation => ({ tool: 'browser', operation })));
     await js("document.getElementById('input').focus()");
     await send('Use the browser');
     const asked = await approveUntilIdle();
     await until(`(${answerText}).includes('Browser result')`);
     assert.match(await js(answerText), /Browser result: Saved: Ada Lovelace, with a screenshot\./);
-    // Ask mode: three changes (open, type, click); looking never asks, and
+    // Only the operations named in the rule ask. Looking never asks, and
     // neither does saving a bookmark.
     assert.equal(asked.length, 3, 'only the changes ask');
     assert.deepEqual((await js('window.orion.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', folder: '', by: 'agent' });
@@ -1835,7 +1835,7 @@ try {
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
-    await js(`window.orion.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+    askFor();
 
     // Orion hands a tab to the user and waits: the panel says what it needs,
     // Orion does nothing in the tab meanwhile, and "Done, continue" goes on
@@ -1981,13 +1981,43 @@ try {
   if (setupMode) {
     // First run (#755): three screens take the window, with no prompt cards
     // and no error: Welcome, Connect (a service, its key, Test, a model) and
-    // how much Orion asks.
+    // the Ready screen.
     const screen = name => until(`document.querySelector('.first-run')?.dataset.screen === ${JSON.stringify(name)}`);
     await screen('welcome');
     assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the first-run screens, not prompt cards');
     assert.equal(await js("!!document.getElementById('sidebar')"), false, 'first run takes the window');
     assert.equal(await js("document.activeElement?.id"), 'first-run-title', 'each screen starts at its heading');
     await shot('setup-welcome');
+    // Move to a new computer before connecting a model. Real worker and IPC,
+    // isolated profile, local picker and a cancelled native confirmation.
+    await clickBot('#first-run-import');
+    await until("!!document.querySelector('#settings-transfer .folder-list button')");
+    assert.equal(await js("document.getElementById('export-keys').checked"), false);
+    const previousPicker = dialog.showOpenDialog, previousConfirm = dialog.showMessageBox;
+    const folder = mkdtempSync(join(fixture, 'welcome-transfer-'));
+    let picked = folder, warning;
+    try {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+      dialog.showMessageBox = async (_window, options) => { warning = options; return { response: 0 }; };
+      await clickBot('#settings-transfer .folder-list button:first-child');
+      await until("!!document.querySelector('#settings-transfer .transfer-result code')");
+      picked = await js("document.querySelector('#settings-transfer .transfer-result code').textContent");
+      assert.equal(dirname(picked), folder);
+      await clickBot('#settings-transfer .folder-list button:last-child');
+      await until("!!document.querySelector('#settings-transfer .transfer-result .tag-rose')");
+      await clickBot('#settings-transfer .transfer-result .primary-button');
+      await until("!document.querySelector('#settings-transfer .transfer-result .primary-button').disabled");
+      assert.equal(warning?.title, 'Import Orion setup', await js("document.querySelector('#settings-transfer .form-error')?.textContent"));
+      assert.equal(warning.cancelId, warning.defaultId);
+      assert.match(warning.detail, /back up and replace/);
+    } finally {
+      dialog.showOpenDialog = previousPicker;
+      dialog.showMessageBox = previousConfirm;
+      removeTreeSync(folder, { maxRetries: 5 });
+    }
+    await clickBot('#place-back');
+    await clickBot('#setup-guided');
+    await screen('welcome');
     await js("document.getElementById('first-run-start').click()");
     await screen('connect');
     // A preset needs only its key.
@@ -1999,14 +2029,9 @@ try {
     await until("!!document.getElementById('first-run-url')");
     assert.equal(await js("document.getElementById('first-run-key').value === ''"), true, 'changing service clears the previous key');
     assert.equal(await js("document.getElementById('first-run-model').value"), '');
-    await fill('#first-run-service', 'envision-google');
-    await until("document.getElementById('first-run-model').value === 'ri.language-model-service..language-model.gemini-4-neon'");
-    assert.equal(await js("!!document.getElementById('first-run-url')"), false);
-    // Envision offers a fixed model list even before a key or any request.
-    await fill('#first-run-service', 'envision');
-    await until("!!document.querySelector('select#first-run-model')");
-    assert.equal(await js("document.getElementById('first-run-url').value"), '', 'the deployment address is supplied locally');
-    assert.deepEqual(await js("Array.from(document.querySelector('#first-run-model').options, option => option.value)"), ['GPT-5.6 Sol', 'Gemini 4 Argon']);
+    // The services offered by name, then one Other choice with its API format.
+    assert.equal(await js("Array.from(document.querySelector('#first-run-service').options, option => option.value).join()"),
+      'openai,openrouter,anthropic,google,palantir,ollama,lmstudio,other,codex,claude');
     await fill('#first-run-service', 'openai');
     await until("!!document.querySelector('input#first-run-model')");
     // "I don't have a key" says what to ask for, with Copy.
@@ -2023,16 +2048,15 @@ try {
     await js("document.getElementById('first-run-settings').click()");
     await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
     assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
-    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision-google'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await until("document.querySelector('input#provider-model')?.value === 'ri.language-model-service..language-model.gemini-4-neon'");
+    // Settings offers the same services. Azure and Envision stay editable on a provider saved with them.
+    assert.equal(await js("Array.from(document.querySelector('#provider-service').options, option => option.value).join()"),
+      'openai,openrouter,anthropic,google,palantir,ollama,lmstudio,other');
+    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'other'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('#provider-service-format')?.value === 'openai' && !!document.querySelector('#settings-providers input[type=url]')");
+    await js("(() => { const field = document.querySelector('#provider-service-format'); field.value = 'google'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('#settings-providers input[type=url]')?.placeholder === 'https://example.com/v1beta'");
+    assert.equal(await js("document.querySelector('#provider-service').value"), 'other', 'both formats are the one Other choice');
     assert.equal(await js("document.querySelector('#settings-providers input[type=password]').value"), '');
-    await js("(() => { const field = document.querySelector('#provider-service'); field.value = 'envision'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await until("!!document.querySelector('select#provider-model')");
-    assert.equal(await js("document.querySelector('#settings-providers input[type=url]').value"), '');
-    assert.equal(await js("document.querySelector('#settings-providers input[type=number]').value"), '90');
-    assert.equal(await js("!!document.querySelector('#settings-providers option[value=native]')"), false);
-    assert.equal(await js("document.querySelector('#settings-providers').innerText.includes('Test capabilities')"), true);
-    assert.equal(await js("[...document.querySelectorAll('#settings-providers button')].some(button => button.textContent === 'Add model')"), true, 'Envision models can be added');
     await js("document.getElementById('place-back').click()");
     await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
@@ -2041,29 +2065,25 @@ try {
     await screen('welcome');
     await js("document.getElementById('first-run-start').click()");
     await screen('connect');
-    // Another server: its address and key. Test lists the models; picking
-    // one checks its tool calls.
+    // Another server: its format, address and key. The models are listed
+    // on their own; choosing one checks its tool calls.
     await fill('#first-run-service', 'other');
-    await until("!!document.getElementById('first-run-url')");
+    await until("document.getElementById('first-run-format')?.value === 'openai' && !!document.getElementById('first-run-url')");
     await fill('#first-run-url', endpoint);
     await fill('#first-run-key', 'smoke-fixture');
-    await js("document.getElementById('first-run-test').click()");
-    await until("[...document.querySelectorAll('.first-run .model-choices button')].some(button => button.textContent === 'fixture')");
-    await js("[...document.querySelectorAll('.first-run .model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("[...(document.querySelector('select#first-run-model')?.options ?? [])].some(option => option.value === 'fixture')");
+    await fill('#first-run-model', 'fixture');
     await until("document.querySelector('.first-run .check-result.form-ok')?.textContent.includes('returned a native tool call')");
     assert.equal(await js("document.getElementById('first-run-model').value"), 'fixture');
     assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false, 'the key is never shown');
     await shot('setup-checked');
-    // Continue saves the provider with what the check found; the last screen
-    // has Asks first chosen (#751), and offers Settings' two choices; Plans
-    // first is named as each chat's own.
+    // Continue saves the provider and explains the one working policy.
     await js("document.getElementById('first-run-continue').click()");
-    await screen('ask');
-    assert.equal(await js("document.querySelector('input[name=\"first-run-mode\"]:checked')?.value"), 'ask');
-    assert.equal(await js("[...document.querySelectorAll('input[name=\"first-run-mode\"]')].map(input => input.value).join()"), 'ask,auto');
-    assert.match(await js("document.getElementById('first-run-plans-note')?.textContent ?? ''"), /Plans first.*message box/);
+    await screen('ready');
+    assert.match(await js("document.querySelector('.first-run-lead').textContent"), /works on its own/i);
+    assert.equal(await js("!!document.querySelector('.first-run input[type=radio]')"), false);
     assert.equal(await js(`window.orion.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
-    await shot('setup-ask');
+    await shot('setup-ready');
     await js("document.getElementById('first-run-finish').click()");
     await until("!document.querySelector('.first-run') && !!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
@@ -2108,7 +2128,7 @@ try {
     // A chat of its own: the scripted model answers by the chat's messages.
     const chat = await seedOpenWork();
     await until(`window.orion.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
-    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    assert.equal(await js("typeof window.orion.chats.setMode"), 'undefined');
     await js("document.getElementById('input').focus()");
     const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('orion-artifact://'));
     const pageJs = async code => {
@@ -2237,8 +2257,8 @@ try {
     assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
     await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
 
-    // In Ask mode the approval names the document and its file, not its content.
-    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
+    // The approval names the document and its file without showing its content.
+    askFor({ tool: 'create_artifact' });
     await send('Ask before making it');
     await until("!!document.getElementById('confirm')");
     const asked = await js("document.getElementById('prompt').textContent");
@@ -2250,7 +2270,7 @@ try {
     await until(`(${answerText}).includes('Approved and made.')`, 800);
     await until(idle);
     await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
-    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    askFor();
     // The header's Browser switches the panel to the browser, and its switch back to Files.
     await js("document.getElementById('browser-toggle').click()");
     await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
@@ -2268,7 +2288,6 @@ try {
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'true');
     await js("document.getElementById('artifact-toggle').click()");
     await until("!document.getElementById('artifact-panel')");
-    await js(`window.orion.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
     // A new conversation in the chat starts without the old one's artifacts.
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("document.getElementById('artifact-toggle')?.getAttribute('aria-label') === 'Files' && !document.querySelector('.artifact-count')");
@@ -2356,54 +2375,17 @@ try {
   // read the providers again.
   await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
-  // Sessions: pin, clear the chat, resume from History, rename, delete.
+  // Pinned work survives a fresh chat and can be recalled through the bot.
   await chooseInMenu('keep-conversation');
-  await until("window.orion.sessions().then(items => items.length === 1 && items[0].kept === true)");
+  await until("window.orion.chats.list().then(view => view.chats.some(item => item.kept))");
   assert.equal(await js("document.activeElement?.id"), 'chat-menu-toggle', 'pinning returns focus to the chat menu button');
   await openMenuFor('keep-conversation');
   await until("document.getElementById('keep-conversation').getAttribute('aria-checked') === 'true'");
   await closeMenu();
   await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
-  await js("document.getElementById('nav-history').click()");
-  await until("document.querySelectorAll('.session-row').length === 1");
-  await fill('main[aria-label=History] .search-field input', 'Hello');
-  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
-  await fill('main[aria-label=History] .search-field input', 'No matching session');
-  assert.equal(await js("document.querySelectorAll('.session-row').length"), 0);
-  await fill('main[aria-label=History] .search-field input', '');
-  await until("document.querySelectorAll('.session-row').length === 1");
-  await shot('history');
-  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Pinned] .session-keep.kept')"), 'the pinned conversation is listed first');
-  // Renaming a row names the conversation.
-  await js("document.querySelector('.session-row .session-action').click()");
-  await until("!!document.querySelector('.session-rename')");
-  await fill('.session-rename', 'Smoke renamed');
-  await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
-  await until("window.orion.sessions().then(items => items[0]?.title === 'Smoke renamed')");
-  await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
-  // A word of the reply finds the conversation with the word marked in its
-  // snippet (as text, not Markdown), and the chat opens with it highlighted.
-  await fill('main[aria-label=History] .search-field input', 'ready');
-  await until("document.querySelector('.session-snippet mark')?.textContent.toLowerCase() === 'ready'");
-  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
-  assert.match(await js("document.querySelector('.session-snippet').textContent"), /Ready A clean reply with the docs/, 'the snippet reads as text, not Markdown');
-  await shot('history-search');
-  await js("document.querySelector('.session-row .session-open').click()");
-  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
-  await until("CSS.highlights.get('search-hit')?.size > 0 && [...CSS.highlights.get('search-hit')].every(range => range.toString().toLowerCase() === 'ready')");
-  await shot('history-search-opened');
-  await js("document.getElementById('nav-history').click()");
-  await until("!!document.querySelector('.session-row .session-delete')");
-  // Delete asks first, as on every page: the first click arms the button.
-  await js("document.querySelector('.session-row .session-delete').click()");
-  await until("document.querySelector('.session-row .session-delete')?.classList.contains('armed')");
-  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1, 'one click does not delete');
-  await js("document.querySelector('.session-row .session-delete.armed').click()");
-  await until("document.querySelectorAll('.session-row').length === 0");
-  await js("document.querySelector('[data-bot-id=main] .chat-open').click()");
-  await until("!!document.getElementById('conversation')");
-
+  assert.equal(await js("typeof window.orion.sessions"), 'undefined');
+  assert.equal(await js("!!document.getElementById('nav-history')"), false);
   // A running task: live work block, in-flight correction, then stop.
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
   await until("!document.getElementById('stop').hidden && !!document.querySelector('.turn-active .live-status')");
@@ -2516,7 +2498,9 @@ try {
   // draft, and no approval card.
   await openEarlier(firstChat);
   await until(`document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(firstChat)} && !document.getElementById('stop').hidden`);
-  await until("document.getElementById('nav-history').getAttribute('aria-label') === 'History (Needs you)'");
+  await botOptions('main');
+  await until(`document.querySelector('.bot-options [data-work-id="${secondChat}"]')?.textContent.includes('Needs approval')`);
+  await key({ key: 'Escape' }, 'document.activeElement');
   assert.equal(await statusOf(secondChat), 'awaiting_approval');
   assert.equal(await js("document.getElementById('messages').textContent.includes('Hello from the second chat')"), false);
   assert.equal(await js("!!document.getElementById('prompt')"), false);
@@ -2542,9 +2526,7 @@ try {
   await shot('step-details');
 
   // A running step expands to its live output; the result replaces it.
-  // After first-run setup a new install asks first (#751): this command runs
-  // without a card, as it does in a configuration from an earlier release.
-  await js(`window.orion.chats.setMode(${JSON.stringify(secondChat)}, 'auto')`);
+  // Ordinary commands run under the same policy without a mode switch.
   await send('Stream live output');
   await until("!!document.querySelector('.turn-active .step-running .step-head:not([disabled])')");
   await js("document.querySelector('.turn-active .step-running .step-head').click()");
@@ -2565,8 +2547,8 @@ try {
   await js("document.getElementById('settings').click()");
   await until("!!document.querySelector('.settings-compact')?.offsetWidth");
   await js("document.querySelector('.settings-compact').focus()");
-  await fill('.settings-compact', 'bots');
-  await until("document.activeElement.matches('.settings-compact') && !!document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED]')");
+  await fill('.settings-compact', 'behavior');
+  await until("document.activeElement.matches('.settings-compact') && !!document.querySelector('#settings-panel-behavior [data-setting=MAX_WORKING_CHATS]')");
   await fill('.settings-compact', 'general');
   await until("!!document.querySelector('#settings-panel-general [data-setting=ON_CLOSE]')");
   await clickBot('.sidebar-top [aria-label="Hide sidebar"]');
@@ -2580,44 +2562,37 @@ try {
     await js(control + '.focus()');
     await key({ key: name }, control);
   };
-  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '6,7');
+  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '6,4');
   await tabKey('general', 'ArrowDown');
-  await until("document.activeElement?.id === 'settings-tab-bots' && !!document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED]')");
-  await shot('settings-bots');
-  await js("document.querySelector('#settings-current-bot button:last-child').click()");
-  await until("!!document.querySelector('#bot-computer')?.offsetWidth && document.getElementById('place-back')?.getAttribute('aria-label') === 'Back to Settings'");
-  await js("document.getElementById('place-back').click()");
-  await until("!!document.querySelector('#settings-panel-bots')");
-  const recovery = await js("window.orion.getSettings().then(value => value.recoveryEnabled)");
-  const toggleRecovery = "document.querySelector('#settings-panel-bots [data-setting=RECOVERY_ENABLED] input').click()";
-  await js(toggleRecovery);
-  await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
-  await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
-  await js(toggleRecovery);
-  await until(`window.orion.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  await until("document.activeElement?.id === 'settings-tab-models' && !!document.querySelector('#settings-providers')");
+  assert.equal(await js("!!document.querySelector('#settings-tab-bots, #settings-tab-usage, #settings-tab-safety')"), false);
   // Search also reaches folded sections. Escape clears it and leaves the form intact.
   await js(settingsField + '.focus()');
   await fill(searchSettings, 'token price');
   await until("document.querySelector('.settings-results button')?.textContent.includes('Token prices')");
   await shot('settings-search');
   await key({ key: 'Escape' }, settingsField);
-  await until(settingsField + ".value === '' && !!document.getElementById('settings-panel-bots')");
+  await until(settingsField + ".value === '' && !!document.getElementById('settings-panel-models')");
   await fill(searchSettings, 'token price');
   await key({ key: 'Enter' }, settingsField);
   await until("document.activeElement?.id === 'settings-prices-title' && document.querySelector('.settings-tabs details').open");
-  await tabKey('bots', 'ArrowDown');
-  await until("document.getElementById('settings-tab-safety')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'settings-tab-safety'");
-  await until("!!document.querySelector('#settings-panel-safety [data-setting=CONFIRM_TOOLS]')");
-  await js("document.getElementById('settings-tab-updates').click()");
-  await until("document.getElementById('settings-tab-updates')?.getAttribute('aria-selected') === 'true'");
+  await tabKey('model-details', 'ArrowUp');
+  await until("document.activeElement?.id === 'settings-tab-behavior' && !!document.querySelector('#settings-panel-behavior [data-setting=MAX_WORKING_CHATS]')");
+  assert.equal(await js("!!document.querySelector('[data-setting=RECOVERY_ENABLED], [data-setting=CONFIRM_TOOLS], [data-setting=AGENTS_ENABLED]')"), false);
+  assert.equal(await js("window.orion.getSettings().then(value => value.recoveryEnabled === false)"), false);
+  await shot('settings-behavior');
+  await js("document.getElementById('settings-tab-permissions').click()");
+  await until("document.getElementById('settings-tab-permissions')?.getAttribute('aria-selected') === 'true'");
   await js("document.querySelector('.settings-tabs details').open = false");
-  await tabKey('updates', 'ArrowDown');
+  await tabKey('permissions', 'ArrowDown');
+  await until("document.activeElement?.id === 'settings-tab-behavior'");
+  await tabKey('behavior', 'ArrowDown');
   await until("document.getElementById('settings-tab-model-details')?.getAttribute('aria-selected') === 'true'");
   await until("!!document.querySelector('#settings-panel-model-details [data-setting=COMPACTION]') && !!document.querySelector('#settings-panel-model-details [data-setting~=PRICE_INPUT_PER_MTOK]')");
   await clickBot('.place-nav .show-sidebar');
   await until("!!document.getElementById('sidebar')?.offsetWidth");
-  await js("document.getElementById('settings-tab-learning').click()");
-  await until("!!document.querySelector('#settings-panel-learning [data-setting=LEARNING]')");
+  await clickBot('#settings-tab-behavior');
+  await until("!!document.querySelector('#settings-panel-behavior [data-setting=LEARNING]')");
   // Dictation explains the missing module even on a machine without it.
   await fill(searchSettings, 'microphone');
   await key({ key: 'Enter' }, settingsField);
@@ -2688,6 +2663,7 @@ try {
   assert.equal(await js("window.orion.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
   assert.equal(await js("window.orion.connections.refresh().then(view => view.microsoft.signedIn)"), false);
   assert.equal(await js("window.orion.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
+  await until("!!document.getElementById('settings-connection-github')");
   await shot('settings-connections');
   // System: storage, moving data and custom tools; updates are no longer here.
   await js("document.getElementById('settings-tab-system').click()");
@@ -2733,20 +2709,16 @@ try {
   await seedOpenWork();
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
-  // Tools keeps the platform-specific pages out of the main roster.
-  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"), 'Manage bots|Tools|History');
+  // Usage is the only global work page. The rest belongs to a bot.
+  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"), 'Usage');
   assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
-  await openTools();
-  const toolPlaces = await js("[...document.querySelectorAll('.sidebar-tools [id^=nav-]')].map(row => row.textContent).join('|')");
-  assert.equal(toolPlaces, process.platform === 'win32' ? 'Upcoming|Skills|Memory|Scripts|Changes' : 'Upcoming|Skills|Memory');
+  assert.equal(await js("!!document.querySelector('#nav-history, #nav-skills, #nav-memory, #nav-bots, #nav-upcoming, .sidebar-tools')"), false);
   assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
   assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
     'nothing in the navigation is unlabelled');
   await shot('sidebar-places');
   await openPlace('memory');
-  await openTools();
-  assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
-  await js("document.querySelector('.sidebar-tools > button').click()");
+  await until("!!document.querySelector('main[aria-label=Memory]')");
   assert.equal(await js("document.getElementById('place-back')?.getAttribute('aria-label')"), 'Back to bot');
   assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'there is no tab strip');
   // The suggested memory comes first; the remembered ones follow, newest first.
@@ -2782,7 +2754,7 @@ try {
   await until(`document.querySelector('${editor}')?.value === 'Use Helix for terminal editing.'`);
   // A second view changes this record between opening the editor and
   // saving it. The same draft stays in place until the conflict is reviewed.
-  await js("window.orion.saveMemory({ name: 'uses-helix', type: 'preference', description: 'Current editor', content: 'Newer saved preference.' }).then(() => true)");
+  await js("window.orion.saveMemory(null, { name: 'uses-helix', type: 'preference', description: 'Current editor', content: 'Newer saved preference.' }).then(() => true)");
   await js(`document.querySelector('${helix} button[type=submit]').click()`);
   await until(`document.querySelector('${helix} .memory-editor-error')?.textContent.includes('Newer saved preference.')`);
   assert.equal(await js(`document.querySelector('${editor}').value`), 'Use Helix for terminal editing.');
@@ -2797,47 +2769,41 @@ try {
   await js("[...document.querySelectorAll('.memory-status-actions button')].find(button => button.textContent.startsWith('Review inferred')).click()");
   await until(`${memoryRows}.length === 1 && ${memoryRows}[0].textContent.includes('Prefers green tea')`);
   assert.equal(await js("document.querySelector('main[aria-label=Memory] input[type=search]').value"), '');
-  // Only bots go in the roster. Manage bots lists every bot and task once.
-  const botsPage = 'main[aria-label=Bots]';
+  // Four current memories, including the newly accepted suggestion. The
+  // earlier version is retained but is no longer a separate active memory.
+  await clickBot('#place-back');
+  await until("document.getElementById('welcome')?.textContent.includes('Review 4 saved memories')");
+  // Only bots go in the roster. Tasks appear under their owner.
+  const botsPage = 'main.bots-page';
   const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;
   assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
     'main|b0b0b0b0|b1b1b1b1');
-  await openPlace('bots');
-  await until(`${rowNames} === 'Orion|Supplier portal bot|Price watch bot'`);
-  assert.equal(await js(`document.querySelectorAll('${botsPage} .row[data-task-id]').length`), 0, 'tasks stay out of the bot directory');
-  // A task with no run session opens its own row, including on a second
-  // notification for the same task after returning to the directory.
+  await botOptions('b0b0b0b0', 'Scheduled tasks');
+  await until("document.querySelector('.profile-header h2')?.textContent.includes('Supplier portal bot') && !!document.querySelector('#new-task')");
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .row[data-task-id]').length`), 0);
+  assert.equal(await js("[...document.querySelectorAll('.bot-sections button')].some(button => button.textContent === 'Runs')"), false);
+  // A task notification returns to its owner's schedule even after a second click.
   for (let attempt = 0; attempt < 2; attempt++) {
     window.webContents.send('orion:event', { type: 'open-run', jobId: 'f1f1f1f1', sessionId: null, botId: null });
     await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-    await clickBot('#bots-view-all');
-    await until(`${rowNames} === 'Orion|Supplier portal bot|Price watch bot'`);
+    await clickBot('#place-back');
+    await until("!document.querySelector('.bots-page')");
   }
-  assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .background-offer').length`), 0, 'the roster does not prompt for background scheduling');
-  await clickBot('#bots-view-tasks');
+  await botOptions('main', 'Scheduled tasks');
   await until(`${rowNames} === 'Morning inbox summary'`);
   await clickBot(botsPage + ' .row[data-task-id=f1f1f1f1] .row-head');
   await until(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Orion · Weekdays at /);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Weekdays at /);
   // Scheduled work explains what happens when the window closes.
   assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
   assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Ss]cheduled tasks/);
-  // Upcoming, under the bots in the sidebar (the Schedule page before): what
-  // runs next, by day. The on-demand bots have no next run.
-  await openPlace('upcoming');
-  await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
-  assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
-    'Morning inbox summary:Orion');
-  await shot('bots-upcoming');
-  assert.ok(await js("!!document.querySelector('.upcoming-list small .bot-avatar')"));
+  // Task ownership is fixed to the bot whose menu opened the form.
   await clickBot('#new-task');
   await until("!!document.querySelector('.task-dialog[open] .when-fields select')");
-  assert.equal(await js("document.querySelector('.task-dialog[open] .task-owner select').value"), 'main');
+  assert.equal(await js("document.querySelector('.task-dialog[open] h2').textContent"), 'Orion');
+  assert.equal(await js("!!document.querySelector('.task-dialog[open] .task-owner select')"), false);
   assert.equal(await js("document.querySelector('.task-dialog[open] input').maxLength"), 80);
   await fill('.task-dialog[open] input', 'Temporary draft');
-  await fill('.task-dialog[open] .task-owner select', 'b0b0b0b0');
-  await until("document.querySelector('.task-dialog[open] .task-owner select')?.value === 'b0b0b0b0'");
-  assert.equal(await js("document.querySelector('.task-dialog[open] input').value"), 'Temporary draft');
   await fill('.task-dialog[open] .when-fields select', 'interval');
   await fill('.task-dialog[open] .when-fields [aria-label="Interval unit"]', 'm');
   await until("document.querySelector('.task-dialog[open] .page-warning')?.textContent.includes('5 minutes')");
@@ -2847,63 +2813,24 @@ try {
   await shot('upcoming-new-task');
   await clickBot('.task-dialog[open] .editor-actions [type=button]');
   await until("!document.querySelector('.task-dialog[open]')");
-  // Picking one shows its row in the list.
-  await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
-  await until(`document.getElementById('bots-view-tasks')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  // The list can be searched, like every list page: bots and tasks alike.
-  await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
-  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
-  await fill(`${botsPage} .search-field input`, 'unread email');
-  await until(`${rowNames} === 'Morning inbox summary'`);
-  await clickBot('#bots-view-all');
-  await fill(`${botsPage} .search-field input`, 'supplier portal');
-  await until(`${rowNames} === 'Supplier portal bot'`);
-  await fill(`${botsPage} .search-field input`, '');
-  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 3`);
-  await js(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-top > .icon-button').click()`);
-  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .report')?.textContent.includes('Orders tab')`);
-  assert.equal(await js(`!!document.querySelector('${botsPage} .report b')`), false);
-  assert.ok(await js(`[...document.querySelectorAll('${botsPage} button')].some(button => button.textContent.includes('Teach bot'))`));
-  // A new bot needs no schedule. Unattended mode lives in its advanced options.
-  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
-  await until(`!!document.querySelector('${botsPage} .bot-editor input') && !document.querySelector('.when-fields')`);
-  // Its unattended runs work on its own unless the user picks Asks first;
-  // the line under the choice says what that means with nobody watching.
-  const modeHint = "document.getElementById('bot-approval-mode').closest('label').querySelector('small').textContent";
-  await js("document.querySelector('.bot-editor details summary').click()");
-  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
-  assert.equal(await js("[...document.getElementById('bot-approval-mode').options].map(option => option.textContent).join('|')"), 'Works on its own|Asks first');
-  assert.match(await js(modeHint), /Risky and Administrator actions are still skipped and reported/);
-  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-  await until(`(${modeHint}).includes('steps that would ask are skipped and reported')`);
-  assert.equal(await js("!!document.querySelector('.when-fields')"), false);
-  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Create bot');
-  await shot('bots');
-  await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
-  await until(`!document.querySelector('${botsPage} .editor')`);
-  // An Orion task can still become a specialist with the same id, schedule and run records.
-  await clickBot('#bots-view-tasks');
+  // Convert a task to a specialist without losing its schedule or records.
   await clickBot(`${botsPage} .row[data-task-id=f1f1f1f1] button[aria-label="Edit Morning inbox summary"]`);
-  await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
-  // A task saved before jobs had a mode works on its own until the user changes it.
-  assert.equal(await js("document.getElementById('task-approval-mode').value"), 'auto');
-  assert.doesNotMatch(await js(modeHint.replace('bot-approval-mode', 'task-approval-mode')), /Settings/);
-  await fill('#task-approval-mode', 'ask');
-  await until("document.getElementById('task-approval-mode').value === 'ask'");
+  await until("document.querySelector('.task-dialog[open] input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false");
+  assert.equal(await js("!!document.getElementById('task-approval-mode')"), false);
   await js("document.getElementById('bot-learns').click()");
-  await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
-  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
-  // Save as a bot opens the new bot's chat, as "Make this a bot" did; All
-  // bots goes back to the list.
+  await until("document.querySelector('.task-dialog[open] button[type=submit]')?.textContent === 'Save as a bot'");
+  await clickBot('.task-dialog[open] button[type=submit]');
   await until("!!document.querySelector('.bot-bar .bot-tasks') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
   await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
   await closeBotConversation();
-  // Create bot opens the new bot's chat too, as Save as a bot does (#825,
-  // round 5). It works on its own unless Asks first is picked. Removed
-  // afterwards, so the steps below see the fixture's bots.
-  await js("document.getElementById('nav-bots').click()");
-  await until(`!!document.querySelector('${botsPage} .page-actions button') && !document.querySelector('${botsPage} .editor')`);
-  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  // A welcome shortcut to the next task follows its owner, even when it was
+  // just moved from Orion into a new specialist.
+  await until("document.querySelector('#welcome .brief-row')?.textContent.includes('Morning inbox summary')");
+  await clickBot('#welcome .brief-row');
+  await until("!!document.querySelector('.bots-page .row[data-task-id=f1f1f1f1]')");
+  await clickBot('#place-back');
+  // A new bot opens in its own chat, with no schedule required.
+  await clickBot('#new-bot');
   await until(`!!document.querySelector('${botsPage} .bot-editor input') && !document.querySelector('.when-fields')`);
   await chooseAvatar();
   await fill(`${botsPage} .editor input`, 'Smoke form bot');
@@ -2917,10 +2844,8 @@ try {
   await checkBotProfile(formBot.id);
   await checkBotBoard();
   await closeBotConversation();
-  await js("document.getElementById('nav-bots').click()");
-  const removing = `${botsPage} .row[data-bot-id="${formBot.id}"]`;
-  await clickBot(removing + ' .row-top > .icon-button');
-  await clickBot(removing + ' .danger-button');
+  await botOptions(formBot.id, 'Bot settings');
+  await clickBot('.bot-editor .delete-profile');
   await until("!!document.getElementById('delete-bot-browser')");
   assert.equal(await js("document.getElementById('delete-bot-browser').checked"), false);
   await clickBot('#delete-bot-browser');
@@ -2934,16 +2859,14 @@ try {
   await until(`window.orion.bots.view().then(view => !view.bots.some(bot => bot.id === "${formBot.id}"))`);
   assert.ok(existsSync(formBot.workspace));
   assert.equal(await js(`window.orion.schedule().then(view => view.jobs.some(job => job.botId === "${formBot.id}"))`), false);
-  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-controls')?.textContent.includes('1 task') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
-  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 4, 'still listed once');
-  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-top > .icon-button').click()`);
-  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-top > .icon-button')?.getAttribute('aria-expanded') === 'true'`);
+  await until(`!document.querySelector('#bots-list [data-bot-id="${formBot.id}"]')`);
   await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
   const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
-  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
+  assert.equal(madeBot.kind, 'bot');
+  // This legacy job had no stored mode. It inherits autonomous execution.
+  assert.equal(await js("window.orion.bots.view().then(view => view.bots.find(bot => bot.id === 'f1f1f1f1').approvalMode)"), 'auto');
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
-  assert.ok(await js("!!document.querySelector('main[aria-label=Bots] [data-bot-id=f1f1f1f1] .row-head')"));
   const shownBeforeBot = (await js("window.orion.chats.list()")).activeChatId;
   const botRows = "document.querySelectorAll('#bots-list .bot-item').length";
   const beforeOpen = await js(botRows);
@@ -2972,11 +2895,9 @@ try {
   await closeBotConversation();
   assert.equal((await js("window.orion.chats.list()")).chats.some(chat => chat.botId), false);
   // A run's report waits on the bot's row, is placed in the bot's chat when
-  // it opens, and is still there when the chat is opened again. History
-  // leaves the bot's conversation to the bot.
+  // it opens, and is still there when that bot is opened again.
   const hasRunReport = "[...document.querySelectorAll('#conversation .message-notice')].some(node => node.textContent.includes('Run report') && node.textContent.includes('Widgets cost $4 today.'))";
   const priceBotSub = "document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-sub')?.textContent";
-  const sessionsBeforeBot = new Set((await js("window.orion.sessions()")).map(session => session.id));
   await until(`${priceBotSub} === 'New report'`);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
@@ -2984,7 +2905,6 @@ try {
   await until(`${priceBotSub} !== 'New report'`);
   await shot('bot-report');
   await closeBotConversation();
-  assert.deepEqual((await js("window.orion.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
   await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
   await until(`!!document.querySelector('.bot-bar .bot-tasks') && ${hasRunReport}`);
   assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
@@ -3017,14 +2937,14 @@ try {
   assert.equal(await js("!!document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps] .skill-id')"), false);
   // One Learning control, in Settings: the page names the mode and links there.
   assert.equal(await js("!!document.querySelector('main[aria-label=Skills] select')"), false);
-  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, Learning details');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, Behavior');
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
   await until("[...document.querySelectorAll('main[aria-label=Skills] .row')].map(row => row.dataset.skillName).join() === 'smoke-steps'");
   await fill('main[aria-label=Skills] .search-field input', '');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   // A personal skill is corrected in the app: main refuses an unsafe edit,
-  // a saved one is version 2 with its change in History, and the changed
+  // a saved one is version 2 with its change in Versions, and the changed
   // text shows as text.
   const skillRow = "document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps]')";
   const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
@@ -3040,99 +2960,35 @@ try {
   await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
   await js(`${skillButton('Save as new version')}.click()`);
   await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
-  await js(`${skillButton('History')}.click()`);
+  await js(`${skillButton('Versions')}.click()`);
   await until(`!!${skillButton('Version 2 (current)')}`);
   await js(`${skillButton('Version 2 (current)')}.click()`);
   await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
   assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
   await shot('skills-edit');
-  assert.match(await js("window.orion.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
-  assert.match(await js("window.orion.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
-  assert.match(await js("window.orion.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
-  // The Scripts page belongs to the Windows admin pack: shown only on Windows.
-  if (process.platform === 'win32') {
-    await openPlace('scripts');
-    await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
-    assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
-    await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
-    await until("document.querySelector('main[aria-label=Scripts] .script-code code')?.textContent.includes('<b>hi</b>')");
-    assert.equal(await js("!!document.querySelector('main[aria-label=Scripts] .script-code b')"), false);
-    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
-    await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
-    await shot('scripts');
-    // Restore: the shown earlier version is saved as the next one.
-    await js("(() => { const select = document.querySelector('main[aria-label=Scripts] select[aria-label=Version]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '1'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await until("document.querySelector('main[aria-label=Scripts] .script-code')?.getAttribute('aria-label') === 'Get-Smoke version 1'");
-    const scriptActions = "[...document.querySelectorAll('main[aria-label=Scripts] .row-body button')].map(b => b.textContent)";
-    const earlier = await js(scriptActions);
-    assert.ok(earlier.includes('View current version'));
-    for (const action of ['Ask Orion to run', 'Export…', 'Delete']) assert.ok(!earlier.includes(action), action);
-    await js("(() => { const restore = [...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Restore this version'); restore.click(); restore.click(); })()");
-    await until("document.querySelector('main[aria-label=Scripts] .row-body [role=status]')?.textContent === 'Version 1 is current again, saved as version 3.'");
-    await until(`${scriptActions}.includes('Ask Orion to run')`);
-    const restored = JSON.parse(readFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), 'utf8')).versions;
-    assert.equal(restored.length, 3);
-    assert.equal(restored.at(-1).restored_from, 1);
-    // Import: the file comes from the open dialog shown by the main process.
-    const importFile = join(fixture, 'Import-Smoke.ps1');
-    writeFileSync(importFile, Buffer.from('\ufeffparam([string]$Name = "<i>x</i>")\r\nWrite-Output $Name\r\n', 'utf16le'));
-    const importDialogs = [];
-    const systemOpenDialog = dialog.showOpenDialog;
-    dialog.showOpenDialog = async (owner, options) => { importDialogs.push([owner === window, options.filters]); return { canceled: false, filePaths: [importFile] }; };
-    try {
-      await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.includes('Import')).click()");
-      await until("document.querySelector('form[aria-label=\"Import a script\"] .script-code code')?.textContent.includes('<i>x</i>')");
-    } finally { dialog.showOpenDialog = systemOpenDialog; }
-    assert.deepEqual(importDialogs, [[true, [{ name: 'PowerShell script', extensions: ['ps1'] }]]]);
-    assert.equal(await js("document.querySelector('form[aria-label=\"Import a script\"] input').value"), 'Import-Smoke');
-    assert.match(await js("document.querySelector('form[aria-label=\"Import a script\"] .page-note').textContent"), /UTF-16 LE with BOM/);
-    await fill('form[aria-label="Import a script"] textarea', 'Echoes a name.');
-    await js("document.querySelector('form[aria-label=\"Import a script\"] button[type=submit]').click()");
-    await until("document.querySelector('main[aria-label=Scripts] > .form-ok')?.textContent.startsWith('Imported Import-Smoke as version 1')");
-    await until("[...document.querySelectorAll('main[aria-label=Scripts] .row-title')].some(title => title.textContent.includes('Import-Smoke'))");
-    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Import-Smoke/meta.json'), 'utf8')).origin, 'user');
-    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask Orion to run').click()");
-    await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
-    await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await until("document.getElementById('input').value === ''");
-    // Changes: the record with its diff and scripts as text; rolling back is
-    // only a request in the composer.
-    await openPlace('changes');
-    await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
-    assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
-    await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
-    await until("document.querySelector('main[aria-label=Changes] .diff-add')?.textContent.includes('+ [(key)] Note: String: <b>x</b>')");
-    assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
-    assert.match(await js("window.orion.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
-    await shot('changes');
-    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask Orion to roll back').click()");
-    await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
-    await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await until("document.getElementById('input').value === ''");
-  } else {
-    assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
-    assert.equal(await js("!!document.getElementById('nav-changes')"), false);
-  }
-  // Usage, a tab of Settings: totals, a bar per day or hour with a hover/focus breakdown, models.
-  await js("document.getElementById('settings').click()");
-  await until("document.querySelector('.place')?.dataset.place === 'settings'");
-  await js("document.getElementById('settings-tab-usage').click()");
-  await until("!!document.querySelector('#settings-usage .usage-tile')");
-  assert.equal(await js("document.querySelectorAll('#settings-usage .usage-bar').length"), 7);
-  assert.equal(await js("document.querySelector('#settings-usage .usage-models td')?.textContent"), 'fixture');
+  assert.match(await js("window.orion.learning.edit(null, '../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.orion.learning.edit(null, 'smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.orion.learning.source(null, 'browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
+  assert.equal(await js("!!document.querySelector('#nav-scripts, #nav-changes')"), false);
+  assert.equal(await js("!!(window.orion.scripts || window.orion.changes)"), false);
+  await openPlace('usage');
+  await until("!!document.querySelector('#usage-report .usage-tile')");
+  assert.equal(await js("document.querySelectorAll('#usage-report .usage-bar').length"), 7);
+  assert.equal(await js("document.querySelector('#usage-report .usage-models td')?.textContent"), 'fixture');
   // focus() moves the page's focus, but the focus event fires only while the
   // window has the operating system's focus: without it, send the event.
   await js(`(() => {
-    const bar = [...document.querySelectorAll('#settings-usage .usage-bar')].at(-1);
+    const bar = [...document.querySelectorAll('#usage-report .usage-bar')].at(-1);
     bar.focus();
     if (!document.hasFocus()) bar.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   })()`);
-  await until("!!document.querySelector('#settings-usage .usage-tooltip')");
+  await until("!!document.querySelector('#usage-report .usage-tooltip')");
   await shot('usage');
-  await js("[...document.querySelectorAll('#settings-usage .segmented button')].find(button => button.textContent === '24 hours').click()");
-  await until("document.querySelectorAll('#settings-usage .usage-bar').length === 24");
+  await js("[...document.querySelectorAll('#usage-report .segmented button')].find(button => button.textContent === '24 hours').click()");
+  await until("document.querySelectorAll('#usage-report .usage-bar').length === 24");
   await shot('usage-24h');
-  await js("document.getElementById('settings-tab-permissions').click()");
+  await clickBot('#settings');
+  await clickBot('#settings-tab-permissions');
   await until("!!document.querySelector('#settings-permissions')");
   // The chat with a conversation (the oldest, unless first-run setup ran in
   // a chat of its own before it).
@@ -3163,9 +3019,7 @@ try {
   await chooseInMenu('activity-toggle');
   await until("document.getElementById('activity').hidden");
   await checkPanelFault();
-  // Done (#748): the chat leaves Chats for History and Orion shows a new
-  // chat; Undo on the notice brings it back. Opened from History, a Done
-  // chat says so, and a message brings it back to Chats.
+  // Done switches to a fresh conversation. Undo returns to the original.
   const settledChat = await selectedChat();
   await js("document.getElementById('settle-chat').click()");
   await until(`!${chatItem(settledChat)} && !!document.querySelector('.done-toast') && document.querySelector('[data-chat-id].selected')?.dataset.chatId !== ${JSON.stringify(settledChat)}`);
@@ -3174,25 +3028,17 @@ try {
   await shot('done');
   await js("document.getElementById('done-undo').click()");
   await until(`!!${chatItem(settledChat)} && document.querySelector('[data-chat-id].selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
-  const doneTitle = (await js("window.orion.chats.list()")).chats.find(chat => chat.id === settledChat).title;
   await js("document.getElementById('settle-chat').click()");
-  await until(`!${chatItem(settledChat)}`);
-  // History lists the conversation (the newest row with its title: with
-  // recovery off, as in this fixture, it is saved under an id of its own).
-  const rowOfDone = `window.orion.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
-  await until(rowOfDone);
-  const doneRow = await js(rowOfDone);
-  await js("document.getElementById('nav-history').click()");
-  await until(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open')`);
-  assert.equal(await js(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .tag')`), false, 'a Done row is not tagged In Chats');
-  await js(`document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open').click()`);
+  await until(`!${chatItem(settledChat)} && !!document.querySelector('.done-toast')`);
+  // A saved reference can still open completed work.
+  await js(`window.orion.chats.activate(${JSON.stringify(settledChat)})`);
   await until("!!document.querySelector('.done-banner') && !document.getElementById('settle-chat')");
   assert.match(await js("document.getElementById('input').placeholder"), /to continue…/);
   await send('Back to this one');
   await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
   // Done by Orion (#748): a reply that marks the work finished leaves the
   // shown chat in Chats; once the user has seen it and goes to another chat
-  // it moves to History and the notice offers Undo. Never a pinned chat:
+  // the notice offers Undo. Pinned work stays open, so
   // this one is pinned, so it is unpinned first. Seen means shown while the
   // window is focused (#825 round 5): the app's window answers as not
   // focused at first, as with another program in front, whatever the
@@ -3261,7 +3107,6 @@ try {
   const chatInView = `!${shownPlace} && !!document.getElementById('conversation')`;
   const shownChat = await selectedChat();
   assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'no tab strip');
-  await openTools();
   const places = await js("[...document.querySelectorAll('#places [id^=nav-], .sidebar-foot .place-row')].map(row => row.id)");
   for (const id of places) {
     if (id === 'settings') {
@@ -3273,8 +3118,7 @@ try {
   await key({ key: 'w', ctrlKey: true });
   await until(chatInView);
   assert.equal(await selectedChat(), shownChat, 'Ctrl+W on a place went back to the chat in view');
-  await js("document.getElementById('nav-history').click()");
-  await until(`${shownPlace} === 'history'`);
+  await openPlace('usage');
   await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
   await until(chatInView);
   // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
@@ -3319,7 +3163,7 @@ try {
   await js("document.querySelector('.chat-header .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   await shot('narrow');
-  // The last bot's actions and Tools remain reachable on a narrow screen.
+  // The last bot's menu stays reachable on a narrow screen.
   await js(`(() => {
     const row = [...document.querySelectorAll('#bots-list .bot-item')].at(-1);
     row.scrollIntoView({ block: 'end' });
@@ -3331,10 +3175,11 @@ try {
     return width > 0 && button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   })`);
   assert.equal(await hittable('#bots-list .bot-item:last-child .chat-actions button'), true, 'every bot action can be clicked');
-  await openTools();
-  assert.equal(await hittable('.sidebar-tools [role=menuitem]'), true, 'the Tools menu clears the list');
+  await clickBot('#bots-list .bot-item:last-child .chat-actions button');
+  await until("!!document.querySelector('.header-menu.bot-options [role=menuitem]')");
+  assert.equal(await hittable('.header-menu.bot-options [role=menuitem]'), true, 'the bot menu clears the list');
   await key({ key: 'Escape' }, "document.activeElement");
-  await until("!document.querySelector('.sidebar-tools [role=menu]') && document.activeElement.matches('.sidebar-tools > button')");
+  await until("!document.querySelector('.header-menu.bot-options') && document.activeElement.matches('.chat-actions button')");
   await js("document.querySelector('.sidebar-top [aria-label=\"Hide sidebar\"]').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
@@ -3358,8 +3203,7 @@ try {
 finally {
   clearTimeout(timeout); server.closeAllConnections(); server.close();
   os.homedir = originalHome; syncBuiltinESMExports();
-  try { removeTreeSync(fixture); }
-  catch { /* Windows may retain Electron profile locks until process exit. */ }
+  releaseFixture();
   app.exit(result);
 }
 

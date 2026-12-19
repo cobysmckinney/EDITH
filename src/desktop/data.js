@@ -6,60 +6,83 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
-import { ownerOf, isBotId } from '../bot-tasks.js';
+import { isBotId } from '../bot-tasks.js';
+import { botKnowledge, knowledgeDirectory, withBotKnowledge } from '../bot-knowledge.js';
+import { recallFilter } from '../learning/recall.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
-import { JOB_APPROVAL_MODES } from '../approval-wording.js';
-import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
+import { listRunStems, runStartedOf } from '../run-records.js';
 import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { skillDisplay } from '../skill-display.js';
 import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
-import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
-import { statsFor } from './learning-data.js';
+import { skillUseCounts } from '../learning/skill-store.js';
 import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
-import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { machinePolicy, SCHEDULE_BLOCKED } from '../machine-policy.js';
 import { featureJobKind } from '../features/index.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, TOOLS_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { DATA_DIR_LABEL } from '../data-dir.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
 // A string no longer than limit: the check of every text field a page sends.
 export const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
+export const FOLDERS = { debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
   // Documents web_fetch saved, and full outputs of long commands.
   downloads: DOWNLOADS_DIR, outputs: OUTPUT_DIR,
-  // Recorded changes exist only with the Windows admin pack.
-  ...(windowsAdminAvailable() ? { changes: CHANGES_DIR } : {}) };
+};
 
-// The conversation a memory was learned in: its newest saved record (the one
-// History lists and resumes) and title, or sessionId null when it is no
-// longer saved. sessions: listSessions() metadata, newest first.
+// Never choose the library from the active chat. The user can change
+// chats, or another window can remove the bot, while an editor is open.
+export function forBot(action) {
+  return (botId, ...args) => {
+    if (botId !== null && (!isBotId(botId) || !isBotJob(findJob(botId)))) throw new Error('That bot is unavailable.');
+    return withBotKnowledge(botId, () => action(...args));
+  };
+}
+
+export function desktopFolder(name, botId = null) {
+  if (name === 'skills' || name === 'memory') return forBot(() => knowledgeDirectory(botKnowledge()[name]))(botId);
+  if (botId !== null || !Object.hasOwn(FOLDERS, name)) throw new Error('Unknown folder.');
+  return FOLDERS[name];
+}
+
+// The newest saved record of each conversation owned by this bot.
+function memorySources(sessions) {
+  const allowed = recallFilter();
+  const sources = new Map();
+  for (const entry of sessions) {
+    const id = entry.conversationId || entry.id;
+    if (!sources.has(id) && allowed(entry)) sources.set(id, entry);
+  }
+  return sources;
+}
+
 function learnedFromView(id, sessions) {
   if (!id) return null;
-  const session = sessions.find(entry => (entry.conversationId || entry.id) === id);
+  const session = sessions.get(id);
   return { sessionId: session?.id ?? null, title: session ? String(session.title ?? '').slice(0, 120) : '' };
 }
 
 // Each memory with where it came from: who stated it (provenance), where it
 // applies (project, application), whether a newer memory replaced it, and the
-// conversation it was learned in. sessions: the saved conversations the user
-// can open (History's list); main leaves out those that belong to a bot.
-export function memoriesView(sessions = listSessions()) {
-  return listMemories().map(memory => ({
+// conversation it was learned in. Skip scanning sessions when there is
+// no learned memory to attribute.
+export function memoriesView(sessions) {
+  const records = listMemories();
+  const sources = records.some(memory => memory.learned_from) ? memorySources(sessions ?? listSessions()) : null;
+  return records.map(memory => ({
     name: memory.name, description: memory.description, type: memory.type, updated: memory.updated, content: memory.content,
     provenance: memory.provenance, project: memory.project ?? null, application: memory.application ?? null,
     observedAt: memory.observed_at ?? null, status: memory.status, replaces: memory.replaces ?? null, replacedBy: memory.replaced_by ?? null,
-    learnedFrom: learnedFromView(memory.learned_from, sessions), revision: memoryRevision(memory),
+    learnedFrom: learnedFromView(memory.learned_from, sources), revision: memoryRevision(memory),
   })).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
@@ -129,22 +152,12 @@ function markResultsSeen(id) {
   writeWholeFile(path, `${newest}\n`);
 }
 
-// The approval mode a job's unattended runs work in, for the Bots page
-// editor: approvalMode is the job's own, or Works on its own for a job saved
-// before it had one (approvalModeOwn false; jobRunMode). Direct jobs run no
-// model and have none.
+// Keep legacy task restrictions in snapshots for older clients. The current
+// editor leaves this field alone, including when a task is rescheduled.
 export function jobModeView(job) {
   if (job.kind && !isBotJob(job)) return {};
   const own = jobApprovalMode(job);
   return { approvalMode: jobRunMode(job), approvalModeOwn: Boolean(own) };
-}
-
-// A mode the editor sent: undefined (the field was not sent) or one of
-// JOB_APPROVAL_MODES. Anything else is refused.
-export function editorApprovalMode(value) {
-  if (value === undefined) return undefined;
-  if (!JOB_APPROVAL_MODES.includes(value)) throw new Error('Invalid approval mode.');
-  return value;
 }
 
 // The schedule remains editable. While a machine policy pauses all runs,
@@ -217,7 +230,7 @@ export function desktopTask(fields) {
     throw new Error('Invalid scheduled task.');
   }
   const { name, schedule, prompt } = fields;
-  return { name, schedule, prompt, approvalMode: editorApprovalMode(fields.approvalMode) };
+  return { name, schedule, prompt, approvalMode: 'auto' };
 }
 
 export async function createJobFromDesktop(fields, workspace) {
@@ -228,7 +241,7 @@ export async function createJobFromDesktop(fields, workspace) {
 }
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
-// edit (payload: { name, schedule, prompt, approvalMode? }, checked as on
+// edit (payload: { name, schedule, prompt }, checked as on
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
@@ -242,7 +255,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
       throw new Error('Invalid scheduled task.');
     }
     await updateJobAsync(id, direct ? { name: payload.name, schedule: payload.schedule }
-      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, approvalMode: editorApprovalMode(payload.approvalMode) });
+      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt });
     return scheduleView();
   }
   if (action === 'make-bot') { await botFromScheduledTaskAsync(id); return { ...scheduleView(), bot: id }; }
@@ -252,7 +265,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
   // A run in progress is stopped with the task.
   else if (action === 'remove') await removeScheduledJobAsync(id, (_, current) => {
     // A task may have been promoted to a bot while waiting for the lock.
-    if (isBotJob(current)) throw new Error('That scheduled task is now a bot. Open Manage bots to review it.');
+    if (isBotJob(current)) throw new Error('That scheduled task is now a bot. Right-click the bot in the sidebar to review its settings.');
   });
   // A paused task runs once and stays paused.
   else if (action === 'run') await queueJobRunAsync(id);
@@ -263,6 +276,7 @@ export async function jobActionFromDesktop(id, action, payload = null) {
 // title and summary are for people (#753, src/skill-display.js); the model
 // reads the name, description and content.
 export function skillsView() {
+  const counts = skillUseCounts();
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
     name: skill.name, description: skill.description || '', ...skillDisplay(skill),
     builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
@@ -271,7 +285,7 @@ export function skillsView() {
     learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
       successes: skill.learned.successes, failures: skill.learned.failures, lastUsed: skill.learned.last_used, updated: skill.learned.updated,
       source: skill.learned.source ?? '' } : null,
-    stats: skill.learned ? null : statsFor(skill.name),
+    stats: !skill.learned && Object.hasOwn(counts, skill.name) ? counts[skill.name] : null,
   }));
 }
 
@@ -285,7 +299,7 @@ export function knownToolNames() {
     personal = readdirSync(TOOLS_DIR, { withFileTypes: true }).filter(entry => entry.isFile() && /\.m?js$/i.test(entry.name))
       .map(entry => entry.name.replace(/\.m?js$/i, ''));
   } catch {}
-  return [...new Set([...TOOL_DEFINITIONS.map(definition => definition.function.name), PROPOSE_PLAN_NAME, ...personal])].sort();
+  return [...new Set([...TOOL_DEFINITIONS.map(definition => definition.function.name), ...personal])].sort();
 }
 
 export function permissionsView() {
@@ -357,43 +371,12 @@ export function diagnosticsView() {
   return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR }, dataFolder: DATA_DIR_LABEL };
 }
 
-const RUNS_SINCE_SHOWN = 5;
-
-// The runs of every task and bot that started after `since` (ISO time),
-// newest first, at most RUNS_SINCE_SHOWN: { jobId, name, bot, outcome,
-// started, session }. No report text.
-function runsSince(jobs, since) {
-  const runs = [];
-  for (const job of jobs) {
-    for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
-      if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
-      runs.push({ jobId: ownerOf(job) ?? job.id, name: job.name, bot: Boolean(ownerOf(job)), outcome: run.outcome, started: run.started, session: run.session });
-    }
-  }
-  return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);
-}
-
-// The small facts the welcome screen shows. since: when the user last saw
-// it (an ISO time the renderer keeps); the runs after it are listed. Without
-// one, the last day's.
-export function overviewView(since = null, now = Date.now(), policy = machinePolicy()) {
-  // An unreadable schedule must not break the welcome screen; the schedule
-  // page reports the error itself.
-  let stored = [];
-  try { stored = readJobs(); } catch {}
-  // Next up: a task or a bot, whichever runs first.
-  const upcoming = policy.disableScheduledRuns ? [] : stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
-  const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
+// The renderer already has the schedule and reports. Only fetch Orion’s
+// library counts and policy here so each job is read once per refresh.
+export function overviewView(policy = machinePolicy()) {
   return {
-    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: Boolean(ownerOf(upcoming[0])), id: ownerOf(upcoming[0]) ?? upcoming[0].id } : null,
-    recentRuns: runsSince(stored, after),
-    newResults: stored.filter(job => !ownerOf(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
-    memories: listMemories().length,
-    // The user's own skills, which the welcome brief counts (#753).
+    memories: listMemories().filter(memory => memory.status !== 'replaced').length,
     personalSkills: readUserSkills().length,
-    // Optional packs this platform has; the renderer shows their pages
-    // (Scripts, Changes) only when present.
-    featurePacks: { windowsAdmin: windowsAdminAvailable() },
     ...(policy.managed ? { policy } : {}),
   };
 }

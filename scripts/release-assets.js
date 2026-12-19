@@ -25,7 +25,7 @@
 // built-ins only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, mkdirSync, readFileSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -189,7 +189,16 @@ async function verifyDownloaded(asset, path) {
 // every existing asset and every downloaded file has been checked.
 // Returns [{ tag, created, uploaded: [names], published }].
 // pins: { runtime, model } in place of the files in the repository (tests).
-export async function syncReleases({ which, work, target = null, repo = REPOSITORY, dryRun = false, gh = runGh,
+export async function syncReleases({ work, ...options }) {
+  // --work may already contain files. Own only a new folder inside it,
+  // and release the large downloads even if verification or upload fails.
+  mkdirSync(work, { recursive: true });
+  const scratch = mkdtempSync(join(work, "orion-assets-"));
+  try { return await syncInFolder({ ...options, work: scratch }); }
+  finally { removeTreeSync(scratch, { maxRetries: 3 }); }
+}
+
+async function syncInFolder({ which, work, target = null, repo = REPOSITORY, dryRun = false, gh = runGh,
   download = downloadTo, log = (line) => console.log(line), pins = {} }) {
   const planned = plannedReleases(which, pins);
   const existing = existingReleases(planned.map((release) => release.tag), { gh, repo });
@@ -197,7 +206,6 @@ export async function syncReleases({ which, work, target = null, repo = REPOSITO
   const problems = plans.flatMap((plan) => plan.problems);
   if (problems.length) throw new Error(`Nothing was changed:\n${problems.join("\n")}`);
 
-  mkdirSync(work, { recursive: true });
   // Existing assets GitHub has no digest for are hashed from a download.
   for (const plan of plans) {
     for (const asset of plan.unverified) {
@@ -271,6 +279,5 @@ if (isMain(import.meta.url)) {
   }
   syncReleases({ which: argument(argv, "--which") ?? "both", work: resolve(work), target: argument(argv, "--target"),
     repo: argument(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
-    .then(() => removeTreeSync(resolve(work)))
     .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

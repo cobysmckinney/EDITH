@@ -20,7 +20,7 @@ function inField(event) {
 
 export function escapeGoesBack(event, doc) {
   if (!freeEscape(event) || event.isComposing || event.repeat || doc.querySelector(OPEN_OVER)) return false;
-  // Ctrl+, and Ctrl+K start in search. Clear a query before leaving the
+  // Ctrl+, starts in search. Clear a query before leaving the
   // page, and never treat a held key or IME cancellation as a second press.
   return !inField(event) || (event.target.dataset?.pageSearch === 'true' && event.target.value === '');
 }

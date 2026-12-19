@@ -2,7 +2,9 @@
 
 <!-- help: administrators -->
 
-Most settings are in the desktop app's Settings. They are saved in `~/.orion/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Orion re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+Use the desktop app’s **Settings** to change how Orion works. Your choices are saved in `~/.orion/config` on every platform. The file has one `KEY=value` per line. Lines starting with `#` are comments. You can also edit it directly. Orion checks request limits and other tuning settings before each request.
+
+Orion works on its own, saves progress automatically and prevents idle sleep while the desktop app is working. Your display can still turn off or lock. Installed copies start at sign-in. Use **Settings → Behavior** to change the default limit of eight concurrent tasks or pause scheduled tasks. Expand **Advanced** if Behavior is hidden. For actions that require your review, see [Approvals](approvals.md).
 
 Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Orion does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
 
@@ -29,7 +31,6 @@ These are read from the environment only:
 | `ORION_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
 | `ORION_CODEX_PATH`, `ORION_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Orion cannot find it. A full path, not a shell command. Orion does not include Claude Code; see [Providers and models](providers.md). |
 | `ORION_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
-| `ORION_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `ORION_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
 | `ORION_UPDATE_URL` | Another update server (https:// or http://). |
 | `ORION_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |
@@ -61,14 +62,10 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | REASONING_EFFORT | none | one of minimal, low, medium, high |
 | PROMPT_CACHING | 0 | 1 or 0 |
 | STREAM_USAGE | 1 for api.openai.com, else 0 | 1 or 0 |
-| CONFIRM_TOOLS | 0 | 1 or 0 |
-| CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
-| AGENTS_ENABLED | 1 | 1 or 0 |
 | ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
 | SHELL_IDLE_MINUTES | 20 | a whole number of at least 0 (above 1440 counts as 1440) |
 | MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
 | REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
-| RECOVERY_ENABLED | 1 | 1 or 0 |
 | MAX_CONTEXT_CHARS | from the model's context window | a whole number from 20000 to 4000000 |
 | CONTEXT_TOKENS | none | a whole number from 4000 to 2000000 |
 | KEEP_RECENT_MESSAGES | 8 | a whole number from 1 to 100 |
@@ -76,8 +73,7 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | COMPACTION | model | one of model, deterministic |
 | REQUEST_TIMEOUT_MS | 300000 | a whole number from 1000 to 900000 |
 | REQUEST_RETRIES | 3 | a whole number from 0 to 8 |
-| MAX_WORKING_CHATS | 4 | a whole number of at least 1 (above 16 counts as 16) |
-| KEEP_AWAKE | 1 | 1 or 0 |
+| MAX_WORKING_CHATS | 8 | a whole number of at least 1 (above 16 counts as 16) |
 | NOTIFY_CHATS | 1 | 1 or 0 |
 | ON_CLOSE | ask | one of ask, background, stop |
 | SCHEDULER_ENABLED | 1 | 1 or 0 |
@@ -92,8 +88,8 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | SEARCH_KEY_PROVIDER | none | one of duckduckgo, brave, tavily, searxng |
 | SEARCH_URL | none | an http:// or https:// address |
 | GRAPH_CLIENT_ID | Microsoft Graph Command Line Tools | an application (client) ID |
-| GRAPH_CLOUD | Global | Global, USGov or USGovDoD |
-| GRAPH_TENANT | common (Global), organizations (USGov, USGovDoD) | a tenant ID or verified domain |
+| GRAPH_CLOUD | Global | the cloud selected under Settings, Accounts |
+| GRAPH_TENANT | common (commercial), organizations (government clouds) | a tenant ID or verified domain |
 | PRICE_INPUT_PER_MTOK | none | a number from 0 to 10000 |
 | PRICE_CACHED_INPUT_PER_MTOK | none | a number from 0 to 10000 |
 | PRICE_OUTPUT_PER_MTOK | none | a number from 0 to 10000 |
@@ -108,7 +104,7 @@ api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on 
 
 ### API_DIALECT
 
-OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLMs Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
+OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLM Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Previously saved Envision providers retain their proxy or versioned query settings.
 
 *Default: openai · Values: one of openai, google, envision · Overridden by the environment variable API_DIALECT · Changed in: Settings, AI model (Service)*
 
@@ -176,24 +172,6 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ## Tools and approvals
 
-### CONFIRM_TOOLS
-
-When you haven’t chosen a mode, 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
-
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (Default approval mode)*
-
-### CONFIRM_TOOLS_SKIP
-
-Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning.
-
-*Default: none · Values: comma-separated tool names*
-
-### AGENTS_ENABLED
-
-1 sends the AGENTS.md guidance of the working folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
-
-*Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, Bots and tasks; /agents on|off*
-
 ### ADMIN_IDLE_MINUTES
 
 Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Orion closes it.
@@ -216,15 +194,9 @@ Tool rounds one request may take. Raise it for long tasks that need many steps i
 
 ### REQUEST_DEADLINE_MS
 
-Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
+Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval or a question) does not count. When it is used up Orion finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
 
 *Default: 1800000 · Values: a whole number from 60000 to 86400000*
-
-### RECOVERY_ENABLED
-
-1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works.
-
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
 
 ### MAX_CONTEXT_CHARS
 
@@ -278,13 +250,7 @@ Retries of a model call after a transient failure. The SDK's own retries are off
 
 How many requests your bots can work on at once in the desktop app. Changes apply to the next message.
 
-*Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Bots and tasks*
-
-### KEEP_AWAKE
-
-1 keeps the computer from idle sleep while a bot or a scheduled task is running. The display may still turn off and lock. 0 turns it off at once. ORION_KEEP_AWAKE in the environment overrides it.
-
-*Default: 1 · Values: 1 or 0 · Overridden by the environment variable ORION_KEEP_AWAKE · Changed in: Settings, General*
+*Default: 8 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Behavior (Concurrent tasks)*
 
 ### NOTIFY_CHATS
 
@@ -302,17 +268,17 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 ### SCHEDULER_ENABLED
 
-0 pauses every scheduled task and bot, in every Orion process.
+0 pauses all schedules in every Orion process. You can still message your bots.
 
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, Bots and tasks*
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, Behavior (Run scheduled tasks)*
 
 ## Learning
 
 ### LEARNING
 
-How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
+After a task, auto saves what the bot learned and offers Undo. With suggest, right-click the bot and choose Skills or Memory to review suggestions. Set off to stop automatic learning, including notebook reviews after messages. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Behavior (Learn from my work)*
 
 ### LEARNING_DAILY_LIMIT
 
@@ -380,15 +346,15 @@ Sign in with an application registered in your own tenant instead of the public 
 
 ### GRAPH_CLOUD
 
-The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md).
+For a new Microsoft 365 sign-in, choose Microsoft 365 (commercial), US Government (GCC High) or US Government (dedicated) in Settings, Accounts. Existing cloud identifiers remain valid. See [Microsoft 365](microsoft-365.md).
 
-*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
+*Default: Global · Values: the cloud selected under Settings, Accounts · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
 
 ### GRAPH_TENANT
 
 The tenant to sign in to, for guest accounts.
 
-*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
+*Default: common (commercial), organizations (government clouds) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
 
 ## Cost estimates
 

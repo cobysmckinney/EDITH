@@ -1,6 +1,7 @@
 // Feature module: Orion's learning loop (src/learning/). Adds the read-only
 // session_search tool, a per-chat learner that reflects on finished tasks in
 // the background, and an occasional memory note in the turn context.
+import { allowsAutomaticUse } from "../built-in-skills.js";
 import { createLearner } from "../learning/learner.js";
 import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
@@ -55,7 +56,7 @@ export function skillHintsNote(userText, skills = []) {
   const terms = new Set(tokenize(userText));
   if (!terms.size) return "";
   const text = String(userText).toLowerCase();
-  const candidates = skills.filter((skill) => !skill.builtIn && skill.name && !text.includes(skill.name.toLowerCase()));
+  const candidates = skills.filter((skill) => !skill.builtIn && skill.name && allowsAutomaticUse(skill) && !text.includes(skill.name.toLowerCase()));
   const documents = candidates.map((skill) => ({ item: skill,
     head: new Set(tokenize(`${skill.name.replace(/[-_]/g, " ")} ${skill.description ?? ""}`)), body: tokenize(whenToUse(skill.content)) }));
   const needed = Math.min(2, terms.size);
@@ -75,7 +76,7 @@ function turnNotes(state, turn = {}) {
 }
 
 const definitions = [toolDefinition("session_search",
-  "Search the user's saved and recovered Orion conversations by keywords, to recall how something was done before, " +
+  "Search this bot's saved conversations and scheduled work by keywords to recall how something was done before, " +
     "what was decided, or earlier results. Returns matching sessions (id, title, date) with short snippets. Read-only.",
   {
     query: param.string("Keywords, e.g. 'exchange mailbox permissions' or 'printer spooler fix'."),

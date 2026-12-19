@@ -243,3 +243,19 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   effect: typeof definition.effect === "function" ? definition.effect
     : READ_ONLY_TOOLS.has(definition.function.name) ? "read-only" : "mutating",
 }));
+
+// Previous approvals must never apply to a different tool using the same name.
+// Keep retired names reserved on every platform, even when no group is loaded.
+const RESERVED_TOOL_NAMES = new Set([
+  ...TOOL_DEFINITIONS.map((tool) => tool.function.name),
+  // During a bot conversation or a subagent report the engine adds these
+  // names to the active frame. A custom tool must never replace them.
+  "ask_bot", "submit_report",
+  "microsoft_graph", "open_remote_desktop", "propose_plan",
+  "script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export",
+  "change_plan", "change_snapshot", "change_preview", "change_apply", "change_verify", "change_rollback", "change_log",
+]);
+
+export function isReservedToolName(name) {
+  return RESERVED_TOOL_NAMES.has(name) || Object.hasOwn(Object.prototype, name);
+}

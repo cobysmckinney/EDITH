@@ -1,15 +1,15 @@
 import { validateToolSchema } from "./tool-schema.js";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SKILLS_DIR, TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
-import { TOOL_DEFINITIONS } from "./tool-definitions.js";
-import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
+import { TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
+import { botCache, botKnowledge, knowledgeDirectory, skillFolderLabel } from "./bot-knowledge.js";
+import { isReservedToolName } from "./tool-definitions.js";
+import { ensureExtensionDirs } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
 import { readSkillText } from "./learning/skill-store.js";
-import { DATA_DIR_LABEL } from "./data-dir.js";
 import { machinePolicy } from "./machine-policy.js";
 
 // Skills that ship with Orion. Always active; no install step.
@@ -45,7 +45,12 @@ async function importToolModule(fullPath) {
 // file, keyed by mtime and size — correct even for an in-place edit with no rename,
 // unlike a coarser directory-mtime gate would be. A file that failed is kept
 // the same way ({ mtime, failure }), so it is not parsed again until it changes.
-const skillFileCache = new Map();
+const skillFileCache = botCache(() => new Map());
+
+function normalizeSkillText(content) {
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(content)) throw new Error("A skill must be plain text without terminal control codes.");
+  return content.replace(/\r\n?/g, "\n");
+}
 
 function loadSkillFile(name, filename, fullPath) {
   // Through the store layer: a damaged file is set aside and its last good
@@ -59,22 +64,25 @@ function loadSkillFile(name, filename, fullPath) {
   // display: the title and summary the file gives for people (#753); the
   // Skills page shows them, the model never reads them.
   return { name, filename, path: fullPath, display: skillDisplayFields(content),
-    ...parsed, content: normalizeGuidance(parsed.content),
+    ...parsed, content: normalizeSkillText(parsed.content),
     ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
 }
 
 // The skill of a file, or why it did not load: { skill } or { failure:
 // { filename, path, error } }. Served from the cache while the file is unchanged.
-function cachedSkillFile(name, filename, fullPath) {
+function cachedSkillFile(cache, name, filename, fullPath) {
   // Size as well as time: two saves inside one tick of the file system's
   // clock (coarse on Windows) leave the modified time unchanged.
-  const { mtimeMs: mtime, size } = statSync(fullPath);
-  const cached = skillFileCache.get(fullPath);
-  if (cached && cached.mtime === mtime && cached.size === size) return cached;
+  const stats = lstatSync(fullPath);
+  if (!stats.isFile() || stats.nlink > 1) throw new Error("The bot needs a regular library file.");
+  const { mtimeMs, ctimeMs, size, ino } = stats;
+  const stamp = `${mtimeMs}:${ctimeMs}:${size}:${ino}`;
+  const cached = cache.get(fullPath);
+  if (cached?.stamp === stamp) return cached;
   let entry;
-  try { entry = { mtime, size, skill: loadSkillFile(name, filename, fullPath) }; }
-  catch (error) { entry = { mtime, size, failure: { filename, path: fullPath, error: error.message } }; }
-  skillFileCache.set(fullPath, entry);
+  try { entry = { stamp, skill: loadSkillFile(name, filename, fullPath) }; }
+  catch (error) { entry = { stamp, failure: { filename, path: fullPath, error: error.message } }; }
+  cache.set(fullPath, entry);
   return entry;
 }
 
@@ -83,30 +91,32 @@ function cachedSkillFile(name, filename, fullPath) {
 // with the reason, never with any of its text.
 export function readUserSkillFiles() {
   ensureExtensionDirs();
+  const folder = botKnowledge().skills;
+  const cache = skillFileCache();
   const skills = [];
   const failures = [];
   const seen = new Set();
   try {
-    const files = readdirSync(SKILLS_DIR, { withFileTypes: true })
+    const files = readdirSync(knowledgeDirectory(folder), { withFileTypes: true })
       .sort((a, b) => a.name.localeCompare(b.name));
     for (const file of files) {
       if (!file.isFile()) continue;
       if (!/\.(md|txt)$/i.test(file.name)) continue;
-      const fullPath = join(SKILLS_DIR, file.name);
+      const fullPath = join(folder, file.name);
       // A file named like a built-in skill (or the retired computer-use one)
       // is skipped instead of injected twice.
       const name = file.name.replace(/\.(md|txt)$/i, "");
       if (BUILT_IN_SKILL_NAMES.has(name.toLowerCase())) continue;
       seen.add(fullPath);
       try {
-        const entry = cachedSkillFile(name, file.name, fullPath);
+        const entry = cachedSkillFile(cache, name, file.name, fullPath);
         if (entry.skill) skills.push(entry.skill);
         else failures.push(entry.failure);
       } catch {} // Removed since the folder was listed.
     }
   } catch {}
-  for (const cachedPath of skillFileCache.keys()) {
-    if (!seen.has(cachedPath)) skillFileCache.delete(cachedPath);
+  for (const cachedPath of cache.keys()) {
+    if (!seen.has(cachedPath)) cache.delete(cachedPath);
   }
   return { skills, failures };
 }
@@ -133,7 +143,7 @@ export function skillLoadFailuresView(failures = []) {
 // use_skill (#792).
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
-  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/skills)\n`;
+  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${skillFolderLabel()})\n`;
   combined += "When one of these fits the task, load it with use_skill in the same reply as your first action; it only " +
     "reads, so it runs alongside your first reads. A workflow the user names is loaded for you. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +
@@ -160,8 +170,7 @@ export async function loadCustomTools(policy = machinePolicy()) {
   if (policy.disableCustomTools) return [];
   ensureExtensionDirs();
   const customTools = [];
-  // Retired compatibility tombstone: old approvals must not authorize a new custom tool.
-  const names = new Set([...TOOL_DEFINITIONS.map((tool) => tool.function.name), "microsoft_graph"]);
+  const names = new Set();
   try {
     const files = readdirSync(TOOLS_DIR, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const file of files) {
@@ -177,7 +186,7 @@ export async function loadCustomTools(policy = machinePolicy()) {
         if (typeof name !== "string" || !TOOL_NAME_PATTERN.test(name)) {
           throw new Error("Invalid custom tool name: use 1-64 ASCII letters, digits, underscores; start with a letter or underscore.");
         }
-        if (names.has(name) || Object.hasOwn(Object.prototype, name)) {
+        if (names.has(name) || isReservedToolName(name)) {
           throw new Error(`Duplicate, reserved, or built-in custom tool name: ${name}.`);
         }
         const effect = toolDef.effect ?? "mutating";

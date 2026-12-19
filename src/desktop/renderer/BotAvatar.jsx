@@ -1,10 +1,10 @@
-import React, { createContext, memo, useContext, useMemo, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { botLook, facePaint, MAIN_BOT } from './bot-appearance.js';
 import { faceShape } from './bot-shape.js';
-import { readStoredText, writeStoredText } from './stored-flag.js';
-import { useChange, useStoredFlag } from './ui.jsx';
+import { localBotPreferences, mirrorBotPreferences, missingBotPreferences } from './bot-preferences.js';
+import { useLatest } from './ui.jsx';
 
-const LOOKS_KEY = 'orion.botLooks';
+const EMPTY_LOOKS = {};
 const Profiles = createContext({ lookFor: botLook, animate: true });
 export const useBotProfiles = () => useContext(Profiles);
 export const SpeakingBot = createContext(MAIN_BOT);
@@ -22,36 +22,38 @@ export function BotOwner({ bot }) {
   </span>;
 }
 
-function readLooks() {
-  try {
-    const looks = JSON.parse(readStoredText(LOOKS_KEY));
-    if (looks && typeof looks === 'object' && !Array.isArray(looks)) return looks;
-  } catch { /* use the built-in looks */ }
-  return {};
-}
-
-// Local display preferences only. A profile change updates the sidebar,
-// header and already rendered replies together, even without storage.
-export function BotProfiles({ children }) {
-  const [looks, setLooks] = useState(readLooks);
-  const [animate, setAnimate] = useStoredFlag('orion.animateBots', true);
-  useChange(looks, next => writeStoredText(LOOKS_KEY, JSON.stringify(next)));
+// The same ordered writer and optimistic preview as the theme control.
+// Wait for a real settings read before migrating legacy window storage.
+export function BotProfiles({ preferences, saved, onPreferences, children }) {
+  const [local] = useState(localBotPreferences);
+  const migrated = useRef(false);
+  useEffect(() => {
+    if (!saved) return;
+    if (!migrated.current) {
+      migrated.current = true;
+      const changes = missingBotPreferences(preferences, local);
+      if (Object.keys(changes).length) onPreferences(changes);
+    }
+    mirrorBotPreferences(saved);
+  }, [saved]);
+  const looks = preferences.botLooks ?? local.botLooks ?? EMPTY_LOOKS;
+  const animate = preferences.animateBots ?? local.animateBots ?? true;
+  const latest = useLatest(looks);
   const profiles = useMemo(() => {
-    const saved = new Map(Object.entries(looks).map(([id, look]) => [id, botLook(id, look)]));
+    const chosen = new Map(Object.entries(looks).map(([id, look]) => [id, botLook(id, look)]));
     return {
-      animate, setAnimate,
-      lookFor: (id = MAIN_BOT) => saved.get(id) ?? botLook(id),
+      animate, setAnimate: value => onPreferences({ animateBots: value }),
+      lookFor: (id = MAIN_BOT) => chosen.get(id) ?? botLook(id),
       saveLook(id, look) {
-        // A bot can finish saving after a different profile was edited.
-        setLooks(current => {
-          const next = { ...current };
-          if (look) next[id] = botLook(id, look);
-          else delete next[id];
-          return next;
-        });
+        // Two profile completions may land before the next render.
+        const next = { ...latest.current };
+        if (look) next[id] = botLook(id, look);
+        else delete next[id];
+        latest.current = next;
+        return onPreferences({ botLooks: next });
       },
     };
-  }, [looks, animate]);
+  }, [looks, animate, onPreferences]);
   return <Profiles.Provider value={profiles}>{children}</Profiles.Provider>;
 }
 

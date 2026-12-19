@@ -1,7 +1,7 @@
 // The admin pack's one PowerShell reply format (src/powershell-reply.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REPLY_MARK, psReplyStatement, readReply, hasReply } from "../src/powershell-reply.js";
+import { REPLY_MARK, psReplyStatement, readReply } from "../src/powershell-reply.js";
 import { powerShellHost } from "../src/windows-system.js";
 import { spawnPowerShellSync } from "./powershells.js";
 
@@ -19,9 +19,8 @@ test("the last reply line wins, and only a line that starts with the mark counts
     "",
   ].join("\r\n");
   assert.deepEqual(readReply(stdout), { value: { ok: true, result: [1, 2] } });
-  assert.equal(hasReply(stdout), true);
   assert.deepEqual(readReply("no reply here\n"), { missing: true });
-  assert.equal(hasReply(`text ${REPLY_MARK}{}`), false);
+  assert.deepEqual(readReply(`text ${REPLY_MARK}{}`), { missing: true });
   assert.deepEqual(readReply(`${REPLY_MARK}{"ok":tr`), { unreadable: '{"ok":tr' });
   assert.deepEqual(readReply(undefined), { missing: true });
 });

@@ -1,8 +1,8 @@
 # Orion
 
-Message Orion for everyday work, or create a specialist for each routine. Each bot remembers its instructions, can run several scheduled tasks and brings the results back to its messages. New specialists start with a working folder and browser profile on this computer. You can switch either one to shared in **Manage → Computer**.
+Message Orion for everyday work or create a specialist for a recurring activity. Each bot has its own instructions, personal skills, memory and optional scheduled tasks. Right-click the bot in the sidebar to manage it. New specialists start with a separate working folder and browser profile. Choose **Computer** to change either one.
 
-Orion can research a question in its own browser, work with Microsoft 365, edit files, create documents, run shell commands and learn reusable skills. Connect an OpenAI-compatible model API or use your Codex or Claude Code sign-in. The desktop runs from source in Electron. On Windows it uses the Node.js inside the approved runtime. On macOS and Linux it uses Node.js.
+Orion can research a question in its own browser, work with Microsoft 365, edit files, create documents, run shell commands and learn reusable skills. Connect a cloud or local model, or use a Codex or Claude Code sign-in. The desktop runs from source in Electron. On Windows it uses the Node.js inside the approved runtime. On macOS and Linux it uses Node.js.
 
 ## Install
 
@@ -27,9 +27,9 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 ## Your first bot
 
 1. Open **Orion** from its shortcut or run `npm start desktop`.
-2. Choose a provider and enter its key. **Other server** takes an OpenAI-compatible base URL without `/chat/completions`. For **Codex** or **Claude Code**, install the program and sign in first. You can also change providers in **Settings → AI model**.
-3. Start with the main bot. Try “Compare three 27-inch monitors under $300 and show me which one has the best warranty.” Watch the steps inline. In **Asks first**, changes wait for your approval.
-4. For recurring work, open **Tasks** beside the bot’s name. To keep a separate set of instructions and tasks, choose **New bot**. Switch bots with Ctrl+1 through Ctrl+9. **History** holds earlier work.
+2. Choose a provider and enter the address and key if needed. Select a model from the dropdown, or enter an ID if your provider has no list. **Other** supports OpenAI- and Google-compatible servers. For **Codex** or **Claude Code**, install the program and sign in first. You can change providers in **Settings → AI model**.
+3. Try “Compare three 27-inch monitors under $300 and show me which one has the best warranty.” Orion works on its own and shows each step in the reply. If a step needs approval, review the card above the message box.
+4. Right-click a bot and choose **Scheduled tasks** for recurring work. Use **New bot** to create a specialist. Switch bots with Ctrl+1 through Ctrl+9. To revisit earlier work, ask the bot that handled it.
 5. Type **@** to invite bots to one message. Try “@Inbox find the latest customer email. @Writing draft a short reply for my review.” The bot you started with brings back one answer.
 
 Type `/` in the message box to see commands. **Help** opens the guides and manual offline.
@@ -49,9 +49,9 @@ Orion saves a debug pack to `~/.orion/debug` whenever something fails. Packs hol
 - [User guide](docs/guide/README.md): short guides for common tasks, the first pages of the app's Help
 - [Desktop app](docs/desktop.md): the window, chats and folders, live work, Orion's browser, keyboard shortcuts
 - [Providers and models](docs/providers.md): API endpoints, Codex and Claude Code sign-ins, load balancing, usage limits
-- [Approvals and modes](docs/approvals.md): ask, auto and plan, and approval rules
+- [Approvals](docs/approvals.md) explains when Orion asks and how to set rules.
 - [Bots and scheduled tasks](docs/bots-and-schedules.md): scheduling work, bots that learn their job
-- [Skills and subagents](docs/skills-and-subagents.md): workflows, learning from your work and documents, subagents, AGENTS.md
+- [Skills and subagents](docs/skills-and-subagents.md) covers bot-specific workflows, learning from documents and delegation.
 - [Web, memory and plans](docs/web-and-memory.md): web search and pages, memory, plans and notes
 - [Microsoft 365](docs/microsoft-365.md): mail, calendar, contacts, To Do and OneDrive through Microsoft Graph
 - [Tools](docs/tools.md): every built-in tool, tool modes, custom tools

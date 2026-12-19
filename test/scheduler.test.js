@@ -205,6 +205,28 @@ test('an unconfirmed stop holds only that job until its child actually exits', a
   }
 });
 
+test('the scheduler reports active work immediately, including failed starts, and ignores idle checks', async () => {
+  schedule.updateJobs(() => [job('wake')]);
+  const events = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000,
+    onRunStateChange(active) {
+      events.push([active, loop.runInFlight]);
+      if (active) throw new Error('a failing observer must not stop the task');
+    },
+    runJob: async entry => {
+      events.push(entry.id);
+      throw new Error('fixture failed to start');
+    },
+  });
+  try {
+    await loop.tick();
+    assert.deepEqual(events, [[true, true], 'wake', [false, false]]);
+    assert.equal(schedule.findJob('wake').last_status, 'Failed to start');
+    await loop.tick();
+    assert.equal(events.length, 3, 'checking an idle schedule needs no wake lock');
+  } finally { loop.stop(); await loop.idle(); }
+});
+
 test('with schedule.json damaged, a due task still runs from the last good copy and the notice is there (#778)', async () => {
   for (const name of fs.readdirSync(CONFIG_DIR)) if (name.startsWith('schedule.json')) fs.rmSync(join(CONFIG_DIR, name), { force: true });
   schedule.updateJobs(() => [job('due-after-damage')]);

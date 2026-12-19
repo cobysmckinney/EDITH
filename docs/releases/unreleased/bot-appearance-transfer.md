@@ -1,0 +1,1 @@
+Your bots’ colors, shapes and animation setting now travel with your desktop preferences when you export and import Orion. Open the updated app once before exporting to include choices saved by an earlier version.
