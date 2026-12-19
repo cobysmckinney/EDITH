@@ -67,7 +67,7 @@ export const TOUR_STEPS = [
     body: 'Sign in to Microsoft 365 from Settings and Orion can read and organise your mail, calendar and files. Anything that reaches other people or cannot be undone always asks first.' },
   { id: 'learn', since: '5.3.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Teach Orion your procedures',
     body: 'Type /learn with a folder of SOPs, a document, a page or a described workflow, and Orion saves skills from it. Type /btw to ask a side question without interrupting the task.' },
-  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.sidebar-tools', title: 'Review what Orion learned',
+  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Review what Orion learned',
     body: 'Right-click a bot and choose Memory to see where a memory came from and undo learned ones. In Skills, you can correct a procedure or review suggested edits.' },
   { id: 'bot-chats', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Run reports from your bots',
     body: 'Each bot sends its reports directly to you. Select the bot to read the latest report or ask a follow-up question.' },

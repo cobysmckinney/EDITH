@@ -220,7 +220,8 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
       const memory = entry.learned?.kind === 'memory';
       const chat = storeRef.current.list.find(item => item.id === chatId);
       if (!chat) return;
-      const owner = chat.botId ?? MAIN_BOT;
+      const botId = Object.hasOwn(entry.learned, 'botId') ? entry.learned.botId : chat.botId ?? null;
+      const owner = botId ?? MAIN_BOT;
       if (action === 'view') {
         if (notebook) showBots(entry.learned.name, 'notebook');
         else if (memory) showMemory(owner, entry.learned.name);
@@ -230,8 +231,8 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
       if (action !== 'undo' || !entry.learned?.undoable) return;
       try {
         if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook', entry.learned.version); reloadBots(); }
-        else if (memory) await api.undoMemory(chat.botId ?? null, entry.learned.name, entry.learned.version);
-        else await api.learning.undo(chat.botId ?? null, entry.learned.name, entry.learned.version);
+        else if (memory) await api.undoMemory(botId, entry.learned.name, entry.learned.version);
+        else await api.learning.undo(botId, entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
       } catch (error) { report(error, chatId); }
     },

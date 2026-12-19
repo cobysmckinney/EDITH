@@ -7,13 +7,13 @@ import { CheckResult, ModelPicker, ClaudeCodeNote, ProviderAddress, useModelQuer
 import { presetModel, findPreset, hasResource, isOtherService, otherService, serviceMenuValue, OTHER_PRESET } from '../../provider-presets.js';
 import {
   FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed, connectionAddress, modelQueryReady,
-  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
+  NO_KEY_REQUEST,
 } from './first-run-view.js';
 
 const api = window.orion;
 
 // First run in three screens (#755, board M5): what Orion is, connecting a
-// model, and how much it asks. It takes the whole window until setup is
+// model, and getting started. It takes the whole window until setup is
 // done; "Set up in Settings instead" leaves it for the full provider form
 // (Settings, Models), the path earlier releases had. Microsoft 365 and
 // browser sign-ins are not part of it: they are offered when first needed.
@@ -171,26 +171,17 @@ function NoKeyScreen({ onBack }) {
   </>;
 }
 
-// How much Orion asks: Asks first is chosen for you (#751).
-function AskScreen({ onFinish }) {
-  const [mode, setMode] = useState(DEFAULT_FIRST_RUN_MODE);
+function ReadyScreen({ onFinish }) {
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState('');
   const finish = async () => {
     setFinishing(true); setError('');
-    try { await onFinish(mode); } catch (problem) { setError(problem.message); setFinishing(false); }
+    try { await onFinish(); } catch (problem) { setError(problem.message); setFinishing(false); }
   };
   return <>
-    <Heading>How much should Orion ask?</Heading>
-    <p className="first-run-lead">You can change this below the message box whenever you need to.</p>
-    <fieldset className="first-run-modes">
-      <legend className="sr-only">How much Orion asks</legend>
-      {FIRST_RUN_MODES.map(entry => <label key={entry.id} className={`first-run-mode${entry.id === mode ? ' selected' : ''}`}>
-        <input type="radio" name="first-run-mode" value={entry.id} checked={entry.id === mode} onChange={() => setMode(entry.id)} />
-        <span><strong>{entry.label}</strong><small>{entry.description}</small></span>
-      </label>)}
-    </fieldset>
-    <p id="first-run-plans-note" className="first-run-hint">{PLANS_FIRST_NOTE}</p>
+    <Heading>Ready to start</Heading>
+    <p className="first-run-lead">Orion works on its own and asks before sensitive actions. You can stop a task at any time.</p>
+    <p className="first-run-hint">Right-click a bot to manage its tasks, skills and memory.</p>
     <FormError>{error}</FormError>
     <div className="first-run-actions">
       <Button id="first-run-finish" variant="primary" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Orion'}</Button>
@@ -199,14 +190,14 @@ function AskScreen({ onFinish }) {
 }
 
 // providers: the providers view (its claudeCode says whether Claude Code is
-// installed). onProvidersChanged(view) after Connect saved one; onFinish(mode)
+// installed). onProvidersChanged(view) after Connect saved one; onFinish()
 // ends setup (a promise; its failure is shown); onUseSettings leaves for
 // Settings, Models.
 export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSettings }) {
   const [screen, setScreen] = useState('welcome');
-  const step = screen === 'welcome' ? 1 : screen === 'ask' ? 3 : 2;
+  const step = screen === 'welcome' ? 1 : screen === 'ready' ? 3 : 2;
   const [savedId, setSavedId] = useState(null);
-  const connected = view => { onProvidersChanged(view); setScreen('ask'); };
+  const connected = view => { onProvidersChanged(view); setScreen('ready'); };
   return <main className="first-run" aria-labelledby="first-run-title" data-screen={screen}>
     <div className="first-run-card">
       <div className="first-run-steps spread subtext"><LogoMark size={36} />Step {step} of 3</div>
@@ -214,7 +205,7 @@ export function FirstRun({ providers, onProvidersChanged, onFinish, onUseSetting
       {screen === 'connect' && <ConnectScreen claudeCode={providers?.claudeCode} savedId={savedId} onSaved={setSavedId} onConnected={connected} onNoKey={() => setScreen('no-key')}
         onBack={() => setScreen('welcome')} onSettings={onUseSettings} />}
       {screen === 'no-key' && <NoKeyScreen onBack={() => setScreen('connect')} />}
-      {screen === 'ask' && <AskScreen onFinish={onFinish} />}
+      {screen === 'ready' && <ReadyScreen onFinish={onFinish} />}
     </div>
   </main>;
 }

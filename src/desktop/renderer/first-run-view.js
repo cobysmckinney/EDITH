@@ -1,10 +1,9 @@
 // First run in three screens (#755, board M5): Welcome, Connect, and how
-// much Orion should ask. What the screens offer and send, apart from
+// to get started. What the screens offer and send, apart from
 // React. Pure; unit-tested in Node.
 import { OTHER_GOOGLE_PRESET, OTHER_NAME, DEFAULT_TOOL_MODE, findPreset, hasResource, presetAddress, presetConnection, formKey, serviceMenu, isOtherService, canQueryModels } from '../../provider-presets.js';
-import { MODE_NAMES } from '../../approval-wording.js';
 
-export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ask']);
+export const FIRST_RUN_SCREENS = Object.freeze(['welcome', 'connect', 'ready']);
 
 // The services Connect offers, in order: the offered API services, any
 // other OpenAI- or Google-compatible server (one choice, with its API
@@ -116,20 +115,3 @@ export const NO_KEY_REQUEST = [
   '• which model to use',
   'Orion keeps the key on this computer and sends my requests only to that service.',
 ].join('\n');
-
-// How much Orion asks, chosen on the third screen: the same two choices as
-// The default approval mode in Settings. Asks first is chosen for you (#751).
-// Plans first is a chat's mode, chosen in each chat's message box, not a
-// default (PLANS_FIRST_NOTE says so on the screen).
-export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto'].map(id => Object.freeze({
-  id, label: MODE_NAMES[id].label, description: id === 'ask' ? `${MODE_NAMES[id].description} Recommended.` : MODE_NAMES[id].description,
-})));
-export const DEFAULT_FIRST_RUN_MODE = 'ask';
-export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Orion looks around and shows a plan before it changes anything, is available below the message box.`;
-
-// What the third screen saves: new chats start in Asks first unless
-// Works on its own was chosen (CONFIRM_TOOLS, as Settings, Asking and
-// safety saves it). No other setting.
-export function modeSettings(mode) {
-  return { confirmTools: mode !== 'auto' };
-}

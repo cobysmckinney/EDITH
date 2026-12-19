@@ -5,14 +5,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   FIRST_RUN_SCREENS, FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, connectionAddress, missingForCheck, checkFields, saveFields, checkPassed, modelQueryReady,
-  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE, modeSettings,
+  NO_KEY_REQUEST,
 } from "../src/desktop/renderer/first-run-view.js";
 import { PROVIDER_PRESETS, PLACEHOLDER_KEY, OFFERED_PRESETS } from "../src/provider-presets.js";
 
 const connection = (changes) => ({ ...BLANK_CONNECTION, ...changes });
 
 test("first run is three screens, and Connect offers the listed services, another server and both local sign-ins", () => {
-  assert.deepEqual(FIRST_RUN_SCREENS, ["welcome", "connect", "ask"]);
+  assert.deepEqual(FIRST_RUN_SCREENS, ["welcome", "connect", "ready"]);
   assert.deepEqual(FIRST_RUN_SERVICES.map((service) => service.id), [...OFFERED_PRESETS, "other", "codex", "claude"]);
   assert.equal(FIRST_RUN_SERVICES.find((service) => service.id === "other").name, "Other (OpenAI- or Google-compatible)");
   // The Google format of Other, and services no longer offered, are still known by id.
@@ -88,15 +88,8 @@ test("\"I don't have a key\" says what to ask for, and nothing about an employer
   assert.doesNotMatch(NO_KEY_REQUEST, /help desk|employer|government|organization/i);
 });
 
-test("the last screen offers Settings' two choices, Asks first preselected, and says where Plans first is", () => {
-  assert.equal(DEFAULT_FIRST_RUN_MODE, "ask");
-  // The same choices as Settings' "Default approval mode": Plans first is a
-  // chat's mode, chosen in its message box, never a saved default.
-  assert.deepEqual(FIRST_RUN_MODES.map((mode) => [mode.id, mode.label]), [["ask", "Asks first"], ["auto", "Works on its own"]]);
-  assert.match(FIRST_RUN_MODES[0].description, /Recommended\.$/);
-  assert.match(PLANS_FIRST_NOTE, /^Plans first\b.*below the message box\.$/);
-  assert.deepEqual(modeSettings("ask"), { confirmTools: true });
-  assert.deepEqual(modeSettings("auto"), { confirmTools: false });
-  const app = readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /setMode\([^)]*'plan'|firstChatMode/, "setup puts no chat in Plans first");
+test("setup describes autonomy without changing any settings", () => {
+  const setup = readFileSync(new URL("../src/desktop/renderer/FirstRun.jsx", import.meta.url), "utf8");
+  assert.match(setup, /works on its own and asks before sensitive actions/);
+  assert.doesNotMatch(setup, /first-run-mode"|confirmTools|modeSettings/);
 });

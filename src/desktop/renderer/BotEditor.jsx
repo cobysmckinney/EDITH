@@ -118,8 +118,8 @@ export function DeleteBotDialog({ bot, onDelete, onCancel }) {
     <EditorForm className="delete-bot" onCancel={onCancel} submitVariant="danger" submitLabel="Delete bot" savingLabel="Deleting…"
       onSubmit={remove}>
       <div className="profile-header"><h2><BotAvatar id={bot.id} size={36} />{label}</h2></div>
-      <p className="row-text">This stops work in progress and deletes {tasks.length ? `${taskCountText(bot)}, the notebook and run records` : 'the notebook and run records'}.</p>
-      <p className="row-text">Saved messages move to History. Files and shared sign-ins stay on this computer.</p>
+      <p className="row-text">This stops work in progress and deletes {tasks.length ? `${taskCountText(bot)}, the notebook, skills, memory and reports` : 'the notebook, skills, memory and reports'}.</p>
+      <p className="row-text">Saved messages, files and shared sign-ins stay on this computer.</p>
       {bot.hasPrivateBrowser && <Toggle id="delete-bot-browser" label="Clear this bot’s separate browser" checked={clear} onChange={setClear}
         description="Sign out of websites and clear site data, cache and browsing history for this bot only." />}
       {tasks.length > 0 && <details>
