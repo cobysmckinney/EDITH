@@ -1,4 +1,1 @@
-Open Tasks beside a bot’s name to schedule work. Choose instructions,
-timing and approvals for each task, then check the next run in local time.
-Briefing offers a daily summary. Upcoming shows tasks across bots. Removing
-a schedule keeps the bot.
+Right-click a bot and choose Scheduled tasks to add work. Give each task its own instructions and timing, then check the next start in local time. Briefing offers a daily summary. Removing a schedule keeps the bot.
