@@ -21,7 +21,7 @@
     "src/desktop/renderer/ActivityDrawer.jsx": "1f3e2ec125fc891e506c678754319e1870bf5c14ac8ff959e0a64868c739482a",
     "src/desktop/renderer/Announcer.jsx": "806e103db8a0ead515e29ef2d325e737fd34b37a438f150de2f6d01f9f2083e7",
     "src/desktop/renderer/App.jsx": "e57542753cb2c079a743a92a8328101ba5248cda8c4f045fdacf0ae3fff2c172",
-    "src/desktop/renderer/ApprovalCard.jsx": "1e046d050e5a196fa0fb93c07f6def28476f5dcb9f87531b8109ccb008db294a",
+    "src/desktop/renderer/ApprovalCard.jsx": "9bb99a38bc40a9cf1bb404adff702f6de67379030002d483f2a5c1b6ecf21e2c",
     "src/desktop/renderer/ArtifactPanel.jsx": "7affbb5edf19532299070d251e894ef56ab2c00df753ebde396489a8159ef773",
     "src/desktop/renderer/AvatarPicker.jsx": "ddfed86cc865788376adc8a316e0c8d555753711c09439a4b74e4eb3e9579118",
     "src/desktop/renderer/BotAvatar.jsx": "6fdfe6e24339582954c008367ab645f409d34c445e4ec5e55168a8a36c40778c",
@@ -148,8 +148,8 @@
   },
   "outputs": {
     "assets/index-Bt0e-KFg.css": "d1658ea720bceba432b0a280034edf82732aa0a1f8b39266929126404a619a5e",
-    "assets/index-CkAyA3La.js": "bc1e593e39f9523ce98b6fa168d02e2df1d0d7ca0e80e145a481a8abd64afdb9",
+    "assets/index-CG_X3bDD.js": "46a554ca8b9e79b844de7199c5a7c40b16b77d9031a0504b0cd220662b9f1c8b",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "8e3f6e9be809a977a802bfc50bd14be93778767d91ae3e7843241ee426c9e954"
+    "index.html": "941e56f567d4c87aea366e05ddea212b924e7fd5a0672ebf54989064d2a9f231"
   }
 }

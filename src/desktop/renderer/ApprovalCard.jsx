@@ -10,12 +10,21 @@ import { MODE_NAMES } from '../../approval-wording.js';
 // approval for a tool call, a choice, a line of text (masked for secrets) or
 // a multi-line editor. Other chats keep working while it waits.
 
-function useEscape(onAnswer) {
+function dismissOnEscape(dismiss) {
   return event => {
     if (event.key !== 'Escape') return;
-    event.preventDefault(); event.stopPropagation();
-    onAnswer(null);
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
   };
+}
+
+function PromptHeading({ icon, title, onDismiss, children }) {
+  return <header className="prompt-head">
+    {icon && <span className="prompt-icon" aria-hidden="true">{icon}</span>}
+    <div><h2 id="prompt-title">{title}</h2>{children}</div>
+    {onDismiss && <CloseButton id="dismiss" label="Dismiss question" onClick={onDismiss} />}
+  </header>;
 }
 
 // The hosts a remote command will run on: the count first, production hosts
@@ -66,14 +75,12 @@ function CredentialCard({ prompt, onCredential }) {
     onCredential(value);
   };
   return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card" data-kind="credential" aria-labelledby="prompt-title"
-    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } }}>
+    onKeyDown={dismissOnEscape(cancel)}>
     <form id="prompt-form" onSubmit={submit} autoComplete="off">
-      <header className="prompt-head">
-        <span className="prompt-icon" aria-hidden="true">•</span>
-        <div><h2 id="prompt-title">{typeof prompt.title === 'string' ? prompt.title.slice(0, 200) : 'Credential'}</h2>
-          <p id="prompt-label">{typeof prompt.host === 'string' && prompt.host ? `Host ${prompt.host.slice(0, 80)}${prompt.address ? ` (${String(prompt.address).slice(0, 253)})` : ''}. ` : ''}
-            {typeof prompt.label === 'string' ? prompt.label.slice(0, 500) : ''}</p></div>
-      </header>
+      <PromptHeading icon="•" title={typeof prompt.title === 'string' ? prompt.title.slice(0, 200) : 'Credential'}>
+        <p id="prompt-label">{typeof prompt.host === 'string' && prompt.host ? `Host ${prompt.host.slice(0, 80)}${prompt.address ? ` (${String(prompt.address).slice(0, 253)})` : ''}. ` : ''}
+          {typeof prompt.label === 'string' ? prompt.label.slice(0, 500) : ''}</p>
+      </PromptHeading>
       <label className="credential-field vstack subtext">User name
         <input ref={first} id="credential-username" type="text" value={username} onChange={event => setUsername(event.target.value)}
           maxLength={256} autoComplete="off" spellCheck={false} placeholder={'DOMAIN\\user or user@domain'} />
@@ -121,7 +128,7 @@ function ApprovalCard({ prompt, onAnswer }) {
   const evidenceLabel = view.details.startsWith('$ ') ? 'Exact command' : 'Exact request';
   return <section id="prompt" ref={cardRef} tabIndex={-1} className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
     role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby={plain ? 'approval-effect' : 'prompt-description'}
-    aria-details={careful && evidence ? 'prompt-label' : undefined} onKeyDown={useEscape(onAnswer)}>
+    aria-details={careful && evidence ? 'prompt-label' : undefined} onKeyDown={dismissOnEscape(() => onAnswer(null))}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">{careful ? '⚠' : '?'}</span>
       <div>
@@ -151,12 +158,12 @@ function ApprovalCard({ prompt, onAnswer }) {
     </details>}
     {view.alwaysUnavailable && <p className="always-scope subtext">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
-      <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Don't allow</button>
+      <Button id="cancel" ref={denyRef} variant={careful ? 'primary' : 'outline'} onClick={() => onAnswer(null)}>Don't allow</Button>
       {view.allowAlways && <Button id="always" ref={alwaysRef} aria-disabled={!armed} aria-haspopup="dialog"
         onClick={() => { if (armed) setAlways(true); }} title="Shows what it would allow before saving anything">Always allow…</Button>}
-      <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
+      <Button id="confirm" ref={approveRef} variant={careful ? 'danger' : 'primary'} aria-disabled={!armed} onClick={() => affirm('approve')}>
         Allow once
-      </button>
+      </Button>
     </div>
   </section>;
 }
@@ -168,18 +175,11 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
   const cardRef = useRef(null);
   const backRef = useRef(null);
   const armed = usePromptFocus(`${prompt.id}:always`, cardRef, backRef, false);
-  const back = event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault(); event.stopPropagation();
-    onBack();
-  };
   return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card approval always-step" data-kind="confirm"
-    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="always-scope" onKeyDown={back}>
-    <header className="prompt-head">
-      <span className="prompt-icon" aria-hidden="true">!</span>
-      <div><h2 id="prompt-title">Always allow this?</h2>
-        <p>{view.effect ? view.effect.what : view.description || view.tool}</p></div>
-    </header>
+    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="always-scope" onKeyDown={dismissOnEscape(onBack)}>
+    <PromptHeading icon="!" title="Always allow this?">
+      <p>{view.effect ? view.effect.what : view.description || view.tool}</p>
+    </PromptHeading>
     <p id="always-scope" className="always-scope subtext">All bots will stop asking for {view.alwaysScope || 'this'}.
       Anything else still asks. You can remove the rule any time in <SettingsLink tab="permissions" />.</p>
     <div className="prompt-actions">
@@ -189,67 +189,40 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
   </section>;
 }
 
-// A question from Orion in the middle of a task (ask_user): its choices, if
-// any, and a line for an answer in the user's own words. Dismissing it tells
-// Orion the question was not answered; the task goes on either way.
-function AskCard({ prompt, onAnswer }) {
-  const [value, setValue] = useState('');
-  const cardRef = useRef(null);
-  const first = useRef(null);
-  // Focus as for an approval (usePromptFocus): an answer half-typed into the
-  // message box must not land in this field, and a choice accepts nothing
-  // for a moment after the question appears.
-  const armed = usePromptFocus(prompt.id, cardRef, first);
-  const items = Array.isArray(prompt.items) ? prompt.items : [];
-  const submit = event => { event.preventDefault(); if (value.trim()) onAnswer(value); };
-  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card ask-card" data-kind="question" aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
-    <form id="prompt-form" onSubmit={submit}>
-      <header className="prompt-head">
-        <span className="prompt-icon" aria-hidden="true">?</span>
-        <div><h2 id="prompt-title">{prompt.title || 'Orion asks'}</h2>
-          <p id="prompt-label" className="ask-question">{typeof prompt.label === 'string' ? prompt.label : ''}</p></div>
-        <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
-      </header>
-      {items.length > 0 && <div className="choices" role="group" aria-label="Choices">
-        {items.map(item => <button type="button" className="choice" key={item.key} aria-disabled={!armed}
-          onClick={() => { if (armed) onAnswer(String(item.key)); }}>{item.label}</button>)}
-      </div>}
-      <input ref={first} id="prompt-input" type="text" value={value} onChange={event => setValue(event.target.value)} maxLength={10000}
-        autoComplete="off" aria-label="Your answer" placeholder={items.length ? 'Or type your own answer' : 'Your answer'} />
-      <div className="prompt-actions">
-        <Button id="cancel" onClick={() => onAnswer(null)}>Skip</Button>
-        <Button id="confirm" type="submit" variant="primary" disabled={!value.trim()}>Answer</Button>
-      </div>
-    </form>
-  </section>;
-}
-
-// Choice, text and editor prompts (setup, settings, workspace instructions).
+// Setup choices, text and editor prompts share the same controls as
+// ask_user. Its suggestions are optional and the free-text field stays
+// available, so focus only goes to a choice in a standalone picker.
 function QuestionCard({ prompt, onAnswer }) {
-  const [value, setValue] = useState(prompt.initial || '');
+  const { kind } = prompt;
+  const asking = kind === 'question';
+  const choice = kind === 'choice';
+  const items = (asking || choice) && Array.isArray(prompt.items) ? prompt.items : [];
+  const [value, setValue] = useState(asking ? '' : prompt.initial || '');
   const cardRef = useRef(null);
   const first = useRef(null);
-  // The first choice or the field, by the same rule as AskCard.
   const armed = usePromptFocus(prompt.id, cardRef, first);
-  const submit = event => { event.preventDefault(); onAnswer(value); };
-  const change = event => setValue(event.target.value);
-  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card" data-kind={prompt.kind} aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
+  const cancel = () => onAnswer(null);
+  const invalid = asking && !value.trim();
+  const submit = event => { event.preventDefault(); if (!invalid) onAnswer(value); };
+  const title = prompt.title || (asking ? 'Orion asks' : 'Orion needs an answer');
+  const label = typeof prompt.label === 'string' ? prompt.label : '';
+  const field = { id: 'prompt-input', ref: first, value, onChange: event => setValue(event.target.value), maxLength: asking ? 10000 : 100000 };
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className={asking ? 'prompt-card ask-card' : 'prompt-card'}
+    data-kind={kind} aria-labelledby="prompt-title" onKeyDown={dismissOnEscape(cancel)}>
     <form id="prompt-form" onSubmit={submit}>
-      <header className="prompt-head">
-        <div><h2 id="prompt-title">{prompt.title || 'Orion needs an answer'}</h2>
-          {prompt.label && <p id="prompt-label">{prompt.label}</p>}</div>
-        <CloseButton id="dismiss" label="Dismiss question" onClick={() => onAnswer(null)} />
-      </header>
-      {prompt.kind === 'choice' && <div className="choices" role="group" aria-label={prompt.title || 'Choices'}>
-        {(Array.isArray(prompt.items) ? prompt.items : []).map((item, index) => <button ref={index === 0 ? first : null} type="button" className="choice"
-          key={item.key} aria-disabled={!armed} onClick={() => { if (armed) onAnswer(String(item.key)); }}>{item.label}</button>)}
+      <PromptHeading icon={asking ? '?' : null} title={title} onDismiss={cancel}>
+        {label && <p id="prompt-label" className={asking ? 'ask-question' : undefined}>{label}</p>}
+      </PromptHeading>
+      {(choice || items.length > 0) && <div className="choices" role="group" aria-label={choice && prompt.title ? prompt.title : 'Choices'}>
+        {items.map((item, index) => <button ref={choice && index === 0 ? first : null} type="button" className="choice" key={item.key}
+          aria-disabled={!armed} onClick={() => { if (armed) onAnswer(String(item.key)); }}>{item.label}</button>)}
       </div>}
-      {prompt.kind === 'editor' && <textarea ref={first} id="prompt-input" value={value} onChange={change} maxLength={100000} aria-label={prompt.label || 'Text'} />}
-      {prompt.kind === 'input' && <input ref={first} id="prompt-input" type={prompt.secret ? 'password' : 'text'} value={value} onChange={change}
-        maxLength={100000} autoComplete="off" aria-label={prompt.label || 'Answer'} />}
-      {prompt.kind !== 'choice' && <div className="prompt-actions">
-        <Button id="cancel" onClick={() => onAnswer(null)}>Cancel</Button>
-        <Button id="confirm" type="submit" variant="primary">{prompt.kind === 'editor' ? 'Save' : 'Continue'}</Button>
+      {kind === 'editor' && <textarea {...field} aria-label={label || 'Text'} />}
+      {kind === 'input' && <input {...field} type={prompt.secret ? 'password' : 'text'} autoComplete="off" aria-label={label || 'Answer'} />}
+      {asking && <input {...field} type="text" autoComplete="off" aria-label="Your answer" placeholder={items.length ? 'Or type your own answer' : 'Your answer'} />}
+      {!choice && <div className="prompt-actions">
+        <Button id="cancel" onClick={cancel}>{asking ? 'Skip' : 'Cancel'}</Button>
+        <Button id="confirm" type="submit" variant="primary" disabled={invalid}>{asking ? 'Answer' : kind === 'editor' ? 'Save' : 'Continue'}</Button>
       </div>}
     </form>
   </section>;
@@ -262,12 +235,8 @@ function PlanCard({ prompt, onAnswer }) {
   const approveRef = useRef(null);
   const armed = usePromptFocus(prompt.id, cardRef, approveRef);
   return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card approval plan-approval" data-kind="plan" role="alertdialog" aria-modal="false"
-    aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
-    <header className="prompt-head">
-      <span className="prompt-icon" aria-hidden="true">?</span>
-      <div><h2 id="prompt-title">Orion's plan</h2>
-        <p>Read-only so far. Nothing has changed.</p></div>
-    </header>
+    aria-labelledby="prompt-title" onKeyDown={dismissOnEscape(() => onAnswer(null))}>
+    <PromptHeading icon="?" title="Orion's plan"><p>Read-only so far. Nothing has changed.</p></PromptHeading>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
     <p id="prompt-description" className="always-scope subtext">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Orion will carry out the plan now.</p>
     <div className="prompt-actions">
@@ -280,9 +249,6 @@ function PlanCard({ prompt, onAnswer }) {
 
 export function PromptCard({ prompt, onAnswer, onCredential }) {
   if (prompt.kind === 'credential') return <CredentialCard key={prompt.id} prompt={prompt} onCredential={onCredential} />;
-  if (prompt.kind === 'confirm' && prompt.plan === true) return <PlanCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
-  if (prompt.kind === 'question') return <AskCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
-  return prompt.kind === 'confirm'
-    ? <ApprovalCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />
-    : <QuestionCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
+  const Card = prompt.kind !== 'confirm' ? QuestionCard : prompt.plan === true ? PlanCard : ApprovalCard;
+  return <Card key={`${prompt.kind}:${prompt.id}`} prompt={prompt} onAnswer={onAnswer} />;
 }

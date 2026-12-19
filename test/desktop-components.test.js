@@ -113,6 +113,20 @@ test("a plan approval explicitly limits the change to this session", () => {
   assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this session<\/button>/);
 });
 
+test("only a free-form question pairs suggestions with a typed answer", () => {
+  const card = (kind, fields) => markup(PromptCard, { prompt: { id: 1, kind, items: [{ key: 2, label: "Tomorrow" }], ...fields }, onAnswer: NOOP });
+  const question = card("question");
+  const choice = card("choice");
+  for (const html of [question, choice]) assert.match(html, /class="choice" aria-disabled="true">Tomorrow/);
+  assert.match(question, /maxLength="10000".*Or type your own answer/);
+  assert.match(question, />Skip<.*disabled="">Answer</);
+  assert.doesNotMatch(choice, /prompt-input|type="submit"/);
+  const input = card("input", { secret: true });
+  assert.match(input, /type="password"/);
+  assert.doesNotMatch(input, /Tomorrow/);
+  assert.match(card("editor", { initial: "Draft" }), /<textarea[^>]*maxLength="100000"[^>]*>Draft<\/textarea>.*>Save</);
+});
+
 test("an approval, a question and a credential request show the model's words as text, never as markup", () => {
   const hostile = '<img src=x onerror="alert(1)"><b>bold</b>';
   const approval = { ...prompt, id: 91, title: hostile, label: `$ echo ${hostile}`, description: hostile, risk: null, allowAlways: false };

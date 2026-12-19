@@ -457,13 +457,13 @@ test("every prompt card takes focus by the typing rule, never straight to its fi
   const cards = await rendererSource("ApprovalCard.jsx");
   // Each card asks usePromptFocus (focus-policy.js) where focus goes.
   assert.doesNotMatch(cards, /first\.current\?\.focus\(\)/, "no card focuses its first field by itself");
-  for (const card of ["CredentialCard", "ApprovalCard", "AskCard", "QuestionCard", "PlanCard"]) {
+  for (const card of ["CredentialCard", "ApprovalCard", "QuestionCard", "PlanCard"]) {
     const body = cards.slice(cards.indexOf(`function ${card}(`)).split(/\n(?:export )?function /)[0];
     assert.match(body, /usePromptFocus\(prompt\.id, cardRef, /, card);
     assert.match(body, /<section id="prompt" ref=\{cardRef\} tabIndex=\{-1\}/, `${card}: the card can hold focus`);
   }
-  // A choice answers nothing for a moment after the question appears.
-  assert.equal(cards.match(/if \(armed\) onAnswer\(String\(item\.key\)\)/g)?.length, 2);
+  // The same gate now guards suggestions and standalone choices.
+  assert.match(cards, /if \(armed\) onAnswer\(String\(item\.key\)\)/);
 });
 
 test("a chat hidden behind an artifact that waits on the user is named there, and showing it uncovers it", async () => {
