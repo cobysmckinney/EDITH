@@ -115,7 +115,7 @@ export function createGraphSession({
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn: Boolean(signInController), renewedAt: stale ? 0 : renewedAt };
   }
 
-  // GCC High (USGov) and DoD (USGovDoD) share one sign-in host, so signing in
+  // Both US Government clouds share one sign-in host, so signing in
   // as the wrong one succeeds, but its tokens are for the other cloud's Graph
   // and every mail or calendar call answers 401. The tenant's own discovery
   // document says which it is. Returns the cloud the tenant belongs to when

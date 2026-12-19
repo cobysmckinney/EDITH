@@ -8,7 +8,7 @@ Microsoft 365 is the one built-in service integration. Orion has no MCP client: 
 
 Settings, Accounts (desktop) has the Microsoft 365 connection: choose the cloud and Sign in, or "Sign in with a code instead"; More options holds the tenant (guest accounts) and "Only permissions already approved". While signed in it shows the account, what it may use, when the sign-in was last renewed, Check now and Sign out. It is the same sign-in the chats use.
 
-`graph_sign_in` opens Microsoft's sign-in page in your own browser and waits (up to 10 minutes) for the redirect to a listener on 127.0.0.1 (authorization code with PKCE; no client secret). Passwords, smart cards (CAC/PIV), MFA, Windows Security prompts and device-based conditional access happen in the browser, never in chat and never inside `run_shell`. Method `device_code` shows a code to enter at Microsoft's device sign-in page instead, for computers where no browser can open. An unattended run cannot sign in.
+`graph_sign_in` opens Microsoft's sign-in page in your own browser and waits (up to 10 minutes) for the redirect to a listener on 127.0.0.1 (authorization code with PKCE; no client secret). Passwords, smart cards, MFA, Windows Security prompts and device-based conditional access happen in the browser, never in chat and never inside `run_shell`. Method `device_code` shows a code to enter at Microsoft's device sign-in page instead, for computers where no browser can open. An unattended run cannot sign in.
 
 `cloud` selects where you sign in and where Graph is called:
 

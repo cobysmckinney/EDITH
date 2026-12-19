@@ -776,7 +776,7 @@ test("a forced renewal after a new sign-in never waits for or reuses the earlier
   assert.deepEqual(answers.map(answer => answer.token), ["access-4", "access-4"]);
 });
 
-test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async () => {
+test("a dedicated cloud account signed in as USGov is moved to USGovDoD at sign-in", async () => {
   const { session, identity, store } = sessionWith();
   identity.state.graphHost = "dod-graph.microsoft.us";
   const outcome = await session.signIn({ cloud: "USGov" });
@@ -795,11 +795,11 @@ test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async (
   assert.equal(grant.cloud.graph, "https://dod-graph.microsoft.us");
 });
 
-test("a saved USGov sign-in whose tenant is DoD moves before its next renewal, once", async () => {
+test("a saved USGov sign-in whose tenant uses the dedicated cloud moves before its next renewal, once", async () => {
   const { session: first, identity, store } = sessionWith();
   await first.signIn({ cloud: "USGov" });
   assert.equal(store.saved.cloud, "USGov", "discovery said nothing: the cloud asked for stays");
-  // A later process, after Microsoft's discovery names the DoD Graph host.
+  // A later process, after Microsoft's discovery names the dedicated Graph host.
   identity.state.graphHost = "dod-graph.microsoft.us";
   const { session } = sessionWith({ identity, store });
   const grant = await session.accessToken();
@@ -2798,7 +2798,7 @@ test("Connections page wording follows the connection's state", () => {
   assert.equal(accountLabel(account), "Ada Lovelace (ada@contoso.example)");
   assert.equal(accountLabel({ username: "ada@contoso.example", name: "ada@contoso.example" }), "ada@contoso.example");
   assert.equal(accountLabel({}), "Signed in");
-  assert.equal(cloudLabel("USGovDoD"), "US Government (DoD)");
+  assert.equal(cloudLabel("USGovDoD"), "US Government (dedicated)");
   assert.equal(cloudLabel("Elsewhere"), "Elsewhere");
   assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "Orion renews this sign-in every 4 hours while it is running and before each use.");
   assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^Orion renews this sign-in every hour while it is running\. Last renewed \d/);
@@ -2806,7 +2806,7 @@ test("Connections page wording follows the connection's state", () => {
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
   assert.match(waitingText({ phase: "signing-in-chat" }), /A bot started a sign-in.*stop the bot’s task/);
-  assert.equal(accountSummary({ saved: true, account }), "US Government (DoD) · Saved on this computer");
+  assert.equal(accountSummary({ saved: true, account }), "US Government (dedicated) · Saved on this computer");
   assert.equal(accountSummary({ saved: false, account: { cloud: "Global" } }), "Microsoft 365 (commercial) · Kept until Orion closes");
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
   assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Orion can read your mail; Custom.Thing.");

@@ -36,7 +36,7 @@ export function cloudNamed(name = DEFAULT_CLOUD) {
 
 // The cloud that signs in at `login` and keeps Graph at `graphHost` (a bare
 // host name, as Microsoft's tenant discovery gives it), or null. GCC High and
-// DoD share one sign-in host, so a tenant's Graph host is what tells them apart.
+// the dedicated cloud share one sign-in host, so a tenant's Graph host is what tells them apart.
 export function cloudForGraphHost(login, graphHost) {
   const host = String(graphHost ?? "").trim().toLowerCase();
   const name = CLOUD_NAMES.find((candidate) => GRAPH_CLOUDS[candidate].login === login && GRAPH_CLOUDS[candidate].graph === `https://${host}`);

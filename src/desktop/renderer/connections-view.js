@@ -3,7 +3,7 @@
 export const CLOUD_LABELS = {
   Global: 'Microsoft 365 (commercial)',
   USGov: 'US Government (GCC High)',
-  USGovDoD: 'US Government (DoD)',
+  USGovDoD: 'US Government (dedicated)',
 };
 
 export const cloudLabel = cloud => CLOUD_LABELS[cloud] ?? String(cloud ?? '');
