@@ -8,6 +8,8 @@ Right-click a bot in the sidebar to open **Skills** or **Memory**. Its chat and 
 
 Your existing skills and memories stay with Orion in `~/.orion/skills` and `~/.orion/memory`. Each additional bot starts with empty folders under `~/.orion/bots/<id>/`. You can give two bots different instructions under the same skill name.
 
+**Add from pstack** in the bot's Skills page lists the public [Cursor pstack workflows](https://github.com/cursor/plugins/tree/main/pstack/skills). Selecting one fetches its Markdown for review. Adding it saves the reviewed copy as `pstack-<name>`. Each bot keeps its own versions. Orion checks the instructions before saving and refuses unsafe workflows, names already in use and skills longer than 12,000 characters. It does not install plugin code or fetch related files. Ask for these skills by name.
+
 In a chat, use `/skills` to list workflows and `/skills run <name> <task>` to start one.
 
 ```

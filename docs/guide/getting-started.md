@@ -29,6 +29,14 @@ Orion works on its own. When a step requires your approval, a card above the mes
 - Ask the bot you worked with to recall an earlier decision, report or conversation. Including a date or phrase can help.
 - Open **Usage** in the sidebar for token and cost totals. **Help** and **Settings** are at the bottom.
 
+## Connect GitHub
+
+Open **Settings → Accounts**. Orion lists accounts from your installed GitHub CLI (`gh`). If it’s missing, choose **Get GitHub CLI**, install it, then choose **Check again**.
+
+Choose **Sign in to GitHub** and enter the one-time code on GitHub’s page. If you’re already signed in, you can expand **Permissions** or choose **Add another account**.
+
+Bots that run `gh` use the same active account as your terminal. **Use this account** changes both. **Sign out on this computer** removes the CLI’s local sign-in. Accounts provided by an environment variable are read-only here.
+
 ## Find a setting
 
 Open **Settings** and type a few words in **Find a setting**. Try “dark mode” or “notifications”. Press Enter to open the first match. To change one bot’s working folder or browser profile, right-click its name in the sidebar and choose **Computer**.

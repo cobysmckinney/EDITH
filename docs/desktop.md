@@ -22,7 +22,7 @@ Use **Find a setting** in **Settings**. Try “notifications”, “schedule”,
 - **Data and transfer** shows storage totals and includes **Move to another computer**. Use **Export…** to save your setup, then **Import…** on the destination computer to review what will change.
 - **Rules** controls which actions require your approval and which to block.
 - **AI model** manages providers, the default model, Claude Code and context windows Orion cannot detect.
-- **Accounts** shows connections such as Microsoft 365 and GitHub.
+- **Accounts** manages Microsoft 365 and the [GitHub CLI accounts](guide/getting-started.md#connect-github) shared with your terminal.
 - **Updates** shows the running release, notes, channel and automatic updates.
 
 Expand **Advanced** for **Behavior**, **Model details**, **Web search** and **Extensions**. **Behavior** lets you pause all scheduled tasks, change the default limit of eight concurrent tasks, set how Orion learns and show usage under replies. Pausing schedules leaves your bots available for messages.

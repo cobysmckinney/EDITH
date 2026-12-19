@@ -25,7 +25,8 @@ An **@mention** in a new message invites another bot to a board for that request
 - **To the AI model services you connected** in Settings, AI model: your messages, and what Orion reads to answer them (file contents, page text, search results, the results of its steps). Nothing goes to a model service you did not connect.
 - **To the web**: searches go to the search service in Settings, Web search, and pages are fetched from their sites.
 - **To Microsoft**, when you use Microsoft 365.
+- **To GitHub**, when GitHub CLI checks or changes your sign-in, when a bot uses GitHub, or when you open the pstack catalog or preview a workflow. The catalog and preview requests use public links without your GitHub credentials.
 
-What stays here: your conversations, memories, skills, bots, browser sign-ins and keys, all in Orion's data folder. Dictation turns speech into text on this computer, and the audio never leaves it. Logs and debug packs stay on this computer and leave out conversation and page content, keys and passwords. Orion sends no usage data; apart from your tasks, it goes online only to check for updates and download them.
+What stays here: your conversations, memories, skills, bots, browser sign-ins and keys, all in Orion's data folder. Dictation turns speech into text on this computer, and the audio never leaves it. Logs and debug packs stay on this computer and leave out conversation and page content, keys and passwords. Orion sends no usage statistics. It also connects to check for and download updates, list provider models and download the dictation model when you request it.
 
 The full list of what Orion keeps is in [Where Orion keeps things](../files.md).
