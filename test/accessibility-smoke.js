@@ -16,23 +16,13 @@
 // the sidebar (Settings with each of its tabs, Help, History, Memory,
 // Skills, Bots, Upcoming), Browser and first-run setup.
 //
-// Why the demo and not the desktop app: the demo replays recorded runs, so
-// every screen looks the same on every run, with no model, network or
-// timing in the way. It is served from this checkout on 127.0.0.1; any
-// other request is refused, so the check runs offline. A preload
-// (test/helpers/demo-a11y-preload.cjs) adds Windows fixtures and first-run setup.
-import { app, BrowserWindow, nativeTheme, session } from 'electron';
-import os from 'node:os';
-import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// The offline demo starts from local files in a fresh, sandboxed window.
+// The same fixtures drive the design gallery.
+import { nativeTheme } from 'electron';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import './helpers/machine-guard.js';
-import { removeTreeSync } from '../src/core/remove-tree.js';
+import { runDemo } from './helpers/demo-window.js';
 
-const ROOT = fileURLToPath(new URL('../site/public/demo/', import.meta.url));
-const PRELOAD = fileURLToPath(new URL('./helpers/demo-a11y-preload.cjs', import.meta.url));
 const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 // The rules that check a name: run again with the title attributes removed.
@@ -40,30 +30,11 @@ const NAME_RULES = ['button-name', 'link-name', 'input-button-name', 'label', 's
   'aria-toggle-field-name', 'aria-meter-name', 'aria-progressbar-name', 'aria-dialog-name', 'aria-treeitem-name', 'image-alt', 'svg-img-alt', 'role-img-alt'];
 const FAILING = new Set(['serious', 'critical']);
 const MAX_TAB_STOPS = 80;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon' };
-
-const fixture = mkdtempSync(join(os.tmpdir(), 'orion-a11y-'));
-app.setPath('userData', join(fixture, 'electron'));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const failures = [];
 const notes = [];
 let window;
 let screens = 0;
-
-// The demo's files, and nothing else.
-function serveDemo() {
-  const server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
-    const file = resolve(ROOT, `.${path.endsWith('/') ? `${path}index.html` : path}`);
-    if (!file.startsWith(ROOT.endsWith(sep) ? ROOT : ROOT + sep) || !existsSync(file) || !statSync(file).isFile()) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    response.end(readFileSync(file));
-  });
-  return new Promise(done => server.listen(0, '127.0.0.1', () => done(server)));
-}
 
 const js = code => window.webContents.executeJavaScript(code, true);
 async function until(code, what = code, tries = 400) {
@@ -786,20 +757,6 @@ async function checkForcedColors(selector) {
 }
 
 async function run() {
-  const server = await serveDemo();
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const demoSession = session.fromPartition('a11y-demo');
-  // Offline: the demo's own files only.
-  demoSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(`${origin}/`) && !details.url.startsWith('data:') && !details.url.startsWith('devtools:') }));
-  demoSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  // The hidden test window needs the same resize events and frames as a
-  // visible one, including when the zoom returns to 100%.
-  window = new BrowserWindow({ show: false, width: 1280, height: 860, backgroundColor: '#000000',
-    webPreferences: { session: demoSession, backgroundThrottling: false, sandbox: true, contextIsolation: false, nodeIntegration: false, preload: PRELOAD } });
-  window.webContents.debugger.attach('1.3');
-  await window.loadURL(`${origin}/index.html`);
-  // The hidden window needs real focus changes for Tab, menus and chart keys.
-  await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   // Reduced motion, which the app supports: nothing is part way through a
   // transition (a theme change, a panel sliding in) when axe measures it.
   // (Sent once the page is there: before that the command never answers.)
@@ -983,20 +940,12 @@ async function run() {
   await js("document.getElementById('first-run-continue').click()");
   await until("document.querySelector('.first-run')?.dataset.screen === 'ask'", 'the last screen');
   await check('first run: ask');
-  server.close();
 }
 
-let code = 0;
-// A step that never answers fails the check rather than holding up CI.
-setTimeout(() => { console.error('Accessibility check: timed out after 5 minutes.'); app.exit(1); }, 5 * 60_000).unref();
-app.whenReady().then(run).catch(error => { failures.push(`the check stopped: ${error.stack ?? error.message}`); }).finally(() => {
+runDemo(async view => {
+  window = view;
+  try { await run(); } catch (error) { failures.push(`the check stopped: ${error.stack ?? error.message}`); }
   if (notes.length) console.log(`\nNoted (moderate or minor, not failing): ${notes.length}\n  ${[...new Set(notes)].join('\n  ')}`);
-  if (failures.length) {
-    console.error(`\nAccessibility check failed: ${failures.length}\n  ${[...new Set(failures)].join('\n  ')}`);
-    code = 1;
-  } else {
-    console.log(`\nAccessibility check passed: ${screens} screens, no serious or critical issue.`);
-  }
-  try { removeTreeSync(fixture); } catch { /* the runtime may still hold a file */ }
-  app.exit(code);
+  if (failures.length) throw new Error(`Accessibility check failed: ${failures.length}\n  ${[...new Set(failures)].join('\n  ')}`);
+  console.log(`\nAccessibility check passed: ${screens} screens, no serious or critical issue.`);
 });

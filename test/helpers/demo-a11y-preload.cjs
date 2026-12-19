@@ -1,6 +1,5 @@
-// Preload of the accessibility check's window (test/accessibility-smoke.js),
-// which shows the built website demo. It runs in the page's own world
-// before the demo's script. It supplies Windows and setup fixtures.
+// Demo fixtures installed by test/helpers/demo-window.js in the page's
+// own world before the demo starts. This script has no Electron access.
 // window.a11yDemo.deliver(event) hands an event to the renderer as the demo
 // backend would, and a provider "saved" on the Connect screen leads on to
 // the last screen (the demo refuses to save one).

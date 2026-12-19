@@ -18,6 +18,7 @@
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
     "test:desktop:kill": "node test/desktop-kill-smoke.js",
     "test:a11y": "node src/desktop/launch.js test/accessibility-smoke.js",
+    "design:review": "node src/desktop/launch.js design/review.js",
     "eval": "node eval/run.js",
     "budget:update": "node test/fixtures/request-budget.js --update",
     "install:shortcut": "bash scripts/install-orion.sh",
