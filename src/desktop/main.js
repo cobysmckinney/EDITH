@@ -88,7 +88,6 @@ import { HOST_CHECK_MS, closeOutcome, createHostCheck, createTrayIcon, firstClos
   createResidentClaim, startsHidden, trayExplanation, trayMenuTemplate, trayPlace } from './tray-host.js';
 import { holdDaemon } from '../scheduler-daemon.js';
 import { readJobs } from '../schedule.js';
-import { coalesced } from './coalesce.js';
 import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
 import { startWatchdog } from '../watchdog.js';
 import { livePowerShellHosts } from '../ps-session.js';
@@ -173,8 +172,8 @@ const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activit
 const signInStart = createSignInStart({ root: isInstalledCopy(LAUNCHED_RELEASE.install) ? LAUNCHED_RELEASE.install : null });
 const STATUS_TTL_MS = 30_000;
 let signInStatus = null;
-function backgroundStatus({ fresh = false } = {}) {
-  if (fresh || !signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
+function backgroundStatus() {
+  if (!signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
     signInStatus = { at: Date.now(), value: signInStart.status().catch(() => ({ supported: false, enabled: false, running: false, reason: 'Could not be read.' })) };
   }
   return signInStatus.value;
@@ -403,7 +402,6 @@ function createChats() {
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
-    onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
     conversations: { history: () => sessionList() },
     // The Browser panel shows the tabs of the chat in view (#808): which chat
@@ -446,16 +444,9 @@ function desktopHealthFacts() {
     app_cpu_percent: metrics.reduce((sum, metric) => sum + (metric.cpu?.percentCPUUsage ?? 0), 0) };
 }
 
-// bytes: what the conversation takes on disk, every record of it together.
-// kept: History's budget never removes it. customTitle: the title is a name
-// the user gave it. directory: the folder it worked in, when one was chosen.
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, conversationId, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
-  ({ id, ids, conversationId, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
-// History. A bot's chat and the sessions of its runs are left out: they are
-// reached from the bot.
-const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
-// Once per turn of the event loop, however many changes asked for it (#527).
-const sendSessions = coalesced(() => sendEvent({ type: 'sessions', sessions: sessionList() }));
+// Resolve aliases only on a request to keep or delete one conversation.
+// A launch, save or selection no longer scans every saved conversation.
+const sessionList = () => groupSessionsByConversation(bots.withoutBotSessions(listSessions()));
 const checkSessionId = id => {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
@@ -484,7 +475,7 @@ function installChatHandlers() {
     markLaunch('renderer_ready');
     rendererDidMount();
     const activeChatId = chats.start({
-      onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
+      onReady: () => markLaunch('active_chat_ready'),
       onSetupRequired: error => {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
@@ -510,7 +501,6 @@ function installChatHandlers() {
         (options.activate !== undefined && typeof options.activate !== 'boolean')) throw new Error('Invalid chat options.');
     return chats.create(options);
   });
-  // The manager reports its own History changes (onSessionsChanged).
   handle('chats:close', chatId => chats.close(chatId));
   handle('chats:rename', (chatId, title) => chats.rename(chatId, title));
   // Which providers this chat's requests use (balancing, usage limits). No keys.
@@ -533,7 +523,7 @@ function installChatHandlers() {
   }));
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
-  handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
+  handle('chats:open-session', async (id, here = false) => { checkSessionId(id); return chats.openSession(id, { here }); });
   handle('chats:submit', (...args) => chats.submitDraft(...args));
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
@@ -640,12 +630,8 @@ function installAttachmentHandlers() {
 // Saved sessions. Saving, resuming and deleting run as commands in a chat,
 // which must be idle; a session already open in another chat is focused there.
 function installSessionHandlers() {
-  handle('sessions', sessionList);
-  // Search inside conversations, rename, Keep and the budget (./history.js).
-  installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
-  // The rules are the chat manager's (resumeInto, deleteConversation).
+  installHistoryHandlers({ handle, chats, sessionList });
   handle('chats:resume', (chatId, id, here = false) => chats.resumeInto(chatId, id, { here }));
-  handle('sessions:delete', (chatId, id) => chats.deleteConversation(chatId, id));
 }
 
 // Model, provider, endpoint and tool mode are process-wide: they change only
@@ -946,7 +932,6 @@ function installDataHandlers(scheduler) {
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
   handle('overview', since => data.overviewView(since));
-  handle('autostart', () => backgroundStatus({ fresh: true }));
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', data.forBot(data.memoriesView));
   handle('memory-save', data.forBot(data.saveMemoryFromDesktop));
@@ -956,15 +941,11 @@ function installDataHandlers(scheduler) {
   handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
   handle('schedule-action', async (id, action, payload = null) => {
     const view = await data.jobActionFromDesktop(id, action, payload);
-    // The task is a bot now: its runs leave History with it.
-    if (action === 'make-bot' || action === 'remove') sendSessions();
     return withBackground(view);
   });
-  // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
-  // one, with its conversation back in History. Open bot chats are given any
-  // run report they are still owed.
+  // Detach deleted bots and deliver outstanding reports to open bot chats.
   handle('bots', () => {
-    if (chats.forgetMissingBots()) sendSessions();
+    chats.forgetMissingBots();
     chats.deliverBotReports();
     return withBackground(bots.botsView());
   });
@@ -975,11 +956,10 @@ function installDataHandlers(scheduler) {
     const controls = action === 'remove' ? { closeBot: chats.closeBot, clearBotProfile: browser.clearBotProfile }
       : action === 'computer' ? chats.computerChange(id) : undefined;
     const view = await bots.botActionFromDesktop(id, action, payload, controls);
-    if (action === 'remove') sendSessions();
     return withBackground(view);
   });
   // Shows the chat with a bot (its last conversation, or a new one).
-  handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
+  handle('bot-chat', id => chats.openBot(id));
   handle('skills', data.forBot(data.skillsView));
   const pstack = createPstackImporter();
   handle('pstack-catalog', () => pstackCatalog());
@@ -1330,7 +1310,6 @@ app.whenReady().then(async () => {
   const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
-    if (type === 'finished') sendSessions();
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
     // A bot deleted while it ran has no chat left to report to.

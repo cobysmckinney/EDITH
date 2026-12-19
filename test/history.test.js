@@ -1,7 +1,4 @@
-// History (#209, #210): searching inside conversations, naming and keeping
-// one through the desktop's IPC handlers, the renderer's grouping and row
-// details, and the launch timings of the desktop (#261). No Electron: the
-// handlers run against an isolated home and a stand-in chat manager.
+// Bot recall, conversation retention and desktop launch timings.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,9 +8,9 @@ const { workspace } = fixtureHome("history", { workspace: true });
 const { SESSION_DIR } = await import("../src/constants.js");
 const sessions = await import("../src/sessions.js");
 const { searchConversations } = await import("../src/learning/session-index.js");
-const { installHistoryHandlers, validSearchQuery } = await import("../src/desktop/history.js");
+const { installHistoryHandlers } = await import("../src/desktop/history.js");
 const { createLaunchTimings, launchOrigin, LAUNCHED_AT_ENV } = await import("../src/desktop/launch-timings.js");
-const view = await import("../src/desktop/renderer/history-view.js");
+const view = await import("../src/unreadable-sessions.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
 beforeEach(() => removeTree(SESSION_DIR));
 
@@ -24,28 +21,29 @@ const rows = (exclude = new Set()) => sessions.groupSessionsByConversation(sessi
   .map(({ id, ids, title, kept }) => ({ id, ids, title, kept }));
 
 // main.js's handlers: name -> function.
-function handlers({ chats = { chatWithSession: () => null }, exclude = new Set() } = {}) {
+function handlers(chats = {}) {
   const registered = new Map();
-  let sent = 0;
-  installHistoryHandlers({ handle: (name, fn) => registered.set(name, fn), chats, sessionList: () => rows(exclude), sendSessions: () => { sent++; },
-    checkSessionId: (id) => { if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error("Invalid session ID."); } });
-  return { call: (name, ...args) => registered.get(name)(...args), sent: () => sent };
+  installHistoryHandlers({ handle: (name, fn) => registered.set(name, fn), chats, sessionList: rows });
+  return { call: (name, ...args) => registered.get(name)(...args), registered };
 }
+
+test("the renderer cannot enumerate or search stored conversations or change them by session id", () => {
+  assert.deepEqual([...handlers().registered.keys()], ["chats:keep", "sessions:storage"]);
+});
 
 test("a word that appears only inside an old conversation finds it, with a snippet (#209)", () => {
   const vpn = sessions.saveSession(conversation("can you help me with something", "Restart the Contoso VPN client, then sign in again.")).id;
   sessions.saveSession(conversation("Plan the offsite", "Book the venue."));
-  const { call } = handlers();
-  const found = call("sessions:search", "contoso vpn");
+  const found = searchConversations("contoso vpn");
   assert.deepEqual(found.results.map((result) => result.id), [vpn]);
   assert.match(found.results[0].snippet, /Contoso VPN/);
   assert.equal(found.pending, 0);
   // Every word must be in the conversation; a prefix of four or more letters matches.
-  assert.deepEqual(call("sessions:search", "contoso venue").results, []);
-  assert.deepEqual(call("sessions:search", "restar").results.map((result) => result.id), [vpn]);
-  assert.throws(() => call("sessions:search", ""), /1 to 500/);
-  assert.throws(() => call("sessions:search", "x".repeat(501)), /1 to 500/);
-  assert.throws(() => validSearchQuery(42), /1 to 500/);
+  assert.deepEqual(searchConversations("contoso venue").results, []);
+  assert.deepEqual(searchConversations("restar").results.map((result) => result.id), [vpn]);
+  assert.throws(() => searchConversations(""), /1 to 500/);
+  assert.throws(() => searchConversations("x".repeat(501)), /1 to 500/);
+  assert.throws(() => searchConversations(42), /1 to 500/);
 });
 
 test("search shows one row per conversation and never a bot's sessions (#209)", () => {
@@ -53,8 +51,8 @@ test("search shows one row per conversation and never a bot's sessions (#209)", 
   const older = sessions.saveSession(conversation("Fabrikam invoice", "Paid.", { conversationId })).id;
   const newer = sessions.saveSession(conversation("Fabrikam invoice", "Paid, and filed.", { conversationId })).id;
   const bot = sessions.saveSession(conversation("Fabrikam invoice from the bot", "Bot run.")).id;
-  const { call } = handlers({ exclude: new Set([bot]) });
-  const found = call("sessions:search", "fabrikam").results.map((result) => result.id);
+  const grouped = new Map(rows(new Set([bot])).flatMap(row => row.ids.map(id => [id, row.id])));
+  const found = searchConversations("fabrikam", { group: id => grouped.get(id) ?? null }).results.map((result) => result.id);
   const row = rows().find((item) => item.ids.includes(older)).id;
   assert.equal(row, newer, "the row is its newest record");
   assert.deepEqual(found, [row]);
@@ -71,49 +69,31 @@ test("search over a large history indexes a bounded number of sessions per call"
   assert.equal(second.results.length, 6);
 });
 
-test("renaming in History keeps the name after the conversation closes and in a new listing (#209)", () => {
+test("renaming a saved conversation makes its name available to recall (#209)", () => {
   const id = sessions.saveSession(conversation("can you help me with something", "Sure.", { kept: false }), { automatic: true }).id;
-  const { call, sent } = handlers();
-  assert.equal(call("sessions:rename", id, "Q3 vendor review"), true);
+  sessions.updateSavedConversation([id], { title: "Q3 vendor review" });
   assert.equal(rows().find((row) => row.id === id).title, "Q3 vendor review");
   assert.equal(sessions.loadSession(id).customTitle, true);
-  assert.equal(sent(), 1);
   // And search finds it by its name once the index sees the change.
-  assert.deepEqual(call("sessions:search", "vendor review").results.map((result) => result.id), [id]);
-  assert.throws(() => call("sessions:rename", id, " "), /1 to 80/);
-  assert.throws(() => call("sessions:rename", "../x", "Name"), /Invalid session ID/);
+  assert.deepEqual(searchConversations("vendor review").results.map((result) => result.id), [id]);
+  assert.throws(() => sessions.cleanConversationTitle(" "), /1 to 80/);
 });
 
-test("a conversation open in a chat is renamed and kept through that chat (#209, #210)", () => {
-  const id = sessions.saveSession(conversation("Errands", "Done.", { kept: false }), { automatic: true }).id;
-  const calls = [];
-  const chat = { id: "chat-000000000001", agent: { ready: true, conversation: [{}], reopenSessionId: id } };
-  const chats = { chatWithSession: () => chat, rename: (chatId, title) => calls.push(["rename", chatId, title]),
-    keep: (chatId, kept) => { calls.push(["keep", chatId, kept]); return { sessionId: id }; }, get: () => chat };
-  const { call } = handlers({ chats });
-  call("sessions:rename", id, "Weekend errands");
-  call("sessions:keep", id, true);
-  assert.deepEqual(calls, [["rename", chat.id, "Weekend errands"], ["keep", chat.id, true]]);
-  assert.equal(sessions.loadSession(id).title, "Errands", "the chat saves its own conversation");
-  assert.equal(sessions.loadSession(id).kept, true, "older records of it are kept too");
-});
-
-test("Keep in History marks every record; letting go clears them, and a record held elsewhere is refused (#210)", () => {
+test("letting go through the current chat clears every record and leaves other owners alone (#210)", () => {
   const conversationId = sessions.makeSessionId();
   const legacy = sessions.saveSession(conversation("Taxes", "Filed.", { conversationId })).id;
   const later = sessions.saveSession(conversation("Taxes", "Filed and paid.", { conversationId, kept: false }), { automatic: true }).id;
-  const { call } = handlers();
+  const { call } = handlers({ keep: () => ({ sessionId: later }), get: () => ({ agent: { reopenSessionId: later } }) });
   const row = () => rows().find((item) => item.ids.includes(legacy));
   assert.equal(row().kept, true, "a save from before Keep counts as kept");
-  call("sessions:keep", later, false);
+  call("chats:keep", "chat-000000000001", false);
   assert.equal(row().kept, false);
   assert.deepEqual([legacy, later].map((id) => sessions.loadSession(id).kept), [false, false]);
-  call("sessions:keep", later, true);
+  sessions.updateSavedConversation(row().ids, { kept: true });
   assert.equal(row().kept, true);
-  assert.throws(() => call("sessions:keep", later, "yes"), /Invalid keep/);
   // A conversation another Orion process is working in.
   sessions.saveRecovery(conversation("Held"), "recovery-held-elsewhere", "another-process");
-  assert.throws(() => call("sessions:rename", "recovery-held-elsewhere", "Mine"), /open in another Orion/);
+  assert.ok(sessions.updateSavedConversation(["recovery-held-elsewhere"], { title: "Mine" }).held);
 });
 
 test("Settings shows History's budget and what it holds (#210)", () => {
@@ -136,48 +116,6 @@ test("closing 30 chats in a row leaves 30 conversations (#210)", () => {
     sessions.releaseRecovery(id, "owner-token");
   }
   assert.equal(rows().length, 30);
-});
-
-// --- The renderer's view of History -----------------------------------------------
-
-test("History groups pinned conversations first, then by period (#748)", () => {
-  const now = new Date(2026, 10, 27, 15); // Friday 27 November 2026
-  const at = (...date) => new Date(...date).toISOString();
-  const items = [
-    { id: "today", savedAt: at(2026, 10, 27, 9) },
-    { id: "kept", savedAt: at(2026, 10, 27, 8), kept: true },
-    { id: "yesterday", savedAt: at(2026, 10, 26, 9) },
-    { id: "week", savedAt: at(2026, 10, 23, 9) },
-    { id: "month", savedAt: at(2026, 10, 3, 9) },
-    { id: "october", savedAt: at(2026, 9, 20, 9) },
-    { id: "last-year", savedAt: at(2025, 9, 20, 9) },
-  ];
-  const groups = view.groupHistory(items, now);
-  assert.deepEqual(groups.map((group) => group.name).slice(0, 5), ["Pinned", "Today", "Yesterday", "This week", "This month"]);
-  assert.deepEqual(groups.map((group) => group.items.map((item) => item.id)),
-    [["kept"], ["today"], ["yesterday"], ["week"], ["month"], ["october"], ["last-year"]]);
-  assert.match(groups[5].name, /2026/);
-  assert.match(groups[6].name, /2025/);
-  assert.match(view.rowDate(at(2025, 9, 20, 9), now), /2025/);
-  assert.doesNotMatch(view.rowDate(at(2026, 9, 20, 9), now), /2026/);
-  // A row still in Chats says so; one Done by itself after idle days says that.
-  assert.equal(view.rowPlace({ done: false }), "Open");
-  assert.equal(view.rowPlace({ done: true, auto: true }), "Done automatically after idle days");
-  assert.equal(view.rowPlace({ done: true }), "");
-  assert.equal(view.rowPlace(undefined), "", "a conversation in no open chat");
-});
-
-test("History rows show folder, model and length; a search adds content matches with their snippet", () => {
-  assert.deepEqual(view.rowDetails({ directory: "C:\\Work\\Contoso\\", workspace: "C:\\Orion", model: "gpt-5", messageCount: 12 }), ["Contoso", "gpt-5", "12 messages"]);
-  assert.deepEqual(view.rowDetails({ workspace: "/home/me/edith", messageCount: 1 }), ["edith", "1 message"]);
-  const items = [{ id: "a", title: "VPN fix" }, { id: "b", title: "can you help me" }, { id: "c", title: "Offsite" }];
-  assert.deepEqual(view.searchRows(items, "vpn").map((item) => item.id), ["a"], "titles match at once");
-  const content = { query: "vpn", results: [{ id: "b", snippet: "…restart the VPN client…" }] };
-  const found = view.searchRows(items, "vpn", content);
-  assert.deepEqual(found.map((item) => item.id), ["a", "b"]);
-  assert.equal(found[1].snippet, "…restart the VPN client…");
-  assert.deepEqual(view.searchRows(items, "vpn client", content).map((item) => item.id), [], "results for another query are not used");
-  assert.equal(view.searchRows(items, "  "), items);
 });
 
 // --- Launch timings (#261) ----------------------------------------------------------
@@ -207,7 +145,7 @@ test("the launcher passes its start time to the desktop process", () => {
   assert.match(source, /\[LAUNCHED_AT_ENV\]: String\(launchedAt\)/);
 });
 
-test("History's row for conversations that could not be read (#778)", () => {
+test("Storage notice for conversations that could not be read (#778)", () => {
   assert.equal(view.unreadableSessionsText(undefined), "");
   assert.equal(view.unreadableSessionsText({ count: 0, folder: "~/.edith/sessions/unreadable" }), "");
   assert.equal(view.unreadableSessionsText({ count: 1, folder: "~/.edith/sessions/unreadable" }), "1 conversation could not be read (kept in ~/.edith/sessions/unreadable)");

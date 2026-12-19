@@ -1,4 +1,4 @@
-import React, { createContext, memo, useContext, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { trapTab } from './focus-policy.js';
 import { escapeGoesBack } from './place-keys.js';
 import { Icon, IconButton } from './Icons.jsx';
@@ -6,7 +6,7 @@ import { BotAvatar, BotBadge } from './BotAvatar.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { LogoMark } from './Logo.jsx';
 import { relativeTime } from './chat-store.js';
-import { orion, findBots, botPresence, botRowLabel, mainConversation, botChatOf } from './bots-view.js';
+import { orion, findBots, botPresence, botRowLabel, mainConversation, botChatOf, otherBotWork } from './bots-view.js';
 import { Button, SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { PLACES, FOOT_PLACES } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
@@ -35,7 +35,7 @@ export function SidebarOpener() {
 
 // There is one destination per bot, regardless of how many saved sessions
 // date from before the roster.
-const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onManage }) {
+const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onManage, otherWork, onOpenWork }) {
   const main = bot.id === MAIN_BOT;
   const now = useMinute();
   const { root, trigger, open, setOpen, act } = useMenu();
@@ -67,14 +67,18 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
   const presence = botPresence(bot, chat, at => whenLabel(at, now), draft);
   const { tone, sub, state, draft: unsent } = presence;
   const age = relativeTime(chat?.sessionId || chat?.customTitle ? chat.lastActivity : Date.parse(bot.lastRunAt), now);
-  const label = botRowLabel(bot, chat, presence, age);
+  const extra = otherWork?.length ?? 0;
+  const label = botRowLabel(bot, chat, presence, age) + (extra ? ` · ${extra} more in Options` : '');
   return <li ref={root} onContextMenu={showMenu} className={`bot-item bot-${tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id} data-chat-id={chat?.id}>
     <button ref={trigger} type="button" className="chat-open" aria-haspopup="menu" aria-expanded={open} aria-current={selected ? 'page' : undefined}
-      onClick={() => onOpen(bot.id)} title={label}>
+      onClick={() => onOpen(bot.id)} onKeyDown={event => {
+        if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) showMenu(event);
+      }} title={label}>
       <BotAvatar id={bot.id} state={state} />
       <span className="chat-text vstack">
         <span className="roster-name hstack"><span className="chat-title">{bot.name}</span>{' '}
           <BotBadge bot={bot} />{' '}
+          {extra > 0 && <span className="chat-badge" aria-label={`${extra} more in Options`}>+{extra}</span>}
           {age && <span className="chat-time">{age}</span>}</span>{' '}
         <span className="chat-sub">{unsent && <b>Draft · </b>}{sub}</span>
         {tone === 'working' && sub !== 'Working' && sub !== 'Running' && <span className="sr-only"> Working</span>}
@@ -97,6 +101,10 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onMana
       ].map(([section, icon, text], index) => <MenuItem key={section} autoFocus={!index} onClick={act(() => onManage(bot.id, section))}>
         <Icon name={icon} size={16} />{text}
       </MenuItem>)}
+      {extra > 0 && <div className="header-menu-sep" role="separator" />}
+      {otherWork?.map(item => <MenuItem key={item.id} onClick={act(() => onOpenWork(item.id))}>
+        <Icon name="chat" size={16} /><span>{item.label}<small>{item.title}</small></span>
+      </MenuItem>)}
     </div>}
   </li>;
 });
@@ -114,7 +122,7 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 
 // Search opens the first matching bot on Enter.
 export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, collapsed, compact, onCompact, overlay, finding, onToggle, settingsDot = '', update = null,
-  onNavigate, onOpenBot, onManageBot, onNewBot }) {
+  onNavigate, onOpenBot, onManageBot, onNewBot, onOpenWork }) {
   const hide = useRef(null);
   const search = useRef(null);
   const scroll = useRef(null);
@@ -132,6 +140,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
     else trapTab(event, event.currentTarget);
   };
   const primary = main ?? mainConversation(list, bots, selectedChatId);
+  const otherWork = useMemo(() => otherBotWork(list, bots, primary, savedDraft), [list, bots, primary, savedDraft]);
   const placeProps = { page, onNavigate };
   const entries = findBots(mainBot, bots, rail ? '' : query);
   useLayoutEffect(() => {
@@ -140,6 +149,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
     else scroll.current.querySelector('.selected')?.scrollIntoView({ block: 'nearest', container: 'nearest' });
   }, [selectedChatId, page, query, collapsed, rail, entries.length]);
   const clear = () => setQuery('');
+  const openBot = React.useCallback(id => { setQuery(''); onOpenBot(id); }, [onOpenBot]);
   useChange(selectedChatId, clear);
   useChange(page, clear);
   const searchKeys = event => {
@@ -181,7 +191,8 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
           const chat = bot.id === MAIN_BOT ? primary : botChatOf(list, bot.id);
           const selected = page === 'chat' && chat?.id === selectedChatId && Boolean(chat);
           return <BotRow key={bot.id} bot={bot} chat={chat} selected={selected}
-            draft={chat && !selected ? savedDraft?.(chat.id) : null} onManage={onManageBot} onOpen={onOpenBot} />;
+            draft={chat && !selected ? savedDraft?.(chat.id) : null} onManage={onManageBot} onOpen={openBot}
+            otherWork={bot.id === MAIN_BOT ? otherWork : null} onOpenWork={onOpenWork} />;
         })}</ul>
         {!entries.length && <button type="button" className="side-empty subtext" onClick={clear}>No matches · Clear search</button>}
       </nav>

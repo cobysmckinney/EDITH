@@ -369,12 +369,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       cancel: guarded(stop),
       closeAdmin: value(() => false),
       setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
-      setMode: guarded((chatId, mode) => {
-        const chat = find(chatId);
-        const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};
-        emit(chat, { type: 'meta', meta: { ...meta, approvalMode: mode }, model });
-        return mode;
-      }),
       answer: guarded(answer),
       answerCredential: value(() => false),
       taskState: guarded(chatId => { const chat = find(chatId); return { taskId: chat.play ? `demo-${chat.id}` : null, status: chat.play ? 'running' : 'idle' }; }),
@@ -386,17 +380,12 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       // The demo has no folders to pick: its chats work in the recorded workspace.
       pickDirectory: refuse, clearDirectory: refuse,
       removeAttachment: value(() => true),
-      resume: refuse, deleteSession: refuse,
+      resume: refuse,
       usage: value(() => data.chatUsage),
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
       onEvent: callback => { listeners.add(callback); return () => listeners.delete(callback); },
     },
-    sessions: value(() => []),
-    // History is empty in the demo: nothing to search, nothing stored.
-    searchSessions: value(() => ({ results: [], pending: 0 })),
-    // The same shape as the app's (src/sessions.js historyStorage): no
-    // conversation of the demo is damaged, so History has no unreadable row.
     historyStorage: value(() => ({ unreadable: { count: 0, folder: 'sessions/unreadable' }, conversations: 0, kept: 0, bytes: 0,
       limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     // The demo shows usage figures, as an install that had them keeps them.
@@ -407,12 +396,11 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     providerModels: value(() => data.providerModels),
     checkProvider: refuse,
     useModel: guarded(useModel),
-    memories: value(() => data.memories),
+    memories: guarded(botId => botId ? [] : data.memories),
     schedule: value(() => ({ ...data.schedule, background })),
-    autostart: { status: value(() => background) },
     bots: { view: value(() => ({ ...data.bots, background })), create: refuse, openFolder: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
-    skills: value(() => data.skills),
-    learning: { view: value(() => data.learning), history: value(() => []) },
+    skills: guarded(botId => botId ? data.skills.filter(skill => skill.builtIn) : data.skills),
+    learning: { view: guarded(botId => botId ? { ...data.learning, suggestions: [], memorySuggestions: [], archived: [], skillWarnings: [] } : data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),
     tour: { status: value(() => ({ version, seenVersion: version, notes: '' })), markSeen: value(() => ({ version, seenVersion: version, notes: '' })) },
     updates: {
@@ -468,7 +456,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 // test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([
-  'chats.openDirectory', 'chats.revealFile', 'chats.keep', 'renameSession', 'keepSession',
+  'chats.openDirectory', 'chats.revealFile', 'chats.keep',
   ...['open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close', 'activate', 'reloadFresh', 'zoom', 'historyMenu', 'tabMenu',
     'reopen', 'find', 'stopFind', 'answerDialog', 'chooseCertificate', 'handoff', 'takeOver', 'handBack', 'clearData', 'showDownload',
     'cancelDownload', 'addBookmark', 'updateBookmark', 'importBookmarks', 'removeBookmark', 'openBookmark'].map(name => `browser.${name}`),

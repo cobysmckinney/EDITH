@@ -333,7 +333,7 @@ export function App() {
     <ErrorBoundary area="sidebar">
     <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
-      onNavigate={navigate} onOpenBot={handlers.openBot}
+      onNavigate={navigate} onOpenBot={handlers.openBot} onOpenWork={handlers.openWork}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
     </ErrorBoundary>
     {sidebarOverlay && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}

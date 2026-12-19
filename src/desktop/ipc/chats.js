@@ -176,11 +176,6 @@ export default [
     returns: '`{ chatId }`',
     notes: 'Resumes into the supplied general session. Specialists retain their own messages. If the saved work belongs to a bot or is already open, activates its owner and returns that id.',
   }),
-  chats('deleteSession', 'sessions:delete', {
-    params: [chat(), arg('sessionId')],
-    returns: '`true`',
-    notes: 'Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted.',
-  }),
   chats('usage', 'chats:usage', {
     params: [chat()],
     returns: 'usage view',

@@ -209,14 +209,32 @@ export const orion = ORION_BOT;
 export function mainConversation(list, bots, selected, previous) {
   const regular = chatsWithoutBots(list, bots);
   const shown = regular.find(chat => chat.id === selected);
-  // A completed entry explicitly reopened in History stays selected. Work
+  // A completed conversation opened explicitly stays selected. Work
   // that finished automatically while we were away can move out of view.
   const last = regular.find(chat => chat.id === previous?.id && (!chat.settled || previous.settled));
   return shown ?? last ?? regular.filter(chat => !chat.settled)
     .reduce((recent, chat) => !recent || chat.lastActivity > recent.lastActivity ? chat : recent, null);
 }
 
-// There is one stop per bot, even when History has many saved sessions.
+// A bot can still have several live conversations after an upgrade or a
+// notification. Offer pending work and drafts without scanning saved data.
+export function otherBotWork(list, bots, primary, savedDraft) {
+  const items = [];
+  for (const chat of chatsWithoutBots(list, bots)) {
+    if (chat.id === primary?.id) continue;
+    const draft = savedDraft?.(chat.id);
+    const unsent = draft?.text?.trim() || (draft?.attachments?.length ? 'Attachment' : '');
+    if (chat.settled && !unsent) continue;
+    const status = chatStatusView(chat);
+    const rank = ['attention', 'error', 'working', 'done'].indexOf(status.tone);
+    if (rank < 0 && !unsent && !chat.kept) continue;
+    items.push({ id: chat.id, title: chatTitle(chat), label: status.label || (unsent ? 'Draft' : 'Pinned'),
+      rank: rank < 0 ? 4 : rank, at: chat.lastActivity || chat.createdAt || 0 });
+  }
+  return items.sort((a, b) => a.rank - b.rank || b.at - a.at);
+}
+
+// There is one stop per bot, independent of how many chats are open.
 export function botForShortcut(bots, selected = MAIN_BOT, action, index) {
   const ids = [MAIN_BOT, ...(bots ?? []).map(bot => bot.id)];
   if (action === 'chat-number') return ids[index] ?? null;

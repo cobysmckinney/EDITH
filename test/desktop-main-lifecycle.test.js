@@ -1,12 +1,11 @@
 // The desktop main process's lifecycle pieces that run without Electron: the
-// quit teardown guard (#499), coalesced History lists (#527), the reasoning
+// quit teardown guard (#499), on-demand saved conversation reads (#527), the reasoning
 // flag's one owner (#502), and the order main.js does things in (#500, #537).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createQuitTeardown } from "../src/desktop/quit-teardown.js";
-import { coalesced } from "../src/desktop/coalesce.js";
 import { createDesktopUI } from "../src/desktop/ui.js";
 
 const mainSource = readFileSync(new URL("../src/desktop/main.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -32,16 +31,9 @@ test("main.js registers no before-quit teardown outside the guard (#499)", () =>
   }
 });
 
-test("History's list is sent once per turn however many changes ask for it (#527)", () => {
-  const queue = [];
-  let sent = 0;
-  const send = coalesced(() => { sent++; }, (work) => queue.push(work));
-  send(); send(); send();
-  assert.equal(queue.length, 1);
-  queue.shift()();
-  assert.equal(sent, 1);
-  send();
-  assert.equal(queue.length, 1, "a later change sends again");
+test("opening or saving a chat does not publish a global list of saved conversations", () => {
+  assert.doesNotMatch(mainSource, /sendSessions|type: 'sessions'|handle\('sessions',/);
+  assert.match(mainSource, /conversations: \{ history: \(\) => sessionList\(\) \}/);
 });
 
 test("the Bots view reads only the scheduler's status, not the whole schedule (#527)", () => {
@@ -111,8 +103,8 @@ test("dictation ends on a forced exit and before background work or a restart, b
 });
 
 test("Restart to update starts the new window after this one's chats, scheduler lock, tray place and browser are let go (#914)", () => {
-  const finish = closeWindowSource.slice(closeWindowSource.indexOf("const finish = async () => {"));
-  const order = ["await scheduler.idle({ timeoutMs: 10_000 })", "await trayClosed;", "browser.dispose();", "artifacts.dispose();", "startNewWindow();", "window.destroy();"]
+  const finish = closeWindowSource.slice(closeWindowSource.indexOf("const finish = async chatsClosed => {"));
+  const order = ["await scheduler.idle({ timeoutMs: 10_000 })", "await trayClosed;", "browser.dispose();", "artifacts.dispose();", "await transfers.finish(", "startNewWindow();", "window.destroy();"]
     .map((step) => finish.indexOf(step));
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), `in order: ${order}`);
   assert.match(closeWindowSource, /chats\.quitAll\(\{ timeoutMs: 15_000 \}\)\.then\(finish, finish\)/);

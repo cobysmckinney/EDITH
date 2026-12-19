@@ -17,6 +17,8 @@ import { byteLabel } from './text-format.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { shortcutKeys } from '../shortcuts.js';
 
+import { unreadableSessionsText } from '../../unreadable-sessions.js';
+
 const api = window.orion;
 const zoomHint = ['zoom-in', 'zoom-out'].map(id => shortcutKeys(id, { mac: IS_MAC })).join(' and ');
 
@@ -337,16 +339,18 @@ function Storage({ onError }) {
   </SettingsGroup>;
 }
 
-// History's budget: what it holds and the limits past which the oldest
+// Storage totals and the limits past which the oldest
 // conversations that are not kept are removed.
 function HistoryBudget() {
   const history = useLoader(api.historyStorage);
   const { data } = history;
   if (!data) return <LoadError request={history} label="conversation storage" />;
   const { conversations, kept, bytes, limits } = data;
+  const notice = unreadableSessionsText(data.unreadable);
   return <p id="history-budget" className="settings-empty">
     Saved conversations use {byteLabel(bytes)} of {byteLabel(limits.bytes)} and {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} entries ({kept.toLocaleString()} kept).
     {' '}At either limit, Orion clears the oldest eligible entries first. Active bot messages and anything marked Keep stay.
+    {notice && <><br />{notice}.</>}
   </p>;
 }
 

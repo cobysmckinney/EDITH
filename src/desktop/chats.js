@@ -24,7 +24,7 @@ import { combineFollowUps } from "./task-update.js";
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, createReplayBuffer, createChatListStore, validSelection };
 const BOT_CHAT_SETTLE = "This conversation stays with its bot. Switch bots to return to it later.";
-const BOT_CHAT_DELETE = "This conversation stays with its bot. If you remove the bot, you can delete the saved conversation in History.";
+const BOT_CHAT_DELETE = "This conversation stays with its bot. Open the bot settings to remove it.";
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const BACKGROUND_PHASE = "Finishing in the background";
 const STARTING = "This bot is still starting.";
@@ -68,7 +68,6 @@ async function waitUntil(condition, ms, interval = 25) {
 //   agentDependencies              merged into every agent's dependencies
 //   onExitRequest()                /exit in any chat: close the app, or ask first;
 //                                  the chat stays as it is until quitAll or drain
-//   onSessionsChanged()            saved sessions may have changed
 //   onStatus(summary)              after every chats:status event
 //   onRun(event)                   a chat's task started or ended (src/desktop/attention.js):
 //                                  { type: "start", chatId } or { type: "finished", chatId,
@@ -106,7 +105,7 @@ export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
     onExitRequest = () => {},
-    onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
+    onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
     onChatEnd = () => {}, resetBrowser = () => {}, modelDone = () => true, onScreen = () => true, browserWaiting = () => [],
   } = options;
@@ -318,7 +317,7 @@ export function createChatManager(options) {
     const open = [...chats.values()].filter(chat => !chat.closing);
     if (open.length < MAX_SAVED_CHATS && (restoring || botId || open.filter(chat => !chat.botId).length < MAX_OPEN_CHATS)) return;
     const oldest = [...chats.values()].filter(closable).sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))[0];
-    if (!oldest) throw new Error(`Orion has reached its limit of ${MAX_OPEN_CHATS} open items. Mark one Done first. You can reopen it from History.`);
+    if (!oldest) throw new Error(`Orion has reached its limit of ${MAX_OPEN_CHATS} open items. Mark one Done first. You can ask Orion to recall it later.`);
     close(oldest.id).catch(() => { /* its conversation is in History already */ });
   }
 
@@ -575,7 +574,6 @@ export function createChatManager(options) {
     }
     persistList();
     emitStatus();
-    onSessionsChanged();
     return summary(chat);
   }
 
@@ -589,7 +587,6 @@ export function createChatManager(options) {
     chat.agent.updateConversation({ kept });
     persistList();
     emitStatus(true);
-    onSessionsChanged();
     return summary(chat);
   }
 
@@ -794,7 +791,6 @@ export function createChatManager(options) {
     recordChat(settled ? (chat.settledAuto ? "auto_done" : chat.settledByModel ? "model_done" : "settle") : "unsettle");
     persistList();
     emitStatus();
-    onSessionsChanged();
     return { settled, activeChatId };
   }
 
@@ -903,7 +899,6 @@ export function createChatManager(options) {
       nameConversation(chat);
       persistList();
       emitStatus();
-      onSessionsChanged();
     }
   }
 
@@ -1043,7 +1038,6 @@ export function createChatManager(options) {
       const listed = persistList();
       if (listed && chat.botId && sessionId) reports.confirmReports(chat);
       emitStatus();
-      onSessionsChanged();
       return { closed: true, sessionId, activeChatId };
     })();
     emitStatus();
@@ -1150,12 +1144,11 @@ export function createChatManager(options) {
     const route = resumeRoute(sessionId, saved, { here, current: chat });
     if (route.open) { activate(route.open.id); return { chatId: route.open.id }; }
     // A conversation with a bot continues in that bot's chat, not this one.
-    if (route.bot) { const botChat = await openSession(sessionId); onSessionsChanged(); return { chatId: botChat.id }; }
+    if (route.bot) { const botChat = await openSession(sessionId); return { chatId: botChat.id }; }
     openingToShow = null;
     const previousConversation = chat.agent.conversation;
     await command(chatId, `/resume ${sessionId}${here ? " --here" : ""}`);
     if (chat.agent.conversation === previousConversation) throw new Error("The session was not resumed. See the conversation for details.");
-    onSessionsChanged();
     return { chatId };
   }
 
@@ -1168,7 +1161,6 @@ export function createChatManager(options) {
     if (conversations.history().some((item) => item.ids.some((existing) => ids.includes(existing)))) {
       throw new Error("The conversation was not deleted. See the conversation for details.");
     }
-    onSessionsChanged();
     return true;
   }
 
@@ -1201,8 +1193,7 @@ export function createChatManager(options) {
       try { if (sessionExists(id)) deleteSavedSession(id); } catch { failed.push(id); }
     }
     recordChat("delete");
-    onSessionsChanged();
-    if (failed.length) throw new Error("The conversation closed but could not be deleted. Try deleting it in History.");
+    if (failed.length) throw new Error("The conversation closed but could not be deleted. Try again after any other Orion windows using it have closed.");
     return { deleted: true, activeChatId: closed.activeChatId };
   }
 

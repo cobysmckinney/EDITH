@@ -30,6 +30,4 @@ export default [
     params: [arg('id', v.string({ pattern: 'BOT_ID' }))],
     invalid: 'Invalid bot.',
   }),
-  // Sign-in is automatic. The renderer can inspect OS status only.
-  method('autostart.status', 'autostart'),
 ];

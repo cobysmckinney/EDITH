@@ -14,7 +14,7 @@ export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).
 export const useChatActions = () => useContext(ChatActionsContext);
 
-// How long "… is Done and in History" offers Undo.
+// How long the completed conversation notice offers Undo.
 const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
@@ -141,6 +141,10 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
       return opened.id;
     } catch (error) { report(error); return null; }
   }, []);
+  const openWork = useCallback(chatId => {
+    closeSidebarIfNarrow();
+    layout.showChatInView(chatId);
+  }, []);
   const composeForBot = useCallback(async (botId, text) => {
     const chatId = await openBot(botId);
     if (chatId) compose(text, { chatId, append: true });
@@ -243,6 +247,6 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     savedDraft, savedScroll: chatId => scrolls.current.get(chatId),
     resume, openSession,
     workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
-    openBot, composeForBot, manageBot, newBot,
+    openBot, composeForBot, manageBot, newBot, openWork,
   };
 }

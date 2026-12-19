@@ -31,11 +31,11 @@ function bridgeWith(answer) {
 test("a refused call shows only Orion's own sentence, without Electron's IPC wrapper", async () => {
   const { api } = bridgeWith((channel) => {
     if (channel === "orion:learning-edit") throw new Error("Error invoking remote method 'orion:learning-edit': SkillEditError: Not saved: it is empty.");
-    if (channel === "orion:sessions") throw new Error("Error invoking remote method 'orion:sessions': Error: History could not be read.");
+    if (channel === "orion:sessions:storage") throw new Error("Error invoking remote method 'orion:sessions:storage': Error: Storage could not be read.");
     throw new Error("Plain refusal.");
   });
   await assert.rejects(api.learning.edit(null, "x", "", 1), (error) => error.message === "Not saved: it is empty.");
-  await assert.rejects(api.sessions(), (error) => error.message === "History could not be read.");
+  await assert.rejects(api.historyStorage(), (error) => error.message === "Storage could not be read.");
   await assert.rejects(api.diagnostics(), (error) => error.message === "Plain refusal.");
   // The preload's own refusals are unchanged.
   await assert.rejects(api.learning.edit(null, 1, "", 1), /Invalid skill edit\./);
