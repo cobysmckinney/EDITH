@@ -13,7 +13,6 @@ import { useLatest, useStableCallback, useStoredFlag } from './ui.jsx';
 import { mainConversation } from './bots-view.js';
 import { latestOnly } from './latest-only.js';
 import { placeToShow } from './workspace-view.js';
-import { placeOffered } from './nav-view.js';
 
 const api = window.orion;
 const SIDEBAR_KEY = 'orion.sidebarCollapsed';
@@ -62,7 +61,7 @@ function usePanel() {
 // overview's, for the pages this platform has. list and bots: the
 // sidebar's (the chats with their browser waits, and the bots), for its order
 // of chats. shownRef: set to { page, solo } on each render (useProblems).
-export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth, featurePacks, list, bots, shownRef }) {
+export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth, list, bots, shownRef }) {
   const { panel, panelRef, updatePanel } = usePanel();
   // Resizing or zooming into a narrow chat must not put the sidebar over
   // it. Opening that overlay never changes the saved wide-window choice.
@@ -95,7 +94,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const [visits] = useState(latestOnly);
   const setPlace = next => { visits.start(); finishFind(); showPlace(next); };
   const placeRef = useLatest(place);
-  const featurePacksRef = useLatest(featurePacks);
   const lastMain = useRef(null);
   const main = mainConversation(list, bots, store.selectedChatId, lastMain.current);
   useLayoutEffect(() => { lastMain.current = main; }, [main]);
@@ -118,7 +116,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // chat ('chat'). A place this platform lacks is not opened.
   const openPage = useCallback((target, chatId = storeRef.current.selectedChatId) => {
     if (target === 'chat') return showChat(chatId, chatId !== storeRef.current.selectedChatId);
-    const next = placeToShow(target, featurePacksRef.current);
+    const next = placeToShow(target);
     if (next) setPlace(next);
   }, []);
   const back = useCallback(() => {
@@ -223,8 +221,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const chat = selectedId ? store.chats[selectedId] : null;
   // A notification was clicked: its chat is selected; it comes into view.
   useEffect(() => { if (store.showChatRequest) openPage('chat'); }, [store.showChatRequest]);
-  // A place this platform turns out not to have (the overview came later) closes.
-  useEffect(() => { if (place && !placeOffered(place, featurePacks)) setPlace(null); }, [place, featurePacks]);
   // Orion made or showed a document in the chat on screen.
   const artifactSeen = useRef(null);
   const artifactRequest = page === 'chat' ? chat?.artifactRequest ?? null : null;

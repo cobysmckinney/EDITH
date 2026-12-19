@@ -5,16 +5,16 @@ import { Icon, IconButton } from './Icons.jsx';
 import { BotAvatar, BotBadge } from './BotAvatar.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { LogoMark } from './Logo.jsx';
-import { relativeTime, waitingOnUser } from './chat-store.js';
-import { orion, findBots, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
+import { relativeTime } from './chat-store.js';
+import { orion, findBots, botPresence, botRowLabel, mainConversation, botChatOf } from './bots-view.js';
 import { Button, SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
-import { BOT_LINKS, navLayout } from './nav-view.js';
+import { PLACES, FOOT_PLACES } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { UpdateLine } from './UpdateLine.jsx';
 
 // Shortcut keys shown in the tooltips of the controls that have one.
-const SHORTCUT_OF = { history: 'history', settings: 'settings', help: 'shortcuts' };
+const SHORTCUT_OF = { settings: 'settings', help: 'shortcuts' };
 const tip = (title, id) => (id ? withShortcut(title, id, { mac: IS_MAC }) : title);
 
 // The hidden sidebar, for the button that brings it back wherever the
@@ -34,16 +34,42 @@ export function SidebarOpener() {
 }
 
 // There is one destination per bot, regardless of how many saved sessions
-// date from before the roster. Scheduled tasks live in Manage bots.
-const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun, onManage }) {
+// date from before the roster.
+const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onManage }) {
   const main = bot.id === MAIN_BOT;
   const now = useMinute();
+  const { root, trigger, open, setOpen, act } = useMenu();
+  const menu = useRef(null);
+  const position = useRef(null);
+  const showMenu = event => {
+    event.preventDefault();
+    const row = root.current.getBoundingClientRect();
+    position.current = event.type === 'contextmenu' && event.clientX
+      ? [event.clientX, event.clientY] : [row.right - 28, row.top + 28];
+    setOpen(true);
+  };
+  useLayoutEffect(() => {
+    if (!open) return;
+    const [x, y] = position.current;
+    const element = menu.current;
+    const { width, height } = element.getBoundingClientRect();
+    element.style.left = Math.max(8, Math.min(x, window.innerWidth - width - 8)) + 'px';
+    element.style.top = Math.max(8, Math.min(y, window.innerHeight - height - 8)) + 'px';
+    const close = () => setOpen(false);
+    const scroll = root.current.closest('.sidebar-scroll');
+    scroll.addEventListener('scroll', close);
+    window.addEventListener('resize', close);
+    return () => {
+      scroll.removeEventListener('scroll', close);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
   const presence = botPresence(bot, chat, at => whenLabel(at, now), draft);
   const { tone, sub, state, draft: unsent } = presence;
   const age = relativeTime(chat?.sessionId || chat?.customTitle ? chat.lastActivity : Date.parse(bot.lastRunAt), now);
   const label = botRowLabel(bot, chat, presence, age);
-  return <li className={`bot-item bot-${tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id} data-chat-id={chat?.id}>
-    <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined}
+  return <li ref={root} onContextMenu={showMenu} className={`bot-item bot-${tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id} data-chat-id={chat?.id}>
+    <button ref={trigger} type="button" className="chat-open" aria-haspopup="menu" aria-expanded={open} aria-current={selected ? 'page' : undefined}
       onClick={() => onOpen(bot.id)} title={label}>
       <BotAvatar id={bot.id} state={state} />
       <span className="chat-text vstack">
@@ -56,26 +82,24 @@ const BotRow = memo(function BotRow({ bot, chat, draft, selected, onOpen, onRun,
       </span>
     </button>
     <span className="chat-actions">
-      {!main && bot.lastStatus !== 'running' && !bot.runsDisabled &&
-        <IconButton icon="play" size={14} label={`Run ${bot.qualifiedName ?? bot.name} now`} title="Run now" onClick={() => onRun(bot.id)} />}
-      <IconButton icon="more" label={`Manage ${bot.qualifiedName ?? bot.name}`} onClick={() => onManage(bot.id, 'profile')} />
+      <IconButton icon="more" label={`Options for ${bot.qualifiedName ?? bot.name}`} aria-haspopup="menu" aria-expanded={open}
+        onClick={open ? () => setOpen(false) : showMenu} />
     </span>
+    {open && <div ref={menu} className="header-menu bot-options" role="menu" aria-label={bot.qualifiedName ?? bot.name} onKeyDown={onMenuKeys}>
+      {[
+        ['profile', 'sliders', 'Bot settings'],
+        ['tasks', 'clock', 'Scheduled tasks'],
+        ['skills', 'layers', 'Skills'],
+        ['memory', 'memory', 'Memory'],
+        ...(!main ? [['notebook', 'library', 'Notebook']] : []),
+        ['computer', 'folder', 'Computer'],
+        ...(!main ? [['duplicate', 'copy', 'Duplicate bot']] : []),
+      ].map(([section, icon, text], index) => <MenuItem key={section} autoFocus={!index} onClick={act(() => onManage(bot.id, section))}>
+        <Icon name={icon} size={16} />{text}
+      </MenuItem>)}
+    </div>}
   </li>;
 });
-
-function ToolsMenu({ places, page, onNavigate, onSearch }) {
-  const { root, trigger, open, setOpen, act } = useMenu();
-  return <div className="sidebar-tools" ref={root}>
-    <button type="button" className="place-row" ref={trigger} title="Tools" aria-label="Tools" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <Icon name="layers" /><span>Tools</span><Icon name="chevron" size={14} />
-    </button>
-    {open && <div className="header-menu" role="menu" aria-label="Tools" onKeyDown={onMenuKeys}>
-      <MenuItem autoFocus id="search-history" onClick={act(onSearch)} title={tip('Search history', 'history')}><Icon name="search" />Search history</MenuItem>
-      {places.map(({ id, label, icon, request }) => <MenuItem key={id} id={`nav-${id}`} aria-current={page === id ? 'page' : undefined}
-        onClick={act(() => onNavigate(request ?? id))}><Icon name={icon} />{label}</MenuItem>)}
-    </div>}
-  </div>;
-}
 
 // A place's row: its icon and its name. A place opens in the main area.
 // dot: why the row has a dot, such as an update waiting for an
@@ -89,8 +113,8 @@ function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${
 }
 
 // Search opens the first matching bot on Enter.
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, featurePacks, collapsed, compact, onCompact, overlay, finding, onToggle, onSearch, settingsDot = '', update = null,
-  onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main, savedDraft, bots, mainBot = orion, collapsed, compact, onCompact, overlay, finding, onToggle, settingsDot = '', update = null,
+  onNavigate, onOpenBot, onManageBot, onNewBot }) {
   const hide = useRef(null);
   const search = useRef(null);
   const scroll = useRef(null);
@@ -108,12 +132,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
     else trapTab(event, event.currentTarget);
   };
   const primary = main ?? mainConversation(list, bots, selectedChatId);
-  const earlier = chatsWithoutBots(list, bots).filter(chat => chat.id !== primary?.id && !chat.settled);
-  const waiting = waitingOnUser(earlier);
-  const updates = earlier.filter(item => item.status === 'done').length;
-  const { places, foot } = navLayout(featurePacks);
-  const history = places.find(place => place.id === 'history');
-  const tools = [BOT_LINKS[1], ...places.filter(place => place !== history)];
   const placeProps = { page, onNavigate };
   const entries = findBots(mainBot, bots, rail ? '' : query);
   useLayoutEffect(() => {
@@ -157,24 +175,22 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
         onClick={() => { clear(); onNewBot(); }}>{!rail && 'New bot'}</Button>
     </div>
     <div ref={scroll} className="sidebar-scroll">
-      <nav className="bots-group" aria-label="Bots" onClick={clear}>
+      <nav className="bots-group" aria-label="Bots">
         {query && <span className="sr-only" role="status">{entries.length === 1 ? 'One matching bot' : `${entries.length} matching bots`}</span>}
         <ul id="bots-list" className="side-list vstack">{entries.map(bot => {
           const chat = bot.id === MAIN_BOT ? primary : botChatOf(list, bot.id);
           const selected = page === 'chat' && chat?.id === selectedChatId && Boolean(chat);
           return <BotRow key={bot.id} bot={bot} chat={chat} selected={selected}
-            draft={chat && !selected ? savedDraft?.(chat.id) : null} onManage={onManageBot} onOpen={onOpenBot} onRun={onRunBot} />;
+            draft={chat && !selected ? savedDraft?.(chat.id) : null} onManage={onManageBot} onOpen={onOpenBot} />;
         })}</ul>
         {!entries.length && <button type="button" className="side-empty subtext" onClick={clear}>No matches · Clear search</button>}
       </nav>
     </div>
     <nav id="places" className="places" aria-label="Places">
-      <PlaceRow {...BOT_LINKS[0]} {...placeProps} icon="sliders" dot={mainBot.unreadReports ? 'New task results' : ''} />
-      <ToolsMenu places={tools} {...placeProps} onSearch={onSearch} />
-      <PlaceRow {...history} {...placeProps} dot={waiting ? 'Needs you' : updates ? 'New results' : ''} />
+      {PLACES.map(place => <PlaceRow key={place.id} {...place} {...placeProps} />)}
     </nav>
     <nav className="sidebar-foot" aria-label="Help and settings">
-      {foot.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}
+      {FOOT_PLACES.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}
         dot={place.id === 'settings' ? settingsDot : ''} />)}
     </nav>
     {update && <UpdateLine {...update} onExpand={rail ? () => onCompact(false) : undefined} />}

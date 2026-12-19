@@ -17,7 +17,6 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { FirstRun } from './FirstRun.jsx';
 import { Announcer } from './Announcer.jsx';
-import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
 import { createUpdateActions, updateControls } from './update-actions.js';
@@ -100,13 +99,10 @@ function useStartupNotice(ready, offerTour, showCard) {
 }
 
 // First-run setup (#755): the three screens take the window until setup is
-// done, unless the person chose Settings instead (guided: false). The
-// mode chosen on the last screen (Asks first or Works on its own) is saved
-// as the default for new chats, as Settings saves it.
+// done, unless the person chose Settings instead (guided: false).
 function useFirstRun({ store, handlers, navigate }) {
   const [guided, setGuided] = useState(true);
-  const finish = useCallback(async mode => {
-    await api.saveSettings(modeSettings(mode));
+  const finish = useCallback(async () => {
     await handlers.finishSetup();
   }, []);
   const openSettings = useCallback(() => { setGuided(false); navigate('settings', 'models'); }, []);
@@ -139,7 +135,7 @@ function useUncleanExitNotice(onDetails) {
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
-    <span>{notice.byOrion ? <>Orion marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
+    <span>{notice.byOrion ? <>Orion marked "{notice.title}" Done.</> : <>"{notice.title}" is Done.</>}</span>
     <Button id="done-undo" variant="text" small onClick={onUndo}>Undo</Button>
     <CloseButton label="Dismiss" onClick={onDismiss} />
   </div>;
@@ -170,7 +166,7 @@ export function App() {
   // panel stays with the chat in view. A working chat whose tab the user
   // took over says Paused (#848).
   const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting, browser.view.paused), [store.list, browser.view.waiting, browser.view.paused]);
-  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
+  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: useSyncExternalStore(watchWidth, windowWidth), list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sidebarOverlay, solo } = layout;
   const requests = usePageRequests({ page, report, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
@@ -215,7 +211,6 @@ export function App() {
   }));
   const update = useMemo(() => updateControls(store.updateStatus, pendingUpdate, updateActions), [store.updateStatus, pendingUpdate, updateActions]);
   useEffect(() => {
-    handlers.refreshSessions().catch(report);
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
     updateActions.load().catch(() => {});
@@ -265,7 +260,6 @@ export function App() {
       case 'toggle-sidebar': layout.toggleSidebar(); break;
       case 'toggle-browser': layout.toggleBrowser(); break;
       case 'find-bot': layout.findBot(); break;
-      case 'history': requests.searchHistory(); break;
       case 'settings': navigate('settings', undefined, 'search'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
       case 'zoom-in': case 'zoom-out': case 'zoom-reset':
@@ -335,9 +329,9 @@ export function App() {
     <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft} featurePacks={overview?.featurePacks}
+    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} mainBot={mainBot} main={layout.main} savedDraft={handlers.savedDraft}
       collapsed={collapsed} finding={layout.finding} compact={layout.compact} onCompact={layout.setCompact} overlay={sidebarOverlay} onToggle={layout.toggleSidebar}
-      onSearch={requests.searchHistory} onNavigate={navigate} onOpenBot={handlers.openBot} onRunBot={handlers.runBot}
+      onNavigate={navigate} onOpenBot={handlers.openBot}
       onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={update} />
     </ErrorBoundary>
     {sidebarOverlay && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
@@ -370,9 +364,9 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} bot={summary?.botId ? shownBot : mainBot} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions}
+          <SectionPage page={page} onBack={layout.back} refresh={refresh}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
-            mainChat={layout.main} providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
+            providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>

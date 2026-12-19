@@ -60,7 +60,7 @@ export function createStore() {
     draftRevision: 0,     // unsent input can arrive after switching bots
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
-    sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
+    setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
     doneByOrion: null,  // { chatId, title, serial }: Orion marked that chat Done (offer Undo)
@@ -469,7 +469,6 @@ export function receiveEvent(store, event, now = Date.now()) {
   }
   switch (event.type) {
     case 'chats:status': return applyStatus(store, event);
-    case 'sessions': return Array.isArray(event.sessions) ? { ...store, sessions: event.sessions } : store;
     case 'setup-required': return { ...store, setupRequired: true };
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;

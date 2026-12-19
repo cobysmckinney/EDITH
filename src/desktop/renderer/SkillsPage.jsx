@@ -25,21 +25,21 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
 }
 
 // Opens a personal skill's Markdown and saves the edit as its next version.
-function SkillEditor({ name, onSaved, onCancel }) {
-  const source = useLoader(() => api.learning.source(name), 0, name);
+function SkillEditor({ botId, name, onSaved, onCancel }) {
+  const source = useLoader(() => api.learning.source(botId, name), 0, name);
   const data = source.data;
   if (!data) return <LoadError request={source} label="this skill" loading />;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
-    note="Saving keeps the current version in History, and Undo brings it back."
-    onSave={text => api.learning.edit(name, text, data.version).then(onSaved)} onCancel={onCancel} />;
+    note="Saving keeps the current version in Versions, and Undo brings it back."
+    onSave={text => api.learning.edit(botId, name, text, data.version).then(onSaved)} onCancel={onCancel} />;
 }
 
 // Versions of a learned skill, each with a plain-text diff against the one
 // it replaced, and a button to bring an earlier version back.
-function History({ name, refresh, onChanged, onError }) {
-  const history = useLoader(() => api.learning.history(name), refresh, name);
+function History({ botId, name, refresh, onChanged, onError }) {
+  const history = useLoader(() => api.learning.history(botId, name), refresh, name);
   const [shown, setShown] = useState(null);
-  const { run: restore, saving } = useSubmission(version => api.learning.restore(name, version).then(onChanged), onError);
+  const { run: restore, saving } = useSubmission(version => api.learning.restore(botId, name, version).then(onChanged), onError);
   if (!history.data || history.error) return <LoadError request={history} label="skill history" loading />;
   return <div className="skill-history">
     {history.data.map(entry => <div key={entry.version} className="history-version">
@@ -55,15 +55,15 @@ function History({ name, refresh, onChanged, onError }) {
   </div>;
 }
 
-function SkillRow({ skill, onUse, onChanged, onError }) {
+function SkillRow({ botId, skill, onUse, onChanged, onError }) {
   const [history, setHistory] = useState(false);
   const [editing, setEditing] = useState(false);
   const saved = () => { setEditing(false); onChanged(); };
   const badge = skillBadge(skill);
   const stats = skillStatsText(skill);
   const source = skillSourceText(skill);
-  const undo = () => api.learning.undo(skill.name).then(onChanged).catch(onError);
-  const archive = () => api.learning.archive(skill.name).then(onChanged).catch(onError);
+  const undo = () => api.learning.undo(botId, skill.name).then(onChanged).catch(onError);
+  const archive = () => api.learning.archive(botId, skill.name).then(onChanged).catch(onError);
   // The title and summary are for people (#753); the id is what /skills run
   // and the model use, shown when the title does not already say it.
   const id = skillIdText(skill);
@@ -76,16 +76,16 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
     </>}>
     {skill.example && <p className="page-note">For example: {skill.example}</p>}
     {editing
-      ? <SkillEditor name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
+      ? <SkillEditor botId={botId} name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
       : <div className="report"><Markdown text={skill.content} /></div>}
     <div className="row-actions">
       <Button variant="primary" small onClick={() => onUse(skill)}>Use skill</Button>
       {canEditSkill(skill) && !editing && <Button small onClick={() => setEditing(true)}>Edit</Button>}
-      {skill.learned && <Button small aria-expanded={history} onClick={() => setHistory(value => !value)}>History</Button>}
+      {skill.learned && <Button small aria-expanded={history} onClick={() => setHistory(value => !value)}>Versions</Button>}
       {skill.learned && skill.learned.version > 0 && <Button variant="text" small onClick={undo}>Undo last change</Button>}
       {skill.learned?.origin === 'learned' && <Button variant="text" small onClick={archive}>Archive</Button>}
     </div>
-    {history && <History name={skill.name} refresh={skill.learned?.version} onChanged={onChanged} onError={onError} />}
+    {history && <History botId={botId} name={skill.name} refresh={skill.learned?.version} onChanged={onChanged} onError={onError} />}
   </ExpandableRow>;
 }
 
@@ -119,19 +119,19 @@ function Suggestion({ item, onDecide, onError }) {
   </ExpandableRow>;
 }
 
-// The learning mode is set in one place, Settings, Learning details (#753, #756): here it is
+// The learning mode is set in one place, Settings, Behavior (#753, #756): here it is
 // named, with a link there.
 function LearningMode({ mode }) {
   return <p className="page-note learning-mode">
-    Learning from your work · <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong> · <SettingsLink tab="learning" />
+    Learning from your work · <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong> · <SettingsLink tab="behavior" anchor="learning" />
   </p>;
 }
 
 // Learning's suggestions waiting for a decision, and the archived skills.
-function Learning({ view, onChanged, onError }) {
+function Learning({ botId, view, onChanged, onError }) {
   // Resolves when the decision was applied; the caller shows a refusal.
-  const decide = (id, decision, text = null) => api.learning.decide(id, decision, text).then(onChanged);
-  const unarchive = name => api.learning.unarchive(name).then(onChanged).catch(onError);
+  const decide = (id, decision, text = null) => api.learning.decide(botId, id, decision, text).then(onChanged);
+  const unarchive = name => api.learning.unarchive(botId, name).then(onChanged).catch(onError);
   if (!view.suggestions.length && !view.archived.length) return null;
   return <>
     <h2 className="section-title">Learning</h2>
@@ -156,11 +156,11 @@ function SkippedFiles({ files }) {
   </div>;
 }
 
-export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose }) {
+export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
   const revision = `${refresh}:${version}`;
-  const skills = useLoader(api.skills, revision);
-  const lessons = useLoader(api.learning.view, revision);
+  const skills = useLoader(() => api.skills(botId), revision, botId);
+  const lessons = useLoader(() => api.learning.view(botId), revision, botId);
   const data = skills.data;
   const learning = lessons.data;
   const [query, setQuery] = useState('');
@@ -172,7 +172,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
     <PageHeader description="Orion picks a skill when it fits your request. You can also start one here.">
-      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills').catch(onError)}> Open folder</Button>
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills', botId).catch(onError)}> Open folder</Button>
       <Button icon="layers" iconSize={15} title="Point Orion at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
         onClick={() => onCompose('/learn ')}> Learn from documents</Button>
       <Button variant="primary" icon="plus" iconSize={16} onClick={() => onCompose('/author-skill ')}> Teach a new skill</Button>
@@ -180,7 +180,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
     {learning && <LearningMode mode={learning.mode} />}
     <LoadError request={skills} label="skills" />
     <LoadError request={lessons} label="suggestions" />
-    {learning && <Learning view={learning} onChanged={changed} onError={onError} />}
+    {learning && <Learning botId={botId} view={learning} onChanged={changed} onError={onError} />}
     {data?.length > 0 && <div className="page-toolbar">
       <SearchField value={query} onChange={setQuery} placeholder="Search skills" label="Search skills" />
     </div>}
@@ -189,12 +189,12 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
       <h2 className="section-title">Yours</h2>
       <SkippedFiles files={skippedSkillFiles(learning)} />
       {personal.length
-        ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
+        ? <div className="rows">{personal.map(skill => <SkillRow botId={botId} key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
         : <Empty title="No skills of your own yet">Describe a task you repeat, or teach Orion from a document, folder or web page.</Empty>}
     </>}
     {data && (!searching || builtIn.length > 0) && <>
       <h2 className="section-title">Built in</h2>
-      <div className="rows">{builtIn.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
+      <div className="rows">{builtIn.map(skill => <SkillRow botId={botId} key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}
   </main>;
 });

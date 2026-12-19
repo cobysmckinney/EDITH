@@ -234,12 +234,13 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
       {bot && !bot.runsDisabled && <MenuItem disabled={bot.lastStatus === 'running'} onClick={act(() => actions.runBot(bot.id))}>
         <Icon name="play" size={16} />Run instructions now</MenuItem>}
       {bot && <MenuItem onClick={act(() => actions.manageBot(bot.id, 'notebook'))}><Icon name="library" size={16} />Notebook</MenuItem>}
-      <MenuItem onClick={act(() => actions.manageBot((bot ?? orion).id, 'runs'))}><Icon name="history" size={16} />Run history</MenuItem>
+      <MenuItem onClick={act(() => actions.manageBot((bot ?? orion).id, 'skills'))}><Icon name="layers" size={16} />Skills</MenuItem>
+      <MenuItem onClick={act(() => actions.manageBot((bot ?? orion).id, 'memory'))}><Icon name="memory" size={16} />Memory</MenuItem>
       {!bot && <MenuItem id="keep-conversation" role="menuitemcheckbox" aria-checked={kept}
         disabled={busy || !summary?.sessionId} onClick={act(() => onKeep(!kept))}>
-        <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Keeps this work at the top of History</small></span></MenuItem>}
+        <Icon name="pin" size={16} /><span>{kept ? 'Unpin' : 'Pin'}<small>Protects these messages from automatic cleanup</small></span></MenuItem>}
       {!bot && <MenuItem id="rename-chat" onClick={act(onRename)}>
-        <Icon name="pencil" size={16} /><span>Rename in History</span></MenuItem>}
+        <Icon name="pencil" size={16} /><span>Rename conversation</span></MenuItem>}
       <span className="header-menu-sep" role="separator" />
       <MenuItem id="activity-toggle" aria-controls="activity" aria-expanded={activityOpen}
         onClick={act(onToggleActivity)}><Icon name="pulse" size={16} /><span>Activity and diagnostics</span></MenuItem>
@@ -278,11 +279,11 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
       <button type="button" className="bot-identity" onClick={() => actions.manageBot(profile.id, 'appearance')}
         title="Change appearance" aria-label={`Change ${profile.name}’s appearance`}><BotAvatar id={profile.id} size={38} state={presence.state} /></button>
       {renaming
-        ? <RenameField className="chat-rename header-rename" label="History title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
+        ? <RenameField className="chat-rename header-rename" label="Conversation title" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
         : <div className="bot-title"><h1 id="chat-title" title={profile.qualifiedName ?? profile.name}><BotOwner bot={profile} /></h1>
           {!status.label && subtitle && <span title={subtitle}>{subtitle}</span>}</div>}
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
-      {settled && <span className="status-pill tone-settled" title="Saved in History. Send a message to continue.">Done</span>}
+      {settled && <span className="status-pill tone-settled" title="Saved. Send a message to continue.">Done</span>}
       {summary?.admin === true && <span id="admin-session" className="admin-pill inline-row" title="PowerShell is running as administrator. Commands still ask before they run.">
         Admin session
         <button type="button" className="admin-close" onClick={onCloseAdmin} aria-label="Close admin session" title="Close admin session">×</button>
@@ -290,7 +291,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
     </div>
     <div className="chat-tools hstack">
       {!bot && !settled && canSettle(summary) && <Button id="settle-chat" small className="settle-button inline-row" icon="check" onClick={() => onSettle(true)}
-        title="Finish this task and save it in History">Done</Button>}
+        title="Finish this task and save the conversation">Done</Button>}
       <button type="button" className="header-button header-new-bot" aria-label="New bot" title="New bot" onClick={actions.newBot}>
         <Icon name="plus" size={16} /><span>New bot</span></button>
       <button id="browser-toggle" type="button" className="header-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
@@ -464,7 +465,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
           <span>The bot is finishing work started before this window opened. The result will appear here. Select Stop to cancel.</span>
         </div>}
         {settled && !busy && <div className="done-banner hstack subtext" role="status">
-          <span>This work is in History. Send a message to continue.</span>
+          <span>This conversation is saved. Send a message to continue.</span>
         </div>}
         {setupRequired && <div className="setup-banner spread" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
@@ -502,7 +503,6 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
           onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
           onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
           onStop={() => actions.stop(chat.id)} onError={report} draft={draft} attachRequest={attachRequest} inputRef={input}
-          mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
           recipient={bot?.qualifiedName ? `@${bot.handle}` : bot?.name} botId={summary?.botId} profiles={profiles} done={settled}
           folder={{ directory: chat.meta?.directory, isDefault: chat.meta?.directory === bot?.workspace, ready: Boolean(chat.meta), onPick: () => actions.pickDirectory(chat.id),
             onClear: () => actions.clearDirectory(chat.id), onOpen: () => actions.openDirectory(chat.id) }}
