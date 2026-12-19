@@ -133,7 +133,7 @@ test("the window's storage is flushed before the new release starts", () => {
 });
 
 test("a close that finishes chats in the background starts the new release only once they are done", () => {
-  const background = between("const continueInBackground = ", "let choosing = false;");
+  const background = between("const continueInBackground = ", "window.on('close', event => {");
   assert.match(background, /chats\.drain\(\{ onDone: \(\) => \{ if \(relaunching\) startNewWindow\(\); app\.quit\(\); \} \}\)/);
   assert.equal(background.split("startNewWindow();").length - 1, 1, "not also at once, beside the draining process");
 });
