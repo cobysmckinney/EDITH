@@ -13,6 +13,18 @@
 
 Pick a bot in the sidebar to return to it. **Manage** opens its profile, tasks, notebook, run history and computer settings. **Duplicate** copies the name, instructions and face. The copy starts with an empty notebook, no scheduled tasks and **Asks first** for unattended work.
 
+## Invite bots to a message
+
+Try “@Inbox find the latest quote. @Research check the warranty. Write a recommendation.” You can start with Orion or any specialist, including a bot with its own schedule.
+
+1. Type **@** or select **@** beside the paper clip. Start typing a name. Pick a bot with the arrow keys and Enter or Tab. Escape closes the list.
+2. Check the faces above the message. You can invite up to four other bots. Use **×** to remove one. To write a handle as plain text, put a backslash before it, as in `\@Inbox`.
+3. Send the message. The invited bots can read connected sources, post findings and ask each other for a follow-up. The bot you started with combines their work into one answer and handles any changes under your usual approval settings. Open the steps beside the reply to read the board.
+
+Only this message and the board posts are shared automatically. Files, browser hand-backs and earlier messages stay with the lead bot. Each invited bot uses its own instructions and notebook. It can use read-only web search, public pages and Microsoft 365 where connected. It cannot use your browser, change a file, send mail or invite more bots. The board runs inside Orion and uses your configured model service. Each bot can contribute once and reply once, so asking several bots can take more time and use more model requests.
+
+**Stop** cancels the whole request. A follow-up you type while the bot is working closes outstanding invitations. Invite the bots again in a new message if needed. Slash commands, bot replies and scheduled tasks cannot start a board.
+
 ## Customize a face
 
 Select the avatar beside the bot’s name above its messages. This works for Orion and specialists.

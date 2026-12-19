@@ -30,6 +30,7 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 2. Choose a provider and enter its key. **Other server** takes an OpenAI-compatible base URL without `/chat/completions`. For **Codex** or **Claude Code**, install the program and sign in first. You can also change providers in **Settings → AI model**.
 3. Start with the main bot. Try “Compare three 27-inch monitors under $300 and show me which one has the best warranty.” Watch the steps inline. In **Asks first**, changes wait for your approval.
 4. For recurring work, open **Tasks** beside the bot’s name. To keep a separate set of instructions and tasks, choose **New bot**. Switch bots with Ctrl+1 through Ctrl+9. **History** holds earlier work.
+5. Type **@** to invite bots to one message. Try “@Inbox find the latest customer email. @Writing draft a short reply for my review.” The bot you started with brings back one answer.
 
 Type `/` in the message box to see commands. **Help** opens the guides and manual offline.
 

@@ -181,7 +181,7 @@ export function installCommands(ctx) {
   function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
     return startMessage(offered, {
       kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage, linkedTaskId,
-      run: (current, files) => ctx.runTurn(text, current, files, linkedTaskId),
+      run: (current, files) => ctx.runTurn(text, current, { ...files, board: offered.board }, linkedTaskId),
     });
   }
 
@@ -441,7 +441,7 @@ export function installCommands(ctx) {
     const request = { raw, offered, command, quiet: options.housekeeping === true };
     if (handler?.beforeReady) return handler(argument, request);
     if (!ctx.ready) return;
-    if (!isCommand) return submitText(input, raw, offered);
+    if (!isCommand) return submitText(input, raw, { ...offered, board: options.board });
     if (!handler) return display("Error", `Unknown command: ${command}. Type /help.`);
     return handler(argument, request);
   }

@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { botExpression } from './bot-appearance.js';
 import { BRAND } from './brand.js';
+import { BotAvatar } from './BotAvatar.jsx';
 import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
 import { Button, CopyButton, useClock, usePreferences } from './ui.jsx';
@@ -63,12 +64,14 @@ function LiveOutput({ text, id }) {
 // nested: a subagent's own steps, listed under its row. They show while it
 // works and fold with the row's details once it has finished. A running
 // step expands to its live output; once it finishes, the result replaces it.
-const StepRow = memo(function StepRow({ entry, nested = [], elapsed }) {
-  const [open, setOpen] = useState(false);
+const StepRow = memo(function StepRow({ entry, nested = [], elapsed, revealBoard = false }) {
+  // While work streams the board stays quiet. Expanding a finished
+  // reply shows the whole exchange in one click.
+  const [open, setOpen] = useState(Boolean(revealBoard && entry.speaker));
   const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';
   const detailId = `${entry.id}-detail`;
-  const agent = nested.length > 0 || String(entry.label ?? '').startsWith('Subagent ');
+  const agent = Boolean(entry.speaker) || nested.length > 0 || String(entry.label ?? '').startsWith('Subagent ');
   // A running subagent shows its own steps below instead of output.
   const expandable = !running || !agent;
   const liveLine = running ? lastLine(entry.live) : '';
@@ -76,16 +79,18 @@ const StepRow = memo(function StepRow({ entry, nested = [], elapsed }) {
     <button type="button" className="step-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? detailId : undefined}
       disabled={!expandable} onClick={() => setOpen(value => !value)}>
       <span className="step-icon" role="img" aria-label={STEP_STATES[entry.status] ?? entry.status}>
-        {running ? <Spinner /> : STEP_ICONS[entry.status] ?? '•'}
+        {entry.speaker ? <BotAvatar id={entry.speaker} size={20} state={running ? 'working' : 'still'} />
+          : running ? <Spinner /> : STEP_ICONS[entry.status] ?? '•'}
       </span>
-      <span className="step-action">{action}</span>
-      {target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
-      {entry.summary && !running && <span className="step-summary truncate">{entry.summary}</span>}
+      <span className={entry.speaker ? 'step-speaker truncate' : 'step-action'}>{entry.speaker ? target : action}</span>
+      {!entry.speaker && target && <span className="step-target" title={entry.target || undefined}>{target}</span>}
+      {entry.summary && !running && !(entry.speaker && open && entry.summary === 'Posted') && <span className="step-summary truncate">{entry.summary}</span>}
       {liveLine && <span className="step-summary truncate step-live-line">{liveLine}</span>}
       <span className={elapsed ? 'step-duration live-time' : 'step-duration'}>{running ? elapsed : formatStepDuration(entry.duration_ms)}</span>
     </button>
     {open && running && expandable && <LiveOutput text={entry.live ?? ''} id={detailId} />}
-    {open && !running && <div className="step-detail" id={detailId}>
+    {open && !running && entry.speaker && <div className="board-post" id={detailId}>{entry.detail || entry.summary}</div>}
+    {open && !running && !entry.speaker && <div className="step-detail" id={detailId}>
       <dl className="step-facts">
         <dt>Action</dt><dd>{action}</dd>
         {target && <><dt>Target</dt><dd>{entry.target || target}</dd></>}
@@ -126,7 +131,7 @@ function WorkList({ work, entries, endAt, active, showReasoning, status, since }
         if (entry.parent) return null;
         if (entry.role === 'THINKING') return <ThinkingRow key={entry.id} entry={entry} duration={thinkingDuration(entries, index, endAt)}
           active={active && index === entries.length - 1} showReasoning={showReasoning} />;
-        if (entry.role === 'STEP') return <StepRow key={entry.id} entry={entry} nested={children.get(entry.id)} elapsed={entry === current ? elapsed : ''} />;
+        if (entry.role === 'STEP') return <StepRow key={entry.id} entry={entry} nested={children.get(entry.id)} revealBoard={!active} elapsed={entry === current ? elapsed : ''} />;
         return <li key={entry.id} className="work-line interim"><Markdown text={entry.text} /></li>;
       })}
     </ol>}
@@ -197,6 +202,7 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
   if (!active && !all.length && !outcome) return null;
   const status = active && liveLabel(entries, phase);
   const summary = !active && work.length > 0 && foldSummary(entries, turn, { showUsage });
+  const speakers = summary && [...new Set(work.map(step => step.speaker).filter(Boolean))];
   const summaryClass = summary?.attention ? 'work-summary work-attention' : 'work-summary';
   const tone = active ? 'active' : outcome?.tone ?? 'done';
   const face = active ? botExpression(needsUser ? 'attention' : 'working', status)
@@ -205,7 +211,10 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
     <Author label={author} state={face}>
       {outcome && <span className={`outcome outcome-${tone}`}>{outcome.label}</span>}
       {summary && (listed ? <button type="button" className={summaryClass} aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <Disclosure open={open} /><span>{summary.text}</span>
+        <Disclosure open={open} />
+        {speakers.length > 0 && <span className="board-team"><span className="sr-only">Bot board</span>
+          {speakers.map(id => <BotAvatar key={id} id={id} size={17} />)}</span>}
+        <span>{summary.text}</span>
       </button> : <p className={summaryClass}>{summary.text}</p>)}
     </Author>
     {(active || (open && listed)) && <WorkList work={listed ? work : []} entries={entries} endAt={endAt} active={active}

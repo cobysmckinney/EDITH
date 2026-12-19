@@ -20,6 +20,7 @@ import { applyFeatureMessage, featureRequiredGroups, restoreFeatureSessionFields
 import { isContinuation } from "../built-in-skills.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
+import { startBotBoard } from "./bot-board.js";
 import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
 
 // The final reply's note on what is still open, naming each action by tool
@@ -91,7 +92,7 @@ export function installRootFrame(ctx) {
     return turn;
   }
 
-  async function runTurn(text, current, { attachments, attachmentText, accepted }, linkedTaskId = null) {
+  async function runTurn(text, current, { attachments, attachmentText, accepted, board }, linkedTaskId = null) {
     // Only an explicit host-validated link carries obligations across turns.
     // New tasks retain conversation history, but never inherit prior effects.
     if (!linkedTaskId) {
@@ -155,6 +156,12 @@ export function installRootFrame(ctx) {
     if (required.length) turn.userMessage.tool_groups = required;
     try {
       await refreshTurnContext(turn);
+      if (board) {
+        await startBotBoard(ctx, turn, board);
+        // Apply corrections received while guests were working before
+        // asking the lead for its first reply.
+        applyPendingUpdate(current, turn);
+      }
       await ctx.runRounds(turn);
     } finally {
       // Earlier turns never send reasoning again (see mapHistoryMessage), so
@@ -251,6 +258,10 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     }
     update.status = 'applied';
     current.lastUpdate = update;
+    if (turn.boardNote) {
+      turn.boardNote = () => "The bot board closed when the user updated the request. No new invitations were sent.";
+      turn.toolset = ctx.rootToolset();
+    }
     // The follow-up joins the conversation as the user's message; the rest is
     // diagnostic detail.
     ctx.followUp('applied', update.text);

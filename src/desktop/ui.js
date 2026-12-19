@@ -146,6 +146,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     steps.set(tool, step);
     const parent = nested?.parent ? steps.get(nested.parent) : null;
     emit('step-start', { id: step.id, ...stepLabel(tool), ...(parent ? { parent: parent.id } : {}),
+      ...(tool.botId ? { speaker: tool.botId } : {}),
       ...(nested?.agent ? { agent: String(nested.agent).slice(0, 40) } : {}) });
     return step;
   };

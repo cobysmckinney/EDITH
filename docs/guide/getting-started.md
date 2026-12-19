@@ -22,6 +22,7 @@ A new install starts in **Asks first**: before Orion changes anything (writes a 
 
 - **Orion** can handle all your messages. Choose **New bot** if you want a specialist with its own instructions.
 - Select a bot to return to its messages and draft. You can message one bot while another works.
+- Type **@** in a message to invite up to four other bots. They share findings on a board for that message. The bot you started with gives you one answer. Open the steps beside it to read the posts.
 - **Manage bots** lets you edit profiles, review notebooks and [schedule work](do-a-task-regularly.md).
 - **History** brings back earlier work and shows requests that need an answer first.
 - **Tools** opens Upcoming, Skills and Memory. **Help** and **Settings** are at the foot of the sidebar.

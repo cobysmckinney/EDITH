@@ -69,8 +69,20 @@ export function matchingBots(peers, { active, invited }) {
   const exact = invited.find(member => member.tokens.includes(active));
   if (exact) return [exact];
   if (invited.length >= MAX_INVITES) return [];
-  return peers.filter(bot => !invited.some(other => other.id === bot.id) &&
+  const matches = peers.filter(bot => !invited.some(other => other.id === bot.id) &&
     (keyOf(bot.handle).includes(query) || keyOf(bot.name).includes(query)));
+  const starts = bot => Number(keyOf(bot.handle).startsWith(query));
+  return matches.sort((a, b) => starts(b) - starts(a));
+}
+
+// Complete the whole token at the cursor. Keep the rest of the draft in
+// place, including any punctuation or existing space after the handle.
+export function insertMention(text, { start, end }, handle = "") {
+  const before = text.slice(0, start), after = text.slice(end);
+  const prefix = before && !/[\s(,]$/u.test(before) ? " @" : "@";
+  const head = before + prefix + handle;
+  const tail = (handle || after) && !/^[\s,;:!?.)]/u.test(after) ? " " + after : after;
+  return { text: head + tail, caret: head.length + Number(Boolean(handle) && tail.startsWith(" ")) };
 }
 
 export function removeMention(text, { tokens }) {

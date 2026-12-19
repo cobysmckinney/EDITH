@@ -5,6 +5,8 @@
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed, replyFlow } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
+import { isBotId } from '../../bot-tasks.js';
+import { ORION_BOT } from '../../bot-mentions.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
@@ -203,6 +205,7 @@ export function unknownWindows(chats) {
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
     ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    ...(event.speaker === ORION_BOT.id || isBotId(event.speaker) ? { speaker: event.speaker } : {}),
     // The whole path or address, when the row shows only its file name (#742).
     ...(typeof event.target === 'string' && event.target ? { target: event.target.slice(0, 2000) } : {}),
     ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };

@@ -88,7 +88,19 @@ export function installToolGroups(ctx) {
   // The conversation's own toolset. Rebuilt when the loaded-group Set is
   // replaced (setToolGroups on resume or /new).
   let root = null;
-  function rootToolset() {
+  function rootToolset(extra) {
+    // A turn-local tool (asking an invited bot) goes away with the turn.
+    // Keep the conversation's groups and any change of approval mode.
+    if (extra) {
+      const name = extra.definition.function.name;
+      const definitions = [...ctx.combinedToolDefinitions.filter(tool => tool.function.name !== name), extra.definition];
+      return createToolset({
+        getDefinitions: () => ctx.modeDefinitions(definitions),
+        getRegistry: () => ({ ...ctx.combinedToolRegistry, [name]: extra.handler }),
+        groups: ctx.activeToolGroups,
+        onLoaded: added => ui.activity(`Tool groups loaded: ${added.join(", ")}`),
+      });
+    }
     if (root?.groups !== ctx.activeToolGroups) {
       root = createToolset({
         // Plan mode adds propose_plan (src/agent/modes.js).

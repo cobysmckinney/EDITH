@@ -60,6 +60,7 @@ export function installRequestBuilder(ctx) {
       if (folderNote) turn.notes["Working folder changed"] = folderNote;
     }
     const notes = { ...turn.notes };
+    if (turn.boardNote) notes["Bot board"] = turn.boardNote();
     // A /learn task (and a /continue of it) carries its standards here, where
     // compaction of a long run cannot drop them.
     const learningSource = ctx.learningSource();

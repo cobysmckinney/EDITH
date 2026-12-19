@@ -17,6 +17,10 @@ Orion works on this computer with your account. It sees what a task needs, when 
 - **Passwords and stored sign-ins.** It never reads its browser's cookies or stored site data, or what is typed in a password field. Microsoft 365 sign-ins and saved keys never reach the model or the window.
 - **Another session's browser tabs.** Each session has its own tabs. A bot and its tasks use the same website sign-ins. Bots that share a browser profile also share those sign-ins and history.
 
+## When you invite a bot
+
+An **@mention** in a new message invites another bot to a board for that request. Check the names above the message before sending. Invited bots see this message, their own instructions and notebook, and the board posts. Earlier conversations and attachments stay with the lead bot. Invited bots can read public pages and connected Microsoft 365 data. They use your configured model service, just as the lead bot does.
+
 ## What leaves this computer
 
 - **To the AI model services you connected** in Settings, AI model: your messages, and what Orion reads to answer them (file contents, page text, search results, the results of its steps). Nothing goes to a model service you did not connect.

@@ -250,6 +250,16 @@ function fakeProvider(request, response, body) {
   const lastUser = messages.findLast(message => message.role === 'user')?.content;
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
+  if (body.includes('Review the price with @Price-watch-bot')) {
+    const text = messages.map(message => message.content).join('\n');
+    if (text.includes('ORION BOT BOARD\nYou are @Price-watch-bot.')) {
+      return say(response, text.includes('when was it updated?') ? 'The quote was updated today.' : 'The <b>quoted</b> price is $4.');
+    }
+    if (text.includes('ORION BOT BOARD\nYou are @Orion.')) {
+      return say(response, text.includes('price is $4') ? '@Price-watch-bot when was it updated?' : 'Missing the price.');
+    }
+    return say(response, text.includes('The quote was updated today.') ? 'The quote is current.' : 'Missing an update.');
+  }
   // The provider form's connection check asks for one list_files call.
   if (lastText.includes('Check the Orion tool connection') && !messages.some(message => message.role === 'tool')) {
     sse(response,
@@ -398,7 +408,11 @@ try {
   // is covered): it draws nothing, and a resize never reaches it, so the
   // layout checks would wait forever. Without --os-focus another window may
   // be in front, so the page keeps drawing; CI keeps the app's own setting.
-  if (!osFocus) window.webContents.setBackgroundThrottling(false);
+  if (!osFocus) {
+    const keepPainting = () => { window.webContents.setBackgroundThrottling(false); window.webContents.invalidate(); };
+    keepPainting();
+    window.webContents.on('did-finish-load', keepPainting);
+  }
   // --window-in-front: an empty window of the smoke test's own over the app's,
   // as another program would be, for the whole run. It loads nothing.
   // stayBehind() waits until it is in front, before the checks that would notice.
@@ -484,6 +498,38 @@ try {
     await until(`!!${node}`);
     await js(`${node}.click()`);
   };
+
+  // A specialist invites another specialist and the main bot. Only
+  // explicit composer invitations cross the bridge. Their contributions
+  // fold into one reply and the optional board stays plain text.
+  async function checkBotBoard() {
+    const input = "document.getElementById('input')";
+    await js(input + ".focus()");
+    await fill('#input', 'Review the price with @pr');
+    await until("document.querySelector('#suggestions.bot-options strong')?.textContent === 'Price watch bot'");
+    await key({ key: 'Tab' }, input);
+    await until(`${input}.value === 'Review the price with @Price-watch-bot '`);
+    await clickBot('#invite-bot');
+    await until("!!document.querySelector('#suggestions.bot-options')");
+    assert.equal(await js("document.getElementById('suggestions').textContent.includes('Price watch bot')"), false);
+    await shot('invite-a-bot');
+    await key({ key: 'Escape' }, input);
+    assert.equal(await js(input + '.value'), 'Review the price with @Price-watch-bot ');
+    await fill('#input', 'Review the price with @Price-watch-bot and @Ori');
+    await key({ key: 'Enter' }, input);
+    await until("document.querySelectorAll('.invited-bots li').length === 2");
+    await shot('bots-invited');
+    await clickBot('#send');
+    await until("!!document.querySelector('.work-summary .board-team') && " + idle);
+    assert.equal(await js("document.querySelectorAll('.work-summary .board-team .bot-avatar').length"), 2);
+    assert.ok(await js("[...document.querySelectorAll('#messages .answer')].at(-1).textContent.includes('The quote is current.')"));
+    await clickBot('.work-summary:has(.board-team)');
+    await until("document.querySelectorAll('.step .step-icon .bot-avatar').length === 3");
+    assert.equal(await js("document.querySelectorAll('.board-post').length"), 3);
+    assert.ok(await js("document.querySelector('.board-post')?.textContent.includes('<b>quoted</b>')"));
+    assert.equal(await js("!!document.querySelector('.board-post b')"), false);
+    await shot('bot-board');
+  }
 
   const browserState = () => js('window.orion.browser.state()');
   const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
@@ -805,7 +851,17 @@ try {
     // Let the last update paint before capturing.
     await new Promise(resolve => setTimeout(resolve, 300));
     mkdirSync(screenshotDirectory, { recursive: true });
-    writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), (await window.webContents.capturePage()).toPNG());
+    // The first capture of a resized surface after a reload can lose
+    // that surface mid-copy. Request one fresh frame before trying again.
+    const contents = window.webContents;
+    const image = await contents.capturePage().catch(async error => {
+      if (error.message !== 'UnknownVizError') throw error;
+      contents.invalidate();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return contents.capturePage();
+    });
+    assert.equal(image.isEmpty(), false, name);
+    writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), image.toPNG());
   };
   // A scene at 1280 and 480 px wide, in the light and the dark theme, as
   // the design boards show it (#848). The window gets its size back after.
@@ -2773,6 +2829,7 @@ try {
   assert.deepEqual([formBot.kind, formBot.approval_mode], ['bot', 'auto']);
   await until(`document.querySelector('.bot-item[data-bot-id="${formBot.id}"]')?.classList.contains('selected') === true`);
   await checkBotProfile(formBot.id);
+  await checkBotBoard();
   await closeBotConversation();
   await js("document.getElementById('nav-bots').click()");
   const removing = `${botsPage} .row[data-bot-id="${formBot.id}"]`;

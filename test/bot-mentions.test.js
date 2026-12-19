@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botRosterHandles, botMentions, matchingBots, removeMention, ORION_BOT, MAX_INVITES } from "../src/bot-mentions.js";
+import { botRosterHandles, botMentions, matchingBots, insertMention, removeMention, ORION_BOT, MAX_INVITES } from "../src/bot-mentions.js";
 import { passes } from "../src/desktop/ipc/contract.js";
 
 const bot = (num, name) => ({ id: String(num).padStart(8, "0"), name });
@@ -48,6 +48,17 @@ test("picker follows the caret, skips prior invitations and removes repeated men
   assert.equal(matchingBots(peers, botMentions("@Inbox", peers, 6))[0].id, inbox.id);
   assert.equal(botMentions("/learn @", peers, 8).active, null);
   assert.equal(botMentions("me@", peers, 3).active, null);
+});
+
+test("typed prefixes come first and toolbar insertion preserves the suffix and caret", () => {
+  const roster = botRosterHandles([bot(5, "Writing"), research]);
+  assert.deepEqual(matchingBots(roster, botMentions("@r", roster, 2)).map(bot => bot.name), ["Research", "Orion", "Writing"]);
+  const marker = insertMention("Check here.", { start: 6, end: 6 });
+  assert.deepEqual(marker, { text: "Check @ here.", caret: 7 });
+  const { active } = botMentions(marker.text, peers, marker.caret);
+  assert.deepEqual(insertMention(marker.text, active, "Inbox"), { text: "Check @Inbox here.", caret: 13 });
+  assert.deepEqual(insertMention("Ask @in, please", { start: 4, end: 7 }, "Inbox"), { text: "Ask @Inbox, please", caret: 10 });
+  assert.deepEqual(insertMention("Hi", { start: 2, end: 2 }), { text: "Hi @", caret: 4 });
 });
 
 test("only distinct, bounded bot ids cross the bridge", () => {
