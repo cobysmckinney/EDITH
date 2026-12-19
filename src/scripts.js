@@ -25,6 +25,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
+import { boundedDiff, diffHunks } from "./core/line-diff.js";
 import {
   parsePowerShell, formatParseErrors, scriptReport, scriptHost, requiredTarget, SCRIPT_REPORT_PARSE, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES,
 } from "./script-check.js";
@@ -577,56 +578,16 @@ export function showScript({ name, version, diff = false } = {}) {
 
 const splitLines = (text) => (text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
 
-function diffOperations(before, after) {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let endBefore = before.length, endAfter = after.length;
-  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
-  const x = before.slice(start, endBefore), y = after.slice(start, endAfter);
-  const width = y.length + 1;
-  if ((x.length + 1) * width > MAX_DIFF_CELLS) return null;
-  const table = new Uint32Array((x.length + 1) * width);
-  for (let i = x.length - 1; i >= 0; i--) {
-    for (let j = y.length - 1; j >= 0; j--) {
-      table[i * width + j] = x[i] === y[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-    }
-  }
-  const ops = before.slice(0, start).map((line) => [" ", line]);
-  let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { ops.push([" ", x[i]]); i++; j++; }
-    else if (i < x.length && (j === y.length || table[(i + 1) * width + j] >= table[i * width + j + 1])) { ops.push(["-", x[i]]); i++; }
-    else { ops.push(["+", y[j]]); j++; }
-  }
-  for (const line of before.slice(endBefore)) ops.push([" ", line]);
-  return ops;
-}
-
 export function diffLines(beforeText, afterText, { context = 3, labels = ["before", "after"] } = {}) {
-  const ops = diffOperations(splitLines(beforeText), splitLines(afterText));
-  if (ops === null) return { text: "", added: null, removed: null, note: "The versions are too large to compare line by line." };
-  const changed = ops.map((op, index) => (op[0] !== " " ? index : -1)).filter((index) => index >= 0);
-  const added = ops.filter((op) => op[0] === "+").length;
-  const removed = ops.filter((op) => op[0] === "-").length;
-  if (!changed.length) return { text: "", added: 0, removed: 0, note: "No differences." };
-  // Positions (1-based) of each op in the old and new text.
-  const oldAt = [], newAt = [];
-  let oldLine = 1, newLine = 1;
-  for (const [kind] of ops) { oldAt.push(oldLine); newAt.push(newLine); if (kind !== "+") oldLine++; if (kind !== "-") newLine++; }
-  const hunks = [];
-  for (const index of changed) {
-    const from = Math.max(0, index - context), to = Math.min(ops.length - 1, index + context);
-    const last = hunks.at(-1);
-    if (last && from <= last.to + 1) last.to = Math.max(last.to, to);
-    else hunks.push({ from, to });
-  }
+  const ops = boundedDiff(splitLines(beforeText), splitLines(afterText), MAX_DIFF_CELLS);
+  if (!ops) return { text: "", added: null, removed: null, note: "The versions are too large to compare line by line." };
+  const { hunks, added, removed } = diffHunks(ops, context);
+  if (!hunks.length) return { text: "", added, removed, note: "No differences." };
   const out = [`--- ${labels[0]}`, `+++ ${labels[1]}`];
-  for (const { from, to } of hunks) {
-    const slice = ops.slice(from, to + 1);
-    const oldCount = slice.filter((op) => op[0] !== "+").length;
-    const newCount = slice.filter((op) => op[0] !== "-").length;
-    out.push(`@@ -${oldAt[from]},${oldCount} +${newAt[from]},${newCount} @@`);
-    for (const [kind, line] of slice) out.push(`${kind}${line}`);
+  for (const { start, end, oldLine, newLine, added, removed } of hunks) {
+    const size = end - start;
+    out.push(`@@ -${oldLine},${size - added} +${newLine},${size - removed} @@`);
+    for (let i = start; i < end; i++) out.push(ops[i].join(""));
   }
   return { text: out.join("\n"), added, removed };
 }

@@ -142,6 +142,8 @@ test("diffLines produces unified hunks", () => {
   assert.match(diff.text, /\n-b\n\+B\n/);
   assert.match(diff.text, /\n\+e/);
   assert.equal(scripts.diffLines("x", "x").note, "No differences.");
+  const separate = scripts.diffLines("a\nb\nc\nd\ne\nf\ng", "a\nx\nb\nc\nd\ne\ng", { context: 1 });
+  assert.equal(separate.text, "--- before\n+++ after\n@@ -1,2 +1,3 @@\n a\n+x\n b\n@@ -5,3 +6,2 @@\n e\n-f\n g");
 });
 
 // ---- Windows: real parser and PowerShell ---------------------------------
