@@ -21,8 +21,8 @@ function changeLibrary(id, change) {
 
 export function libraryStore(options) {
   const { id, root } = botKnowledge();
-  if (id === null) return defineStore(options);
   const store = defineStore({ ...options, path: () => knowledgeFile(options.path, { backup: true }) });
+  if (id === null) return store;
   const write = change => changing.has(id) ? change() : withStoreLock(root, () => changeLibrary(id, change));
   return {
     read: store.read,

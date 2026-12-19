@@ -238,7 +238,8 @@ test("the unattended runner loads the owning bot's library and keeps that owner 
   assert.throws(() => readSessionExcerpt(result.sessionId), /No readable saved session/);
 });
 
-test("file tools can open a long skill from their own library but cannot bypass recall through the data folder", () => {
+test("file tools can open a long skill from their own library but cannot bypass recall through the data folder", async () => {
+  const { boundedSearchFilesTool } = await import("../src/search-worker.js");
   const a = bot("Research"), b = bot("Writing");
   skill("MainWorkflow");
   forBot(skill)(a.id, "ResearchWorkflow");
@@ -249,12 +250,15 @@ test("file tools can open a long skill from their own library but cannot bypass 
   const record = forBot(saveMemory)(a.id, memory("Research")).path;
   assert.equal(isPrivateConfigFile(own), true);
   assert.equal(isPrivateConfigFile(main), false);
-  withBotKnowledge(a.id, () => {
+  await withBotKnowledge(a.id, async () => {
     assert.equal(isPrivateConfigFile(own), false);
     for (const file of [main, other, record, join(CONFIG_DIR, "index", "sessions.json"), join(MEMORY_DIR, "digest.md")]) {
       assert.equal(isPrivateConfigFile(file), true);
     }
     assert.throws(() => knowledgeFile(own + "/../../../../memory/digest.md"), /Invalid bot library path/);
+    assert.equal((await boundedSearchFilesTool({ path: own, pattern: "ResearchWorkflow" })).matches.length, 1);
+    const denied = await boundedSearchFilesTool({ path: other, pattern: "WritingWorkflow" });
+    assert.match(denied.error, /private/);
   });
 });
 
@@ -296,9 +300,18 @@ test("hard-linked skills or backups cannot supply a different bot's text", () =>
   mkdirSync(folder, { recursive: true });
   linkSync(original.path, join(folder, "linked.md"));
   assert.deepEqual(forBot(readUserSkills)(a.id), []);
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  linkSync(original.path, join(SKILLS_DIR, "linked.md"));
+  assert.deepEqual(readUserSkills(), []);
+  const alias = join(fixture.workspace, "linked.txt");
+  linkSync(original.path, alias);
+  assert.equal(isPrivateConfigFile(alias), true);
+  assert.equal(forBot(isPrivateConfigFile)(a.id, alias), true);
   linkSync(original.path, join(folder, "daily-digest.md.bak"));
   assert.throws(() => forBot(skill)(a.id, "Bad backup"), /regular library file/);
   bots.deleteBot(a.id);
+  removeTree(alias);
+  removeTree(join(SKILLS_DIR, "linked.md"));
   assert.equal(forBot(readMemory)(b.id, "digest").content, "Writing");
 });
 

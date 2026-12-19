@@ -56,15 +56,17 @@ function regularFile(path) {
 
 export function knowledgeFile(path, { backup = false } = {}) {
   const { root } = botKnowledge();
-  if (!root) return path;
-  if (!path.startsWith(root + sep) || resolve(path) !== path) throw new Error("Invalid bot library path.");
-  const parts = path.slice(root.length + 1).split(sep);
-  let parent = root;
-  if (!regularDirectory(BOTS_DIR) || !regularDirectory(root)) return path;
-  for (const part of parts.slice(0, -1)) {
-    parent = join(parent, part);
-    if (!regularDirectory(parent)) return path;
+  if (root) {
+    if (!path.startsWith(root + sep) || resolve(path) !== path) throw new Error("Invalid bot library path.");
+    const parts = path.slice(root.length + 1).split(sep);
+    let parent = root;
+    if (!regularDirectory(BOTS_DIR) || !regularDirectory(root)) return path;
+    for (const part of parts.slice(0, -1)) {
+      parent = join(parent, part);
+      if (!regularDirectory(parent)) return path;
+    }
   }
+  // The original library can also contain an alias of another bot's file.
   regularFile(path);
   if (backup) regularFile(path + ".bak");
   return path;

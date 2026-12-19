@@ -1,5 +1,5 @@
 import { realpathSync, statSync, lstatSync, readdirSync } from "node:fs";
-import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative } from "node:path";
+import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import { workspaceDirectory, workspaceConversation } from "./workspace.js";
 import { botKnowledge } from "./bot-knowledge.js";
@@ -175,20 +175,28 @@ const privateFiles = () => inEveryDataFolder([CONFIG_PATH, PROVIDERS_PATH, LEGAC
 // sees their name), the desktop's crash dumps (process memory), and the
 // embedded browser's profile (src/desktop/main.js), whose cookies, Local
 // Storage and saved form data are signed-in sessions on the user's sites.
-const privateFolders = () => inEveryDataFolder([SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
-  join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR,
-  MEMORY_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index")]);
+const privateRecords = [SESSION_DIR, MEMORY_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index")];
+const privateFolders = () => inEveryDataFolder([...privateRecords, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
+  join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR]);
+
+// Both sides are absolute canonical paths, with Windows case folded.
+// A search need not compute a relative path against every protected
+// directory for each file. Include the separator to distinguish siblings.
+function insideCanonicalFolders(paths) {
+  const roots = [...new Set(paths.map(canonicalRoot))];
+  const prefixes = roots.map(root => root.endsWith(sep) ? root : root + sep);
+  return target => roots.includes(target) || prefixes.some(prefix => target.startsWith(prefix));
+}
 
 // Long skills are read with read_file. Give a bot that path to its own
 // skills, while keeping other bots' files and the main library private.
 // The host's memory and session tools already limit their own reads.
 function privateBotFiles() {
   const { id } = botKnowledge();
-  const roots = inEveryDataFolder([BOTS_DIR]).map(canonicalRoot);
-  const main = id ? inEveryDataFolder([SKILLS_DIR]).map(canonicalRoot) : [];
+  const bots = insideCanonicalFolders(inEveryDataFolder([BOTS_DIR]));
+  const mainSkills = id && insideCanonicalFolders(inEveryDataFolder([SKILLS_DIR]));
   const skills = id && join(canonicalRoot(BOTS_DIR), id, "skills");
-  return target => main.some(root => containsPath(root, target)) ||
-    (roots.some(root => containsPath(root, target)) && !(skills && containsPath(skills, target)));
+  return target => mainSkills?.(target) || (bots(target) && !(skills && containsPath(skills, target)));
 }
 
 // Saved tool results (#793, src/result-store.js) are conversation content:
@@ -246,16 +254,30 @@ function privateFileForms(file) {
   return exists ? [entry, canonicalPath(file)] : [entry];
 }
 
-// Identities of saved session files, or null when they cannot be listed
-// safely (privacy cannot be established).
-function sessionFileIdentities() {
+// A hard link can put a memory, skill, notebook or saved session under
+// another name in the workspace. Scan those folders only when a linked
+// file needs checking. Never descend through symlinks or junctions.
+function privateRecordIdentities() {
   const identities = new Set();
-  let entries;
-  try { entries = readdirSync(SESSION_DIR); } catch (err) { return err.code === "ENOENT" ? identities : null; }
-  for (const entry of entries) {
+  const roots = inEveryDataFolder([...privateRecords, BOTS_DIR, SKILLS_DIR]);
+  const folders = [...new Set(roots.map(path => join(canonicalRoot(dirname(path)), basename(path))))];
+  while (folders.length) {
+    const folder = folders.pop();
     try {
-      const identity = fileIdentity(statSync(join(SESSION_DIR, entry), { bigint: true }));
-      if (identity) identities.add(identity);
+      const info = lstatSync(folder, { throwIfNoEntry: false });
+      if (!info?.isDirectory() || info.isSymbolicLink()) continue;
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue;
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) folders.push(path);
+        else if (entry.isFile()) {
+          const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+          if (stats?.nlink > 1n) {
+            const identity = fileIdentity(stats);
+            if (identity) identities.add(identity);
+          }
+        }
+      }
     } catch (err) {
       if (err.code !== "ENOENT") return null;
     }
@@ -268,7 +290,7 @@ function sessionFileIdentities() {
 // when they are already known to avoid another stat.
 export function createPrivateFileChecker() {
   const privateCanonicals = privateFiles().flatMap(privateFileForms);
-  const folderRoots = privateFolders().map(canonicalRoot);
+  const privateFolder = insideCanonicalFolders(privateFolders());
   const privateBotFile = privateBotFiles();
   const resultRoots = toolResultsFolders().map(canonicalRoot);
   const conversationId = workspaceConversation();
@@ -277,11 +299,11 @@ export function createPrivateFileChecker() {
   // Rounded inodes are a cheap prefilter for known (Number) stats; a match
   // is confirmed with the file's exact identity.
   const privateInodes = new Set(privateStats.map((stats) => Number(stats.ino)));
-  let sessionIdentities;
+  let recordIdentities;
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
     if (privateCanonicals.includes(target) || copyOwners(target).some((owner) => privateCanonicals.includes(owner))
-      || folderRoots.some((root) => containsPath(root, target)) || privateBotFile(target)
+      || privateFolder(target) || privateBotFile(target)
       || isOtherConversationsResult(target, resultRoots, conversationId)) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
@@ -289,11 +311,11 @@ export function createPrivateFileChecker() {
     const identity = privateInodes.has(Number(stats.ino)) || multiplyLinked ? fileIdentity(knownStats ? statOrNull(path) : stats) : null;
     if (identity && privateIdentities.has(identity)) return true;
     // realpath resolves symlinks, not hardlinks. Only multiply linked files
-    // need the session identity scan.
+    // need the private record identity scan.
     if (!stats.isFile() || stats.nlink <= 1) return false;
-    if (sessionIdentities === undefined) sessionIdentities = sessionFileIdentities();
-    if (sessionIdentities === null) return true;
-    return identity !== null && sessionIdentities.has(identity);
+    if (recordIdentities === undefined) recordIdentities = privateRecordIdentities();
+    if (recordIdentities === null) return true;
+    return identity !== null && recordIdentities.has(identity);
   };
 }
 
