@@ -35,7 +35,7 @@
     "src/desktop/renderer/BrowserPanel.jsx": "48d6c126582ae52cde76f706fc5850647aeada631f7dda84762c9356acbd696b",
     "src/desktop/renderer/ChangesPage.jsx": "e09334067538b3623908a0000474ac0a8e6bdfc86fd0307854d4ca54aa87b341",
     "src/desktop/renderer/ChatView.jsx": "41a8499383f19b04ae5d6d1ce418477e662c4ba293266b5f0e742389cf5da968",
-    "src/desktop/renderer/Composer.jsx": "67e38b5bdf3aee7ef11589f2d14dfd9c6ec6bf4c1011352788c35093044ddd02",
+    "src/desktop/renderer/Composer.jsx": "d4784424ca10b29c9dc4ff5ea3b827994226a7d1da7f52b29bf4c0990d415df2",
     "src/desktop/renderer/ConnectionsSettings.jsx": "3f77a33780f79d72c3efb6cd131d6bbbce51522ce67355b4b356bbee3342d6ad",
     "src/desktop/renderer/CustomToolsSettings.jsx": "0cc550bf5fa055999944346ad07ba00deaf3a61b2ee620b67b66704844b5efe7",
     "src/desktop/renderer/DataTransferSettings.jsx": "b7a6e0795c46e7dd75e3bb51bffecff41dfbe4a160b076ea5b878ff4ce021153",
@@ -157,8 +157,8 @@
   },
   "outputs": {
     "assets/index-CGebU_B3.css": "f7de7118aee9048c9b57726367858049a6b62885ff9e8c185319975b81f92d3d",
-    "assets/index-WKYB3-5R.js": "3e5cc4f4b328530d10f22edbe8f9f048548864f32038c0887cd4c26885491e4d",
+    "assets/index-fOLCTu8W.js": "99d6f3c8c5f2ebaf7c6d5e0a4f21a0230f0ff95c275a532988cce5f533a7afa0",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "86b7e3ce25dd7ec901e4fb831f01eee18dcedbdb219ee209f6d70705e8e43dd8"
+    "index.html": "374906d7dab7430e0385d0236a2aafc29fad24ad30988760e54fc4c6835806fc"
   }
 }

@@ -242,7 +242,7 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     marker.current = null;
     setCursor(-1);
   };
-  const peers = useMemo(() => profiles.filter(member => member.id !== (botId ?? ORION_BOT.id)), [profiles, botId]);
+  const peers = useMemo(() => (profiles ?? []).filter(member => member.id !== (botId ?? ORION_BOT.id)), [profiles, botId]);
   const canInvite = peers.length > 0 && !busy && !waiting && !dictating && !text.trimStart().startsWith('/');
   const mentions = useMemo(() => botMentions(text, canInvite ? peers : [], cursor), [text, peers, canInvite, cursor]);
   const { invited, active } = mentions;
