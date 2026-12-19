@@ -56,10 +56,8 @@ import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
-import { createBrowserManager, MAX_FIND_CHARS, MAX_HAND_BACK_NOTE_CHARS } from './browser-view.js';
+import { createBrowserManager } from './browser-view.js';
 import { hardenRendererProcesses } from './page-hardening.js';
-import { isTabId } from '../browser/operations.js';
-import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { requireArtifactFile, saveArtifactCopy } from './artifact-files.js';
@@ -885,97 +883,33 @@ function installBrowserHandlers() {
   browser.showChat(chats.list().activeChatId);
   setBrowserHost({ run: browser.run, describe: browser.describe, pageSite: browser.pageSite, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
-  const tab = id => {
-    if (!isTabId(id)) throw new Error('Invalid tab.');
-    return id;
-  };
-  const address = text => {
-    if (typeof text !== 'string' || text.length > 4096) throw new Error('Invalid address.');
-    return text;
-  };
-  handle('browser:state', () => browser.user.state());
-  handle('browser:open', (text = '', chatId) => browser.user.open(address(text), chatId));
-  handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
-  for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
-  handle('browser:reload-fresh', id => browser.user.reloadFresh(tab(id)));
-  // Page zoom, per site: a step in or out, or back to 100 %.
-  handle('browser:zoom', (id, direction) => {
-    if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid page zoom.');
-    return browser.user.zoom(tab(id), direction);
-  });
-  // Native menus: a tab's Back or Forward history, and all of the chat's tabs.
-  handle('browser:history-menu', (id, direction) => {
-    if (direction !== 'back' && direction !== 'forward') throw new Error('Invalid history direction.');
-    return browser.user.historyMenu(tab(id), direction);
-  });
-  handle('browser:tab-menu', chatId => browser.user.tabMenu(chatId));
-  handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
-  // Find in page: a new search, or the next (forward) or previous match.
-  handle('browser:find', (id, text, forward = true, next = false) => {
-    if (typeof text !== 'string' || !text || text.length > MAX_FIND_CHARS || typeof forward !== 'boolean' || typeof next !== 'boolean') throw new Error('Invalid find.');
-    return browser.user.find(tab(id), text, { forward, next });
-  });
-  handle('browser:find-stop', id => browser.user.stopFind(tab(id)));
-  handle('browser:reopen', chatId => browser.user.reopen(chatId));
-  // The user's answer to a page's alert, confirm or prompt.
-  handle('browser:dialog', (id, accept, text = null) => {
-    if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');
-    return browser.user.answerDialog(tab(id), accept, text ?? undefined);
-  });
-  // The user's client certificate for a site that asked: a place among the
-  // request's choices, or null for none. Certificates never cross to the page.
-  handle('browser:certificate', (id, requestId, index = null) => {
-    checkCertificateAnswer(requestId, index);
-    return browser.user.chooseCertificate(tab(id), requestId, index);
-  });
-  // The user hands back a tab Orion handed them: done, or "I can't do this".
-  handle('browser:handoff', (id, done) => {
-    if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
-    return browser.user.handoff(tab(id), done);
-  });
-  // Take over and hand back (#848): the note is plain text for Orion.
-  handle('browser:take-over', id => browser.user.takeOver(tab(id)));
-  handle('browser:hand-back', (id, note = '') => {
-    if (typeof note !== 'string' || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error('Invalid note.');
-    return browser.user.handBack(tab(id), note);
-  });
-  // Orion's own list of visited pages and the chat's timeline (#848): for
-  // the Library and the address bar's suggestions.
-  handle('browser:history', (query = '', limit = 50, chatId) => {
-    if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
-    return browser.user.history({ query, limit, chatId });
-  });
-  handle('browser:history-clear', browser.user.clearHistory);
-  handle('browser:timeline', chatId => browser.user.timeline(chatId));
-  handle('browser:clear-data', browser.user.clearData);
-  const download = id => {
-    if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
-    return id;
-  };
-  handle('browser:show-download', id => browser.user.showDownload(download(id)));
-  handle('browser:cancel-download', id => browser.user.cancelDownload(download(id)));
-  // Bookmarks: pages saved for later, by the user here or by Orion. One is
-  // named by its id; the address to open comes from the saved list.
-  const bookmark = id => {
-    if (typeof id !== 'string' || !/^b[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid bookmark.');
-    return id;
-  };
-  const BOOKMARK_FIELDS = { title: 200, note: 300, folder: 60 };
-  const bookmarkFields = fields => {
-    const valid = fields && typeof fields === 'object' && !Array.isArray(fields)
-      && Object.entries(fields).every(([key, value]) => Object.hasOwn(BOOKMARK_FIELDS, key) && typeof value === 'string' && value.length <= BOOKMARK_FIELDS[key]);
-    if (!valid) throw new Error('Invalid bookmark change.');
-    return { title: fields.title, note: fields.note, folder: fields.folder };
-  };
-  handle('browser:bookmarks', () => browser.user.bookmarks());
-  handle('browser:bookmark-add', id => browser.user.addBookmark(tab(id)));
-  handle('browser:bookmark-remove', id => browser.user.removeBookmark(bookmark(id)));
-  handle('browser:bookmark-open', (id, chatId) => browser.user.openBookmark(bookmark(id), chatId));
-  // The star's editor: a new title, note or folder (plain text, each optional).
-  handle('browser:bookmark-update', (id, fields) => browser.user.updateBookmark(bookmark(id), bookmarkFields(fields)));
-  // Import from an exported bookmarks file the user chooses in main's file
-  // window: no path comes from the renderer.
-  handle('browser:bookmark-import', () => browser.user.importBookmarks());
+  // handle() validates the wire arguments in main, including defaults and
+  // id formats. Adapt only the calls whose browser API takes a different shape.
+  const { user } = browser;
+  for (const action of [
+    'state', 'open', 'navigate', 'back', 'forward', 'reload', 'stop', 'close',
+    'activate', 'zoom', 'reopen', 'handoff', 'timeline', 'bookmarks',
+  ]) handle(`browser:${action}`, user[action]);
+  handle('browser:reload-fresh', user.reloadFresh);
+  handle('browser:history-menu', user.historyMenu);
+  handle('browser:tab-menu', user.tabMenu);
+  handle('browser:bounds', value => user.setBounds(panelBounds(value, 'browser')));
+  handle('browser:find', (id, text, forward, next) => user.find(id, text, { forward, next }));
+  handle('browser:find-stop', user.stopFind);
+  handle('browser:dialog', (id, accept, text) => user.answerDialog(id, accept, text ?? undefined));
+  handle('browser:certificate', user.chooseCertificate);
+  handle('browser:take-over', user.takeOver);
+  handle('browser:hand-back', user.handBack);
+  handle('browser:history', (query, limit, chatId) => user.history({ query, limit, chatId }));
+  handle('browser:history-clear', user.clearHistory);
+  handle('browser:clear-data', user.clearData);
+  handle('browser:show-download', user.showDownload);
+  handle('browser:cancel-download', user.cancelDownload);
+  handle('browser:bookmark-add', user.addBookmark);
+  handle('browser:bookmark-remove', user.removeBookmark);
+  handle('browser:bookmark-open', user.openBookmark);
+  handle('browser:bookmark-update', (id, { title, note, folder }) => user.updateBookmark(id, { title, note, folder }));
+  handle('browser:bookmark-import', user.importBookmarks);
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared

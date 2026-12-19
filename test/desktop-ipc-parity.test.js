@@ -140,6 +140,22 @@ test("main checks every call with the same table before its handler runs", () =>
   assert.throws(check("learning-suggestion", "s1", "reject", "edited"), /Invalid suggestion\./);
 });
 
+test("browser calls reject malformed arguments in main even if the caller skipped the preload", () => {
+  const check = (name, ...args) => contract.checkArguments(methodForChannel("browser:" + name), args);
+  assert.deepEqual(check("find", "t2", "text"), ["t2", "text", true, false]);
+  assert.deepEqual(check("history"), ["", 50]);
+  assert.deepEqual(check("certificate", "t2", "c1"), ["t2", "c1", null]);
+  assert.deepEqual(check("hand-back", "t2"), ["t2", ""]);
+  for (const [name, ...args] of [
+    ["open", "a".repeat(4097)], ["navigate", "t0", "example.org"], ["stop", 1], ["zoom", "t2", 1],
+    ["history-menu", "t2", "in"], ["find", "t2", "x".repeat(201)], ["find", "t2", "q", false, 1],
+    ["dialog", "t2", true, "x".repeat(2001)], ["handoff", "t2", 1], ["hand-back", "t2", "x".repeat(501)],
+    ["certificate", "t2", "c1", 50], ["certificate", "t2", "c0", 0], ["history", "", 0],
+    ["bookmark-update", "b1", { url: "https://example.org" }], ["bookmark-update", "b1", { note: "n".repeat(301) }],
+    ["bookmark-remove", "d1"], ["show-download", "b1"], ["clear-data", "chat-0123456789ab", "shared"],
+  ]) assert.throws(() => check(name, ...args), /Invalid/, name);
+});
+
 test("checks fill defaults, send copies and leave out an optional argument not given", () => {
   const check = (channel, ...args) => contract.checkArguments(methodForChannel(channel), args);
   assert.deepEqual(check("chats:settle", "chat-0123456789ab"), ["chat-0123456789ab", true]);
