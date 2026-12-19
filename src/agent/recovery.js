@@ -23,7 +23,7 @@ export function installRecovery(ctx) {
   function conversationFields() {
     return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, lastPostId: ctx.lastPostId, plan: ctx.plan, activeSkills: [...activeSkills],
       taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask,
-      toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
+      toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.currentMode(), taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
   }
 
   function sessionState(messages = ctx.conversation) {
@@ -63,9 +63,6 @@ export function installRecovery(ctx) {
     ctx.lastPostId = saved.lastPostId ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups(saved.toolGroups ?? []);
-    // Sessions using the configured default omit approvalMode. Only /new
-    // (no session) keeps the previous chat's explicit choice.
-    if (session) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     // A note about a changed working folder belonged to the old conversation.
     ctx.directoryNote = "";
     ctx.conversationTitle = saved.customTitle === true && typeof saved.title === "string" ? saved.title : null;
@@ -159,7 +156,7 @@ export function installRecovery(ctx) {
   const detailsKey = () => JSON.stringify({ ...conversationDetails(ctx.conversationTitle, ctx.conversationKept),
     directory: ctx.workspace.directory, toolMode: ctx.toolMode, openTask: ctx.openTask,
     unresolved: ctx.activeTaskEvidence?.unresolved().map(action => action.id),
-    approvalMode: ctx.approvalMode, updateStatus: ctx.latestTaskUpdate?.status });
+    approvalMode: ctx.currentMode(), updateStatus: ctx.latestTaskUpdate?.status });
   function saveMark(id, messages) {
     return { id, conversationId: ctx.conversationId, count: messages.length, last: messages.at(-1), details: detailsKey() };
   }

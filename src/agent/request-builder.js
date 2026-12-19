@@ -81,10 +81,8 @@ export function installRequestBuilder(ctx) {
     const { mode, tunables } = turn;
     // The turn's provider and tool mode stay the same until it ends.
     const profile = turn.modelProfile ??= ctx.requestProfile(mode, tunables);
-    const confirm = ctx.confirmTools(tunables);
     const memory = conversationMemory();
-    const categories = { "Tool approval": confirm ? "required" : "autonomous (no host confirmation)",
-      "Approval mode": ctx.modeNote(tunables) ?? "",
+    const categories = { "Tool approval": ctx.approvalPolicy(),
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
     // Feature blocks (schedules, hosts) are read once per turn:

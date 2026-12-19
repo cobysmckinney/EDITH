@@ -210,7 +210,7 @@ export function createGraphFeature({ connection = sharedGraphConnection(), looku
       {}, [], { approval: "always", subagents: false }),
     definition("graph_request",
       "Call the Microsoft Graph REST API as the signed-in user: mail, calendar, contacts, To Do, OneDrive, people and the rest of Microsoft 365. " +
-      "GET requests are read-only. Routine changes to the user's own data follow the chat's approval mode: creating and editing drafts (createReply, " +
+      "GET requests are read-only. Routine changes to the user's own data follow approval rules: creating and editing drafts (createReply, " +
       "createReplyAll, createForward, PATCH), moving, flagging and categorizing mail, folders, contacts, To Do tasks, OneDrive files, and appointments " +
       "without attendees. Anything that reaches other people or cannot be undone always asks the user and shows them what will happen: send, reply, " +
       "forward, meeting invitations, changes and responses, DELETE, sharing, inbox rules, mailbox settings, and writes outside /me. " +

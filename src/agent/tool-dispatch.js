@@ -15,9 +15,8 @@ import { toolResultMessage } from "../protocol.js";
 import { referenceLargeResult } from "../result-store.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { modeName, WAITING_FOR_ANSWER, MAX_APPROVAL_LABEL } from "../approval-wording.js";
+import { WAITING_FOR_ANSWER, MAX_APPROVAL_LABEL } from "../approval-wording.js";
 import { formatToolApproval } from "../ui-helpers.js";
-import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { toolStarted } from "../watchdog-state.js";
@@ -97,17 +96,16 @@ function headlessRiskDenial(risk) {
 
 // A definition's approval ("always", "never" or none). A tool with several
 // operations may compute it from the call's arguments; one that cannot be
-// computed is none, so the call follows the approval mode.
+// computed must ask, even when ordinary changes run automatically.
 function approvalOf(definition, tool) {
   const approval = definition?.approval;
   if (typeof approval !== "function") return approval;
-  try { return approval(ownToolArgs(tool.name, tool.args ?? {})); } catch { return undefined; }
+  try { return approval(ownToolArgs(tool.name, tool.args ?? {})); } catch { return "always"; }
 }
 
 // A definition may describe its own approval: approvalDetail(args, context)
-// returns { approval_text, risk?, effect? } (for example the change record
-// behind an id), or nothing to keep the tool's usual approval text. context
-// is the call's dispatch context. Resolves { request, detail }.
+// returns { approval_text, risk?, effect? } or nothing to keep the tool's
+// usual approval text. The context belongs to the current dispatch.
 async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
   if (typeof definition?.approvalDetail !== "function") return { request, detail: null };
@@ -144,10 +142,7 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   };
 }
 
-// Subagents run nothing elevated (src/agent/subagents.js). Elevated tools are
-// left out of their toolsets; this stops the single call a feature marks as
-// running as Administrator (a change_* script in the chat's elevated
-// session), which no toolset can leave out. Nobody is asked.
+// Subagents never run elevated, including calls a feature marks at dispatch.
 function subagentElevationDenial(tool, agent) {
   return {
     error: `Not executed: this ${tool.name} call would run as Administrator, and a subagent runs nothing elevated. Nothing was changed. `
@@ -157,32 +152,22 @@ function subagentElevationDenial(tool, agent) {
   };
 }
 
-// Every other call that would ask (CONFIRM_TOOLS, an "ask" rule, a tool that
-// always shows what it will do first): nobody was asked, so nobody denied it.
-// jobMode: the approval mode the run's own task set (src/schedule.js), or
-// null when the run follows CONFIRM_TOOLS.
-function headlessApprovalDenial(tool, source, jobMode = null) {
-  const settable = source === "default" || source === "rule";
-  const ownMode = source === "default" && jobMode === "ask";
-  const why = ownMode ? `this task runs in ${modeName("ask")}` : source === "default" ? "tool approval is on (CONFIRM_TOOLS)"
+// An unattended task has nobody to approve a restricted step. Distinguish
+// the reason from an explicit denial by the user.
+function headlessApprovalDenial(tool, source) {
+  const why = source === "default" ? "this task requires approval for changes"
     : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
   return {
-    error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
-      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it directly with a bot in Orion"
-      + `${ownMode ? `, set this task to ${modeName("auto")} under Tasks for this bot` : ""}`
-      + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
+    error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. ` +
+      "Nobody was asked. Do not retry or work around it. Tell the user so they can run it directly with a bot in Orion.",
     denied: true, not_executed: true,
   };
 }
 
 const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
-// A built-in or feature tool keeps itself out of the task record with
-// `evidence: false` on its definition (delegate_task, save_skill,
-// propose_plan, ask_user; src/features/index.js). propose_plan is named by
-// its definition here: once approved the chat leaves plan mode, so it is no
-// longer among the chat's definitions by the time it is recorded.
-const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS, ...[...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+// Tools can opt out of the task record with evidence: false.
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS, ...TOOL_DEFINITIONS
   .filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
 const recordsEvidence = (tool) => !UNRECORDED_TOOLS.has(tool.name);
 // Whether a read-only call looks at something: a read can stand in for the
@@ -240,12 +225,12 @@ export function installToolDispatch(ctx) {
     const { current, tunables, sink, toolset } = turn;
     checkTurn(turn);
     const proposalRevision = current.steeringRevision;
-    // A follow-up or a switch to Plan can supersede the proposal at any
+    // A follow-up or a correction can supersede the proposal at any
     // wait, including the wait for the approval rules file's lock.
     const proposalRefusal = () => {
       checkTurn(turn);
       if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
-      return ctx.admitInMode(tool, turn);
+      return null;
     };
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
@@ -263,9 +248,8 @@ export function installToolDispatch(ctx) {
       // The desktop chat the call is for (src/agent/agent-state.js), or null.
       // A subagent's calls are its parent chat's.
       chatId: ctx.chatId,
-      // The chat's approval mode as the call runs (ask, auto or plan): a job
-      // created from the chat works in it, never in a freer one (src/schedule.js).
-      approvalMode: () => ctx.currentMode(tunables) };
+      // A new task cannot grant itself more access than its creator.
+      approvalMode: () => ctx.currentMode() };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);
@@ -281,7 +265,7 @@ export function installToolDispatch(ctx) {
     // the parsed commands add precise findings to the text classifier's.
     // A deny rule still wins without a parse.
     const denied = deniedEverywhere(approvalRules.rules, tool);
-    // Feature tools (script_run) can have their own preflight: validation,
+    // Feature tools can have their own preflight: validation,
     // risk findings and details for the approval text.
     // A tool with a current directory of its own (a shell session after
     // Set-Location) says where this call's relative paths start.
@@ -302,12 +286,9 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
-    // The user can switch to Plan while the tool is being checked. Recheck
-    // only the mode, since a child's full admission also spends a tool call.
-    const modeRefusal = proposalRefusal();
-    if (modeRefusal) return modeRefusal;
-    // A feature assessment may mark one call as running elevated (change_*
-    // through the chat's elevated session): same badge and no Always allow.
+    // Recheck for a follow-up without spending another subagent tool call.
+    const superseded = proposalRefusal();
+    if (superseded) return superseded;
     const elevated = definition?.elevated === true || assessment?.elevated === true;
     if (elevated && turn.agent) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "subagent" });
@@ -315,8 +296,8 @@ export function installToolDispatch(ctx) {
     }
     const approval = approvalOf(definition, tool);
     const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
-      readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(tunables),
-      confirmToolsSkip: tunables.confirmToolsSkip, approval, rules: approvalRules.rules,
+      readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(),
+      approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true || managed.requireApproval.includes(tool.name),
       location, learning: Boolean(context.learningSource),
@@ -333,7 +314,7 @@ export function installToolDispatch(ctx) {
       if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
       // A scheduled run's own mode is its task's (src/scheduler.js sets it).
-      if (isHeadless()) return headlessApprovalDenial(tool, source, ctx.dependencies?.scheduledJob ? ctx.approvalMode : null);
+      if (isHeadless()) return headlessApprovalDenial(tool, source);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.

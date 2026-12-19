@@ -4,10 +4,8 @@
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
 //     { "tool": "browser", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
-// A deny rule that matches blocks the call wherever it stands in the list,
-// also with CONFIRM_TOOLS=0. Among allow and ask rules the first match wins;
-// they refine CONFIRM_TOOLS=1. Without a matching rule, the
-// CONFIRM_TOOLS/CONFIRM_TOOLS_SKIP behavior is unchanged.
+// A matching deny blocks the call wherever it stands. Among allow and ask
+// rules the first match wins. Routine actions otherwise run automatically.
 // Every deny and ask rule is read. Allow rules are read up to MAX_ALLOW_RULES;
 // later ones are ignored with a warning, and no rule is added past that.
 // A command allow rule never auto-allows a command that chains, pipes,
@@ -19,7 +17,7 @@
 // only a deny rule changes that.
 // Commands that command-safety.js flags as risky (recursive deletes, registry
 // edits, download-and-run, desktop takeover...) always ask, even with
-// CONFIRM_TOOLS=0 or a matching pattern allow rule; only an exact allow rule
+// a matching pattern allow rule; only an exact allow rule
 // for that command skips the prompt, and a deny rule still wins.
 //
 // "Always allow" on a shell command saves such an exact rule tied to where and
@@ -369,8 +367,7 @@ function exactAllowRule(rules, tool, scope) {
 // Returns "allow", "ask" or "deny" with the reason, for one tool call.
 // parsedFindings for any other tool come from its feature preflight and make
 // the call ask the same way (an exact command rule never applies to them).
-// A run_shell command flagged by command-safety.js always asks, whatever
-// CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
+// A risky run_shell command asks even under a broad allow rule. Only an exact
 // allow rule for that very command, folder and script content skips the
 // prompt. Such decisions carry risk: { findings: [{ category, label, reason }] }.
 // A deny decision made although an earlier allow or ask rule matches carries
@@ -379,16 +376,16 @@ function exactAllowRule(rules, tool, scope) {
 // location: where a shell command without cwd starts when that is not the
 // workspace (see callScope).
 // alwaysConfirm (a tool definition flag: running as Administrator): every call
-// asks; no CONFIRM_TOOLS setting, allow rule or exact rule skips it. A deny
+// asks, even with a matching allow rule. A deny
 // rule still wins.
 //
 // Feature tools can add findings: parsedFindings from a feature preflight
-// (a saved script's risky operations) and toolFindings from a feature
+// and toolFindings from a feature
 // assessment (a command for other hosts); both ask like a risky run_shell
 // command.
-// policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
+// policy ({ reasons }) always asks, regardless of allow rules;
 // only a deny rule still wins.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false, learning = false }) {
+export function decideApproval(tool, { readOnly, confirmTools, approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false, learning = false }) {
   const scope = callScope(tool, { workspace, location });
   const rule = rules.find((candidate) => ruleMatches(candidate, tool, scope));
   const deny = rule?.decision === "deny" ? rule : rules.find((candidate) => candidate.decision === "deny" && ruleMatches(candidate, tool, scope));
@@ -396,11 +393,10 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   const asks = (source, details = {}) => ({ decision: "ask", source, ...details, ...(SHELL_COMMAND_TOOLS.has(tool.name) ? { folder: scope.folder() } : {}) });
   // save_skill always shows the workflow for confirmation before saving.
   // learning: a /learn task is running. The user asked for skills to be
-  // saved, so its saves follow the chat's approval mode like any other
+  // saved, so its saves follow the approval rules like any other
   // change (every earlier version of a skill stays in its history).
   if (tool.name === "save_skill" && !learning) return { decision: "ask", source: "builtin" };
-  // A definition with approval: "always" (applying a recorded change) asks
-  // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
+  // A definition that always requires review takes priority over an allow rule.
   if (approval === "always") return { decision: "ask", source: "builtin" };
   let risk = shellCommandRisk(tool, { shell, workspace, location, parsedFindings });
   if (!risk && !SHELL_COMMAND_TOOLS.has(tool.name)) {
@@ -415,7 +411,7 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   }
   if (approval === "never") return { decision: "allow", source: "builtin" };
   if (rule) return rule.decision === "ask" ? asks("rule") : { decision: rule.decision, source: "rule" };
-  if (readOnly || !confirmTools || confirmToolsSkip.has(tool.name)) return { decision: "allow", source: "default" };
+  if (readOnly || !confirmTools) return { decision: "allow", source: "default" };
   return asks("default");
 }
 

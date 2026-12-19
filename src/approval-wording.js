@@ -10,15 +10,11 @@
 // as Orion's. A model that wants an approval can write a reassuring
 // sentence, so the reason never becomes the headline or part of the effect.
 
-// The approval modes as people read them (#751), one name everywhere: the
-// composer, Settings, the terminals. Stored values stay ask, auto and plan,
-// and /ask, /auto and /plan keep working.
+// Older unattended tasks can still carry a stricter saved policy.
 export const MODE_NAMES = Object.freeze({
-  ask: Object.freeze({ label: "Asks first", description: "Orion asks before it changes anything." }),
-  auto: Object.freeze({ label: "Works on its own", description: "Changes run without asking. Risky and Administrator actions still ask." }),
-  plan: Object.freeze({ label: "Plans first", description: "Orion only reads, then shows a plan for you to approve." }),
+  auto: Object.freeze({ label: "Works on its own", description: "Routine changes run automatically. Required approvals still apply." }),
 });
-export const modeName = (mode) => MODE_NAMES[mode]?.label ?? "";
+export const modeName = (mode) => mode === "ask" ? "Restricted" : MODE_NAMES[mode]?.label ?? "";
 
 // While an approval or a question waits on the user (#742, board M3): the
 // live status line in the desktop and both terminals, and the message box,
@@ -29,10 +25,7 @@ export const ANSWER_PLACEHOLDER = "Answer the request above";
 // review must never be answered from a silently cut-off recipient list.
 export const MAX_APPROVAL_LABEL = 100_000;
 
-// The modes a bot or scheduled task can run in, unattended: Plans first needs
-// someone to approve the plan, so a job is never in it. Stored on the job as
-// approval_mode (src/schedule.js). What each means for a run with nobody
-// watching, as the Bots page editor says it.
+// Read both values so previously restricted jobs stay restricted.
 export const JOB_APPROVAL_MODES = Object.freeze(["auto", "ask"]);
 export const UNATTENDED_MODE_NOTES = Object.freeze({
   auto: "Runs carry out their steps on their own. Risky and Administrator actions are still skipped and reported.",
@@ -46,8 +39,7 @@ export function refusedStepsLine(approval) {
   const refused = Number.isSafeInteger(approval?.refused) && approval.refused > 0 ? approval.refused : 0;
   if (!refused) return "";
   const steps = refused === 1 ? "1 step that needed approval was" : `${refused} steps that needed approval were`;
-  const mode = modeName(approval.mode);
-  return `${steps} not run: nobody was there to approve.${mode ? ` This run worked in ${mode}.` : ""}`;
+  return `${steps} skipped because nobody was available to approve.${approval.mode === "ask" ? " This task requires approval for changes." : ""}`;
 }
 
 // The lines' labels, in the order they are shown.

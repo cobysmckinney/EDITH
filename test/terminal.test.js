@@ -63,7 +63,6 @@ const APPROVALS = {
   "a tool approval": [{ name: "write_file", args: { path: "a.txt" } }, {}],
   "a risky command": [{ name: "run_shell", args: { command: "rm -rf build" },
     risk: { findings: [{ kind: "delete", label: "Deletes files", detail: "rm -rf build" }] } }, {}],
-  "a plan": [{ name: "propose_plan", args: { steps: 2 }, approval_text: "1. Delete the old build\n2. Rebuild", plan: true }, { plan: true }],
   "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, scoped],
 };
 

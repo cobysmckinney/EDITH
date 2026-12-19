@@ -148,9 +148,7 @@ export function buildRuntimeContext(
     "full explanation. When findings are long, give the key points and write the rest " +
     "to a file the user can open.\n" +
     "- Never paste a whole file back into the conversation; cite the path instead.\n\n") +
-    // How to act on approvals depends on the chat's approval mode, which can
-    // change at any time: it is in the turn context (approvalNote). What may
-    // be claimed and what counts as data are in the identity above.
+    // Approval instructions for the current task travel in its turn context.
     (offered("run_shell") ? "SHELL ACCESS (run_shell)\n" +
     `Orion exposes ${SHELL_DESCRIPTION} through run_shell. This is a real shell with the ` +
     `user's own privileges, not a sandbox. Write syntax for that shell.${SHELL_SYNTAX_NOTE ? ` ${SHELL_SYNTAX_NOTE}` : ""} Use it to run programs, builds, tests, ` +
@@ -409,13 +407,16 @@ function plannedDeliveries(history, skills, { loaded, groups, taskStart, current
   return { additions, workflows: workflows.map(({ skill }) => skill) };
 }
 
-// Client context sections that can change within a conversation (the user
-// switches the approval mode, a chat is resumed). They go in the turn context,
-// so the long prefix before it stays the same when they change (#789).
+// Put the current task's restrictions and resume notices in the turn
+// context so the cached prefix stays stable (#789).
 const TURN_CATEGORIES = new Set(["Tool approval", "Approval mode", "Resumed history"]);
 
 // What the "Tool approval" value means for the model's next step.
 export function approvalNote(value, { shell = false } = {}) {
+  if (value === "read-only") return "Read-only subagent. The host refuses changes. Report any needed changes instead.";
+  if (value === "restricted") return "This unattended task requires approval for changes. Nobody is available to approve. Report refused steps without retrying them.";
+  if (value === "unattended") return "Work autonomously. Nobody can approve a restricted step. Report it without retrying or bypassing the restriction.";
+  if (value === "autonomous") return "Act directly on the user's request and verify the result. Orion enforces approval rules and asks before restricted actions. Do not retry denied operations without new user direction.";
   return value === "required"
     ? "required. Request tools directly; Orion will ask the user to approve each potentially mutating operation before " +
       "execution. A denial means nothing executed; do not retry denied operations without new user direction." +
@@ -515,7 +516,7 @@ export function addRequestExtras(messages, extras, profile) {
 //        memory index), merged into the first message (role user) or as its
 //        own leading system or developer message,
 //     2. the conversation, unchanged from one step to the next,
-//     3. the turn context (time, plan, active workflows, approval mode),
+//     3. the turn context (time, plan, active workflows, approval policy),
 //        merged into the last message or sent as a final user message; for a
 //        sign-in runtime (turnTail "part") its own marked part of that
 //        message, which the runtime sends after the repeated history. For
@@ -590,17 +591,11 @@ export function buildRequestMessages({
   turnState.onSelectedSkills?.(inHistory ? planned.workflows.map((skill) => skill.name)
     : budgetWorkflows(workflows).filter((entry) => entry.included).map((entry) => entry.skill.name));
   const sections = splitCategories(extraCategories, allTools);
-  // Tools offered only in one approval mode (plan mode's propose_plan) are
-  // listed with the turn context where the catalog is cached, so switching
-  // modes never changes it (#789).
-  const modeTools = staticGroups ? allTools.filter((definition) => definition.modeTool) : [];
-  const catalogTools = modeTools.length ? allTools.filter((definition) => !definition.modeTool) : allTools;
-  const context = buildRuntimeContext(toolMode, skillIndex(skills), catalogTools, sections.lasting, loadedGroups, { subagent, staticGroups });
-  const modeToolNotes = modeTools.map((tool) => `\nOPERATION OF THIS MODE\n${catalogEntry(tool, allTools)}`);
+  const context = buildRuntimeContext(toolMode, skillIndex(skills), allTools, sections.lasting, loadedGroups, { subagent, staticGroups });
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [], taskNotes: turnState.taskNotes ?? [],
     workflows, deliveredWorkflows: inHistory ? planned.workflows.map((skill) => skill.name) : [],
-    notes: [...sections.notes, ...modeToolNotes, ...(turnState.notes ?? []), ...(toolMode === "bridge" ? [BRIDGE_REMINDER] : [])],
+    notes: [...sections.notes, ...(turnState.notes ?? []), ...(toolMode === "bridge" ? [BRIDGE_REMINDER] : [])],
   });
 
   // The host-result footer follows the latest results only, at the start of

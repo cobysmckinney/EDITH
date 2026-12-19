@@ -90,12 +90,11 @@ export function installToolGroups(ctx) {
   let root = null;
   function rootToolset(extra) {
     if (!extra && root?.groups === ctx.activeToolGroups) return root;
-    // An invitation adds ask_bot for this turn only. Both forms see mode
-    // changes (including propose_plan) and share the loaded groups.
+    // An invitation adds ask_bot for this turn and shares the loaded groups.
     const name = extra?.definition.function.name;
     const invited = extra && [...ctx.combinedToolDefinitions.filter(tool => tool.function.name !== name), extra.definition];
     const tools = createToolset({
-      getDefinitions: () => ctx.modeDefinitions(invited ?? ctx.combinedToolDefinitions),
+      getDefinitions: () => invited ?? ctx.combinedToolDefinitions,
       getRegistry: () => extra ? { ...ctx.combinedToolRegistry, [name]: extra.handler } : ctx.combinedToolRegistry,
       groups: ctx.activeToolGroups,
       onLoaded: added => ui.activity(`Tool groups loaded: ${added.join(", ")}`),

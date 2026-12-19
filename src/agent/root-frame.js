@@ -86,8 +86,6 @@ export function installRootFrame(ctx) {
       // The conversation is what sessions and recovery checkpoints save.
       storage: SESSION_LIMITS,
       policy: rootPolicy,
-      // Plan mode refuses changes before anyone is asked (src/agent/modes.js).
-      admit: (tool) => ctx.admitInMode(tool, turn),
     };
     return turn;
   }

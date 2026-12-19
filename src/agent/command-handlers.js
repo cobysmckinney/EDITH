@@ -355,7 +355,7 @@ export function installCommandHandlers(ctx) {
     // The probe's history, fitted to the budget, in Orion's request format.
     const probeMessages = (history, tools) => {
       const build = (items) => buildRequestMessages({ history: items, profile, skills: [], toolDefinitions: definitions,
-        categories: { "Tool approval": ctx.confirmTools() ? "required" : "autonomous (no host confirmation)" } });
+        categories: { "Tool approval": ctx.approvalPolicy() } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);

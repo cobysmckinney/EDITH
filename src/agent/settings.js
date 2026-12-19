@@ -59,7 +59,7 @@ export function installSettings(ctx) {
       // A call waiting on the user outside a prompt (a browser hand-off)
       // drops a Done signal given before it, as a prompt does.
       holdDeadline: () => { ctx.dropDoneSignal(); return ctx.operation?.deadline?.hold() ?? (() => {}); } }), ...agentToolHandlers,
-      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
+      load_tools: (args) => ctx.loadToolsHandler(args),
       ask_user: (args, context) => ctx.askUser(args, context), mark_done: () => ctx.markDone() };
     for (const tool of ctx.userTools) {
       if (!tool.error) {

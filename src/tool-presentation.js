@@ -140,7 +140,6 @@ const CORE = {
     label: "Loading tools", target: (args) => (Array.isArray(args.groups) ? args.groups.join(", ") : ""),
     summary: (result) => (Array.isArray(result.loaded) ? (result.loaded.length ? `loaded ${count(result.loaded.length, "group", "groups")}` : "already loaded") : ""),
   },
-  propose_plan: { label: "Proposing plan" },
   delegate_task: { label: (args) => `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}` },
 };
 

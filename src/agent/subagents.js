@@ -19,7 +19,6 @@
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
 import { isReadOnlyTool, readOnlyCheck, TOOL_DEFINITIONS } from "../tool-definitions.js";
-import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
 import { CLIENT_NOTE_PREFIX, measureRequest, fitActiveTurn, leanResults } from "../context.js";
@@ -45,7 +44,7 @@ export const MAX_SUBAGENT_DEPTH = 1;
 // feature tool is left out with subagents: false on its definition
 // (src/features/index.js); these are their names. A tool that elevates only
 // some of its calls stays, and the dispatcher refuses those calls.
-export const SUBAGENT_EXCLUDED_TOOLS = new Set([...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+export const SUBAGENT_EXCLUDED_TOOLS = new Set(TOOL_DEFINITIONS
   .filter((definition) => definition.subagents === false).map((definition) => definition.function.name));
 
 const nameOf = (definition) => definition.function?.name;
@@ -209,8 +208,7 @@ export function installSubagents(ctx) {
     // A subagent on its own model is built for that model's provider.
     const profile = child.modelProfile ??= ctx.requestProfile(mode, tunables, child.apiOverrides?.selection ?? ctx.selection);
     const categories = {
-      "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
-        : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
+      "Tool approval": child.agent.readOnly ? "read-only" : ctx.approvalPolicy(),
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
       // Read once per subagent, not every round (#532).
@@ -284,9 +282,6 @@ export function installSubagents(ctx) {
   function childAdmission(child) {
     return (tool) => {
       const { agent } = child;
-      // Switching the chat to plan mode stops a subagent's changes too.
-      const planned = ctx.admitInMode(tool, child);
-      if (planned) return planned;
       if (agent.readOnly && !isReadOnlyTool(tool.name, child.toolset.definitions, tool.args)) {
         return { error: `Not executed: the ${agent.label} subagent is read-only. Report what needs changing as a gap instead.`, not_executed: true, denied: true };
       }

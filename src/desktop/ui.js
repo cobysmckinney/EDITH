@@ -337,10 +337,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // so the card shows "Runs as Administrator"; such prompts never offer
     // "Always allow". targets (run_remote) lists the target hosts.
     // agent: the subagent asking, shown on the card.
-    // plan: a plan-mode proposal (propose_plan); the card shows the plan.
     // alwaysScope: what "Always allow" saves, shown with it; alwaysUnavailable:
     // why it is not offered for this call.
-    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent, plan = false } = {}) {
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent } = {}) {
       if (signal?.aborted) return false;
       const findings = riskFindings(risk ?? tool?.risk);
       const admin = elevated === true || tool?.elevated === true;
@@ -357,8 +356,7 @@ export function createDesktopUI(send, onClose = () => {}) {
         ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
         ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
         ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
-        ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
-        ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) }, signal);
+        ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}) }, signal);
       return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
     },
     // This chat's elevated (Administrator) session started or ended.
