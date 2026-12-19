@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
 import { botRoster } from './bots-view.js';
+import { scheduleLoadError } from './schedule-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
@@ -138,12 +139,28 @@ export function useOverview(refresh) {
   return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
 }
 
+// A locked schedule returns empty lists with an error. A failed read must
+// not turn a specialist into Orion or make its scheduled work disappear.
+function useScheduleView(fetcher, refresh) {
+  const request = useLoader(async () => {
+    const view = await fetcher();
+    const error = scheduleLoadError(view);
+    if (error) throw new Error(error);
+    return view;
+  }, refresh);
+  // A successful edit may also carry a failed follow-up read. Only retry
+  // the view in that case. The edit itself has already been committed.
+  return useMemo(() => ({ ...request,
+    setData: view => scheduleLoadError(view) ? request.reload() : request.setData(view),
+  }), [request]);
+}
+
 // Bots pinned in the sidebar, and the scheduled tasks listed with them
 // (#757); each null until loaded. A bot's row opens the chat with that bot.
 // reloadBots reads both again.
 export function useBots(refresh) {
-  const directory = useLoader(api.bots.view, refresh);
-  const timetable = useLoader(api.schedule, refresh);
+  const directory = useScheduleView(api.bots.view, refresh);
+  const timetable = useScheduleView(api.schedule, refresh);
   const { data, reload } = directory;
   const { data: schedule, reload: reloadSchedule } = timetable;
   const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;

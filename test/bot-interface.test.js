@@ -6,7 +6,7 @@ import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/d
 import { fromHex, readHex, toHex, wheelKey, wheelPick } from "../src/desktop/renderer/color-wheel.js";
 import { shapeSettings, faceShape, SHAPE_CONTROLS } from "../src/desktop/renderer/bot-shape.js";
 import { BOT_STARTERS, DEFAULT_MISSION, briefingTask, editorForm, randomLook, starterProfiles } from "../src/desktop/renderer/bot-editor.js";
-import { botChatStarters, botForShortcut, botPresence, botRoster, findBots, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
+import { botChatStarters, botForShortcut, botForSummary, botPresence, botRoster, findBots, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -27,6 +27,11 @@ test("Orion keeps the last general conversation while a specialist is selected",
   assert.equal(mainConversation([finished, newer], bots, specialist.id, finished), finished, "explicitly opened in History");
   assert.equal(mainConversation([specialist], null, specialist.id), null, "waits for the bot directory");
   assert.equal(mainConversation([specialist], [], specialist.id), specialist, "a deleted bot leaves a usable conversation");
+  assert.equal(botForSummary(specialist, bots, "Locked"), scout);
+  assert.equal(botForSummary(specialist, null).id, scout.id);
+  assert.equal(botForSummary(specialist, [], "Locked").id, scout.id);
+  assert.equal(botForSummary(specialist, []), null);
+  assert.equal(botForSummary(regular, null), null);
   assert.equal(orion.id, MAIN_BOT);
   assert.equal(orion.schedule, undefined);
 });

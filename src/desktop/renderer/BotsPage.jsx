@@ -7,7 +7,7 @@ import { BotEditor, Computer, DeleteBotDialog, TaskEditor } from './BotEditor.js
 import { EditorDialog, useSubmission } from './EditorForm.jsx';
 import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, useNotebookVersions, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
-import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
+import { describeSchedule, isHealthJob } from './schedule-view.js';
 import { notebookAuthorText, diffCountText, filterEntries, orion, botChatOf, botPresence,
   upcomingDays, botChatAfterSave, taskCountText } from './bots-view.js';
 
@@ -177,7 +177,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
     return () => { current.current = null; };
   }, [focus]);
   const data = bots.data ?? tasks.data;
-  const error = bots.error || tasks.error || scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
+  const unavailable = (bots.error && !bots.data) || (tasks.error && !tasks.data);
   const { entries, profiles } = bots;
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
@@ -247,6 +247,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
     count={scheduled.filter(row => (!owner || owner === row.owner) && row.item.enabled).length} />;
   const taskList = owner => {
     const rows = owner ? scheduled.filter(row => row.owner === owner) : filterEntries(scheduled, query, describeSchedule);
+    if (!rows.length && unavailable) return null;
     if (!rows.length) return <Empty title={owner || !query ? 'No scheduled tasks' : 'Nothing matches'}>
       {owner || !query ? 'Add a one-time or repeating task. Choose how much the bot may do on its own.' : 'Try other words.'}
     </Empty>;
@@ -255,7 +256,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
       onAction={row.type === 'bot' ? quietAct : taskAct} onOpenSession={onOpenSession} />)}</div>;
   };
   const editor = () => {
-    if (!profile && target !== 'new') return <Empty title={bots.data ? 'This bot is no longer available.' : 'Loading…'} />;
+    if (!profile && target !== 'new') return bots.error ? null : <Empty title={bots.data ? 'This bot is no longer available.' : 'Loading…'} />;
     const main = target === orion.id;
     const form = main || section === 'appearance'
       ? <AvatarEditor initial={lookFor(target)} name={profile.name} onSave={look => { saveLook(target, look); onCancel(); }} onCancel={onCancel}>
@@ -276,7 +277,6 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
   const shown = filterEntries(profiles.map(item => ({ type: 'bot', item })), query, describeSchedule);
   const form = target === 'new' || section;
   return <main className="page bots-page" aria-label="Bots" key={form ? nonce : 'list'}>
-    {error && <p className="load-error" role="alert">{error}</p>}
     {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
     {form ? editor() : <>
       <div className="page-toolbar">
@@ -290,7 +290,7 @@ export const BotsPage = memo(function BotsPage({ activeBot, bots, tasks, list, f
             : <Button id="new-task" variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, activeBot ?? bots.mainBot, true)}> New task</Button>}
         </div>
       </div>
-      {view === 'upcoming' ? data && <Upcoming entries={entries} onShow={id => {
+      {view === 'upcoming' ? data && !unavailable && <Upcoming entries={entries} onShow={id => {
         const row = entries.find(item => item.id === id);
         if (row?.type === 'bot' && !row.item.schedule) { onEdit(id, 'runs'); return; }
         onShow(id, 'tasks');

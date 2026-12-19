@@ -456,6 +456,21 @@ async function checkAttachments() {
   await js(`[...document.querySelectorAll('${row} .row-actions button')].find(b => b.textContent.includes('Teach bot')).click()`);
   await until(`document.querySelector('.bot-item.selected')?.dataset.botId === '${other}' &&
     document.querySelector('#input')?.value.startsWith('Unfinished note\\n\\nCarry out') && ${chips} === 0`, 'a lesson preserves its bot’s draft');
+  // A failed schedule read must not relabel a specialist as Orion.
+  const recipient = await js(`(() => {
+    const saved = orion.bots.view;
+    orion.bots.view = async () => {
+      orion.bots.view = saved;
+      return { bots: [], error: 'Schedule is busy.' };
+    };
+    a11yDemo.deliver({ type: 'schedule-changed' });
+    return document.getElementById('chat-title').textContent;
+  })()`);
+  await until("!!document.querySelector('.load-error button')", 'retry the roster');
+  await check('bot directory unavailable', { keys: false, required: ['.load-error button', '#input'] });
+  if (await js("document.getElementById('chat-title').textContent") !== recipient) failures.push('a failed read changed the recipient');
+  await js("document.querySelector('.load-error button').click()");
+  await until("!document.querySelector('.load-error') && document.getElementById('input').value.startsWith('Unfinished note')", 'retry kept the draft');
   await select(original);
   await until(`${chips} === 1 && !document.getElementById('input').value && !${files}.sent.length`, 'no lesson lands in the original draft');
   await send('/mode ask');

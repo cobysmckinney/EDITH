@@ -176,6 +176,14 @@ export function botChatOf(list, botId) {
   return (Array.isArray(list) ? list : []).find(summary => summary.botId === botId) ?? null;
 }
 
+// A bound conversation can arrive before the profile. Never label it
+// Orion unless a successful read confirmed the specialist is gone.
+export function botForSummary(summary, bots, error) {
+  if (!summary?.botId) return null;
+  return bots?.find(bot => bot.id === summary.botId) ?? (bots && !error ? null
+    : { id: summary.botId, name: 'Bot', profileStatus: error ? 'Profile unavailable' : 'Loading profile…' });
+}
+
 // A deleted specialist's messages become general work. Keep them separate
 // while the directory is still loading.
 export function chatsWithoutBots(list, bots) {
@@ -277,7 +285,7 @@ export function waitingReportsText(bot) {
 export function botSidebarView(bot, when = iso => iso, chat = null) {
   const { tone, detail, label } = chatStatusView(chat);
   const main = bot?.id === MAIN_BOT;
-  const status = main ? null : botStatus(bot);
+  const status = main || bot?.profileStatus ? null : botStatus(bot);
   const running = bot?.tasks?.find(task => task.lastStatus === 'running');
   if (running && tone !== 'working' && tone !== 'attention') return { tone: 'working', sub: running.name };
   if (bot?.folderUnavailable && tone === 'idle' && status?.label !== 'Running') return { tone: 'error', sub: 'Check working folder' };

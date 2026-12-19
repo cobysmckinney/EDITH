@@ -829,6 +829,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .load-error { padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); }
 .load-error.spread { flex-wrap: wrap; gap: 8px 12px; overflow-wrap: anywhere; }
 .load-error + .load-error, .load-error + .rows { margin-top: 12px; }
+.main-pane > .load-error { flex-wrap: nowrap; padding: 8px 12px; font-size: var(--t-ui); border-radius: 0; }
+.main-pane > .load-error span { min-width: 0; max-height: min(12vh, 6em); overflow: auto; }
 /* A part of the window that hit an error (ErrorBoundary.jsx); an overlay's shows as a card. */
 .view-error { gap: 10px 14px; margin: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); font-size: var(--t-ui); }
 .view-error p { margin: 0; }

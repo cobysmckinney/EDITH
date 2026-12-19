@@ -251,7 +251,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
   onKeep, onSettle, onRename, onDelete, onToggleActivity, onToggleBrowser, onToggleArtifacts, onOpenUsage, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const actions = useChatActions();
-  const subtitle = presence.tone !== 'idle' ? presence.sub : bot ? taskCountText(bot, 'Ready')
+  const subtitle = presence.tone !== 'idle' ? presence.sub : bot ? bot.profileStatus || taskCountText(bot, 'Ready')
     : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();

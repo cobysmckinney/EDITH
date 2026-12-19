@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { CloseButton } from './Icons.jsx';
-import { botForShortcut, orion } from './bots-view.js';
+import { botForShortcut, botForSummary, orion } from './bots-view.js';
 import { Sidebar, SidebarOpenerContext } from './Sidebar.jsx';
 import { ChatView } from './ChatView.jsx';
 import { SectionPage } from './SectionPage.jsx';
@@ -12,6 +12,7 @@ import { FilesPanel } from './ArtifactPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
+import { LoadError } from './LoadError.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { FirstRun } from './FirstRun.jsx';
@@ -253,7 +254,9 @@ export function App() {
   } : null), [tourOffered]);
   const firstRun = useFirstRun({ store, handlers, navigate });
 
-  const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
+  const shownBot = botForSummary(summary, sidebarBots, directory.error);
+  const bothFailed = directory.error && timetable.error;
+  const failedView = directory.error ? directory : timetable;
   // Shortcuts follow the bot roster, including when the sidebar is hidden.
   useAppShortcuts((id, index) => {
     switch (id) {
@@ -357,6 +360,9 @@ export function App() {
           {!browserSolo && notice}
           {!toast && <DoneNotice notice={handlers.doneNotice} onUndo={handlers.undoDone} onDismiss={handlers.dismissDone} />}
           <FallbackBar {...update} />
+          {(page === 'chat' || page === 'bots') && failedView.error &&
+            <LoadError request={bothFailed ? { ...directory, reload: reloadBots } : failedView}
+              label={bothFailed ? 'bots and tasks' : directory.error ? 'bots' : 'scheduled tasks'} />}
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} bots={sidebarBots} mainBot={mainBot} providers={providers} overview={overview}
