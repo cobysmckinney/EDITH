@@ -219,7 +219,7 @@ test("replaceStoreFile retries a rename Windows briefly refuses and takes the fi
   assert.deepEqual(leftovers(), []);
 });
 
-test("replaceJsonStoreFile (hosts, health, change records, approvals) leaves nothing behind when the rename fails", async () => {
+test("replaceJsonStoreFile leaves nothing behind when the rename fails", async () => {
   const { replaceJsonStoreFile } = await import("../src/store-file.js");
   const target = join(CONFIG_DIR, "state.json");
   replaceJsonStoreFile(target, { hosts: [{ name: "web01" }] });

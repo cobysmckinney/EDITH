@@ -39,12 +39,12 @@ import { unresolvedStepNotes } from "./unresolved-steps.js";
 export const MAX_SUBAGENT_DEPTH = 1;
 
 // Subagents work on the task, never on Orion itself: no changes to Orion's
-// configuration, memory, skills, schedules, saved hosts or scripts, or this
+// configuration, memory, skills, schedules, saved hosts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task). A built-in or
 // feature tool is left out with subagents: false on its definition
 // (src/features/index.js); these are their names. A tool that elevates only
-// some of its calls (change_*) stays, and the dispatcher refuses those calls.
+// some of its calls stays, and the dispatcher refuses those calls.
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
   .filter((definition) => definition.subagents === false).map((definition) => definition.function.name));
 

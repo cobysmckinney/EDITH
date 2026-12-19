@@ -470,7 +470,7 @@ test("subagents never get delegation, conversation tools or Orion's own configur
 });
 
 test("a subagent's call that would run as Administrator is refused before anyone is asked; the conversation's own still asks (#638)", async () => {
-  // A stand-in for a call marked elevated: run_shell_elevated's definition says so, a change_* call's assessment does.
+  // Mark the stand-in elevated, just like run_shell_elevated.
   let ran = 0;
   const raise = { name: "raise_rights", definition: { type: "function", elevated: true, alwaysConfirm: true,
     function: { name: "raise_rights", description: "Stand-in for a tool that runs as Administrator.", parameters: { type: "object", properties: {}, additionalProperties: false } } },

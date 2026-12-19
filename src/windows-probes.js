@@ -1,7 +1,5 @@
-// Read-only PowerShell probes that more than one admin pack program asks:
-// health checks (src/health.js), host facts (src/host-facts.js) and safe
-// changes (src/changes-powershell.js). One copy of each, so a fix to a
-// registry path or a fallback reaches every caller.
+// Read-only PowerShell probes shared by health checks (src/health.js) and
+// host facts (src/host-facts.js).
 //
 // Each caller keeps the labels it always stored (health results and host
 // facts already saved under ~/.edith use them): the probe takes the labels

@@ -1,4 +1,4 @@
-// The probes health checks, host facts and safe changes share
+// The probes health checks and host facts share
 // (src/windows-probes.js): one copy each, every caller keeping its labels.
 import test from "node:test";
 import assert from "node:assert/strict";
