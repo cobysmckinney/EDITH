@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
+import { Button, FormError, Field, Toggle, ConfirmButton, SettingsGroup, useLoader } from './ui.jsx';
 
 const api = window.wingman;
 
@@ -47,12 +47,12 @@ function SubagentEditor({ profile, limits, onSave, onDelete, onCancel }) {
       </Field>
       <p className="wide subagent-tools">Tools: {profile.tools}</p>
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
       {!profile.builtIn && <ConfirmButton confirmLabel="Confirm delete" onConfirm={onDelete}><Icon name="trash" size={14} /> Delete</ConfirmButton>}
-      <button type="button" className="text-button editor-reset" onClick={reset}>Reset to defaults</button>
-      <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button">Save</button>
+      <Button variant="text" className="editor-reset" onClick={reset}>Reset to defaults</Button>
+      <Button variant="text" onClick={onCancel}>Cancel</Button>
+      <Button type="submit" variant="primary">Save</Button>
     </div>
   </form>;
 }
@@ -69,9 +69,7 @@ function SubagentRow({ profile, limits, expanded, onExpand, onToggle, onSave, on
         <p className="subagent-description">{profile.description}</p>
         <p className="row-sub">{model} · {profile.maxRounds} replies · {profile.maxToolCalls} tool calls</p>
       </div>
-      <button type="button" className="text-button small-button" aria-expanded={expanded} onClick={onExpand}>
-        <Icon name="pencil" size={14} /> Customize
-      </button>
+      <Button variant="text" small icon="pencil" aria-expanded={expanded} onClick={onExpand}> Customize</Button>
       <Toggle hideLabel label={`Use ${profile.name}`} checked={profile.enabled} onChange={onToggle} />
     </div>
     {expanded && <SubagentEditor profile={profile} limits={limits} onSave={onSave} onDelete={onDelete} onCancel={onExpand} />}
@@ -119,10 +117,10 @@ function SubagentCreator({ onCreated, onCancel }) {
         <textarea rows={6} value={values.instructions} onChange={event => change('instructions', event.target.value)} required maxLength={8000} />
       </Field></div>
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Create subagent'}</button>
+      <Button variant="text" onClick={onCancel}>Cancel</Button>
+      <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Creating…' : 'Create subagent'}</Button>
     </div>
   </form>;
 }
@@ -138,9 +136,7 @@ export function SubagentsSettings({ providers, onError }) {
   const save = settings => api.subagents.save(settings).then(setData);
   const report = promise => promise.catch(onError);
   const toggleRow = name => setExpanded(current => (current === name ? null : name));
-  const newButton = !creating && <button type="button" className="outline-button small-button" onClick={() => { setCreating(true); setExpanded(null); }}>
-    <Icon name="plus" size={14} /> New subagent
-  </button>;
+  const newButton = !creating && <Button small icon="plus" onClick={() => { setCreating(true); setExpanded(null); }}>New subagent</Button>;
   return <>
     <SettingsGroup title="Delegation">
       <Toggle label="Let Wingman use subagents" checked={data.enabled}

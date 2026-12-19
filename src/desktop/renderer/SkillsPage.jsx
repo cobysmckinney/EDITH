@@ -1,7 +1,6 @@
 import React, { memo, useState } from 'react';
-import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
+import { Button, FormError, PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
 
@@ -20,10 +19,10 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
   return <div className="skill-editor">
     <textarea rows={16} value={draft} aria-label={label} spellCheck={false} onChange={event => { setDraft(event.target.value); setError(''); }} />
     <p className="page-note">{draft.length.toLocaleString()} characters. {note}</p>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="row-actions">
-      <button type="button" className="outline-button small-button" onClick={onCancel}>Cancel</button>
-      <button type="button" className="primary-button small-button" disabled={saving || !draft.trim() || draft === initial} onClick={save}>{saveLabel}</button>
+      <Button small onClick={onCancel}>Cancel</Button>
+      <Button variant="primary" small disabled={saving || !draft.trim() || draft === initial} onClick={save}>{saveLabel}</Button>
     </div>
   </div>;
 }
@@ -49,11 +48,11 @@ function History({ name, refresh, onChanged, onError }) {
   return <div className="skill-history">
     {data.map(entry => <div key={entry.version} className="history-version">
       <div className="row-actions">
-        <button type="button" className="text-button small-button" aria-expanded={shown === entry.version}
+        <Button variant="text" small aria-expanded={shown === entry.version}
           onClick={() => setShown(value => (value === entry.version ? null : entry.version))}>
           Version {entry.version}{entry.current ? ' (current)' : ''}{entry.updated ? ` · ${new Date(entry.updated).toLocaleString()}` : ''}
-        </button>
-        {!entry.current && <button type="button" className="outline-button small-button" onClick={() => restore(entry.version)}>Restore</button>}
+        </Button>
+        {!entry.current && <Button small onClick={() => restore(entry.version)}>Restore</Button>}
       </div>
       {shown === entry.version && <LineDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />}
     </div>)}
@@ -84,11 +83,11 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
       ? <SkillEditor name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
       : <div className="report"><Markdown text={skill.content} /></div>}
     <div className="row-actions">
-      <button type="button" className="primary-button small-button" onClick={() => onUse(skill)}>Use skill</button>
-      {canEditSkill(skill) && !editing && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit</button>}
-      {skill.learned && <button type="button" className="outline-button small-button" aria-expanded={history} onClick={() => setHistory(value => !value)}>History</button>}
-      {skill.learned && skill.learned.version > 0 && <button type="button" className="text-button small-button" onClick={undo}>Undo last change</button>}
-      {skill.learned?.origin === 'learned' && <button type="button" className="text-button small-button" onClick={archive}>Archive</button>}
+      <Button variant="primary" small onClick={() => onUse(skill)}>Use skill</Button>
+      {canEditSkill(skill) && !editing && <Button small onClick={() => setEditing(true)}>Edit</Button>}
+      {skill.learned && <Button small aria-expanded={history} onClick={() => setHistory(value => !value)}>History</Button>}
+      {skill.learned && skill.learned.version > 0 && <Button variant="text" small onClick={undo}>Undo last change</Button>}
+      {skill.learned?.origin === 'learned' && <Button variant="text" small onClick={archive}>Archive</Button>}
     </div>
     {history && <History name={skill.name} refresh={skill.learned?.version} onChanged={onChanged} onError={onError} />}
   </ExpandableRow>;
@@ -111,9 +110,9 @@ function Suggestion({ item, onDecide, onError }) {
         note="Your text is saved instead of the suggested one."
         onSave={text => onDecide(item.id, 'approve', text)} onCancel={() => setEditing(false)} />
       : <div className="row-actions">
-        <button type="button" className="primary-button small-button" onClick={() => decide('approve')}>Approve</button>
-        {item.editable && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit, then approve</button>}
-        <button type="button" className="text-button small-button" onClick={() => decide('reject')}>Reject</button>
+        <Button variant="primary" small onClick={() => decide('approve')}>Approve</Button>
+        {item.editable && <Button small onClick={() => setEditing(true)}>Edit, then approve</Button>}
+        <Button variant="text" small onClick={() => decide('reject')}>Reject</Button>
       </div>}>
     {!editing && changes.text && (changes.isDiff
       ? <>
@@ -145,7 +144,7 @@ function Learning({ view, onChanged, onError }) {
       <summary>Archived skills ({view.archived.length})</summary>
       <div className="rows">{view.archived.map(item => <div className="rule-row" key={item.name}>
         <div className="row-main"><strong>{item.name}</strong> <span className="row-sub">{item.description}</span></div>
-        <button type="button" className="text-button small-button" onClick={() => unarchive(item.name)}>Restore</button>
+        <Button variant="text" small onClick={() => unarchive(item.name)}>Restore</Button>
       </div>)}</div>
     </details>}
   </>;
@@ -174,9 +173,10 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
     <PageHeader description="Wingman picks a skill when it fits your request. You can also start one here.">
-      <button className="outline-button" onClick={() => api.openFolder('skills').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
-      <button className="outline-button" title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
-      <button className="primary-button" onClick={() => onCompose('/author-skill ')}><Icon name="plus" size={16} /> Teach a new skill</button>
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills').catch(onError)}> Open folder</Button>
+      <Button icon="layers" iconSize={15} title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
+        onClick={() => onCompose('/learn ')}> Learn from documents</Button>
+      <Button variant="primary" icon="plus" iconSize={16} onClick={() => onCompose('/author-skill ')}> Teach a new skill</Button>
     </PageHeader>
     {learning && <LearningMode mode={learning.mode} />}
     {error && <p className="load-error">{error}</p>}

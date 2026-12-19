@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
-import { Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect } from './ui.jsx';
+import { Button, FormError, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow, SettingSelect } from './ui.jsx';
 import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
@@ -99,7 +99,7 @@ function BackgroundToggle() {
   return <>
     <Toggle label={label} description={description}
       checked={Boolean(status?.enabled)} onChange={change} />
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
   </>;
 }
 
@@ -123,7 +123,7 @@ function SafetySettings({ values, commit, onTab }) {
     </SettingsGroup>
     <SettingsGroup title="Things you always allowed" description="Rules saved with Always allow in an approval, and any you added. Risky commands and Administrator actions still ask.">
       <SettingRow label={count === null ? 'Saved rules' : count === 1 ? '1 saved rule' : `${count} saved rules`}>
-        <button type="button" className="outline-button small-button" onClick={() => onTab('permissions')}>Open Rules</button>
+        <Button small onClick={() => onTab('permissions')}>Open Rules</Button>
       </SettingRow>
     </SettingsGroup>
   </>;
@@ -145,7 +145,7 @@ function WorkSettings({ values, commit, preferences, onPreferences, onError, onE
     <Toggle setting="AGENTS_ENABLED" label="Follow this folder's instruction file" description="Read the folder’s AGENTS.md for instructions when present."
       checked={values.agentsEnabled} onChange={value => commit({ agentsEnabled: value })} />
     <SettingRow label="Instruction file" description="Edit this folder’s AGENTS.md with the selected bot.">
-      <button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit</button>
+      <Button small icon="pencil" onClick={onEditGuidance}> Edit</Button>
     </SettingRow>
     <Toggle setting="RECOVERY_ENABLED" label="Save progress so interrupted work can continue" description="Resume from a checkpoint after a crash or restart."
       checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
@@ -306,10 +306,10 @@ function RuleForm({ tools, onAdded, onCancel }) {
     </div>
     {unknown && <p id="permission-tool-warning" className="form-warning" role="status">
       No tool is named {name} right now. The rule can be saved, but it matches nothing until a tool with that name exists.</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button">Add rule</button>
+      <Button variant="text" onClick={onCancel}>Cancel</Button>
+      <Button type="submit" variant="primary">Add rule</Button>
     </div>
   </form>;
 }
@@ -355,7 +355,7 @@ function Permissions({ onError }) {
     onRemove={remove} onMove={list === ordered ? move : null} first={position === 0} last={position === list.length - 1} />;
   return <SettingsGroup id="settings-permissions" title="Rules"
     description="Block rules stop a call wherever they are in the list, even when Wingman works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
-    action={!adding && <button type="button" className="outline-button small-button" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add a rule</button>}>
+    action={!adding && <Button small icon="plus" onClick={() => setAdding(true)}> Add a rule</Button>}>
     {adding && <RuleForm tools={data?.tools} onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
     {blocks.length > 0 && <p className="rule-section-head">Block: apply wherever they are</p>}
     {blocks.map((entry, position) => row(entry, position, blocks))}
@@ -376,7 +376,7 @@ function Storage({ onError }) {
   return <SettingsGroup id="settings-storage" title="Storage"
     description={`Everything Wingman keeps lives in ${data?.dataFolder ?? 'your Wingman data folder'}. The event log and debug packs hold metadata only: no conversation text, arguments or keys.`}>
     <div className="folder-list">
-      {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
+      {FOLDERS.map(([name, label]) => <Button key={name} small icon="folder" onClick={() => open(name)}> {label}</Button>)}
     </div>
     {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; Wingman adds one whenever something goes wrong.</p>}
     <HistoryBudget />

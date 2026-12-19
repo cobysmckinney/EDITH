@@ -1,6 +1,5 @@
 import React from 'react';
-import { Icon } from './Icons.jsx';
-import { SettingsGroup, useLoader } from './ui.jsx';
+import { Button, SettingsGroup, useLoader } from './ui.jsx';
 
 const api = window.wingman;
 
@@ -14,8 +13,8 @@ export function CustomToolsSettings({ onError }) {
   return <SettingsGroup id="settings-custom-tools" title="Custom tools"
     description="JavaScript modules in your tools folder that give Wingman extra tools. Send /tools new <name> to Wingman for a template."
     action={<span className="folder-list">
-      <button type="button" className="text-button small-button" onClick={() => reload()}>Refresh</button>
-      <button type="button" className="outline-button small-button" onClick={open}><Icon name="folder" size={14} /> Open folder</button>
+      <Button variant="text" small onClick={() => reload()}>Refresh</Button>
+      <Button small icon="folder" onClick={open}> Open folder</Button>
     </span>}>
     {tools.length ? tools.map(tool => <div className="rule-row custom-tool-row" key={tool.file}>
       <div className="row-main">

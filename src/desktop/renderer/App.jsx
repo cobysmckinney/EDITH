@@ -24,7 +24,7 @@ import { saveRestartRestore, restoreToApply } from './restart-restore.js';
 import { startupNotice } from './whats-new-view.js';
 import { fullTour } from './tour-steps.js';
 import { WhatsNewContext } from './Welcome.jsx';
-import { useStableCallback, MinuteClock, NavigationContext, PreferencesContext } from './ui.jsx';
+import { Button, useStableCallback, MinuteClock, NavigationContext, PreferencesContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser, withBrowserWaits, unknownWindows } from './chat-store.js';
 import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, useBots, useProviders } from './window-store.js';
 import { useWorkspaceLayout } from './workspace-layout.js';
@@ -116,7 +116,7 @@ function UncleanExitBar({ notice, onDetails, onDismiss }) {
   const detail = uncleanExitDetail(notice);
   return <div className="update-ready-bar is-notice" role="status" id="unclean-exit">
     <span><strong>{uncleanExitHeadline(notice)}</strong>{detail && ` ${detail}`}</span>
-    {notice.pack && <button type="button" className="outline-button small-button" onClick={onDetails}>Details</button>}
+    {notice.pack && <Button small onClick={onDetails}>Details</Button>}
     <CloseButton onClick={onDismiss} />
   </div>;
 }
@@ -151,7 +151,7 @@ function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
     <span>{notice.byWingman ? <>Wingman marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
-    <button id="done-undo" type="button" className="text-button small-button" onClick={onUndo}>Undo</button>
+    <Button id="done-undo" variant="text" small onClick={onUndo}>Undo</Button>
     <CloseButton label="Dismiss" onClick={onDismiss} />
   </div>;
 }
@@ -370,7 +370,7 @@ export function App() {
       {browserSolo && notice}
       {hiddenRequest && <div className="browser-waiting-bar" role="alert">
         <span>{hiddenRequest.text}</span>
-        <button type="button" className="primary-button small-button" onClick={() => showChatInView(hiddenRequest.chatId)}>View request</button>
+        <Button variant="primary" small onClick={() => showChatInView(hiddenRequest.chatId)}>View request</Button>
       </div>}
       <div className="workspace-body">
         <div className="main-pane">
@@ -387,7 +387,7 @@ export function App() {
             : <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
               {launched
                 ? <><p className="page-note">Choose a bot to get started.</p>
-                  <button type="button" className="primary-button small-button" onClick={openMain}>Open Wingman</button></>
+                  <Button variant="primary" small onClick={openMain}>Open Wingman</Button></>
                 : <p className="page-note">Starting Wingman…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>

@@ -8,7 +8,7 @@ import { filterByWords } from './search-view.js';
 import { LogoMark } from './Logo.jsx';
 import { relativeTime, waitingOnUser } from './chat-store.js';
 import { wingman, botPresence, botRowLabel, mainConversation, botChatOf, chatsWithoutBots } from './bots-view.js';
-import { SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
+import { Button, SearchField, whenLabel, useMinute, useChange, useMenu, onMenuKeys, MenuItem } from './ui.jsx';
 import { BOT_LINKS, navLayout } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -134,9 +134,8 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, main,
     </div>
     <div className="bot-tools">
       {!rail && <SearchField id="sidebar-search" value={query} placeholder="Find a bot" label="Find a bot" onChange={setQuery} onKeyDown={searchKeys} />}
-      <button id="new-bot" type="button" className="primary-button" aria-label="New bot" title={tip('New bot', 'new-chat')} onClick={() => { clear(); onNewBot(); }}>
-        <Icon name="plus" size={17} />{!rail && 'New bot'}
-      </button>
+      <Button id="new-bot" variant="primary" icon="plus" iconSize={17} aria-label="New bot" title={tip('New bot', 'new-chat')}
+        onClick={() => { clear(); onNewBot(); }}>{!rail && 'New bot'}</Button>
     </div>
     <div className="sidebar-scroll">
       <nav className="bots-group" aria-label="Bots" onClick={clear}>

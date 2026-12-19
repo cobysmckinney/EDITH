@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import { Icon, CloseButton } from './Icons.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
-import { useMinute, whenLabel } from './ui.jsx';
+import { Button, useMinute, whenLabel } from './ui.jsx';
 import { botChatStarters, latestReport, upcomingDayLabel } from './bots-view.js';
 import { RunItem } from './ScheduleParts.jsx';
 import { formatTime } from './date-format.js';
@@ -60,8 +60,8 @@ export function WhatsNewCard({ card, onDismiss, onTour, onNotes }) {
     <h2 id="whats-new-title">{card.title}</h2>
     {card.lines.length > 0 && <ul>{card.lines.map(line => <li key={line}>{line}</li>)}</ul>}
     <div className="whats-new-foot">
-      {card.tour && <button type="button" className="outline-button small-button" onClick={onTour}>Show me</button>}
-      <button type="button" className="text-button small-button" onClick={onNotes}>All release notes</button>
+      {card.tour && <Button small onClick={onTour}>Show me</Button>}
+      <Button variant="text" small onClick={onNotes}>All release notes</Button>
     </div>
     <CloseButton className="whats-new-dismiss" label="Dismiss What's new" title="Dismiss" onClick={onDismiss} />
   </section>;
@@ -75,18 +75,18 @@ function TourOffer({ offer }) {
     <h2 id="tour-offer-title">New here? Take the one-minute tour</h2>
     <p>See how to message {BRAND}, follow its work, answer requests and switch bots.</p>
     <div className="tour-offer-actions">
-      <button id="tour-offer-show" type="button" className="primary-button small-button" onClick={offer.onShow}>Show me</button>
-      <button id="tour-offer-dismiss" type="button" className="text-button small-button" onClick={offer.onDismiss}>Not now</button>
+      <Button id="tour-offer-show" variant="primary" small onClick={offer.onShow}>Show me</Button>
+      <Button id="tour-offer-dismiss" variant="text" small onClick={offer.onDismiss}>Not now</Button>
     </div>
     <CloseButton label="Dismiss the tour offer" onClick={offer.onDismiss} />
   </section>;
 }
 
 // Keep the same message box mounted between the greeting and shortcuts.
-export function Greeting({ bot }) {
+export function Greeting({ bot, state = 'idle' }) {
   const now = new Date(useMinute());
   return <div className="welcome">
-    <BotAvatar id={bot?.id} size={76} state={bot?.lastStatus === 'running' ? 'working' : 'idle'} />
+    <BotAvatar id={bot?.id} size={76} state={state} />
     {!bot && <p className="welcome-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>}
     <h1>{bot?.name ?? greeting(now.getHours())}</h1>
     {bot && <p className="bot-mission">{bot.mission}</p>}

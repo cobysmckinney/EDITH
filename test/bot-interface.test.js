@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { botLook, COLORS, SHAPES, MAIN_BOT } from "../src/desktop/renderer/bot-appearance.js";
 import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
-import { botForShortcut, botPresence, mainConversation, wingman } from "../src/desktop/renderer/bots-view.js";
+import { botForShortcut, botPresence, botRoster, mainConversation, wingman, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
 import { panelLayout, sidebarForPanel } from "../src/desktop/renderer/panel-view.js";
 import { COMPACT_SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } from "../src/desktop/renderer/browser-panel-view.js";
@@ -27,6 +27,29 @@ test("Wingman keeps the last general conversation while a specialist is selected
   assert.equal(mainConversation([specialist], [], specialist.id), specialist, "a deleted bot leaves a usable conversation");
   assert.equal(wingman.id, MAIN_BOT);
   assert.equal(wingman.schedule, undefined);
+});
+
+test("the roster, task search, runs and Upcoming agree on ownership during a refresh", () => {
+  const first = { id: "a1234567", name: "Compare suppliers", botId: scout.id, enabled: true, lastStatus: "running", nextRunAt: "2026-10-21T16:30:00.000Z" };
+  const main = { id: "b1234567", name: "Check mail", newResults: 2, recentRuns: [{ started: "2026-12-18" }, { started: "2026-12-17" }] };
+  const other = { id: "c1234567", name: "Scan calendar", recentRuns: [{ started: "2026-12-19" }] };
+  const jobs = [first, main, other];
+  const loading = botRoster(null, jobs);
+  assert.equal(loading.bots, null);
+  assert.equal(loading.entries[0].owner, undefined);
+  assert.deepEqual(loading.mainBot.tasks, [main, other]);
+  const roster = botRoster({ bots, workspace: "/team" }, [...jobs, { id: scout.id, name: "An older copy of Scout" }]);
+  assert.equal(roster.profiles.length, 3);
+  assert.equal(roster.bots[0], roster.profiles[1]);
+  assert.deepEqual(roster.bots[0].tasks, [first]);
+  assert.equal(roster.mainBot.workspace, "/team");
+  assert.equal(roster.mainBot.unreadReports, 2);
+  assert.deepEqual(roster.mainBot.recentRuns.map(run => run.taskName), ["Scan calendar", "Check mail", "Check mail"]);
+  assert.equal(main.recentRuns[0].taskId, undefined, "row data stays unchanged");
+  assert.equal(scout.tasks, undefined, "the saved profile stays unchanged");
+  assert.equal(botPresence(roster.bots[0], specialist).state, "working");
+  assert.deepEqual(filterEntries(roster.entries, "scout suppliers").map(row => row.id), [first.id]);
+  assert.equal(upcomingDays(roster.entries, 1)[0].entries[0].kind, "Scout");
 });
 
 test("number keys and cycling visit the same bots in roster order without stopping on older work", () => {

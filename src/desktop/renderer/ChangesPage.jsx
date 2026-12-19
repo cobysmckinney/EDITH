@@ -1,6 +1,5 @@
 import React, { useEffect, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { Button, PageHeader, Empty, ExpandableRow, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
@@ -59,9 +58,9 @@ function ChangeDetail({ id, onCompose, onError }) {
     <pre className="script-code change-history">{historyLines(detail.history, whenLabel).join('\n')}</pre>
     <p className="page-note">Record: <code>{detail.record_path}</code></p>
     <div className="row-actions">
-      {detail.can_rollback && <button type="button" className="primary-button small-button" onClick={() => onCompose(rollbackRequestText(detail))}>Ask Wingman to roll back</button>}
-      {detail.can_verify && <button type="button" className="outline-button small-button" onClick={() => onCompose(verifyRequestText(detail))}>Ask Wingman to verify</button>}
-      <button type="button" className="outline-button small-button" onClick={() => api.openChangeFolder(detail.id).catch(onError)}><Icon name="folder" size={14} /> Open record folder</button>
+      {detail.can_rollback && <Button variant="primary" small onClick={() => onCompose(rollbackRequestText(detail))}>Ask Wingman to roll back</Button>}
+      {detail.can_verify && <Button small onClick={() => onCompose(verifyRequestText(detail))}>Ask Wingman to verify</Button>}
+      <Button small icon="folder" onClick={() => api.openChangeFolder(detail.id).catch(onError)}> Open record folder</Button>
     </div>
   </>;
 }
@@ -88,7 +87,7 @@ export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompo
   const shown = filterChanges(changes, { host, status, query });
   return <main className="page" aria-label="Changes">
     <PageHeader description="Compare changes on this computer and your hosts. Wingman asks before rolling back a change.">
-      <button className="outline-button" onClick={() => api.openFolder('changes').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('changes').catch(onError)}> Open folder</Button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
     {data && (changes.length

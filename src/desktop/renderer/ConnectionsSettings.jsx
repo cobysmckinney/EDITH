@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
+import { Button, FormError, SettingsGroup, SettingRow, SettingSelect, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
 const api = window.wingman;
@@ -32,8 +32,8 @@ function SignInForm({ view, expired, options, onOptions, onSignIn }) {
     </details>
     <div className="connection-block">
       <div className="update-row">
-        <button type="button" className="primary-button small-button connection-sign-in" onClick={() => start('browser')}>{expired ? 'Sign in again' : 'Sign in'}</button>
-        <button type="button" className="text-button small-button" onClick={() => start('device_code')}>Sign in with a code instead</button>
+        <Button variant="primary" small className="connection-sign-in" onClick={() => start('browser')}>{expired ? 'Sign in again' : 'Sign in'}</Button>
+        <Button variant="text" small onClick={() => start('device_code')}>Sign in with a code instead</Button>
       </div>
       <p className="settings-empty">Sign-in opens Microsoft's page in your browser, so your password, smart card and verification stay there.</p>
     </div>
@@ -48,10 +48,9 @@ function Waiting({ view, onCancel, onError }) {
     {code?.userCode && <div className="update-row">
       <code className="connection-code">{code.userCode}</code>
       <CopyButton text={code.userCode} label="Copy code" className="outline-button small-button" onError={onError} resetMs={null} />
-      {code.verificationUri && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(code.verificationUri).catch(onError)}>
-        <Icon name="arrow" size={14} /> Open the sign-in page</button>}
+      {code.verificationUri && <Button small icon="arrow" onClick={() => api.openExternal(code.verificationUri).catch(onError)}> Open the sign-in page</Button>}
     </div>}
-    {view.phase === 'signing-in' && <div className="update-row"><button type="button" className="text-button small-button" onClick={onCancel}>Cancel</button></div>}
+    {view.phase === 'signing-in' && <div className="update-row"><Button variant="text" small onClick={onCancel}>Cancel</Button></div>}
   </div>;
 }
 
@@ -71,9 +70,9 @@ function Connected({ view, onRefresh, onSignOut }) {
     </div>
     <div className="connection-block">
       <div className="update-row">
-        <button type="button" className="outline-button small-button" onClick={onRefresh} disabled={view.phase === 'refreshing'}>
+        <Button small onClick={onRefresh} disabled={view.phase === 'refreshing'}>
           {view.phase === 'refreshing' ? <><span className="spinner" /> Checking…</> : <><Icon name="arrow" size={14} /> Check now</>}
-        </button>
+        </Button>
         <small className="settings-empty">{refreshNote(view)}</small>
       </div>
       {view.refreshError && <p className="form-error" role="alert">The last check could not reach Microsoft: {view.refreshError}</p>}
@@ -115,6 +114,6 @@ export function ConnectionsSettings({ onError }) {
     {state === 'expired' && <div className="update-row">
       <ConfirmButton className="text-button small-button" confirmLabel="Confirm sign out" onConfirm={() => act(api.connections.signOut())}>Remove this sign-in</ConfirmButton>
     </div>}
-    {view.error && <p className="form-error" role="alert">{view.error}</p>}
+    <FormError>{view.error}</FormError>
   </SettingsGroup>;
 }

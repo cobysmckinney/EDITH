@@ -2,7 +2,7 @@
 // process, the data the window loads for it, and how a problem is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
-import { wingman, withTasks } from './bots-view.js';
+import { botRoster } from './bots-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
@@ -146,11 +146,10 @@ export function useBots(refresh) {
   const timetable = useLoader(api.schedule, refresh);
   const { data, reload } = directory;
   const { data: schedule, reload: reloadSchedule } = timetable;
-  const tasks = useMemo(() => (schedule ? (Array.isArray(schedule.jobs) ? schedule.jobs : []) : null), [schedule]);
-  const bots = useMemo(() => data && (Array.isArray(data.bots) ? data.bots : []).map(bot => withTasks(bot, tasks)), [data, tasks]);
-  const mainBot = useMemo(() => withTasks(wingman, tasks), [tasks]);
-  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), []);
-  return { bots, mainBot, tasks, reloadBots, directory, timetable };
+  const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;
+  const roster = useMemo(() => ({ ...directory, ...botRoster(data, tasks) }), [directory, tasks]);
+  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), [reload, reloadSchedule]);
+  return { bots: roster.bots, mainBot: roster.mainBot, tasks, reloadBots, directory: roster, timetable };
 }
 
 // The model providers, for the pickers and Settings. load() fetches them; the

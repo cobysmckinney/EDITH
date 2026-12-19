@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CloseButton, IconButton } from './Icons.jsx';
-import { useMinute } from './ui.jsx';
+import { Button, useMinute } from './ui.jsx';
 import { readSnooze, snoozeFor, updateLine } from './updates-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
@@ -47,8 +47,8 @@ export function UpdateLine({ view, onExpand, onStatus, onError, onBeforeRestart,
     <span className="update-line-text">{line.title}<small>{line.detail}</small>
       {line.state === 'installing' && line.percent !== null && <span className="update-line-meter" aria-hidden="true"><span style={{ width: `${line.percent}%` }} /></span>}
     </span>
-    {line.state === 'ready' && <button type="button" className="primary-button small-button" onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart'}</button>}
-    {line.state === 'needs-admin' && <button type="button" className="outline-button small-button" onClick={install} disabled={busy}>Install…</button>}
+    {line.state === 'ready' && <Button variant="primary" small onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart'}</Button>}
+    {line.state === 'needs-admin' && <Button small onClick={install} disabled={busy}>Install…</Button>}
     {line.dismissible && <CloseButton className="update-line-dismiss" label="Remind me in 3 days" onClick={dismiss} />}
   </div>;
 }

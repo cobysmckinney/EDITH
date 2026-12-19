@@ -2,8 +2,8 @@
 // schedule controls, the scheduler line and a run in a run list.
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { ConfirmButton, Field, useMinute, whenLabel, LineDiff } from './ui.jsx';
-import { Icon } from './Icons.jsx';
+import { Button, ConfirmButton, Field, Toggle, useMinute, whenLabel, LineDiff } from './ui.jsx';
+import { IconButton } from './Icons.jsx';
 import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
@@ -17,7 +17,7 @@ export function WhenFields({ form, change, allowManual = false }) {
     <Field label="When to run">
       <select value={form.kind} onChange={event => change('kind', event.target.value)}>
         {allowManual && <option value="manual">On demand</option>}
-        <option value="weekdays">Weekday mornings</option>
+        <option value="weekdays">Weekdays</option>
         <option value="daily">Every day</option>
         <option value="weekly">Once a week</option>
         <option value="interval">Every few minutes or hours</option>
@@ -56,7 +56,7 @@ export function ScheduleFileNotice({ notice }) {
   const close = () => { dismissScheduleFileNotice(notice); setDismissed(notice.kept); };
   return <div className="store-notice" role="status">
     <span>{message}</span>
-    <button type="button" className="outline-button small-button" onClick={close}>Dismiss</button>
+    <Button small onClick={close}>Dismiss</Button>
   </div>;
 }
 
@@ -73,8 +73,8 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
     {!scheduler?.runsDisabled && !dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
       <span>{rename(backgroundOfferText(background))}</span>
-      <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
-      <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
+      <Button variant="primary" small onClick={turnOn}>Turn on</Button>
+      <Button small onClick={close}>Not now</Button>
       {error && <span className="form-error" role="alert">{error}</span>}
     </div>}
   </>;
@@ -109,14 +109,11 @@ export function useRunTime(item, empty = '') {
 export function RunControls({ item, onAction, onEdit }) {
   const { id, enabled, runsDisabled } = item;
   return <>
-    {(item.schedule || !enabled) && <button type="button" className="text-button" disabled={runsDisabled && !enabled}
-      onClick={() => onAction(id, enabled ? 'pause' : 'resume')} title={enabled ? 'Pause schedule' : 'Resume schedule'}>
-      <Icon name={enabled ? 'pause' : 'play'} size={14} /> {enabled ? 'Pause' : 'Resume'}
-    </button>}
-    {!runsDisabled && <button type="button" className="outline-button small-button" onClick={() => onAction(id, 'run')}
-      disabled={item.lastStatus === 'running'} title="Run once in the background">
-      <Icon name="play" size={14} /> Run now</button>}
-    {onEdit && <button type="button" className="outline-button small-button" onClick={onEdit}><Icon name="pencil" size={14} /> Edit</button>}
+    {(item.schedule || !enabled) && <Toggle hideLabel label={`Schedule for ${item.name}`} checked={enabled} disabled={runsDisabled && !enabled}
+      title={enabled ? 'Pause schedule' : 'Resume schedule'} onChange={on => onAction(id, on ? 'resume' : 'pause')} />}
+    {!runsDisabled && <Button variant="text" small icon="play" onClick={() => onAction(id, 'run')} disabled={item.lastStatus === 'running'}
+      title="Run once in the background" aria-label={`Run now · ${item.name}`}> Run now</Button>}
+    {onEdit && <IconButton icon="pencil" label={`Edit ${item.name}`} onClick={onEdit} />}
   </>;
 }
 
@@ -125,17 +122,15 @@ export function ScheduleReports({ bot, job, onOpenSession }) {
   const { recentRuns } = item;
   const hasRuns = Array.isArray(recentRuns) && recentRuns.length > 0;
   return <>
-    <dl className="row-facts">
-      {job && <>
-        <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
-        <dt>Runs</dt><dd>{job.runs}</dd>
-      </>}
-      <dt>Workspace</dt><dd>{item.workspace}</dd>
-    </dl>
+    {job && <dl className="row-facts">
+      <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
+      <dt>Runs</dt><dd>{job.runs}</dd>
+      <dt>Workspace</dt><dd>{job.workspace}</dd>
+    </dl>}
     {bot || hasRuns ? <section className="bot-section">
       <h3>Recent runs</h3>
       {hasRuns
-        ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
+        ? <ul className="bot-runs">{recentRuns.map((run, index) => <RunItem key={`${run.taskId ?? item.id}-${run.started ?? index}`} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
         : <p className="row-text">No runs yet.</p>}
     </section> : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
   </>;
@@ -148,7 +143,7 @@ export function ScheduleFooter({ bot, job, onAction, onOpenSession }) {
   return <>
     <ScheduleReports bot={mission} job={job} onOpenSession={onOpenSession} />
     <div className="row-actions">
-      {job?.lastSession && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(job.lastSession)}>Open last run</button>}
+      {job?.lastSession && <Button small onClick={() => onOpenSession(job.lastSession)}>Open last run</Button>}
       {bot ? <ConfirmButton confirmLabel="Confirm removal" onConfirm={() => onAction(bot.id, 'timing', null)}>Remove schedule</ConfirmButton>
         : <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(job.id, 'remove')}>Delete task</ConfirmButton>}
     </div>
@@ -176,9 +171,8 @@ export function RunItem({ run, bot = null, onOpenSession, latest = false }) {
       {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
-        : <button type="button" className="outline-button small-button" onClick={() => setChanges(true)}>View notebook changes</button>)}
-      {run.session && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(run.session)}
-        title="Review each step and its result">Open run details</button>}
+        : <Button small onClick={() => setChanges(true)}>View notebook changes</Button>)}
+      {run.session && <Button small onClick={() => onOpenSession(run.session)} title="Review each step and its result">Open run details</Button>}
     </div>}
   </li>;
 }

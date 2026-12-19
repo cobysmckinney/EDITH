@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Icon } from './Icons.jsx';
-import { SearchField } from './ui.jsx';
+import { Button, SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic, helpHome, topicGroups } from './help-view.js';
 
@@ -124,7 +124,7 @@ export const HelpPage = memo(function HelpPage({ request, onError }) {
     {showHome
       ? (topics ? <HelpHome topics={topics} onOpen={open} /> : <p className="page-note">Loading…</p>)
       : <>
-        <button id="help-home-button" type="button" className="text-button small-button help-back" onClick={home}><Icon name="back" size={14} /> Help home</button>
+        <Button id="help-home-button" variant="text" small className="help-back" icon="back" onClick={home}> Help home</Button>
         <div className="help-layout">
           <TopicList topics={topics} selected={selected} searching={searching} query={query} onOpen={open} />
           <article className="help-article" ref={article} aria-label={topic?.title ?? 'Help topic'} tabIndex={-1}>

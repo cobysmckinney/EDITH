@@ -2667,9 +2667,7 @@ try {
   await until(`!document.querySelector('${botsPage} .editor')`);
   // A Wingman task can still become a specialist with the same id, schedule and run records.
   await clickBot('#bots-view-tasks');
-  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=f1f1f1f1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
-  await until(`!!${taskButton('Edit')}`);
-  await js(`${taskButton('Edit')}.click()`);
+  await clickBot(`${botsPage} .row[data-task-id=f1f1f1f1] button[aria-label="Edit Morning inbox summary"]`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
   // A task saved before jobs had a mode works on its own until the user changes it.
   assert.equal(await js("document.getElementById('task-approval-mode').value"), 'auto');

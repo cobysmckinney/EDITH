@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, memo } from 'react';
+import { Button } from './ui.jsx';
 import { Icon, IconButton, CloseButton } from './Icons.jsx';
 import { PanelHead } from './PanelHead.jsx';
 import { useStage } from './use-stage.js';
@@ -105,7 +106,7 @@ function FileView({ chatId, artifact, onOpenLink, onError }) {
     {saved && <p className="artifact-note" role="status">{saved}</p>}
     {link && <div className="artifact-link" role="status">
       <span className="artifact-link-text">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url">{link.shown}</span></span>
-      <button type="button" className="outline-button small-button" onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Wingman's browser</button>
+      <Button small onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Wingman's browser</Button>
       <CloseButton label="Dismiss" onClick={dismissLink} />
     </div>}
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>

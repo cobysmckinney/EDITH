@@ -1,6 +1,5 @@
 // A task row is shared by its owner's Tasks tab and the combined list.
 import React from 'react';
-import { Icon } from './Icons.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
 import { ExpandableRow } from './ui.jsx';
 import { jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText,
@@ -22,9 +21,9 @@ export function ScheduleRow({ entry, owner, focused, onAction, onEdit, onOpenSes
   const opened = () => { if (job?.newResults > 0) onAction(job.id, 'seen'); };
   return <ExpandableRow onOpen={opened} focused={focused} data-task-id={item.id} meta={meta}
     controls={<div className="row-controls">
-      <RunControls item={item} onAction={onAction} onEdit={() => onEdit(entry)} />
+      <RunControls item={item} onAction={onAction} onEdit={onEdit} />
     </div>}
-    icon={owner ? <BotAvatar id={owner.id} size={38} /> : <span className="row-kind-icon"><Icon name="clock" size={18} /></span>}
+    icon={owner && <BotAvatar id={owner.id} size={38} state={item.lastStatus === 'running' ? 'working' : 'still'} />}
     title={<><span>{bot ? 'Run bot instructions' : item.name}</span>
       {status && <span className={status.className}>{status.label}</span>}
       {fresh && <span className="tag tag-sage">{fresh}</span>}

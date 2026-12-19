@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CloseButton } from './Icons.jsx';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
-import { SettingsLink } from './ui.jsx';
+import { Button, SettingsLink } from './ui.jsx';
 import { usePromptFocus } from './focus-policy.js';
 import { MODE_NAMES } from '../../approval-wording.js';
 
@@ -83,8 +83,8 @@ function CredentialCard({ prompt, onCredential }) {
           maxLength={1024} autoComplete="new-password" />
       </label>
       <div className="prompt-actions">
-        <button id="cancel" type="button" className="outline-button" onClick={cancel}>Cancel</button>
-        <button id="confirm" type="submit" className="primary-button" disabled={!username.trim() || !password}>Store securely</button>
+        <Button id="cancel" onClick={cancel}>Cancel</Button>
+        <Button id="confirm" type="submit" variant="primary" disabled={!username.trim() || !password}>Store securely</Button>
       </div>
     </form>
   </section>;
@@ -152,8 +152,8 @@ function ApprovalCard({ prompt, onAnswer }) {
     {view.alwaysUnavailable && <p className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Don't allow</button>
-      {view.allowAlways && <button id="always" ref={alwaysRef} type="button" className="outline-button" aria-disabled={!armed} aria-haspopup="dialog"
-        onClick={() => { if (armed) setAlways(true); }} title="Shows what it would allow before saving anything">Always allow…</button>}
+      {view.allowAlways && <Button id="always" ref={alwaysRef} aria-disabled={!armed} aria-haspopup="dialog"
+        onClick={() => { if (armed) setAlways(true); }} title="Shows what it would allow before saving anything">Always allow…</Button>}
       <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
         Allow once
       </button>
@@ -183,8 +183,8 @@ function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
     <p id="always-scope" className="always-scope">All bots will stop asking for {view.alwaysScope || 'this'}.
       Anything else still asks. You can remove the rule any time in <SettingsLink tab="permissions" />.</p>
     <div className="prompt-actions">
-      <button id="always-back" ref={backRef} type="button" className="outline-button" onClick={onBack}>Back</button>
-      <button id="always-confirm" type="button" className="primary-button" aria-disabled={!armed} onClick={() => { if (armed) onAnswer('always'); }}>Always allow</button>
+      <Button id="always-back" ref={backRef} onClick={onBack}>Back</Button>
+      <Button id="always-confirm" variant="primary" aria-disabled={!armed} onClick={() => { if (armed) onAnswer('always'); }}>Always allow</Button>
     </div>
   </section>;
 }
@@ -217,8 +217,8 @@ function AskCard({ prompt, onAnswer }) {
       <input ref={first} id="prompt-input" type="text" value={value} onChange={event => setValue(event.target.value)} maxLength={10000}
         autoComplete="off" aria-label="Your answer" placeholder={items.length ? 'Or type your own answer' : 'Your answer'} />
       <div className="prompt-actions">
-        <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Skip</button>
-        <button id="confirm" type="submit" className="primary-button" disabled={!value.trim()}>Answer</button>
+        <Button id="cancel" onClick={() => onAnswer(null)}>Skip</Button>
+        <Button id="confirm" type="submit" variant="primary" disabled={!value.trim()}>Answer</Button>
       </div>
     </form>
   </section>;
@@ -248,8 +248,8 @@ function QuestionCard({ prompt, onAnswer }) {
       {prompt.kind === 'input' && <input ref={first} id="prompt-input" type={prompt.secret ? 'password' : 'text'} value={value} onChange={change}
         maxLength={100000} autoComplete="off" aria-label={prompt.label || 'Answer'} />}
       {prompt.kind !== 'choice' && <div className="prompt-actions">
-        <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Cancel</button>
-        <button id="confirm" type="submit" className="primary-button">{prompt.kind === 'editor' ? 'Save' : 'Continue'}</button>
+        <Button id="cancel" onClick={() => onAnswer(null)}>Cancel</Button>
+        <Button id="confirm" type="submit" variant="primary">{prompt.kind === 'editor' ? 'Save' : 'Continue'}</Button>
       </div>}
     </form>
   </section>;
@@ -271,9 +271,9 @@ function PlanCard({ prompt, onAnswer }) {
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
     <p id="prompt-description" className="always-scope">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Wingman will carry out the plan now.</p>
     <div className="prompt-actions">
-      <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Change the plan</button>
-      <button id="confirm" ref={approveRef} type="button" className="primary-button" aria-disabled={!armed} aria-describedby="prompt-description"
-        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this session</button>
+      <Button id="cancel" onClick={() => onAnswer(null)}>Change the plan</Button>
+      <Button id="confirm" ref={approveRef} variant="primary" aria-disabled={!armed} aria-describedby="prompt-description"
+        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this session</Button>
     </div>
   </section>;
 }

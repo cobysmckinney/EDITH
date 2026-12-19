@@ -11,6 +11,18 @@ import { menuStep } from './focus-policy.js';
 
 // Small pieces shared by the pages.
 
+// Plain actions don't submit their surrounding form. A submit button opts in.
+export function Button({ id, type = 'button', variant = 'outline', small, className, icon, iconSize = 14, children, ...props }) {
+  const classes = [`${variant}-button`, small && 'small-button', className].filter(Boolean).join(' ');
+  return <button id={id} type={type} className={classes} {...props}>
+    {icon && <Icon name={icon} size={iconSize} />}{children}
+  </button>;
+}
+
+export function FormError({ children }) {
+  return children ? <p className="form-error" role="alert">{children}</p> : null;
+}
+
 // How a provider's tool mode is labelled in the picker and in Settings.
 export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 
@@ -211,8 +223,8 @@ function SettingText({ label, description }) {
 }
 
 // A row that already names its switch can hide the visible label.
-export function Toggle({ label, description, checked, onChange, id, disabled = false, setting, hideLabel = false }) {
-  return <label className={hideLabel ? 'setting-toggle switch-only' : 'setting-toggle'} htmlFor={id} data-setting={setting}>
+export function Toggle({ label, description, checked, onChange, id, disabled = false, setting, hideLabel = false, title }) {
+  return <label className={hideLabel ? 'setting-toggle switch-only' : 'setting-toggle'} htmlFor={id} data-setting={setting} title={title}>
     {!hideLabel && <SettingText label={label} description={description} />}
     <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} aria-label={hideLabel ? label : undefined} />
     <span className="toggle-track" aria-hidden="true" />

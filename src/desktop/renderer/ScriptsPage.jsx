@@ -1,6 +1,5 @@
 import React, { useEffect, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { Button, FormError, PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
   SCRIPT_NAME_INPUT_PATTERN,
@@ -81,10 +80,10 @@ function ImportForm({ preview, onImported, onCancel }) {
     </div>}
     <pre className="script-code" aria-label={`Contents of ${preview.file}`}><code>{preview.text}</code></pre>
     {replaces && <p className="page-note" role="status">A script named {taken} already exists. Importing saves this file as its next version; earlier versions are kept.</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      <button type="button" className="outline-button" onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</button>
-      {importable && <button type="submit" className="primary-button" disabled={busy}>{replaces ? 'Import as a new version' : 'Import'}</button>}
+      <Button onClick={onCancel}>{importable ? 'Cancel' : 'Close'}</Button>
+      {importable && <Button type="submit" variant="primary" disabled={busy}>{replaces ? 'Import as a new version' : 'Import'}</Button>}
     </div>
   </form>;
 }
@@ -126,16 +125,16 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
             v{record.version} · {whenLabel(record.at)}</option>)}
         </select>
       </label>
-      {detail.version > 1 && <button type="button" className="outline-button small-button" onClick={() => setShowDiff(value => !value)} aria-pressed={showDiff}>
-        {showDiff ? 'Hide changes' : `Changes from v${detail.version - 1}`}</button>}
-      {detail.version < detail.current_version && <button type="button" className="outline-button small-button" onClick={restore}>Restore this version</button>}
+      {detail.version > 1 && <Button small onClick={() => setShowDiff(value => !value)} aria-pressed={showDiff}>
+        {showDiff ? 'Hide changes' : `Changes from v${detail.version - 1}`}</Button>}
+      {detail.version < detail.current_version && <Button small onClick={restore}>Restore this version</Button>}
     </div>
     {showDiff && <DiffView diff={detail.diff} />}
     <pre className="script-code" aria-label={`${detail.name} version ${detail.version}`}><code>{detail.text}</code></pre>
     {notice && <p className="page-note" role="status">{notice}</p>}
     <div className="row-actions">
-      <button type="button" className="primary-button small-button" onClick={() => onCompose(runRequestText(detail))}>Ask Wingman to run</button>
-      <button type="button" className="outline-button small-button" onClick={exportScript}>Export…</button>
+      <Button variant="primary" small onClick={() => onCompose(runRequestText(detail))}>Ask Wingman to run</Button>
+      <Button small onClick={exportScript}>Export…</Button>
       <ConfirmButton confirmLabel="Delete? Click again" onConfirm={remove}>Delete</ConfirmButton>
     </div>
   </>;
@@ -164,8 +163,8 @@ export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompo
   const shown = filterScripts(scripts, query, tag);
   return <main className="page" aria-label="Scripts">
     <PageHeader description="Reuse saved PowerShell scripts. Wingman checks parameters and asks before running them.">
-      <button className="outline-button" onClick={chooseImport}><Icon name="plus" size={15} /> Import…</button>
-      <button className="outline-button" onClick={() => api.openFolder('scripts').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
+      <Button icon="plus" iconSize={15} onClick={chooseImport}> Import…</Button>
+      <Button icon="folder" iconSize={15} onClick={() => api.openFolder('scripts').catch(onError)}> Open folder</Button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
     {preview && <ImportForm key={preview.token ?? preview.path} preview={preview} onImported={imported} onCancel={() => setPreview(null)} />}

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { Icon } from './Icons.jsx';
-import { SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
+import { Button, SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
 import { displayVersion } from '../../update/version-scheme.js';
 
 const api = window.wingman;
@@ -20,8 +19,8 @@ export function DataTransferSettings({ onError }) {
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
     description="Export copies your memories, skills, custom tools, subagents, scripts, messages, schedule, bots, permission rules, usage totals, browser bookmarks and history, and settings into a folder. Import it with Wingman on the other computer."
     action={<span className="folder-list">
-      <button type="button" className="outline-button small-button" onClick={runExport}><Icon name="folder" size={14} /> Export…</button>
-      <button type="button" className="outline-button small-button" onClick={runPreview}>Import…</button>
+      <Button small icon="folder" onClick={runExport}> Export…</Button>
+      <Button small onClick={runPreview}>Import…</Button>
     </span>}>
     <Toggle id="export-keys" label="Include API keys" checked={withKeys} onChange={setWithKeys}
       description="Off by default. When on, your provider and search keys are saved in the export in plain text: keep the folder private and delete it once imported." />

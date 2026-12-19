@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from './ui.jsx';
 import { placeCard, visibleRect } from './tour-layout.js';
 import { trapTab } from './focus-policy.js';
 
@@ -95,12 +96,12 @@ export function Tour({ tour, onStep, onClose }) {
         {tour.steps.map((item, at) => <span key={item.id} className={at === index ? 'current' : at < index ? 'done' : ''} />)}
       </div>
       <div className="tour-actions">
-        {!last && <button type="button" className="text-button tour-skip" onClick={() => finish(false)}>Skip</button>}
+        {!last && <Button variant="text" className="tour-skip" onClick={() => finish(false)}>Skip</Button>}
         <span className="tour-spacer" />
-        {index > 0 && <button type="button" className="outline-button small-button tour-back" onClick={back}>Back</button>}
-        <button ref={primary} type="button" className="primary-button small-button tour-next" onClick={next}>
+        {index > 0 && <Button small className="tour-back" onClick={back}>Back</Button>}
+        <Button ref={primary} variant="primary" small className="tour-next" onClick={next}>
           {last ? 'Done' : index === 0 && tour.kind === 'news' ? 'Show me' : 'Next'}
-        </button>
+        </Button>
       </div>
     </section>
   </div>;

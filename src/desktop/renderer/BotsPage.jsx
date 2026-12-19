@@ -1,15 +1,14 @@
 import React, { useContext, useEffect, useRef, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { ConfirmButton, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
+import { Button, FormError, ConfirmButton, Empty, ExpandableRow, NavigationContext, SearchField, useMinute, whenLabel } from './ui.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor } from './AvatarPicker.jsx';
 import { BotEditor, Computer, EditorDialog, TaskEditor } from './BotEditor.jsx';
 import { RunControls, ScheduleReports, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { ScheduleRow } from './ScheduleRow.jsx';
 import { scheduleLoadError, describeSchedule, isHealthJob } from './schedule-view.js';
-import { notebookAuthorText, diffCountText, botListEntries, filterEntries, wingman, botChatOf, botPresence,
-  upcomingDays, botsPageNotice, botChatAfterSave, taskCountText, withTasks } from './bots-view.js';
+import { notebookAuthorText, diffCountText, filterEntries, wingman, botChatOf, botPresence,
+  upcomingDays, botsPageNotice, botChatAfterSave, taskCountText } from './bots-view.js';
 
 const api = window.wingman;
 
@@ -23,8 +22,8 @@ function NotebookHistory({ bot, onAction, onClose }) {
   const restore = version => onAction(bot.id, 'restore-notebook-version', version).then(load).catch(problem => setError(problem.message));
   return <div className="bot-notebook-history">
     <div className="bot-section-head"><h4>History</h4>
-      <button type="button" className="outline-button small-button" onClick={onClose}>Close history</button></div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+      <Button small onClick={onClose}>Close history</Button></div>
+    <FormError>{error}</FormError>
     {versions && !versions.length && <p className="row-text">No versions yet. Each change to the notebook from now on is kept here.</p>}
     {versions && versions.length > 0 && <ul className="bot-runs">{versions.map((entry, index) => <li key={entry.version} className="bot-run">
       <button type="button" className="bot-run-head" aria-expanded={shown === entry.version} onClick={() => setShown(value => (value === entry.version ? null : entry.version))}>
@@ -33,8 +32,7 @@ function NotebookHistory({ bot, onAction, onClose }) {
       </button>
       {shown === entry.version && <div className="bot-run-body">
         <NotebookDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />
-        {index > 0 && <button type="button" className="outline-button small-button" onClick={() => restore(entry.version)}>
-          <Icon name="back" size={14} /> Restore this version</button>}
+        {index > 0 && <Button small icon="back" onClick={() => restore(entry.version)}> Restore this version</Button>}
       </div>}
     </li>)}</ul>}
   </div>;
@@ -56,10 +54,10 @@ function Notebook({ bot, limits, onAction }) {
       ? <>
         <textarea aria-label="Notebook" className="bot-notebook-editor" rows={12} value={draft} maxLength={limits?.notebook ?? 8000} onChange={event => setDraft(event.target.value)} />
         <p className="page-note">{draft.length} of {limits?.notebook ?? 8000} characters. The bot reads this at the start of every run.</p>
-        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormError>{error}</FormError>
         <div className="row-actions">
-          <button type="button" className="outline-button small-button" onClick={() => setEditing(false)}>Cancel</button>
-          <button type="button" className="primary-button small-button" onClick={save}>Save notebook</button>
+          <Button small onClick={() => setEditing(false)}>Cancel</Button>
+          <Button variant="primary" small onClick={save}>Save notebook</Button>
         </div>
       </>
       : <>
@@ -67,10 +65,10 @@ function Notebook({ bot, limits, onAction }) {
           ? <div className="report"><Markdown text={bot.notebook} /></div>
           : <p className="row-text">The bot adds notes after its first run. You can also teach it by sending a message.</p>}
         <div className="row-actions">
-          <button type="button" className="outline-button small-button" onClick={start}><Icon name="pencil" size={14} /> Edit notebook</button>
-          {bot.notebookHasPrevious && <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'restore-notebook').catch(() => { /* the action reported it */ })}>
-            <Icon name="back" size={14} /> Undo last change</button>}
-          {!history && <button type="button" className="outline-button small-button" onClick={() => setHistory(true)}>History</button>}
+          <Button small icon="pencil" onClick={start}> Edit notebook</Button>
+          {bot.notebookHasPrevious && <Button small icon="back"
+            onClick={() => onAction(bot.id, 'restore-notebook').catch(() => { /* the action reported it */ })}> Undo last change</Button>}
+          {!history && <Button small onClick={() => setHistory(true)}>History</Button>}
         </div>
         {history && <NotebookHistory bot={bot} onAction={onAction} onClose={() => setHistory(false)} />}
       </>}
@@ -79,15 +77,14 @@ function Notebook({ bot, limits, onAction }) {
 
 // What /schedule opens (board M9): the bots and tasks that will run, by day,
 // soonest first. Picking one shows its row in the list.
-function Upcoming({ entries, ownerOf, onShow }) {
+function Upcoming({ entries, onShow }) {
   const days = upcomingDays(entries, useMinute());
-  const owners = new Map(entries.map(row => [row.id, ownerOf(row)]));
   if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
   return <div className="upcoming">{days.map(({ date, day, entries: due }) => <section key={date} className="upcoming-group" aria-label={day}>
     <h2 className="upcoming-day">{day}</h2>
     <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
       <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
-        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{owners.get(entry.id)?.name ?? entry.kind}</small>
+        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>
         </button>
     </li>)}</ul>
   </section>)}</div>;
@@ -99,25 +96,23 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
   const primary = bot.id === wingman.id;
   const presence = botPresence(bot, chat, whenLabel);
   const count = bot.tasks.length;
-  const results = bot.unreadReports || bot.tasks.reduce((n, task) => n + (task.newResults || 0), 0);
+  const results = bot.unreadReports;
   return <ExpandableRow icon={<BotAvatar id={bot.id} size={44} state={presence.state} />} data-bot-id={bot.id}
     focused={focused} onSelect={() => onChat(bot.id)} detailsLabel={`More about ${bot.name}`}
     title={<><span>{bot.name}</span>{primary && <span className="main-label">Main</span>}
       {results > 0 && <span className="tag tag-sage">{results} new</span>}</>}
     sub={<div className="row-sub">{primary ? 'Your everyday assistant' : bot.mission}</div>}
     controls={<div className="row-controls">
-      <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`${taskCountText(bot, 'Tasks')} for ${bot.name}`}>
-        <Icon name="clock" size={14} />{taskCountText(bot, 'Tasks')}</button>
-      <button type="button" className="outline-button small-button" onClick={() => onEdit(bot.id, 'profile')}>
-        <Icon name="pencil" size={14} /> Edit</button>
+      <Button variant="text" icon="clock" onClick={() => onEdit(bot.id, 'tasks')} aria-label={`${taskCountText(bot, 'Tasks')} for ${bot.name}`}>{taskCountText(bot, 'Tasks')}</Button>
+      <Button small icon="pencil" onClick={() => onEdit(bot.id, 'profile')}> Edit</Button>
     </div>}>
     {!primary && <>
       <p className="row-text">{bot.mission}</p>
       {bot.notebook && <section className="bot-section"><h3>Notebook</h3><div className="report"><Markdown text={bot.notebook} /></div></section>}
       <div className="row-actions">
-        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}><Icon name="bot" size={14} /> Teach bot</button>
-        <button type="button" className="outline-button small-button" onClick={() => onEdit(bot.id, 'duplicate')}><Icon name="copy" size={14} /> Duplicate</button>
-        <button type="button" className="text-button" onClick={() => onEdit(bot.id, 'runs')}>Run history</button>
+        <Button small icon="bot" onClick={() => onTeach(bot)}> Teach bot</Button>
+        <Button small icon="copy" onClick={() => onEdit(bot.id, 'duplicate')}> Duplicate</Button>
+        <Button variant="text" onClick={() => onEdit(bot.id, 'runs')}>Run history</Button>
         <ConfirmButton confirmLabel={count ? `Delete bot and ${count} ${count === 1 ? 'task' : 'tasks'}` : 'Confirm delete'}
           onConfirm={() => onAction(bot.id, 'remove')}>Delete bot</ConfirmButton>
       </div>
@@ -128,12 +123,12 @@ function ProfileRow({ bot, chat, focused, onChat, onEdit, onTeach, onAction }) {
 function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onOpenSession, onEditTask, children }) {
   const [tab, setTab] = useState(section);
   const primary = bot.id === wingman.id;
-  const sections = primary ? ['Profile', 'Tasks', 'Computer'] : ['Profile', 'Tasks', 'Notebook', 'Runs', 'Computer'];
+  const sections = ['Profile', 'Tasks', ...(primary ? [] : ['Notebook']), 'Runs', 'Computer'];
   return <>
     <div className="bot-section-head profile-header">
       <h2><BotAvatar id={bot.id} size={40} />{bot.name}</h2>
       {tab === 'tasks'
-        ? <button type="button" id="new-task" className="primary-button" onClick={() => onEditTask(null, bot)}><Icon name="plus" size={16} /> New task</button>
+        ? <Button id="new-task" variant="primary" icon="plus" iconSize={16} onClick={() => onEditTask(null, bot)}> New task</Button>
         : !primary && tab === 'profile' && <div className="row-controls"><RunControls item={bot} onAction={onAction} /></div>}
     </div>
     <div className="segmented bot-sections" role="group" aria-label="Manage bot">
@@ -146,9 +141,8 @@ function BotDetails({ bot, section, profile, notebook, onComputer, onAction, onO
     {tab === 'runs' && <ScheduleReports bot={bot} onOpenSession={onOpenSession} />}
     {tab === 'tasks' && <>
       {children}
-      {!primary && !bot.schedule && <button type="button" className="text-button schedule-instructions"
-        onClick={() => onEditTask({ type: 'bot', id: bot.id, item: bot }, bot)}>
-        <Icon name="clock" size={15} /> Schedule the bot’s own instructions</button>}
+      {!primary && !bot.schedule && <Button variant="text" className="schedule-instructions" icon="clock" iconSize={15}
+        onClick={() => onEditTask({ type: 'bot', id: bot.id, item: bot }, bot)}> Schedule the bot’s own instructions</Button>}
     </>}
   </>;
 }
@@ -177,15 +171,12 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   }, [focus]);
   const data = bots.data ?? tasks.data;
   const error = bots.error || tasks.error || scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
-  const jobs = tasks.data?.jobs ?? [];
-  const profiles = [{ ...wingman, workspace: bots.data?.workspace }, ...(bots.data?.bots ?? [])].map(bot => withTasks(bot, jobs));
-  const entries = botListEntries(profiles.slice(1), jobs);
+  const { entries, profiles } = bots;
   const entry = entries.find(item => item.id === target);
   const profile = profiles.find(bot => bot.id === target);
   useEffect(() => {
     if (!section && entry?.type === 'task') onView('tasks');
   }, [target, section, entry?.type]);
-  const ownerOf = row => profiles.find(bot => bot.id === (row.type === 'bot' ? row.id : row.item.botId ?? wingman.id));
   const save = async ({ name, instructions, approvalMode, look, computer }) => {
     const fields = { name, mission: instructions, approvalMode };
     const creating = target === 'new' || section === 'duplicate';
@@ -231,13 +222,13 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
   };
   const limits = bots.data?.limits;
   const taskList = owner => {
-    const scheduled = entries.filter(row => (row.type === 'task' || row.item.schedule) && (!owner || ownerOf(row)?.id === owner.id));
+    const scheduled = entries.filter(row => (row.type === 'task' || row.item.schedule) && (!owner || row.owner === owner));
     const rows = owner ? scheduled : filterEntries(scheduled, query, describeSchedule);
     if (!rows.length) return <Empty title={owner || !query ? 'No scheduled tasks' : 'Nothing matches'}>
       {owner || !query ? 'Add a one-time or repeating task. Choose how much the bot may do on its own.' : 'Try other words.'}
     </Empty>;
-    return <div className="rows">{rows.map(row => <ScheduleRow key={row.id} entry={row} owner={!owner && ownerOf(row)}
-      focused={target === row.id && !section ? nonce : jump?.id === row.id ? jump.at : 0} onEdit={() => editTask(row, ownerOf(row))}
+    return <div className="rows">{rows.map(row => <ScheduleRow key={row.id} entry={row} owner={!owner && row.owner}
+      focused={target === row.id && !section ? nonce : jump?.id === row.id ? jump.at : 0} onEdit={() => editTask(row, row.owner)}
       onAction={row.type === 'bot' ? quietAct : taskAct} onOpenSession={onOpenSession} />)}</div>;
   };
   const editor = () => {
@@ -246,8 +237,8 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
     const form = main || section === 'appearance'
       ? <AvatarEditor initial={lookFor(target)} name={profile.name} onSave={look => { saveLook(target, look); onCancel(); }} onCancel={onCancel}>
         {main && section !== 'appearance' && <div className="row-actions">
-          <button type="button" className="outline-button small-button" onClick={() => navigate('memory')}><Icon name="memory" size={16} />Memory</button>
-          <button type="button" className="outline-button small-button" onClick={() => navigate('settings')}><Icon name="settings" size={16} />Settings</button>
+          <Button small icon="memory" iconSize={16} onClick={() => navigate('memory')}>Memory</Button>
+          <Button small icon="settings" iconSize={16} onClick={() => navigate('settings')}>Settings</Button>
         </div>}
       </AvatarEditor>
       : <BotEditor entry={entry} duplicate={section === 'duplicate'} limits={limits} onSave={save} onCancel={onCancel}
@@ -271,11 +262,17 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, view 
         {view !== 'upcoming' && <SearchField value={query} onChange={setQuery} placeholder={view === 'tasks' ? 'Search tasks' : 'Search bots'} label="Search bots and scheduled tasks" />}
         <div className="page-actions">
           {view === 'tasks'
-            ? <button type="button" className="primary-button" onClick={() => editTask(null, wingman, true)}><Icon name="plus" size={16} /> New task</button>
-            : <button type="button" className="primary-button" onClick={onNew}><Icon name="plus" size={16} /> New bot</button>}
+            ? <Button variant="primary" icon="plus" iconSize={16} onClick={() => editTask(null, wingman, true)}> New task</Button>
+            : <Button variant="primary" icon="plus" iconSize={16} onClick={onNew}> New bot</Button>}
         </div>
       </div>
-      {view === 'upcoming' ? data && <Upcoming entries={entries} ownerOf={ownerOf} onShow={id => { setQuery(''); setJump({ id, at: Date.now() }); onView('tasks'); }} />
+      {view === 'upcoming' ? data && <Upcoming entries={entries} onShow={id => {
+        const row = entries.find(item => item.id === id);
+        if (row.type === 'bot' && !row.item.schedule) { onEdit(id, 'runs'); return; }
+        setQuery('');
+        setJump({ id, at: Date.now() });
+        onView('tasks');
+      }} />
         : view === 'tasks' ? taskList()
         : shown.length ? <div className="rows">
           {shown.map(({ item }) => <ProfileRow key={item.id} bot={item} focused={target === item.id ? nonce : 0}

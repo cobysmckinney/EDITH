@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { LogoMark } from './Logo.jsx';
-import { CopyButton, Field } from './ui.jsx';
+import { Button, FormError, CopyButton, Field } from './ui.jsx';
 import { CheckResult, ModelChoices, ClaudeCodeNote, useProviderCheck } from './ProvidersSettings.jsx';
 import { PALANTIR_HINT, presetModel, findPreset, hasResource, OTHER_PRESET } from '../../provider-presets.js';
 import {
@@ -35,7 +35,7 @@ function WelcomeScreen({ onNext }) {
       <li><Icon name="shield" />Wingman asks before making changes unless you choose otherwise.</li>
     </ul>
     <div className="first-run-actions">
-      <button id="first-run-start" type="button" className="primary-button" onClick={onNext}>Get started</button>
+      <Button id="first-run-start" variant="primary" onClick={onNext}>Get started</Button>
     </div>
   </>;
 }
@@ -128,7 +128,7 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       </Field>}
     </div>
     <div className="check-row first-run-check">
-      <button id="first-run-test" type="button" className="outline-button" disabled={checking} onClick={() => runCheck()}>{checking ? 'Testing…' : 'Test'}</button>
+      <Button id="first-run-test" disabled={checking} onClick={() => runCheck()}>{checking ? 'Testing…' : 'Test'}</Button>
       <CheckResult check={check} />
     </div>
     <div className="field first-run-model"><label htmlFor="first-run-model">Model</label>
@@ -143,13 +143,13 @@ function ConnectScreen({ claudeCode, savedId, onSaved, onConnected, onNoKey, onB
       {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
       <small>{foundry ? 'Test checks streamed text and a simulated tool exchange for this RID.' : models ? 'Choose a model; Wingman then checks that it can use tools.' : 'Test lists the models, or type an ID.'}</small></>}
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="first-run-actions">
-      <button id="first-run-continue" type="submit" className="primary-button" disabled={saving || checking}>{saving ? 'Connecting…' : 'Continue'}</button>
-      <button type="button" className="outline-button" onClick={onBack}>Back</button>
-      {service.kind === 'api' && <button id="first-run-no-key" type="button" className="text-button" onClick={onNoKey}>I don't have a key</button>}
+      <Button id="first-run-continue" type="submit" variant="primary" disabled={saving || checking}>{saving ? 'Connecting…' : 'Continue'}</Button>
+      <Button onClick={onBack}>Back</Button>
+      {service.kind === 'api' && <Button id="first-run-no-key" variant="text" onClick={onNoKey}>I don't have a key</Button>}
     </div>
-    <p className="first-run-foot"><button id="first-run-settings" type="button" className="text-button small-button" onClick={onSettings}>Set up in Settings instead</button></p>
+    <p className="first-run-foot"><Button id="first-run-settings" variant="text" small onClick={onSettings}>Set up in Settings instead</Button></p>
   </form>;
 }
 
@@ -162,7 +162,7 @@ function NoKeyScreen({ onBack }) {
     <p className="first-run-hint">When you have the address and the key, go back and choose your service, or Other server.</p>
     <div className="first-run-actions">
       <CopyButton text={NO_KEY_REQUEST} label="Copy" className="primary-button first-run-copy-button" />
-      <button type="button" className="outline-button" onClick={onBack}>Back</button>
+      <Button onClick={onBack}>Back</Button>
     </div>
   </>;
 }
@@ -187,9 +187,9 @@ function AskScreen({ onFinish }) {
       </label>)}
     </fieldset>
     <p id="first-run-plans-note" className="first-run-hint">{PLANS_FIRST_NOTE}</p>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="first-run-actions">
-      <button id="first-run-finish" type="button" className="primary-button" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Wingman'}</button>
+      <Button id="first-run-finish" variant="primary" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Wingman'}</Button>
     </div>
   </>;
 }

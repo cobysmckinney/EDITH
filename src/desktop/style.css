@@ -197,7 +197,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .bot-item.bot-warn .chat-sub { color: var(--attention); }
 .bot-item.bot-unread .chat-sub { color: var(--success); font-weight: 600; }
 .session-pin { display: inline-flex; margin-left: 5px; color: var(--faint); vertical-align: -1px; }
-.bot-icon { display: inline-grid; place-items: center; color: var(--muted); }
 .bot-item.bot-paused .chat-title { color: var(--muted); }
 .chat-actions .icon-button { width: 26px; height: 26px; }
 .chat-rename { margin: 3px 4px; min-height: 32px !important; padding: 4px 8px !important; font-size: var(--t-ui); }
@@ -264,7 +263,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-tools .header-button { padding-inline: 8px; }
 .chat-tools .manage-bot { padding-inline: 12px; margin-left: 6px; }
 .bot-mission { max-width: 56ch; max-height: 7em; overflow: auto; margin: 12px auto 0; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
-.bot-latest { margin: 18px 0 4px; }
+.bot-runs.bot-latest { margin: 18px 0 4px; }
 .bot-latest .report { margin-top: 4px; max-height: 320px; overflow: auto; }
 .settle-button { display: inline-flex; align-items: center; gap: 5px; margin-right: 2px; }
 .chat-tools { position: relative; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -861,8 +860,6 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .row-head[aria-expanded=true] .row-preview { display: none; }
 .row-head[aria-expanded=true] :is(.row-title > span:first-child, .row-sub) { white-space: normal; overflow-wrap: anywhere; }
 /* What a row on the Bots page is: a bot or a scheduled task (#757). */
-.row-kind-icon { color: var(--muted); }
-.row-head:has(.row-kind-icon) .row-title { flex-wrap: wrap; gap: 4px 8px; }
 /* The Bots page's Upcoming view (board M9): by day, soonest first. */
 .upcoming-day { margin: 16px 0 6px; color: var(--faint); font-size: var(--t-small); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .upcoming-group:first-child .upcoming-day { margin-top: 0; }
@@ -934,7 +931,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .row-top .row-head { flex: 1; min-width: 0; padding-left: 4px; }
 .row-controls { flex-wrap: wrap; gap: 6px; }
 .row-top .row-title { flex-wrap: wrap; gap: 4px 8px; }
-.row-top .row-kind-icon { flex: none; width: 44px; display: grid; place-items: center; }
+.row-controls .switch-only { padding: 6px 4px; }
 .bots-page .page-actions { margin-left: auto; }
 .bots-page .bot-section-head, .avatar-editor .bot-section-head { align-items: center; flex-wrap: wrap; }
 .bots-page h2, .avatar-editor h2 { font-size: var(--t-title); overflow-wrap: anywhere; }
@@ -1305,7 +1302,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .chat-tools :is(.manage-bot,.header-new-bot,.bot-tasks) span { display: none; }
   .chat-tools .header-button { padding-inline: 6px; margin: 0; }
   .chat-tools, .bot-bar { gap: 1px; }
-  .chat-heading .status-pill, .model-provider, .header-label, .composer-tools .folder-chip .folder-name { display: none; }
+  .chat-heading .status-pill, .model-provider, .composer-tools .folder-chip .folder-name { display: none; }
   .header-button { padding: 0 8px; }
   .mode-chip { padding: 0 6px 0 8px; }
   .model-trigger { max-width: 140px; }
@@ -1337,9 +1334,6 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .chat-tools .header-menu { max-height: calc(100dvh - 120px); }
   .chat-tools .header-button { padding: 0 6px; }
   .chat-heading .bot-avatar { width: 30px; height: 30px; }
-  .row-head:has(.row-kind-icon) { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; row-gap: 2px; }
-  .row-head:has(.row-kind-icon) > svg { grid-area: 1 / 3; }
-  .row-head:has(.row-kind-icon) .row-meta { grid-column: 2; text-align: left; }
   #welcome .starters { max-width: 290px; margin: auto; }
   #composer:has(#input:disabled) .model-trigger { max-width: 96px; }
   .brief-row, .brief-runs .brief-row { grid-template-columns: 16px minmax(0, 1fr) 14px; row-gap: 2px; }
@@ -1359,7 +1353,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open .main-pane { flex: 1 1 0; }
 .browser-solo .main-pane { display: none; }
 .browser-solo .browser-panel { border-left: 0; }
-.browser-open:not(.browser-solo) .model-provider, .browser-open:not(.browser-solo) .header-label, .browser-open:not(.browser-solo) .chat-heading .status-pill { display: none; }
+.browser-open:not(.browser-solo) .model-provider, .browser-open:not(.browser-solo) .chat-heading .status-pill { display: none; }
 .browser-open:not(.browser-solo) .header-button { padding: 0 8px; }
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }

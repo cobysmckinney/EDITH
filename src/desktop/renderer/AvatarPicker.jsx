@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Button } from './ui.jsx';
 import { BotAvatar } from './BotAvatar.jsx';
 import { COLORS, SHAPES, EXPRESSIONS } from './bot-appearance.js';
 import { randomLook } from './bot-editor.js';
@@ -36,9 +37,9 @@ export function AvatarPicker({ look, onChange, name, onExpand }) {
     <div className="avatar-options">
       {large && <div className="bot-section-head">
         <h2>{name || 'Your bot'}</h2>
-        <button type="button" className="outline-button small-button" onClick={() => { if (!playing) setPose(0); setPlaying(!playing); }}>
+        <Button small onClick={() => { if (!playing) setPose(0); setPlaying(!playing); }}>
           <Icon name={playing ? 'stop' : 'play'} size={15} />{playing ? 'Stop preview' : 'Play all'}
-        </button>
+        </Button>
       </div>}
       <div className="bot-section-head"><strong>Shape</strong>
         <IconButton icon="dice" label="Pick a random look" onClick={() => onChange(randomLook(look))} /></div>
@@ -66,8 +67,8 @@ export function AvatarEditor({ name, initial, onSave, onCancel, children }) {
     <AvatarPicker name={name} look={look} onChange={setLook} />
     {children}
     <div className="editor-actions">
-      <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
-      <button type="button" className="primary-button" onClick={() => onSave(look)}>Use this look</button>
+      <Button variant="text" onClick={onCancel}>Cancel</Button>
+      <Button variant="primary" onClick={() => onSave(look)}>Use this look</Button>
     </div>
   </section>;
 }

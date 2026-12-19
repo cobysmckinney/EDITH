@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icons.jsx';
-import { ConfirmButton, SettingSelect, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
+import { Button, FormError, ConfirmButton, SettingSelect, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
 import { levelHeight, startRecording } from './dictation-recorder.js';
 import { createDictationStream } from './dictation-stream.js';
 import { cleanDictation } from './dictation-text.js';
@@ -36,11 +36,11 @@ function DictationSetup({ view, onDownload, onCancel, onRemove }) {
     {view.phase === 'downloading' && <div className="dictation-progress" role="status">
       <progress max={100} value={percent} aria-label="Download progress" />
       <span>{percent}% of {byteLabel(model.size)}</span>
-      <button type="button" className="outline-button small-button" onClick={onCancel}>Cancel</button>
+      <Button small onClick={onCancel}>Cancel</Button>
     </div>}
-    {view.phase === 'error' && <p className="form-error" role="alert">{view.error}</p>}
-    {view.phase !== 'downloading' && !view.installed && <button type="button" className="primary-button small-button dictation-download" onClick={onDownload}>
-      Download ({byteLabel(model.size)})</button>}
+    {view.phase === 'error' && <FormError>{view.error}</FormError>}
+    {view.phase !== 'downloading' && !view.installed && <Button variant="primary" small className="dictation-download" onClick={onDownload}>
+      Download ({byteLabel(model.size)})</Button>}
     {view.installed && onRemove && <div className="update-row">
       <span className="tag tag-sage">Ready</span>
       <ConfirmButton className="outline-button small-button" confirmLabel={`Remove (frees ${byteLabel(model.size)})`} onConfirm={onRemove}>Remove the model</ConfirmButton>

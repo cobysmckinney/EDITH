@@ -18,7 +18,7 @@ import { mayTakeFocus } from './focus-policy.js';
 import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
-import { useChange, useCopied, useMenu, usePreferences, RenameField, onMenuKeys, MenuItem } from './ui.jsx';
+import { Button, useChange, useCopied, useMenu, usePreferences, RenameField, onMenuKeys, MenuItem } from './ui.jsx';
 import { DeleteChatPrompt } from './Dialogs.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { showsModelPicker } from './model-picker-view.js';
@@ -48,7 +48,7 @@ function StuckStop({ phase, busy, onForceQuit }) {
   if (!stuck) return null;
   return <div className="force-quit" role="alert">
     <span>Stopping is taking longer than expected.</span>
-    <button type="button" className="danger-button small-button" onClick={onForceQuit}>Force quit Wingman</button>
+    <Button variant="danger" small onClick={onForceQuit}>Force quit Wingman</Button>
   </div>;
 }
 
@@ -247,13 +247,12 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
 // bot: the chat is the one with this bot. conversation(): the conversation
 // as Markdown, for Copy conversation. artifacts: how many documents this
 // chat has; artifactOpen: the panel shows one.
-function ChatHeader({ title, summary, bot, mainBot, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
+function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
   onKeep, onSettle, onRename, onDelete, onToggleActivity, onToggleBrowser, onToggleArtifacts, onOpenUsage, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const actions = useChatActions();
-  const profile = bot ?? mainBot;
-  const presence = botPresence(profile, summary);
-  const subtitle = bot ? (presence.tone === 'idle' ? taskCountText(bot, 'Ready') : presence.sub) : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
+  const subtitle = presence.tone !== 'idle' ? presence.sub : bot ? taskCountText(bot, 'Ready')
+    : summary?.sessionId || summary?.customTitle ? title : 'Main bot';
   const settled = summary?.settled === true;
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
@@ -274,10 +273,8 @@ function ChatHeader({ title, summary, bot, mainBot, busy, usage, activityOpen, b
       </span>}
     </div>
     <div className="chat-tools">
-      {!bot && !settled && canSettle(summary) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
-        onClick={() => onSettle(true)} title="Finish this task and save it in History">
-        <Icon name="check" size={14} /> Done
-      </button>}
+      {!bot && !settled && canSettle(summary) && <Button id="settle-chat" small className="settle-button" icon="check" onClick={() => onSettle(true)}
+        title="Finish this task and save it in History">Done</Button>}
       <button type="button" className="header-button header-new-bot" aria-label="New bot" title="New bot" onClick={actions.newBot}>
         <Icon name="plus" size={16} /><span>New bot</span></button>
       <button id="browser-toggle" type="button" className="header-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
@@ -420,10 +417,12 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
   // Delete in the "⋯" menu asks first.
   const [deleting, setDeleting] = useState(false);
   const settled = summary?.settled === true;
+  const profile = bot ?? mainBot;
+  const presence = botPresence(profile, summary);
 
   return <main className="chat" aria-labelledby="chat-title">
     <ErrorBoundary area="chat-header">
-    <ChatHeader title={title} summary={summary} bot={bot} mainBot={mainBot} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
+    <ChatHeader title={title} summary={summary} bot={bot} profile={profile} presence={presence} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} rdpOpen={rdpOpen} rdpActive={rdpActive}
       onToggleRdp={overview?.featurePacks?.windowsAdmin && !overview.policy?.disableRemoteDesktop ? actions.toggleRdp : null} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onRename={value => actions.rename(chat.id, value)}
@@ -444,11 +443,11 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
           <span className="setup-banner-actions">
-            {onGuidedSetup && <button id="setup-guided" type="button" className="outline-button small-button" onClick={onGuidedSetup}>Set up step by step</button>}
-            <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
+            {onGuidedSetup && <Button id="setup-guided" small onClick={onGuidedSetup}>Set up step by step</Button>}
+            <Button variant="primary" small onClick={() => actions.navigate('settings', 'models')}>Open Settings</Button>
           </span>
         </div>}
-        {empty && <Greeting bot={bot} />}
+        {empty && <Greeting bot={bot} state={presence.state} />}
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
         <SpeakingBot.Provider value={bot?.id}>

@@ -3,7 +3,7 @@ import { Markdown } from './Markdown.jsx';
 import { BRAND } from './brand.js';
 import { isReplyRole } from '../../ui-roles.js';
 import { BotAvatar } from './BotAvatar.jsx';
-import { CopyButton } from './ui.jsx';
+import { Button, CopyButton } from './ui.jsx';
 
 // A message's own actions (Copy), shown when it is hovered or focused.
 export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {
@@ -41,8 +41,8 @@ function LearnedNotice({ entry, onAction }) {
     <Author label="Learned" />
     <p className="learned-text">{entry.text}{learned.undone ? ' (undone)' : ''}</p>
     {onAction && <div className="row-actions">
-      <button type="button" className="outline-button small-button" onClick={() => onAction(entry, 'view')}>View</button>
-      {learned.undoable && <button type="button" className="text-button small-button" onClick={() => onAction(entry, 'undo')}>Undo</button>}
+      <Button small onClick={() => onAction(entry, 'view')}>View</Button>
+      {learned.undoable && <Button variant="text" small onClick={() => onAction(entry, 'undo')}>Undo</Button>}
     </div>}
   </article>;
 }
@@ -55,8 +55,8 @@ function ProblemActions({ entry, onRetry, onHelp }) {
   const retry = entry.retry === true && onRetry;
   if (!retry && !onHelp) return null;
   return <div className="row-actions problem-actions">
-    {retry && <button type="button" className="outline-button small-button problem-retry" onClick={() => onRetry(entry)}>Try again</button>}
-    {onHelp && <button type="button" className="text-button small-button problem-help" onClick={() => onHelp('troubleshooting')}>Troubleshooting</button>}
+    {retry && <Button small className="problem-retry" onClick={() => onRetry(entry)}>Try again</Button>}
+    {onHelp && <Button variant="text" small className="problem-help" onClick={() => onHelp('troubleshooting')}>Troubleshooting</Button>}
   </div>;
 }
 

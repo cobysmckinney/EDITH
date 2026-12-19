@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, useLoader } from './ui.jsx';
+import { Button, SettingsGroup, useLoader } from './ui.jsx';
 import { whatsNewTitle } from './whats-new-view.js';
 import { fullTour, latestNews } from './tour-steps.js';
 import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
@@ -50,16 +50,13 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       </div>
       <div className="update-hero-action">
         {status.state === 'ready'
-          ? <button type="button" className="primary-button" onClick={onRestart} disabled={restarting}>
-            <Icon name="reload" size={14} /> {restarting ? 'Restarting…' : 'Restart to update'}</button>
+          ? <Button variant="primary" icon="reload" onClick={onRestart} disabled={restarting}> {restarting ? 'Restarting…' : 'Restart to update'}</Button>
           : status.state === 'fallback'
-          ? <button type="button" className="primary-button" onClick={onRetry} disabled={restarting}>
-            <Icon name="reload" size={14} /> {restarting ? 'Restarting…' : 'Try again'}</button>
+          ? <Button variant="primary" icon="reload" onClick={onRetry} disabled={restarting}> {restarting ? 'Restarting…' : 'Try again'}</Button>
           : ['needs-admin', 'installing'].includes(status.state)
-          ? <button type="button" className="primary-button" onClick={onInstall} disabled={working}>
-            <Icon name="shield" size={14} /> {view.phase === 'installing' ? 'Installing…' : 'Install update'}</button>
-          : <button type="button" className="outline-button small-button" onClick={onCheck} disabled={working}>
-            {view.phase === 'checking' ? 'Checking…' : view.phase === 'updating' ? 'Updating…' : <><Icon name="reload" size={14} /> Check now</>}</button>}
+          ? <Button variant="primary" icon="shield" onClick={onInstall} disabled={working}> {view.phase === 'installing' ? 'Installing…' : 'Install update'}</Button>
+          : <Button small onClick={onCheck} disabled={working}>
+            {view.phase === 'checking' ? 'Checking…' : view.phase === 'updating' ? 'Updating…' : <><Icon name="reload" size={14} /> Check now</>}</Button>}
         {view.checkedAt && <small>Checked {time(view.checkedAt)}</small>}
       </div>
     </div>
@@ -96,8 +93,7 @@ function AutomaticUpdates({ view, working, onTurnOn }) {
   if (!automatic) return null;
   return <SettingsGroup id="settings-update-automatic" title="Automatic updates" description={automatic.detail}>
     {automatic.state === 'missing' && <div className="tour-row">
-      <button type="button" className="outline-button small-button" onClick={onTurnOn} disabled={working}>
-        <Icon name="shield" size={14} /> {view.progress?.phase === 'turning-on' ? 'Turning on…' : 'Turn on automatic updates'}</button>
+      <Button small icon="shield" onClick={onTurnOn} disabled={working}> {view.progress?.phase === 'turning-on' ? 'Turning on…' : 'Turn on automatic updates'}</Button>
     </div>}
   </SettingsGroup>;
 }
@@ -133,8 +129,8 @@ function TourButtons({ version, onStart }) {
   const news = latestNews(version);
   return <SettingsGroup id="settings-tour" title="Tour" description="A short walk through Wingman, or what this release added.">
     <div className="tour-row">
-      <button type="button" className="outline-button small-button tour-replay" onClick={() => onStart(fullTour())}><Icon name="play" size={14} /> Take the tour</button>
-      {news && <button type="button" className="outline-button small-button tour-news" onClick={() => onStart(news)}><Icon name="help" size={14} /> {news.steps[0].title}</button>}
+      <Button small className="tour-replay" icon="play" onClick={() => onStart(fullTour())}> Take the tour</Button>
+      {news && <Button small className="tour-news" icon="help" onClick={() => onStart(news)}> {news.steps[0].title}</Button>}
     </div>
   </SettingsGroup>;
 }

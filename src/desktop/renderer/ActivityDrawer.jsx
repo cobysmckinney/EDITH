@@ -2,7 +2,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { trapTab } from './focus-policy.js';
 import { escapeClosesDrawer } from './place-keys.js';
 import { Icon, CloseButton } from './Icons.jsx';
-import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
+import { Button, useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
 
@@ -109,7 +109,7 @@ function PackRow({ pack, viewing, onView, onError }) {
     <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
     <span>{whenLabel(pack.modified)}</span>
     <CopyButton text={() => api.debugPack(pack.name, 'file')} onError={onError} />
-    <button type="button" className="text-button small-button" aria-pressed={viewing} onClick={onView}>View contents</button>
+    <Button variant="text" small aria-pressed={viewing} onClick={onView}>View contents</Button>
   </div>;
 }
 
@@ -141,12 +141,12 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
       {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
     </div>}
     <div className="drawer-foot-bar">
-      <button type="button" className="text-button small-button" aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>
+      <Button variant="text" small aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>
         Debug packs<span className="tag">{packs.length}</span>
-      </button>
+      </Button>
       <span className="drawer-foot-space" />
-      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openFolder('debug').catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
-      <button id="debug" type="button" className="outline-button small-button" onClick={snapshot}>Save snapshot</button>
+      <Button id="debug-folder" variant="text" small icon="folder" onClick={() => api.openFolder('debug').catch(onError)}> Open folder</Button>
+      <Button id="debug" small onClick={snapshot}>Save snapshot</Button>
     </div>
   </section>;
 }

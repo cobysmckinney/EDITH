@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Button } from './ui.jsx';
 import { PanelHead } from './PanelHead.jsx';
 import { Icon } from './Icons.jsx';
 import { disconnectNotice, matchingHosts } from './remote-desktop-view.js';
@@ -17,9 +18,9 @@ const phases = {
 export const isSessionOpen = view => Boolean(view && Object.hasOwn(phases, view.phase));
 
 function Disconnect({ chatId, view, onError }) {
-  return <button type="button" className="outline-button small-button" onClick={() => api.rdp.disconnect(chatId, view.id).catch(onError)}>
+  return <Button small onClick={() => api.rdp.disconnect(chatId, view.id).catch(onError)}>
     {['connected', 'signed-in'].includes(view.phase) ? 'Disconnect' : 'Cancel'}
-  </button>;
+  </Button>;
 }
 
 export function HiddenDesktop({ chatId, view, onShow, onError }) {
@@ -29,7 +30,7 @@ export function HiddenDesktop({ chatId, view, onShow, onError }) {
       <strong>{view.address} · {view.port}</strong>
       <span>{phases[view.phase]}{view.phase === 'signed-in' && ' · Smart card redirection on'}</span>
     </div>
-    <button type="button" className="outline-button small-button" onClick={onShow}>Show desktop</button>
+    <Button small onClick={onShow}>Show desktop</Button>
     <Disconnect chatId={chatId} view={view} onError={onError} />
   </section>;
 }
@@ -62,8 +63,7 @@ function Desktop({ chatId, view, onError }) {
         <strong>{view.address} · {view.port}</strong>
         <span role="status">{phases[view.phase]}</span>
       </div>
-      {['connected', 'signed-in'].includes(view.phase) && <button type="button" className="outline-button small-button"
-        onClick={() => setRevision(value => value + 1)}>Refresh display</button>}
+      {['connected', 'signed-in'].includes(view.phase) && <Button small onClick={() => setRevision(value => value + 1)}>Refresh display</Button>}
       <Disconnect chatId={chatId} view={view} onError={onError} />
     </div>
     <Display key={revision} chatId={chatId} view={view} />
@@ -111,7 +111,7 @@ function Connect({ chatId, hosts, view }) {
       {error ? <p role="alert">{error}</p> : previous?.phase === 'failed' ?
         <p role="alert">The Windows RDP client could not start or stopped unexpectedly. Check that your organization allows the Remote Desktop control and PowerShell.</p> :
         previous?.phase === 'ended' && <p role={previous.reason > 3 ? 'alert' : 'status'}>{disconnectNotice(previous.reason)}</p>}
-      <button id="rdp-connect" className="primary-button" type="submit" disabled={!chatId || !address.trim()}>Connect <Icon name="arrow" size={16} /></button>
+      <Button id="rdp-connect" type="submit" variant="primary" disabled={!chatId || !address.trim()}>Connect <Icon name="arrow" size={16} /></Button>
       <p className="rdp-info">Smart card redirection is on. Clipboard, drives and printers stay on this computer.</p>
     </form>
   </div>;
@@ -123,11 +123,12 @@ function RemoteTask({ hosts, address, onAsk }) {
   const [host] = matches;
   if (!host) return <div className="rdp-work">
     <span>To run commands separately, set up this computer in Wingman’s inventory.</span>
-    <button type="button" className="outline-button small-button" onClick={() => onAsk(`Help me set up ${address} in the Windows host inventory. Ask me about the name, transport and permissions before adding it.`)}>Draft setup</button>
+    <Button small
+      onClick={() => onAsk(`Help me set up ${address} in the Windows host inventory. Ask me about the name, transport and permissions before adding it.`)}>Draft setup</Button>
   </div>;
   return <div className="rdp-work">
     <span>Separate connection · {host.connection} · {host.name}{host.read_only ? ' (read-only)' : ''}{host.production ? ' (production)' : ''}. Each command needs approval.</span>
-    <button type="button" className="outline-button small-button" onClick={() => onAsk(`${host.target}\nUse run_remote on inventory host ${host.name} to `)}>Draft task</button>
+    <Button small onClick={() => onAsk(`${host.target}\nUse run_remote on inventory host ${host.name} to `)}>Draft task</Button>
   </div>;
 }
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Icon, CloseButton, IconButton } from './Icons.jsx';
-import { ConfirmButton, SearchField, useClock } from './ui.jsx';
+import { Button, ConfirmButton, SearchField, useClock } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
   loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarkChips, bookmarksIn,
@@ -215,12 +215,12 @@ function LoadFailed({ tab, suggestions, onError }) {
     <h2>{title}</h2>
     {host && <p className="browser-failed-host">{host}</p>}
     <p>{detail}</p>
-    {meant && <p className="browser-failed-meant">Did you mean <button type="button" className="text-button browser-failed-suggestion"
-      onClick={() => api.browser.navigate(tab.id, meant).catch(onError)}>{hostOf(meant)}</button>?</p>}
+    {meant && <p className="browser-failed-meant">Did you mean <Button variant="text" className="browser-failed-suggestion"
+      onClick={() => api.browser.navigate(tab.id, meant).catch(onError)}>{hostOf(meant)}</Button>?</p>}
     {tab.failed.url && <p className="browser-failed-address">{tab.failed.url}</p>}
     <div className="browser-failed-actions">
-      {tab.canGoBack && <button type="button" className="outline-button small-button" onClick={() => api.browser.back(tab.id).catch(onError)}>Go back</button>}
-      <button type="button" className="primary-button small-button" onClick={() => api.browser.reload(tab.id).catch(onError)}>Try again</button>
+      {tab.canGoBack && <Button small onClick={() => api.browser.back(tab.id).catch(onError)}>Go back</Button>}
+      <Button variant="primary" small onClick={() => api.browser.reload(tab.id).catch(onError)}>Try again</Button>
     </div>
   </div>;
 }
@@ -245,8 +245,8 @@ function PageDialog({ tab, onError }) {
     <p className="browser-dialog-message">{dialog.message || '(no message)'}</p>
     {dialog.type === 'prompt' && <input ref={field} type="text" aria-label="Your answer" maxLength={2000} value={text} onChange={event => setText(event.target.value)} />}
     <div className="browser-dialog-actions">
-      {dialog.type !== 'alert' && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>Cancel</button>}
-      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>OK</button>
+      {dialog.type !== 'alert' && <Button small onClick={() => answer(false)}>Cancel</Button>}
+      <Button ref={primary} type="submit" variant="primary" small aria-disabled={!armed}>OK</Button>
     </div>
   </form>;
 }
@@ -277,8 +277,8 @@ function CertificatePrompt({ tab, onError }) {
     </div>
     <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
     <div className="browser-dialog-actions">
-      <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</button>
-      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>Use this certificate</button>
+      <Button small title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</Button>
+      <Button ref={primary} type="submit" variant="primary" small aria-disabled={!armed}>Use this certificate</Button>
     </div>
   </form>;
 }
@@ -291,8 +291,8 @@ function Handoff({ tab, onError }) {
   return <div className="browser-handoff" role="alert">
     <p className="browser-handoff-text"><strong>Wingman needs you:</strong> {handoff.reason}</p>
     <div className="browser-handoff-actions">
-      {handoff.waiting && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>I can't do this</button>}
-      <button type="button" className="primary-button small-button" onClick={() => answer(true)}>{handoff.waiting ? 'Done, continue' : 'OK'}</button>
+      {handoff.waiting && <Button small onClick={() => answer(false)}>I can't do this</Button>}
+      <Button variant="primary" small onClick={() => answer(true)}>{handoff.waiting ? 'Done, continue' : 'OK'}</Button>
     </div>
   </div>;
 }
@@ -312,9 +312,9 @@ function DownloadList({ downloads, onError }) {
           {download.state === 'progressing' && <span className="browser-download-meter" role="progressbar" aria-label={`Downloading ${download.name}`}
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><span style={{ width: `${percent ?? 30}%` }} /></span>}
         </span>
-        {download.state === 'progressing' && <button type="button" className="outline-button small-button browser-download-cancel"
-          onClick={() => api.browser.cancelDownload(download.id).catch(onError)}>Cancel</button>}
-        {download.state === 'completed' && <button type="button" className="text-button small-button" onClick={() => api.browser.showDownload(download.id).catch(onError)}>Show in folder</button>}
+        {download.state === 'progressing' && <Button small className="browser-download-cancel"
+          onClick={() => api.browser.cancelDownload(download.id).catch(onError)}>Cancel</Button>}
+        {download.state === 'completed' && <Button variant="text" small onClick={() => api.browser.showDownload(download.id).catch(onError)}>Show in folder</Button>}
       </li>;
     })}
   </ul>;
@@ -355,9 +355,8 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
     <label className="browser-editor-field wide"><span>Note for Wingman</span>
       <input type="text" maxLength={300} value={note} placeholder="When to use this site, or what to know about it" onChange={event => setNote(event.target.value)} /></label>
     <div className="browser-editor-actions">
-      <button type="button" className="text-button small-button browser-editor-remove"
-        onClick={() => api.browser.removeBookmark(bookmark.id).then(onClose, onError)}>Remove</button>
-      <button type="submit" className="primary-button small-button">Done</button>
+      <Button variant="text" small className="browser-editor-remove" onClick={() => api.browser.removeBookmark(bookmark.id).then(onClose, onError)}>Remove</Button>
+      <Button type="submit" variant="primary" small>Done</Button>
     </div>
   </form>;
 }
@@ -408,8 +407,8 @@ function ImportBookmarks({ onError }) {
     api.browser.importBookmarks().then(counts => { if (counts) setSummary(importSummary(counts)); }, onError).finally(() => setBusy(false));
   };
   return <div className="browser-bookmarks-foot">
-    <button type="button" id="browser-bookmarks-import" className="text-button small-button" disabled={busy} onClick={run}
-      title="Export your bookmarks as an HTML file from Chrome, Edge, Firefox or Safari, then choose that file">Import from a file…</button>
+    <Button id="browser-bookmarks-import" variant="text" small disabled={busy} onClick={run}
+      title="Export your bookmarks as an HTML file from Chrome, Edge, Firefox or Safari, then choose that file">Import from a file…</Button>
     {summary && <span className="browser-bookmarks-note" role="status">{summary}</span>}
   </div>;
 }
@@ -509,8 +508,8 @@ function LibraryChat({ view, query, onDone, onError }) {
       {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time">{clockTime(entry.at)}</span>} label={entry.url}
         title={timelineText(entry)} detail={hostOf(entry.url)}
         onOpen={entry.url ? () => api.browser.open(entry.url).then(onDone, onError) : undefined}
-        end={entry.kind === 'closed' && entry.url && !entry.open ? <button type="button" className="text-button small-button browser-reopen"
-          onClick={() => api.browser.open(entry.url).then(onDone, onError)}>Reopen</button> : null} />)}
+        end={entry.kind === 'closed' && entry.url && !entry.open ? <Button variant="text" small className="browser-reopen"
+          onClick={() => api.browser.open(entry.url).then(onDone, onError)}>Reopen</Button> : null} />)}
     </ul></>}
   </>;
 }
@@ -548,7 +547,7 @@ function Library({ section, onSection, view, bookmarks, onEdit, onClose, onError
     <div className="browser-lib-head">
       {section !== 'downloads' ? <SearchField autoFocus value={query} onChange={setQuery} label={placeholder} placeholder={placeholder} maxLength={200} />
         : <h3>Downloads in this session</h3>}
-      <button type="button" id="browser-library-page" className="text-button small-button" title="Back to the page (Escape)" onClick={onClose}><Icon name="back" size={14} /> Page</button>
+      <Button id="browser-library-page" variant="text" small icon="back" title="Back to the page (Escape)" onClick={onClose}> Page</Button>
     </div>
     <div className="browser-lib-tabs" role="group" aria-label="Library sections">
       {LIBRARY_SECTIONS.map(([name, label]) => <button key={name} type="button" data-section={name} aria-pressed={name === section} onClick={() => { setQuery(''); onSection(name); }}>
@@ -582,7 +581,8 @@ function StatusLine({ tab, downloads, onHandBack, onError }) {
       <Icon name="pause" size={13} />
       {status.link ? <><span className="browser-status-lead">{status.link.host !== hostOf(tab.url) ? 'Other site' : 'Link'} →</span>{address(status.link.host, status.link.rest)}</>
         : <span className="browser-status-text">{status.waiting ? 'You have this tab. Wingman is waiting for you to hand it back.' : 'You have this tab. Wingman is paused here and waits.'}</span>}
-      <button type="button" id="browser-hand-back" className="primary-button small-button" title={`Let Wingman continue in this tab, with a note if you like (${COMMAND}+Shift+P)`} onClick={onHandBack}>Hand back</button>
+      <Button id="browser-hand-back" variant="primary" small title={`Let Wingman continue in this tab, with a note if you like (${COMMAND}+Shift+P)`}
+        onClick={onHandBack}>Hand back</Button>
     </>;
   } else if (status?.kind === 'link') body = <><span className="browser-status-lead">{status.other ? 'Other site' : 'Link'} →</span>{address(status.host, status.rest)}</>;
   else if (status?.kind === 'agent-link') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-lead agent">Wingman →</span>{address(status.host, status.rest)}</>;
@@ -594,19 +594,19 @@ function StatusLine({ tab, downloads, onHandBack, onError }) {
     body = <>
       <Icon name={download.state === 'completed' ? 'check' : 'download'} size={13} />
       <span className="browser-status-text">{downloadLabel(download)}</span>
-      {download.state === 'completed' && <button type="button" className="text-button small-button" onClick={() => api.browser.showDownload(download.id).catch(onError)}>Show in folder</button>}
+      {download.state === 'completed' && <Button variant="text" small onClick={() => api.browser.showDownload(download.id).catch(onError)}>Show in folder</Button>}
     </>;
   } else if (status?.kind === 'zoom') {
     body = <>
       <span className="browser-status-text">Zoom {status.percent} %{status.host ? ` for ${status.host}` : ''}</span>
-      <button type="button" className="text-button small-button" onClick={() => api.browser.zoom(tab.id, 'reset').catch(onError)}>Reset</button>
+      <Button variant="text" small onClick={() => api.browser.zoom(tab.id, 'reset').catch(onError)}>Reset</Button>
     </>;
   }
   const takeOver = canTakeOver(tab) && (status?.kind === 'working' || status?.kind === 'agent-link');
   return <div id="browser-status" className={`browser-status${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>
     {body}
-    {takeOver && <button type="button" id="browser-take-over" className="outline-button small-button" title={`Pause Wingman in this tab and take it (${COMMAND}+Shift+P)`}
-      onClick={() => api.browser.takeOver(tab.id).catch(onError)}>Take over</button>}
+    {takeOver && <Button id="browser-take-over" small title={`Pause Wingman in this tab and take it (${COMMAND}+Shift+P)`}
+      onClick={() => api.browser.takeOver(tab.id).catch(onError)}>Take over</Button>}
   </div>;
 }
 
@@ -626,8 +626,8 @@ function HandBack({ tab, onClose, onError }) {
     <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to Wingman</label>
     <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="A note for Wingman (optional)"
       onChange={event => setNote(event.target.value)} />
-    <button type="button" className="text-button small-button" onClick={onClose}>Keep it</button>
-    <button type="submit" className="primary-button small-button">Hand back</button>
+    <Button variant="text" small onClick={onClose}>Keep it</Button>
+    <Button type="submit" variant="primary" small>Hand back</Button>
   </form>;
 }
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from './ui.jsx';
 import { reportRendererError } from './error-report.js';
 
 // Keeps an error in one part of the window inside that part (#771). Without
@@ -29,7 +30,7 @@ export class ErrorBoundary extends React.Component {
     if (this.state.failed) {
       return <div className={`view-error${this.props.overlay ? ' view-error-overlay' : ''}`} role="alert" data-area={this.props.area}>
         <p>This part of Wingman hit an error.</p>
-        <button type="button" className="outline-button small-button" onClick={this.reload}>Reload view</button>
+        <Button small onClick={this.reload}>Reload view</Button>
       </div>;
     }
     return <React.Fragment key={this.state.attempt}>

@@ -22,24 +22,26 @@ const waiting = await play(cleanup);
 const prompt = waiting.store.chats[waiting.chatId].prompt;
 
 test("the shared schedule controls keep mission timing, run reports and administrator limits distinct", () => {
-  const bot = { id: "bot", enabled: true, schedule: "every 10m", lastStatus: "running", workspace: "team", recentRuns: [] };
-  const job = { id: "task", enabled: false, runs: 2, lastSession: "previous", lastReport: "Some **results**" };
+  const bot = { id: "bot", name: "Scout", enabled: true, schedule: "every 10m", lastStatus: "running", workspace: "team", recentRuns: [] };
+  const job = { id: "task", name: "Digest", enabled: false, runs: 2, lastSession: "previous", lastReport: "Some **results**" };
   const controls = props => markup(RunControls, { item: props.bot ?? props.job, onEdit: NOOP }) + markup(ScheduleFooter, props);
   const running = controls({ bot });
   assert.match(running, /No runs yet/);
   assert.doesNotMatch(running, /Delete bot|Delete task/, "removing a mission schedule must keep the bot");
   assert.match(running, /<button [^>]*disabled=""[^>]*><svg[^]*? Run now<\/button>/);
-  assert.match(running, / Pause<\/button>[^]*>Remove schedule<\/button>/);
+  assert.match(running, /title="Pause schedule"><input type="checkbox" aria-label="Schedule for Scout" checked=""/);
+  assert.match(running, /aria-label="Edit Scout"[^]*>Remove schedule<\/button>/);
   const task = controls({ job });
   assert.match(task, /<div class="report"><div class="message-content /, "a task with no run list still offers its saved report");
-  assert.match(task, / Resume<\/button>[^]*>Open last run<\/button>/);
+  assert.match(task, /title="Resume schedule"><input type="checkbox" aria-label="Schedule for Digest"\/>/);
+  assert.match(task, /aria-label="Edit Digest"[^]*>Open last run<\/button>/);
   assert.doesNotMatch(task, /Teach bot| Message<\/button>/);
   assert.match(task, /Delete task/);
   for (const type of ["bot", "job"]) {
     const limited = controls({ [type]: { ...job, runsDisabled: true, recentRuns: [{ outcome: "Finished" }] } });
     assert.match(limited, /Recent runs[^]*>Finished</);
     assert.doesNotMatch(limited, /Run now|class="report"/);
-    assert.match(limited, /<button [^>]*disabled=""[^>]*><svg[^]*? Resume<\/button>/);
+    assert.match(limited, /title="Resume schedule"><input type="checkbox" disabled="" aria-label="Schedule for Digest"/);
   }
 });
 

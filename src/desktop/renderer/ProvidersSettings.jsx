@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { latestOnly } from './latest-only.js';
-import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
+import { Button, FormError, Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PALANTIR_HINT, presetConnection, ENVISION_TIMEOUT_SECONDS, ENVISION_ADDED_MODELS, isEnvisionModelName, PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, presetModel, findPreset, presetForProvider, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
@@ -52,12 +51,12 @@ function EnvisionModels({ preset, values, provider, checking, onChange, onCheck 
     <div className="model-row">
       <input value={name} onChange={event => setName(event.target.value)} placeholder="Another model's exact name" aria-label="Model to add" autoComplete="off" spellCheck={false}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} />
-      <button type="button" className="outline-button" disabled={checking || !name.trim()} onClick={add}>Add model</button>
+      <Button disabled={checking || !name.trim()} onClick={add}>Add model</Button>
     </div>
-    {problem && <p className="form-error" role="alert">{problem}</p>}
+    <FormError>{problem}</FormError>
     {added.length > 0 && <div className="envision-models" aria-label="Added models">
       {added.map(model => <span key={model} className="tag">{model}
-        <button type="button" className="text-button small-button" aria-label={`Remove ${model}`} onClick={() => remove(model)}>Remove</button></span>)}
+        <Button variant="text" small aria-label={`Remove ${model}`} onClick={() => remove(model)}>Remove</Button></span>)}
     </div>}
     <small>Text only. Replies arrive all at once. Tools use the text bridge. Wingman shortens messages to fit the 256 KiB request limit. Sampling settings and output limits do not apply. Add model sends “Reply with OK” to check the name.</small>
   </>;
@@ -119,7 +118,7 @@ export function ModelChoices({ models, filter, onPick }) {
 export function ClaudeCodeNote({ status }) {
   if (status && !status.installed) return <div className="wide" role="status">
     <p className="form-error">{status.problem}</p>
-    {status.setupUrl && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</button>}
+    {status.setupUrl && <Button small onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</Button>}
   </div>;
   return <p className="wide">Wingman uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>;
 }
@@ -259,9 +258,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       </Field></div>
       </>}
       <div className="wide check-row">
-        <button type="button" className="outline-button" disabled={checking} onClick={() => runCheck()}>{checking ? 'Checking…' : 'Check connection'}</button>
-        {envision && <button type="button" className="outline-button" disabled={checking}
-          onClick={() => runCheck(values.model, true)}>Test capabilities</button>}
+        <Button disabled={checking} onClick={() => runCheck()}>{checking ? 'Checking…' : 'Check connection'}</Button>
+        {envision && <Button disabled={checking} onClick={() => runCheck(values.model, true)}>Test capabilities</Button>}
         <CheckResult check={check} />
       </div>
       <div className="field wide"><label htmlFor="provider-model">Model</label>
@@ -299,10 +297,10 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode 
       </Field>}
       </>}
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      {onCancel && <button type="button" className="text-button" onClick={onCancel}>Cancel</button>}
-      <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Saving…' : useAfterSave ? 'Save and use' : 'Save provider'}</button>
+      {onCancel && <Button variant="text" onClick={onCancel}>Cancel</Button>}
+      <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : useAfterSave ? 'Save and use' : 'Save provider'}</Button>
     </div>
   </form>;
 }
@@ -336,11 +334,11 @@ function BalancingSettings({ view, onChanged, onError }) {
       onChange={enabled => run(() => api.setBalancing(enabled))} />
     {view.balance?.enabled && <div className="balance-status">
       <p>{balanceSummary(view)}</p>
-      <button type="button" className="text-button small-button" disabled={busy} onClick={() => run(() => api.refreshProviderCatalogs())}>
+      <Button variant="text" small disabled={busy} onClick={() => run(() => api.refreshProviderCatalogs())}>
         {busy ? 'Refreshing…' : 'Refresh model lists'}
-      </button>
+      </Button>
     </div>}
-    {notice && <p className="form-error" role="alert">{notice}</p>}
+    <FormError>{notice}</FormError>
   </div>;
 }
 
@@ -357,7 +355,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const remove = id => api.deleteProvider(id).then(onChanged, onError);
   const enable = id => api.enableProvider(id).then(onChanged, onError);
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
-  const addButton = editing !== 'new' && <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>;
+  const addButton = editing !== 'new' && <Button small className="add-provider" icon="plus" onClick={() => setEditing('new')}> Add a provider</Button>;
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
     description="The services Wingman can send your messages to. Switch providers below the message box.">
       {view.providers.map(provider => editing === provider.id
@@ -376,10 +374,9 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
             <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.dialect === 'envision' ? `Envision · ${provider.timeoutSeconds}s timeout` : provider.dialect === 'google' ? `Google API · ${provider.apiUrl}` : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
-            {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"
-              onClick={() => enable(provider.id)}>Re-enable</button>}
-            {provider.id !== view.active && <button type="button" className="outline-button small-button" onClick={() => useFirstModel(provider)}>Use</button>}
-            <button type="button" className="text-button small-button" onClick={() => setEditing(provider.id)}><Icon name="pencil" size={14} /> Edit</button>
+            {providerOff(provider) && <Button small title="Use it again now, for example after raising its limit" onClick={() => enable(provider.id)}>Re-enable</Button>}
+            {provider.id !== view.active && <Button small onClick={() => useFirstModel(provider)}>Use</Button>}
+            <Button variant="text" small icon="pencil" onClick={() => setEditing(provider.id)}> Edit</Button>
             {provider.id !== view.active && <ConfirmButton className="text-button small-button" confirmLabel="Confirm delete" onConfirm={() => remove(provider.id)}>Delete</ConfirmButton>}
           </div>
         </div>)}
@@ -408,9 +405,9 @@ function WindowRow({ item, onChanged, onError }) {
     <form className="window-form" onSubmit={save}>
       <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
         aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
-      <button type="submit" className="outline-button small-button" disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</button>
+      <Button type="submit" small disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</Button>
     </form>
-    {problem && <p className="form-error" role="alert">{problem}</p>}
+    <FormError>{problem}</FormError>
   </SettingRow>;
 }
 

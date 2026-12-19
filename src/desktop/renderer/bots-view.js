@@ -34,11 +34,23 @@ export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
 }
 
-// One profile per bot. Earlier, unassigned jobs belong to Wingman.
-// The profile's own schedule is kept separate for backward compatibility.
-export function withTasks(bot, jobs) {
-  const tasks = (jobs ?? []).filter(job => (job.botId ?? MAIN_BOT) === bot.id);
-  return { ...bot, tasks };
+// Build the sidebar, profile tabs and timetable together. A missing
+// specialist during a refresh never reassigns its tasks to Wingman.
+export function botRoster(data, jobs) {
+  const mainBot = { ...wingman, workspace: data?.workspace, tasks: [] };
+  const bots = data && (Array.isArray(data.bots) ? data.bots : []).map(bot => ({ ...bot, tasks: [] }));
+  const profiles = [mainBot, ...(bots ?? [])];
+  const byId = new Map(profiles.map(bot => [bot.id, bot]));
+  const entries = botListEntries(bots, jobs);
+  for (const entry of entries) {
+    const { item, type } = entry;
+    entry.owner = type === 'bot' ? item : byId.get(item.botId ?? MAIN_BOT);
+    if (type === 'task') entry.owner?.tasks.push(item);
+  }
+  mainBot.recentRuns = mainBot.tasks.flatMap(task => (task.recentRuns ?? []).map(run => ({ ...run, taskName: task.name, taskId: task.id })))
+    .sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')).slice(0, 8);
+  mainBot.unreadReports = mainBot.tasks.reduce((sum, task) => sum + (task.newResults || 0), 0);
+  return { bots, mainBot, entries, profiles };
 }
 
 export function taskCountText(bot, empty = 'No scheduled tasks') {
@@ -74,7 +86,7 @@ export function entryKindLabel(entry) {
 }
 
 export function entryLearningText(entry) {
-  if (entry?.type === 'bot') return 'learns from each run';
+  if (entry?.type === 'bot' || entry?.item?.botId) return 'learns from each run';
   return isHealthJob(entry?.item) ? '' : 'learns from each run: off';
 }
 
@@ -86,7 +98,7 @@ export function entryKindText(entry) {
 // The entries the Bots page's search keeps: by name, what each does, when
 // it runs and what it is.
 export function filterEntries(entries, query, describe = spec => spec) {
-  return filterByWords(entries, query, ({ type, item }) => [item?.name,
+  return filterByWords(entries, query, ({ type, item, owner }) => [item?.name, owner?.name,
     type === 'bot' ? item?.mission : isHealthJob(item) ? healthOptionsText(item) : item?.prompt,
     type === 'bot' ? botScheduleText(item, describe) : item?.schedule ? describe(item.schedule) : '',
     entryKindText({ type, item })]);
@@ -121,7 +133,7 @@ export function upcomingDays(entries, now = Date.now()) {
     const date = Math.max(today, startOfDay(at));
     if (days.at(-1)?.date !== date) days.push({ date, day: upcomingDayLabel(date, now), entries: [] });
     days.at(-1).entries.push({ id: entry.id, type: entry.type, name: entry.item.name, at: entry.item.nextRunAt,
-      time: formatTime(at), kind: entryKindLabel(entry) });
+      time: formatTime(at), kind: entry.owner?.name ?? entryKindLabel(entry) });
   }
   return days;
 }

@@ -555,7 +555,7 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
     assert.match(body, new RegExp(`const armed = usePromptFocus\\(\`\\$\\{tab\\.id\\}:\\$\\{${key.replace(".", "\\.")}\\}\`, card, `), name);
     assert.match(body, /<form ref=\{card\} tabIndex=\{-1\}/, `${name}: the card can hold focus`);
     assert.match(body, /event\.preventDefault\(\); if \(armed\) answer\(/, `${name}: Enter answers nothing until armed`);
-    assert.match(body, /type="submit" className="primary-button small-button" aria-disabled=\{!armed\}/, name);
+    assert.match(body, /<Button ref=\{primary\} type="submit" variant="primary" small aria-disabled=\{!armed\}/, name);
   }
   // Escape and "Continue without one" are the safe answers and stay immediate.
   assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);

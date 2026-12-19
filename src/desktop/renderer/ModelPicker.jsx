@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { MODE_LABEL, providerOff, offUntilLabel, useMenu, SearchField, savedWindow } from './ui.jsx';
+import { Button, MODE_LABEL, providerOff, offUntilLabel, useMenu, SearchField, savedWindow } from './ui.jsx';
 
 const api = window.wingman;
 
@@ -33,7 +33,7 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
       {!models.length && !offerTyped && <p className="model-empty">{query ? 'No model matches.' : 'No models used yet.'}</p>}
     </div>
     {loaded === 'loading' ? <p className="model-empty"><span className="spinner" /> Loading models…</p>
-      : provider.dialect !== 'envision' && !Array.isArray(loaded) && <button type="button" className="text-button small-button" onClick={() => onLoad(provider.id)}>Show all models</button>}
+      : provider.dialect !== 'envision' && !Array.isArray(loaded) && <Button variant="text" small onClick={() => onLoad(provider.id)}>Show all models</Button>}
   </section>;
 }
 
@@ -88,7 +88,7 @@ export function ModelPicker({ view, selection, routing, busy, unknownWindow = nu
       <SearchField autoFocus value={query} onChange={setQuery} placeholder="Find a model, or type its ID" label="Find a model" />
       {windowNote && <div className="model-window-note">
         <p>{windowNote}</p>
-        <button type="button" className="outline-button small-button" onClick={act(onSetWindow ?? onManage)}>Set context window</button>
+        <Button small onClick={act(onSetWindow ?? onManage)}>Set context window</Button>
       </div>}
       <p className="model-balance-note">This changes the current session and the default for new ones. Other open sessions keep their models.
         {view.balance?.enabled ? ' Load balancing is on: the model is shared across compatible providers that list it.' : ''}</p>
@@ -96,9 +96,7 @@ export function ModelPicker({ view, selection, routing, busy, unknownWindow = nu
         {view.providers.map(provider => <ProviderModels key={provider.id} provider={provider} current={current} loaded={loaded[provider.id]}
           query={query} onChoose={choose} onLoad={load} />)}
       </div>
-      <button type="button" className="text-button model-manage" onClick={act(onManage)}>
-        <Icon name="settings" size={14} /> Manage providers
-      </button>
+      <Button variant="text" className="model-manage" icon="settings" onClick={act(onManage)}> Manage providers</Button>
     </div>}
   </div>;
 }

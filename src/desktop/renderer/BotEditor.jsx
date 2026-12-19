@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
+import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
@@ -98,11 +98,11 @@ function EditorForm({ children, onSubmit, onCancel, submitLabel, onDuplicate }) 
   };
   return <form className="editor bot-editor" onSubmit={submit} aria-busy={saving}>
     {children}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     <div className="editor-actions">
-      {onDuplicate && <button type="button" className="text-button duplicate" onClick={onDuplicate}><Icon name="copy" size={16} />Duplicate</button>}
-      <button type="button" className="text-button" onClick={onCancel} disabled={saving}>Cancel</button>
-      <button type="submit" className="primary-button" disabled={saving}>{submitLabel}</button>
+      {onDuplicate && <Button variant="text" className="duplicate" icon="copy" iconSize={16} onClick={onDuplicate}>Duplicate</Button>}
+      <Button variant="text" onClick={onCancel} disabled={saving}>Cancel</Button>
+      <Button type="submit" variant="primary" disabled={saving}>{submitLabel}</Button>
     </div>
   </form>;
 }
@@ -138,7 +138,7 @@ export function Computer({ bot, onSave }) {
   return <SettingsGroup id="bot-computer" title="On this computer"
     description="Runs locally with your user account’s permissions. A separate folder organizes files and does not restrict which files the bot can access.">
     <SettingRow label="Working folder" description={bot.workspace}>
-      <button type="button" className="outline-button small-button" onClick={open}><Icon name="folder" size={15} /> Open folder</button>
+      <Button small icon="folder" iconSize={15} onClick={open}> Open folder</Button>
     </SettingRow>
     {primary
       ? <SettingRow label="Wingman’s browser" description="Specialists with a shared browser profile also use these sign-ins and browsing history." />
@@ -147,12 +147,12 @@ export function Computer({ bot, onSave }) {
     {changed && <div>
       <p className="page-note">Saving closes this bot’s tabs and stops its downloads. Existing files stay where they are.</p>
       <div className="row-actions">
-        <button type="button" className="text-button" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</button>
-        <button type="button" className="primary-button" disabled={saving} onClick={apply}>Save computer settings</button>
+        <Button variant="text" disabled={saving} onClick={() => { setSettings(current); setError(''); }}>Cancel</Button>
+        <Button variant="primary" disabled={saving} onClick={apply}>Save computer settings</Button>
       </div>
     </div>}
     {saved && !changed && <p role="status" className="page-note">Computer settings saved.</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
   </SettingsGroup>;
 }
 

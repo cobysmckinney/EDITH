@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
-import { Icon } from './Icons.jsx';
-import { PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { Button, PageHeader, Field, Empty, ConfirmButton, CopyButton, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   MEMORY_SOURCES, MEMORY_SORTS, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_CONTENT,
   memorySlug, provenanceTag, scopeTags, memoryFacts, sourcesOf, scopesOf,
@@ -105,17 +104,15 @@ export function MemoryEditor({ memory, memories = [], inline = false, draft, onD
       <p className="form-error">This memory changed elsewhere. Compare your draft with the latest saved version before saving.</p>
       <strong>{memory.description}</strong>
       <p className="row-text">{memory.content}</p>
-      <button type="button" className="outline-button small-button" onClick={() => { setError(''); onReview(); }}>Keep editing my draft</button>
+      <Button small onClick={() => { setError(''); onReview(); }}>Keep editing my draft</Button>
     </div>}
     {error && !changed && <div className="memory-editor-error" role="alert">
       <p className="form-error">{error}</p>
-      {duplicateMemory && onEditExisting && <button type="button" className="outline-button small-button" onClick={() => onEditExisting(duplicateMemory)}>
-        Edit existing memory
-      </button>}
+      {duplicateMemory && onEditExisting && <Button small onClick={() => onEditExisting(duplicateMemory)}>Edit existing memory</Button>}
     </div>}
     <div className="editor-actions">
-      <button type="button" className="outline-button" onClick={onCancel} disabled={saving}>Cancel</button>
-      <button type="submit" className="primary-button" disabled={saving || changed}>{saving ? 'Saving…' : 'Save memory'}</button>
+      <Button onClick={onCancel} disabled={saving}>Cancel</Button>
+      <Button type="submit" variant="primary" disabled={saving || changed}>{saving ? 'Saving…' : 'Save memory'}</Button>
     </div>
   </form>;
 }
@@ -130,15 +127,13 @@ export function MemoryDetails({ memory, memories, busy = false, onEdit, onConfir
     {facts.length > 0 && <dl className="row-facts">{facts.map(([label, text]) => <React.Fragment key={label}><dt>{label}</dt><dd>{text}</dd></React.Fragment>)}</dl>}
     <p className="memory-file">Saved as <code>{memory.name}.md</code></p>
     <div className="row-actions">
-      <button type="button" className="outline-button small-button" disabled={busy} onClick={() => onEdit(memory)}><Icon name="pencil" size={14} /> Edit</button>
-      {canConfirmMemory(memory) && <button type="button" className="outline-button small-button" disabled={busy} onClick={() => onConfirm(memory)}>
-        <Icon name="check" size={14} /> Confirm
-      </button>}
+      <Button small icon="pencil" disabled={busy} onClick={() => onEdit(memory)}> Edit</Button>
+      {canConfirmMemory(memory) && <Button small icon="check" disabled={busy} onClick={() => onConfirm(memory)}> Confirm</Button>}
       <CopyButton text={memory.content} label="Copy" />
-      {memory.learnedFrom?.sessionId && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(memory.learnedFrom.sessionId)}>Open the conversation</button>}
-      {related && onJump && <button type="button" className="outline-button small-button" onClick={() => onJump(related.memory.name)}>
+      {memory.learnedFrom?.sessionId && <Button small onClick={() => onOpenSession(memory.learnedFrom.sessionId)}>Open the conversation</Button>}
+      {related && onJump && <Button small onClick={() => onJump(related.memory.name)}>
         {related.kind === 'replacedBy' ? 'View newer memory' : 'View replaced memory'}
-      </button>}
+      </Button>}
       <ConfirmButton disabled={busy} confirmLabel={predecessor ? 'Confirm: forget & restore older' : 'Confirm: forget this'} onConfirm={() => onDelete(memory.name)}>Forget</ConfirmButton>
     </div>
   </>;
@@ -167,8 +162,8 @@ export function SuggestedMemory({ item, pending = false, onDecide }) {
     title={<><span>{item.title || item.name}</span><span className="tag tag-brass">Suggested</span></>}
     sub={<div className="row-sub row-preview">{item.preview}</div>}
     footer={<div className="row-actions">
-      <button type="button" className="primary-button small-button" disabled={pending} onClick={() => onDecide(item.id, 'approve')}>Remember this</button>
-      <button type="button" className="text-button small-button" disabled={pending} onClick={() => onDecide(item.id, 'reject')}>Reject</button>
+      <Button variant="primary" small disabled={pending} onClick={() => onDecide(item.id, 'approve')}>Remember this</Button>
+      <Button variant="text" small disabled={pending} onClick={() => onDecide(item.id, 'reject')}>Reject</Button>
     </div>}>
     <p className="row-text">{item.preview}</p>
     {item.reason && <dl className="row-facts"><dt>Why</dt><dd>{item.reason}</dd></dl>}
@@ -182,13 +177,11 @@ export function MemoryNotice({ notice, onJump, onDelete, onDismiss }) {
   return <div className={attention ? 'memory-notice memory-notice-attention' : 'memory-notice'} role="status">
     <span className="memory-notice-text">{notice.text}</span>
     <div className="memory-notice-actions">
-      {notice.targetName && onJump && <button type="button" className="outline-button small-button" onClick={() => onJump(notice.targetName)}>
-        {notice.targetLabel || 'Show it'}
-      </button>}
+      {notice.targetName && onJump && <Button small onClick={() => onJump(notice.targetName)}>{notice.targetLabel || 'Show it'}</Button>}
       {notice.forgetName && onDelete && <ConfirmButton confirmLabel="Confirm: forget this too" onConfirm={() => onDelete(notice.forgetName)}>
         Forget it too
       </ConfirmButton>}
-      <button type="button" className="text-button small-button" onClick={onDismiss}>Dismiss</button>
+      <Button variant="text" small onClick={onDismiss}>Dismiss</Button>
     </div>
   </div>;
 }
@@ -218,10 +211,10 @@ export function MemoryFilters({ sources, source, onSource, scopes, scope, onScop
     <div className="memory-status-bar">
       <span>{countText}</span>
       <div className="memory-status-actions">
-        {showSource && inferredCount > 0 && source !== 'inferred' && <button type="button" className="text-button small-button" onClick={onReviewInferred}>
+        {showSource && inferredCount > 0 && source !== 'inferred' && <Button variant="text" small onClick={onReviewInferred}>
           Review inferred ({inferredCount})
-        </button>}
-        {hasFilters && <button type="button" className="text-button small-button" onClick={onClear}>Clear filters</button>}
+        </Button>}
+        {hasFilters && <Button variant="text" small onClick={onClear}>Clear filters</Button>}
       </div>
     </div>
   </>;
@@ -411,13 +404,13 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
 
   return <main className="page" aria-label="Memory">
     <PageHeader description="Review what Wingman remembers. Project and app memories apply only in that context.">
-      <button type="button" className="primary-button" disabled={Boolean(editing && !editing.name)} onClick={() => edit({})}><Icon name="plus" size={16} /> Add memory</button>
+      <Button variant="primary" icon="plus" iconSize={16} disabled={Boolean(editing && !editing.name)} onClick={() => edit({})}> Add memory</Button>
     </PageHeader>
     {editing && !editing.name && <MemoryEditor key="new" memory={null} memories={data ?? []} onSave={save} onCancel={() => setEditing(null)} onDraft={rememberDraft}
       onEditExisting={existing => jumpToMemory(existing.name, { edit: true })} />}
     {error && <div className="load-error memory-load-error">
       <span>{error}</span>
-      <button type="button" className="outline-button small-button" onClick={reload}>Retry</button>
+      <Button small onClick={reload}>Retry</Button>
     </div>}
     {learningError && <p className="load-error">{learningError}</p>}
     {suggestions.length > 0 && <section aria-label="Suggested memories">
@@ -445,8 +438,8 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
     {editingHidden && <div className="memory-notice" role="status">
       <span className="memory-notice-text">Editing "{memoryLabel(editing)}" (hidden by current filters).</span>
       <div className="memory-notice-actions">
-        <button type="button" className="outline-button small-button" onClick={() => jumpToMemory(editing.name)}>Show memory</button>
-        <button type="button" className="text-button small-button" onClick={() => setEditing(null)}>Cancel edit</button>
+        <Button small onClick={() => jumpToMemory(editing.name)}>Show memory</Button>
+        <Button variant="text" small onClick={() => setEditing(null)}>Cancel edit</Button>
       </div>
     </div>}
     {data && (current.length
@@ -455,7 +448,7 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
           {data.length
             ? <>
               <span>Try another search, kind or filter.</span>
-              {hasFilters && <div className="memory-empty-action"><button type="button" className="outline-button small-button" onClick={clearFilters}>Clear filters</button></div>}
+              {hasFilters && <div className="memory-empty-action"><Button small onClick={clearFilters}>Clear filters</Button></div>}
             </>
             : 'Ask your bot to remember something, or add a memory here. Wingman also saves lasting preferences it learns along the way.'}
         </Empty>)}

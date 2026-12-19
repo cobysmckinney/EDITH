@@ -3,7 +3,7 @@ import { botExpression } from './bot-appearance.js';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
-import { CopyButton, useClock, usePreferences } from './ui.jsx';
+import { Button, CopyButton, useClock, usePreferences } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
@@ -32,9 +32,9 @@ function StepOutput({ text }) {
       <CopyButton text={text} label="Copy output" />
     </div>
     <pre>{all ? text : preview.text}</pre>
-    {preview.truncated && <button type="button" className="text-button small-button" onClick={() => setAll(value => !value)}>
+    {preview.truncated && <Button variant="text" small onClick={() => setAll(value => !value)}>
       {all ? 'Show less' : `Show all ${preview.total} lines`}
-    </button>}
+    </Button>}
   </div>;
 }
 
@@ -161,7 +161,7 @@ function ReplyFiles({ files, onReveal }) {
         <span className="reply-file-name" title={file.folder ? `${file.name} in ${file.folder}` : file.name}>{file.name}</span>
         <span className="reply-file-kind">{FILE_KINDS[file.kind] ?? ''}</span>
         {file.folder && <span className="reply-file-folder">{file.folder}</span>}
-        {onReveal && <button type="button" className="text-button small-button" onClick={() => onReveal(file.id)} aria-label={`Show ${file.name} in its folder`}>Show in folder</button>}
+        {onReveal && <Button variant="text" small onClick={() => onReveal(file.id)} aria-label={`Show ${file.name} in its folder`}>Show in folder</Button>}
       </li>)}
     </ul>
     {files.more > 0 && <p className="reply-files-more">and {files.more} more</p>}

@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
+import { FormError, Empty, useLoader, formatTokens, onMenuKeys, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
 const api = window.wingman;
@@ -110,7 +110,7 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
       </div>
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    <FormError>{error}</FormError>
     {report && report.period === period && (report.totals.requests
       ? <>
         <StatTiles report={report} />
