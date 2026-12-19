@@ -930,8 +930,7 @@ function installDataHandlers(scheduler) {
     return helpTopics(query);
   });
   handle('help:topic', id => helpTopic(id));
-  // since: when the renderer last showed the welcome brief (data.overviewView checks it).
-  handle('overview', since => data.overviewView(since));
+  handle('overview', () => data.overviewView());
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', data.forBot(data.memoriesView));
   handle('memory-save', data.forBot(data.saveMemoryFromDesktop));

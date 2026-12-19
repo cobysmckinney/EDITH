@@ -111,9 +111,9 @@ export function Welcome({ bot, mainBot, onTasks, overview, tourOffer, onStart, o
     {!bot && <WhatsNewCard {...(whatsNew ?? {})} />}
     {!bot && <TourOffer offer={tourOffer} />}
     {!bot && overview && <div className="brief">
-      <BriefRow icon={next?.bot ? 'bot' : 'clock'} title="Upcoming" onClick={next ? () => onNavigate('schedule') : onTasks}
+      <BriefRow icon={next?.bot ? 'bot' : 'clock'} title="Upcoming" onClick={() => onTasks(next?.bot ? next.id : mainBot.id)}
         detail={next ? `${next.name} · ${nextRunLabel(next.at, now)}` : 'Set up a recurring task'} />
-      {reports && <BriefRow icon="clock" onClick={onTasks} title="New results" detail={`${reports} · ${BRAND} tasks`} />}
+      {reports && <BriefRow icon="clock" onClick={() => onTasks(mainBot.id)} title="New results" detail={`${reports} · ${BRAND} tasks`} />}
       <RecentRuns now={now} runs={overview.recentRuns} onOpenRun={onOpenRun} />
       <BriefRow icon="memory" title="Memory" onClick={() => onNavigate('memory')}
         detail={memories ? `Review ${memories} saved ${memories === 1 ? 'memory' : 'memories'}` : `Tell ${BRAND} what to keep`} />

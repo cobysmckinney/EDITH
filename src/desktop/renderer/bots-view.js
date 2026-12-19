@@ -67,6 +67,29 @@ export function taskCountText(bot, empty = 'No scheduled tasks') {
   return count === 0 ? empty : count === 1 ? '1 task' : `${count} tasks`;
 }
 
+// Derive the welcome brief from the live roster. In particular, a task
+// converted to a bot keeps its id but immediately gets a different owner.
+const RUN_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+export function welcomeSchedule({ entries, profiles }, since, now = Date.now()) {
+  let next = null;
+  for (const { item, owner } of entries) {
+    if (!owner || !item.enabled || !RUN_TIME.test(item.nextRunAt) || (next && item.nextRunAt >= next.at)) continue;
+    next = { name: item.name, at: item.nextRunAt, bot: owner.id !== MAIN_BOT, id: owner.id };
+  }
+  const after = RUN_TIME.test(since) ? since : new Date(now - 86_400_000).toISOString();
+  const recentRuns = [];
+  // Each profile already holds the eight newest results across its tasks.
+  for (const profile of profiles) {
+    const bot = profile.id !== MAIN_BOT;
+    for (const { started, session, outcome, taskName, taskId } of profile.recentRuns ?? []) {
+      if (!RUN_TIME.test(started) || started <= after) continue;
+      recentRuns.push({ jobId: bot ? profile.id : taskId, name: taskName ?? profile.name, bot, outcome, started, session });
+    }
+  }
+  recentRuns.sort((a, b) => b.started.localeCompare(a.started));
+  return { next, recentRuns: recentRuns.slice(0, 5) };
+}
+
 // --- All tasks and Upcoming ---------------------------------------------------
 // A bot and a scheduled task stay two things in schedule.json, each with its
 // own tools and its own view from main (api.bots.view, api.schedule). The

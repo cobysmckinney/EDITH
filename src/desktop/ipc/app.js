@@ -20,10 +20,7 @@ export default [
     params: [arg('url', v.string({ max: 2048 }))],
     invalid: 'Invalid link.',
   }),
-  // since: when the welcome brief was last seen (ISO time); its runs since then are listed.
-  method('overview', 'overview', {
-    params: [arg('since', null, { default: null, shape: ['textOrNull', { max: 40 }] })],
-  }),
+  method('overview', 'overview'),
   // The Help page: the manual's topics (optionally searched), and one topic by an id from that
   // list.
   method('help.topics', 'help:topics', {

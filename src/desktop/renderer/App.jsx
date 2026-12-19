@@ -160,8 +160,8 @@ export function App() {
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
   const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
-  const overview = useOverview(refresh);
   const { bots: sidebarBots, mainBot, reloadBots, directory, timetable } = useBots(refresh);
+  const overview = useOverview(refresh, directory);
   // The chats, each with what its browser waits on the user for (#809): a
   // chat out of view whose page needs the user is marked Needs you; the
   // panel stays with the chat in view. A working chat whose tab the user

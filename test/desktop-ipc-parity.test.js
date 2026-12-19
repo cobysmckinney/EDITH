@@ -173,7 +173,7 @@ test("checks fill defaults, send copies and leave out an optional argument not g
   assert.deepEqual(first, ["chat-0123456789ab", "hi", []]);
   assert.notEqual(first[2], second[2], "each call gets its own default");
   assert.deepEqual(check("browser:bounds", { x: 1, y: 2, width: 3, height: 4, extra: 5 }), [{ x: 1, y: 2, width: 3, height: 4 }]);
-  assert.deepEqual(check("overview", "x".repeat(41)), [null]);
+  assert.deepEqual(check("overview"), []);
   assert.deepEqual(check("use-model", "openai", "gpt"), ["openai", "gpt"]);
   assert.deepEqual(check("use-model", "openai", "gpt", "chat-0123456789ab"), ["openai", "gpt", "chat-0123456789ab"]);
   assert.deepEqual(check("learning-suggestion", "ab112233", "s1", "approve", "edited"), ["ab112233", "s1", "approve", "edited"]);

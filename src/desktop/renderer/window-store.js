@@ -2,7 +2,7 @@
 // process, the data the window loads for it, and how a problem is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
-import { botRoster } from './bots-view.js';
+import { botRoster, welcomeSchedule } from './bots-view.js';
 import { scheduleLoadError } from './schedule-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
@@ -122,7 +122,7 @@ const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 
 // The welcome brief, which lists the runs since the user last left this window.
-export function useOverview(refresh) {
+export function useOverview(refresh, { entries, profiles }) {
   const [overviewSince, setOverviewSince] = useState(readWelcomeSince);
   useEffect(() => {
     const leave = () => writeWelcomeSince(new Date().toISOString());
@@ -132,7 +132,9 @@ export function useOverview(refresh) {
     window.addEventListener('focus', back);
     return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
   }, []);
-  return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
+  const { data } = useLoader(api.overview, refresh);
+  return useMemo(() => data && { ...data, ...welcomeSchedule({ entries, profiles }, overviewSince) },
+    [data, entries, profiles, overviewSince]);
 }
 
 // A locked schedule returns empty lists with an error. A failed read must
@@ -160,7 +162,8 @@ export function useBots(refresh) {
   const { data, reload } = directory;
   const { data: schedule, reload: reloadSchedule } = timetable;
   const tasks = Array.isArray(schedule?.jobs) ? schedule.jobs : null;
-  const roster = useMemo(() => ({ ...directory, ...botRoster(data, tasks) }), [directory, tasks]);
+  const members = useMemo(() => botRoster(data, tasks), [data, tasks]);
+  const roster = useMemo(() => ({ ...directory, ...members }), [directory, members]);
   const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), [reload, reloadSchedule]);
   return { bots: roster.bots, mainBot: roster.mainBot, reloadBots, directory: roster, timetable };
 }

@@ -1,6 +1,7 @@
 // One schedule store and runner for Orion and each bot's independent tasks.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { botRoster, welcomeSchedule } from "../src/desktop/renderer/bots-view.js";
 import { readFileSync } from "node:fs";
 import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
 
@@ -216,5 +217,6 @@ test("the bot merges reports across jobs in time order and each task retains its
   bots.markRunsReported(bot.id, history[2].started);
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map(run => run.report), ["3", "4"]);
   assert.equal(bots.unreportedRunCount(other.ownerBotId), 1);
-  assert.equal(desktop.overviewView("2026-03-12T09:00:00.000Z").recentRuns.find(run => run.name === "Travel").jobId, bot.id);
+  const roster = botRoster(profiles.botsView(), desktop.scheduleView().jobs);
+  assert.equal(welcomeSchedule(roster, "2026-03-12T09:00:00.000Z").recentRuns.find(run => run.name === "Travel").jobId, bot.id);
 });

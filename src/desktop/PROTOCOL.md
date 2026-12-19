@@ -189,13 +189,10 @@ operating system startup settings. `autostart.status()` reads the current
 status. `scheduler.role` says which kind of process
 runs the scheduler: `desktop`, `terminal` or `background`.
 
-`overview(since)`: `next` `{ name, at, bot, id }` is the next task or bot to
-run; `recentRuns` the runs of tasks and bots that started after `since` (an
-ISO time the renderer keeps: when the window last lost focus; without it the
-last day), newest first, at most five, each `{ jobId, name, bot, outcome,
-started, session }`; `newResults` how many scheduled tasks have runs not
-looked at; `personalSkills` how many skills of their own the user has (the
-welcome brief counts them).
+`overview()` returns Orion's `memories` and `personalSkills` counts and, for a
+managed installation, `policy`. The welcome screen derives the next scheduled
+task and up to five recent results from the same bot and task views as the
+sidebar. Selecting the next task opens its owner's schedule.
 
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
@@ -1073,7 +1070,7 @@ in main.
 | `debug()` | `debug` | none | |
 | `openFolder(name, botId = null)` | `open-folder` | `name`: text; `botId`: `null` or a bot id (`/^[a-f0-9]{8}$/`) (default `null`) | Invalid folder. |
 | `openExternal(url)` | `open-external` | `url`: text of at most 2048 characters | Invalid link. |
-| `overview(since = null)` | `overview` | `since`: text of at most 40 characters, anything else sent as `null` (default `null`) | |
+| `overview()` | `overview` | none | |
 | `help.topics(query = '')` | `help:topics` | `query`: text of at most 100 characters (default `''`) | Invalid help search. |
 | `help.topic(id)` | `help:topic` | `id`: a Help topic id (`/^[a-z0-9-]{1,64}$/`) | Unknown help topic. |
 | `zoom(direction)` | `zoom` | `direction`: `'in'`, `'out'` or `'reset'` | Invalid text size change. |

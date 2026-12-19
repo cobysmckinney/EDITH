@@ -356,7 +356,7 @@ const METHODS = [
   {"path":"debug","channel":"debug","params":[]},
   {"path":"openFolder","channel":"open-folder","params":[{"name":"name","check":["string"]},{"name":"botId","check":["nullOr",["string",{"pattern":"BOT_ID"}]],"default":null}],"invalid":"Invalid folder."},
   {"path":"openExternal","channel":"open-external","params":[{"name":"url","check":["string",{"max":2048}]}],"invalid":"Invalid link."},
-  {"path":"overview","channel":"overview","params":[{"name":"since","default":null,"shape":["textOrNull",{"max":40}]}]},
+  {"path":"overview","channel":"overview","params":[]},
   {"path":"help.topics","channel":"help:topics","params":[{"name":"query","check":["string",{"max":100}],"default":""}],"invalid":"Invalid help search."},
   {"path":"help.topic","channel":"help:topic","params":[{"name":"id","check":["string",{"pattern":"HELP_TOPIC_ID"}]}],"invalid":"Unknown help topic."},
   {"path":"zoom","channel":"zoom","params":[{"name":"direction","check":["oneOf",["in","out","reset"]]}],"invalid":"Invalid text size change."},

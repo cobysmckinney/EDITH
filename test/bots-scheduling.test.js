@@ -4,6 +4,7 @@
 // brief leads (#230), and a bot's notebook history (#232).
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { botRoster, welcomeSchedule } from "../src/desktop/renderer/bots-view.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -334,7 +335,7 @@ test("a task's new results are marked until its row is opened", async () => {
   assert.equal(view.newResultsText({ newResults: 2 }), "2 new results");
   assert.equal(view.newResultsText({ newResults: 1 }), "New result");
   assert.equal(view.newResultsText({}), "");
-  assert.equal(data.overviewView().newResults, 1);
+  assert.equal(botRoster(botsData.botsView(), data.scheduleView().jobs).mainBot.unreadReports, 2);
 });
 
 // --- #230: notifications and the welcome brief ------------------------------------
@@ -446,15 +447,16 @@ test("the welcome brief counts bots in next up and lists the runs since the user
   schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, next_run_at: "2026-11-27T13:00:00.000Z" })));
   writeRun(bot.id, "2026-11-27T11:00:00.000Z", "Needs attention", "A client wrote.");
   writeRun(bot.id, "2026-11-27T09:00:00.000Z", "Finished");
-  const overview = data.overviewView("2026-11-27T10:00:00.000Z", now);
+  const roster = botRoster(botsData.botsView(), data.scheduleView().jobs);
+  const overview = welcomeSchedule(roster, "2026-11-27T10:00:00.000Z", now);
   assert.deepEqual(overview.next, { name: "Inbox bot", at: "2026-11-27T13:00:00.000Z", bot: true, id: bot.id });
   // Only what the welcome screen and the sidebar read is sent (#689).
-  assert.deepEqual(Object.keys(overview).sort(), ["memories", "newResults", "next", "personalSkills", "recentRuns"]);
+  assert.deepEqual(Object.keys(data.overviewView()).sort(), ["memories", "personalSkills"]);
   assert.deepEqual(overview.recentRuns, [{ jobId: bot.id, name: "Inbox bot", bot: true, outcome: "Needs attention", started: "2026-11-27T11:00:00.000Z", session: "s-11" }]);
   assert.equal(JSON.stringify(overview).includes("A client wrote"), false, "no report text on the welcome screen");
   // No time given: the last day; an invalid one is ignored.
-  assert.equal(data.overviewView(null, now).recentRuns.length, 2);
-  assert.equal(data.overviewView("yesterday", now).recentRuns.length, 2);
+  assert.equal(welcomeSchedule(roster, null, now).recentRuns.length, 2);
+  assert.equal(welcomeSchedule(roster, "yesterday", now).recentRuns.length, 2);
 });
 
 // --- #227: running while Orion is closed ------------------------------------------

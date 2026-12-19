@@ -558,7 +558,15 @@ try {
     const visit = async (name, path = '/site/orders?bot=') => {
       const url = new URL(path + name, endpoint).href;
       const tab = await js(`window.orion.browser.open(${JSON.stringify(url)})`);
-      await until(`window.orion.browser.state().then(view => view.tabs.some(tab => tab.url === ${JSON.stringify(url)}))`);
+      const opened = `window.orion.browser.state().then(view => view.tabs.some(tab => tab.url === ${JSON.stringify(url)}))`;
+      try { await until(opened); }
+      catch (error) {
+        const { tabs, ownBrowser } = await browserState();
+        const states = tabs.map(({ id, loading, failed, crashed, unloaded, loadStage }) => ({
+          expected: id === tab, loading, error: failed?.error, crashed, unloaded, loadStage,
+        }));
+        throw new Error(`${error.message} (ownBrowser=${ownBrowser}, tabs=${JSON.stringify(states)})`);
+      }
       await until(`${history}.then(urls => urls.includes(${JSON.stringify(url)}))`);
       return { tab, url, session: tabContents(url).session };
     };
@@ -2811,6 +2819,12 @@ try {
   await until("!!document.querySelector('.bot-bar .bot-tasks') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
   await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
   await closeBotConversation();
+  // A welcome shortcut to the next task follows its owner, even when it was
+  // just moved from Orion into a new specialist.
+  await until("document.querySelector('#welcome .brief-row')?.textContent.includes('Morning inbox summary')");
+  await clickBot('#welcome .brief-row');
+  await until("!!document.querySelector('.bots-page .row[data-task-id=f1f1f1f1]')");
+  await clickBot('#place-back');
   // A new bot opens in its own chat, with no schedule required.
   await clickBot('#new-bot');
   await until(`!!document.querySelector('${botsPage} .bot-editor input') && !document.querySelector('.when-fields')`);

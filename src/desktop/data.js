@@ -6,11 +6,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, memoryRevision, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
-import { ownerOf, isBotId } from '../bot-tasks.js';
+import { isBotId } from '../bot-tasks.js';
 import { botKnowledge, withBotKnowledge } from '../bot-knowledge.js';
 import { recallFilter } from '../learning/recall.js';
 import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode, jobRunMode } from '../schedule.js';
-import { listRunStems, listRuns, runStartedOf } from '../run-records.js';
+import { listRunStems, runStartedOf } from '../run-records.js';
 import { readRunSummary, botFromScheduledTaskAsync } from '../bots.js';
 import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
@@ -371,39 +371,11 @@ export function diagnosticsView() {
   return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR }, dataFolder: DATA_DIR_LABEL };
 }
 
-const RUNS_SINCE_SHOWN = 5;
-
-// The runs of every task and bot that started after `since` (ISO time),
-// newest first, at most RUNS_SINCE_SHOWN: { jobId, name, bot, outcome,
-// started, session }. No report text.
-function runsSince(jobs, since) {
-  const runs = [];
-  for (const job of jobs) {
-    for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
-      if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
-      runs.push({ jobId: ownerOf(job) ?? job.id, name: job.name, bot: Boolean(ownerOf(job)), outcome: run.outcome, started: run.started, session: run.session });
-    }
-  }
-  return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);
-}
-
-// The small facts the welcome screen shows. since: when the user last saw
-// it (an ISO time the renderer keeps); the runs after it are listed. Without
-// one, the last day's.
-export function overviewView(since = null, now = Date.now(), policy = machinePolicy()) {
-  // An unreadable schedule must not break the welcome screen; the schedule
-  // page reports the error itself.
-  let stored = [];
-  try { stored = readJobs(); } catch {}
-  // Next up: a task or a bot, whichever runs first.
-  const upcoming = policy.disableScheduledRuns ? [] : stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
-  const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
+// The renderer already has the schedule and reports. Only fetch Orion’s
+// library counts and policy here so each job is read once per refresh.
+export function overviewView(policy = machinePolicy()) {
   return {
-    next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: Boolean(ownerOf(upcoming[0])), id: ownerOf(upcoming[0]) ?? upcoming[0].id } : null,
-    recentRuns: runsSince(stored, after),
-    newResults: stored.filter(job => !ownerOf(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
-    // The user's own skills, which the welcome brief counts (#753).
     personalSkills: readUserSkills().length,
     ...(policy.managed ? { policy } : {}),
   };

@@ -156,10 +156,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   }
 
   function overview() {
-    const upcoming = data.schedule.jobs.filter(job => job.enabled && job.nextRunAt && !job.kind)
-      .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
-    const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
-    return { ...data.overview, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.

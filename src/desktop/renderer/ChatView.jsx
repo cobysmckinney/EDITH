@@ -472,7 +472,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prof
             onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />
       </div>
     </footer>
-    {empty && <Welcome bot={bot} mainBot={mainBot} onTasks={() => actions.manageBot(mainBot.id, 'tasks')} overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={start}
+    {empty && <Welcome bot={bot} mainBot={mainBot} onTasks={id => actions.manageBot(id, 'tasks')} overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={start}
       onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />}
     </div>
   </main>;

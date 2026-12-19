@@ -3,6 +3,7 @@
 // earlier versions (Markdown only) still load and display.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { botRoster, welcomeSchedule } from "../src/desktop/renderer/bots-view.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, removeTree } from "./helpers/fixture-home.js";
@@ -210,7 +211,8 @@ test("the welcome screen's recent runs read old and new records alike", () => {
   const task = schedule.addJob({ name: "Inbox", schedule: "every 1h", prompt: "Check the inbox." });
   writeLegacy(task.id, "2026-10-01T08:00:00.000Z", V5_RECORD);
   records.writeRunRecord(task, { started: "2026-10-02T08:00:00.000Z", finished: "2026-10-02T08:01:00.000Z", outcome: "Verified", reply: "Ok.", errors: [], sessionId: "sess-new" });
-  const { recentRuns } = data.overviewView("2026-09-30T00:00:00.000Z");
+  const roster = botRoster(botsData.botsView(), data.scheduleView().jobs);
+  const { recentRuns } = welcomeSchedule(roster, "2026-09-30T00:00:00.000Z");
   assert.deepEqual(recentRuns.map(({ outcome, started, session }) => ({ outcome, started, session })), [
     { outcome: "Verified", started: "2026-10-02T08:00:00.000Z", session: "sess-new" },
     { outcome: "Needs attention", started: "2026-10-01T08:00:00.000Z", session: "sess-123" },
