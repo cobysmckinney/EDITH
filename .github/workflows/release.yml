@@ -304,7 +304,7 @@ jobs:
             release/build/release/
             release/build/deps/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   # The release key is only here: no npm ci, no action but GitHub's own.
   sign-manifest:

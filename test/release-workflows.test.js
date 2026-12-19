@@ -4,7 +4,7 @@
 // cut-over, the environments of 3.1, and secrets only where 3.1 puts them.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fixtureHome } from "./helpers/fixture-home.js";
 
@@ -12,6 +12,7 @@ fixtureHome("release-workflows");
 
 const root = new URL("../", import.meta.url);
 const read = (name) => readFileSync(new URL(`.github/workflows/${name}`, root), "utf8").replace(/\r\n/g, "\n");
+const ALL_WORKFLOWS = readdirSync(new URL(".github/workflows/", root)).filter((name) => /\.ya?ml$/.test(name));
 const WORKFLOWS = ["release.yml", "release-manage.yml", "pages.yml"];
 const workflows = Object.fromEntries(WORKFLOWS.map((name) => [name, read(name)]));
 
@@ -61,19 +62,19 @@ function runScripts(text) {
 }
 
 test("every action is GitHub's or a verified creator's, pinned by full commit SHA with its version", () => {
-  for (const [name, text] of Object.entries(workflows)) {
+  const pins = new Map();
+  const names = new Set();
+  for (const file of ALL_WORKFLOWS) {
+    const text = read(file);
+    const name = /^name: (.+)$/m.exec(text)?.[1];
+    assert.ok(name && !names.has(name), file + " needs a distinct workflow name");
+    names.add(name);
     const uses = [...text.matchAll(/uses:\s*(\S+)(.*)$/gm)];
     assert.ok(uses.length > 0, name);
     for (const [, action, comment] of uses) {
       assert.match(action, /^[a-z-]+\/[a-z-]+@[0-9a-f]{40}$/, `${name}: ${action} is pinned by full commit SHA`);
       assert.ok(ALLOWED_OWNERS.includes(action.split("/")[0]), `${name}: ${action} is GitHub's or Azure's`);
-      assert.match(comment, /^ # v\d+\.\d+\.\d+$/, `${name}: ${action} names its version`);
-    }
-    // One SHA per action across the three workflows.
-  }
-  const pins = new Map();
-  for (const text of Object.values(workflows)) {
-    for (const [, action] of text.matchAll(/uses:\s*(\S+)/g)) {
+      assert.match(comment, /^ # v\d+\.\d+\.\d+$/, name + ": " + action + " names its version");
       const [repo, sha] = action.split("@");
       assert.equal(pins.get(repo) ?? sha, sha, `${repo} is pinned to one commit`);
       pins.set(repo, sha);
@@ -95,6 +96,24 @@ test("the workflows' token is read-only, and each job asks only for what it need
     }
     assert.doesNotMatch(text, /write-all|read-all/);
   }
+});
+
+test("every artifact expires and Pages caches only the files used by the bridge", () => {
+  for (const file of ALL_WORKFLOWS) {
+    for (const step of read(file).split(/\n      - /).filter((step) => /uses: actions\/upload-(?:pages-)?artifact@/.test(step))) {
+      const retention = Number(/retention-days: (\d+)/.exec(step)?.[1]);
+      assert.ok(retention >= 1 && retention <= 14, file + " needs a bounded retention period");
+    }
+  }
+  const pages = workflows["pages.yml"];
+  const key = /key: pages-files-(.*)/.exec(pages)[1];
+  assert.match(key, /live\/stable\.json.*live\/beta\.json.*bridge\.json.*electron-runtime\.json/);
+  assert.doesNotMatch(key, /\*|\.release\.json/);
+  assert.match(pages, /retention-days: 2\n/);
+  const bundle = read("releases.yml");
+  assert.match(bundle, /tags: \['vendored-v\*'\]/);
+  assert.match(bundle, /persist-credentials: false/);
+  assert.match(bundle, /npm run release:vendored/);
 });
 
 test("since the cut-over runs are live, and one line each workflow's first job reads makes every run a dry run again", () => {
