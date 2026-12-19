@@ -97,22 +97,10 @@ export const COMMANDS = [
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
-    "follows the current approval mode. In ask mode you see every skill first.\n" +
+    "uses your approval rules.\n" +
     "Skills with passwords or keys, or that tell Orion to skip approvals, are refused.\n" +
     "Afterwards Orion follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
-  { name: "/mode", description: "Choose when to ask for approval", usage: "[ask|auto|plan]", help:
-    "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
-    "changes run without asking. plan (Plans first): read-only. Orion investigates and\n" +
-    "presents a plan. Approve it and Orion switches to auto to carry out the plan.\n" +
-    "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
-    "runs. The default follows CONFIRM_TOOLS (ask when set, else auto).\n" +
-    "Saved with the conversation.",
-  picker: [
-    { command: "/mode ask", description: "Asks first: approve every change" },
-    { command: "/mode auto", description: "Works on its own: run changes without asking" },
-    { command: "/mode plan", description: "Plans first: read-only, then run the plan on approval" },
-  ] },
   { name: "/subagents", description: "Browse the subagents Orion can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "Orion hands self-contained work to subagents with delegate_task. Each works in\n" +
     "its own context with its own tools and budget and returns a checked report.\n" +
@@ -194,7 +182,7 @@ export const COMMAND_DETAILS = COMMANDS.flatMap(commandDetails);
 // keep catalog order), each subcommand right after its command. Commands the
 // desktop has a control for, and /exit, carry desktop: false; the menu leaves
 // them out, but the composer still knows them as commands.
-const DESKTOP_FIRST = ["/task", "/continue", "/schedule", "/btw", "/mode", "/skills", "/learn", "/model", "/models", "/usage", "/context",
+const DESKTOP_FIRST = ["/task", "/continue", "/schedule", "/btw", "/skills", "/learn", "/model", "/models", "/usage", "/context",
   "/stop", "/help", "/docs", "/save", "/new", "/sessions", "/resume", "/status", "/thinking", "/activity"];
 const desktopRank = (entry) => { const rank = DESKTOP_FIRST.indexOf(entry.name); return rank < 0 ? DESKTOP_FIRST.length : rank; };
 export const DESKTOP_COMMAND_DETAILS = COMMANDS

@@ -355,7 +355,7 @@ export function installCommandHandlers(ctx) {
     // The probe's history, fitted to the budget, in Orion's request format.
     const probeMessages = (history, tools) => {
       const build = (items) => buildRequestMessages({ history: items, profile, skills: [], toolDefinitions: definitions,
-        categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
+        categories: { "Tool approval": ctx.confirmTools() ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);
@@ -367,7 +367,7 @@ export function installCommandHandlers(ctx) {
       return reply;
     };
     const execute = async (call) => {
-      const result = await ctx.dispatchTool(call, ctx.createRootTurn(current, { tunables: { ...tunables, confirmTools: false } }));
+      const result = await ctx.dispatchTool(call, ctx.createRootTurn(current, { tunables }));
       checkCurrent(current);
       if (!result.error) ui.activity("Tool check: list_files ran. Checking tool-result round trip.");
       return result;

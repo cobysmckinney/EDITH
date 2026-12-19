@@ -1,9 +1,1 @@
-The desktop now works on up to eight tasks at once by default. It keeps the
-computer awake while bots work and releases the wake lock when they finish.
-The display can still turn off and lock. Orion always saves progress on this
-computer, including on installations that previously switched recovery off.
-
-Orion no longer adds folder instructions from AGENTS.md to chats or subagent requests. Your files stay in place. Give instructions in chat or save a skill for a bot.
-
-An installed copy starts in the tray at sign-in on Windows and macOS.
-Linux starts the background scheduler. System startup settings still apply.
+Orion works on its own while respecting approval rules, administrator restrictions and required confirmations. Older scheduled tasks keep their existing restrictions. Up to eight tasks run at once by default. Orion keeps the computer awake while working and saves progress automatically. Folder instructions are no longer added to requests. Existing files stay in place. Installed copies start in the tray at sign-in on Windows and macOS. Linux starts the background scheduler. Operating system startup settings still apply.

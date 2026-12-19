@@ -15,7 +15,6 @@ import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
-import { MODE_NAMES, modeName } from "../approval-wording.js";
 import { MAX_TASK_TEXT_CHARS, parseInput } from "../message-input.js";
 
 // A task id as Orion makes them (randomUUID).
@@ -95,15 +94,6 @@ export function installCommands(ctx) {
     const closed = ctx.closeOpenTask();
     ctx.checkpoint();
     return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
-  }
-
-  // The chat's approval mode (src/agent/modes.js). Allowed while working.
-  function modeCommand(argument) {
-    const named = (mode) => `${modeName(mode)} (${mode})`;
-    if (!argument) return display("Mode", `Approval mode: ${named(ctx.currentMode())}. Use /mode ask, /mode auto or /mode plan.`);
-    const problem = ctx.setApprovalMode(argument);
-    if (problem) return display("Mode", problem);
-    return display("Mode", `Approval mode: ${named(ctx.currentMode())}. ${MODE_NAMES[ctx.currentMode()].description}`);
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -370,7 +360,6 @@ export function installCommands(ctx) {
     "/skills": skillsCommand,
     "/author-skill": startAuthorSkill,
     "/learn": startLearn,
-    "/mode": modeCommand,
     "/subagents": subagentsCommand,
     "/tools": toolsCommand,
     "/activity": () => ui.toggleActivity(),
