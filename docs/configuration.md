@@ -88,8 +88,8 @@ Use the `ORION_` spelling for new settings. When more than one value is set, Ori
 | SEARCH_KEY_PROVIDER | none | one of duckduckgo, brave, tavily, searxng |
 | SEARCH_URL | none | an http:// or https:// address |
 | GRAPH_CLIENT_ID | Microsoft Graph Command Line Tools | an application (client) ID |
-| GRAPH_CLOUD | Global | Global, USGov or USGovDoD |
-| GRAPH_TENANT | common (Global), organizations (USGov, USGovDoD) | a tenant ID or verified domain |
+| GRAPH_CLOUD | Global | the cloud selected under Settings, Accounts |
+| GRAPH_TENANT | common (commercial), organizations (government clouds) | a tenant ID or verified domain |
 | PRICE_INPUT_PER_MTOK | none | a number from 0 to 10000 |
 | PRICE_CACHED_INPUT_PER_MTOK | none | a number from 0 to 10000 |
 | PRICE_OUTPUT_PER_MTOK | none | a number from 0 to 10000 |
@@ -104,7 +104,7 @@ api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on 
 
 ### API_DIALECT
 
-OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLM Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Envision (Google) preselects the Google proxy and Neon. The Envision preset uses a fixed Foundry query, its built-in and added models, and the text bridge.
+OpenAI-compatible by default. `google` speaks Google's Gemini API with its key in x-goog-api-key. Palantir LLM Proxy uses a Foundry bearer token for both Google and OpenAI-compatible routes. Previously saved Envision providers retain their proxy or versioned query settings.
 
 *Default: openai · Values: one of openai, google, envision · Overridden by the environment variable API_DIALECT · Changed in: Settings, AI model (Service)*
 
@@ -250,7 +250,7 @@ Retries of a model call after a transient failure. The SDK's own retries are off
 
 How many requests your bots can work on at once in the desktop app. Changes apply to the next message.
 
-*Default: 8 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Behavior*
+*Default: 8 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, Behavior (Concurrent tasks)*
 
 ### NOTIFY_CHATS
 
@@ -268,17 +268,17 @@ What closing the window does while tasks are running. Choose ask (the question h
 
 ### SCHEDULER_ENABLED
 
-0 pauses every scheduled task and bot, in every Orion process.
+0 pauses all schedules in every Orion process. You can still message your bots.
 
-*Default: 1 · Values: 1 or 0 · Changed in: Settings, Behavior*
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, Behavior (Run scheduled tasks)*
 
 ## Learning
 
 ### LEARNING
 
-How Orion learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its messages. See [Skills and subagents](skills-and-subagents.md).
+After a task, auto saves what the bot learned and offers Undo. With suggest, right-click the bot and choose Skills or Memory to review suggestions. Set off to stop automatic learning, including notebook reviews after messages. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Behavior*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Behavior (Learn from my work)*
 
 ### LEARNING_DAILY_LIMIT
 
@@ -346,15 +346,15 @@ Sign in with an application registered in your own tenant instead of the public 
 
 ### GRAPH_CLOUD
 
-The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md).
+For a new Microsoft 365 sign-in, choose Microsoft 365 (commercial), US Government (GCC High) or US Government (dedicated) in Settings, Accounts. Existing cloud identifiers remain valid. See [Microsoft 365](microsoft-365.md).
 
-*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
+*Default: Global · Values: the cloud selected under Settings, Accounts · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
 
 ### GRAPH_TENANT
 
 The tenant to sign in to, for guest accounts.
 
-*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
+*Default: common (commercial), organizations (government clouds) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
 
 ## Cost estimates
 
