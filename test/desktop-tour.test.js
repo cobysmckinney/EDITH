@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
-import { PLACES, FOOT_PLACES, BOT_PLACES, BOT_LINKS, SCHEDULE_PLACE, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
+import { PLACES, FOOT_PLACES, BOT_PLACES, PLACE_IDS, isPlace } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
@@ -73,31 +73,16 @@ test("every step has text, and every release step names a valid version", () => 
   }
 });
 
-test("the sidebar offers History, tools, Help and Settings on each supported platform", () => {
-  const everywhere = navLayout({});
-  assert.deepEqual(everywhere.places.map(page => page.id), ["skills", "memory", "history"]);
-  assert.deepEqual(everywhere.foot.map(page => page.id), ["help", "settings"]);
-  assert.deepEqual(navLayout(undefined), everywhere);
-  const windows = navLayout({ windowsAdmin: true });
-  assert.deepEqual(windows.places.map(page => page.id), ["skills", "memory", "history", "scripts", "changes"]);
-  assert.ok([...windows.places, ...windows.foot].every(page => page.label && page.icon), "every row is labelled");
-  // Every place has a row or a link in the sidebar; Usage is a tab of Settings now.
-  assert.deepEqual([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(page => page.id).sort(), [...PLACE_IDS].sort());
-  assert.deepEqual([...PLACE_IDS].sort(), ["bots", "changes", "help", "history", "memory", "scripts", "settings", "skills"]);
-  assert.equal(isPlace("usage"), false);
-  // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
-  // but the request its link (and older callers) make.
-  assert.equal(isPlace(SCHEDULE_PLACE), false);
-  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "Manage bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
-  assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
-  assert.equal(USAGE_SETTINGS_TAB, "usage");
-  assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
-  assert.equal(placeOffered("scripts", undefined), true);
-  assert.equal(placeOffered("help", { windowsAdmin: false }), true);
+test("Usage stands alone and libraries have only bot entry points", () => {
+  assert.deepEqual(PLACES.map(page => page.id), ["usage"]);
+  assert.deepEqual(FOOT_PLACES.map(page => page.id), ["help", "settings"]);
+  assert.deepEqual(BOT_PLACES.map(page => page.id), ["bots", "skills", "memory"]);
+  for (const id of PLACE_IDS) assert.ok(isPlace(id));
+  for (const retired of ["schedule", "history", "scripts", "changes", "upcoming"]) assert.equal(isPlace(retired), false);
 });
 
 test("every tour step in the sidebar points at a row people can see, never into a menu", () => {
-  const ids = new Set(["#nav-help", "#nav-bots", "#nav-history", "#settings", "#places", "#new-bot", "#sidebar", ".bots-group", ".sidebar-top", ".sidebar-tools"]);
+  const ids = new Set(["#nav-help", "#nav-usage", "#settings", "#places", "#new-bot", "#sidebar", ".bots-group", ".sidebar-top"]);
   for (const step of TOUR_STEPS) {
     assert.equal(step.reveal, undefined, step.id);
     assert.doesNotMatch(`${step.title} ${step.body}`, /\bchats?\b/i, step.id);

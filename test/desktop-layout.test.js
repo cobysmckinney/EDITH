@@ -162,17 +162,11 @@ test("a chat whose browser waits on the user is marked Needs you, saying for wha
   assert.equal(chatStatusView(marked[2]).label, "Needs approval", "an approval in the chat says so first");
 });
 
-test("a place opens only when it is one this platform has", () => {
-  for (const place of ["settings", "history", "skills", "memory", "help", "bots"]) assert.equal(placeToShow(place, { windowsAdmin: false }), place);
-  // Schedule is the Bots page's Upcoming view (#757): navigate turns it into
-  // Bots before a place is chosen, so it is not a place of its own.
-  assert.equal(placeToShow("schedule", { windowsAdmin: false }), null);
-  // The Windows admin places need the pack; before the overview arrives they open (the page checks again).
-  assert.equal(placeToShow("scripts", { windowsAdmin: false }), null);
-  assert.equal(placeToShow("changes", { windowsAdmin: false }), null);
-  assert.equal(placeToShow("changes", { windowsAdmin: true }), "changes");
-  assert.equal(placeToShow("scripts", null), "scripts");
-  for (const other of ["chat", "browser", "artifact", "usage", "none", "nowhere", "__proto__", undefined]) assert.equal(placeToShow(other, null), null, String(other));
+test("retired pages cannot be opened, even on Windows", () => {
+  for (const place of ["settings", "usage", "skills", "memory", "help", "bots"]) assert.equal(placeToShow(place), place);
+  for (const other of ["chat", "schedule", "history", "browser", "artifact", "changes", "scripts", "none", "nowhere", "__proto__", undefined]) {
+    assert.equal(placeToShow(other, { windowsAdmin: true }), null, String(other));
+  }
 });
 
 test("a new or resumed conversation takes over the shown chat only when it is empty, idle and nobody's", () => {

@@ -24,7 +24,7 @@ function placeContent({ page, owner, refresh, requests, handlers, onError, direc
     case 'memory': return <MemoryPage key={owner.id} botId={botId} refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
     case 'bots': return <BotsPage key={requests.botFocus?.nonce} bots={directory} tasks={timetable} focus={requests.botFocus}
       onEdit={handlers.manageBot} onCancel={onBack} onError={onError} onChat={handlers.openBot} onOpenSession={handlers.openSession} />;
-    case 'skills': return <SkillsPage key={owner.id} botId={botId} refresh={refresh} onError={onError} onCompose={text => handlers.composeForBot(owner.id, text)} />;
+    case 'skills': return <SkillsPage key={owner.id} botId={botId} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} />;
     case 'usage': return <main className="page" aria-label="Usage"><UsageSettings refresh={refresh} /></main>;
     case 'help': return <HelpPage request={requests.helpRequest} />;
     case 'settings': return <SettingsPanel loads={requests.loads} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}

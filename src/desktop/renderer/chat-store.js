@@ -151,7 +151,8 @@ function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
     text: boundedText(source.text, 300) || 'Orion learned something from this task.',
-    learned: { kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
+    learned: { ...(Object.hasOwn(source, 'botId') ? { botId: source.botId } : {}),
+      kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: boundedText(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
       // memory the learning loop created (not one it rewrote) can be undone.

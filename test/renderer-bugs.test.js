@@ -519,12 +519,12 @@ test("Enter sends a command typed in full that needs no argument", async () => {
   assert.match(composer, /if \(suggestions\.length && !sendsAsTyped\(text, suggestions\[highlighted\]\)\) choose\(highlighted\);/);
 });
 
-test("the sidebar Tools menu closes on any press outside it and on Escape", async () => {
+test("the bot options menu closes on any press outside it and on Escape", async () => {
   const sidebar = await rendererSource("Sidebar.jsx");
-  const menu = componentBody(sidebar, "ToolsMenu");
+  const menu = componentBody(sidebar, "BotRow");
   assert.match(menu, /const \{ root, trigger, open, setOpen, act \} = useMenu\(\);/);
-  assert.match(menu, /className="sidebar-tools" ref=\{root\}/);
-  assert.match(menu, /role="menu" aria-label="Tools" onKeyDown=\{onMenuKeys\}/);
+  assert.match(menu, /ref=\{root\} onContextMenu=\{showMenu\}/);
+  assert.match(menu, /role="menu".*onKeyDown=\{onMenuKeys\}/);
   const ui = await rendererSource("ui.jsx");
   assert.match(ui, /document\.addEventListener\('contextmenu', outside, true\);/);
 });
@@ -628,10 +628,6 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
   assert.match(field, /finish\(true, true\)/);
   assert.match(field, /finish\(false, true\)/);
   assert.match(field, /if \(done\.current\) return;/);
-  const historyRow = componentBody(await rendererSource("HistoryPage.jsx"), "SessionRow");
-  assert.match(historyRow, /const focusOpen = useFocusAfterRender\(openRef\);/);
-  assert.match(historyRow, /onDone=\{\(value, byKey\) => \{ setRenaming\(false\); if \(byKey\) focusOpen\(\);/);
-  assert.match(historyRow, /<button ref=\{openRef\} type="button"/);
   assert.match(await rendererSource("ChatView.jsx"), /<RenameField /);
 
   const app = await rendererSource("App.jsx");
@@ -676,12 +672,12 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.ok(windowStore.includes("dispatch({ type: 'error', chatId, text, now: Date.now() });"), "preserve the caller's target");
   // Per-chat actions name their chat.
   const chatActions = await rendererSource("chat-actions.js");
-  for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)"]) {
+  for (const call of ["cancel(chatId)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)"]) {
     assert.ok(chatActions.includes(`api.chats.${call}.catch(error => report(error, chatId))`), call);
   }
   assert.match(chatActions, /api\.chats\.settle\(chatId, settled\)\n\s+\.then\([^]*?\.catch\(error => report\(error, chatId\)\);/, "Done names its chat");
-  assert.match(chatActions, /api\.chats\.delete\(chatId\)\.then\(refreshSessions\)\.catch\(error => report\(error, chatId\)\);/, "Delete names its chat");
-  assert.ok(chatActions.includes("api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId))"), "Pin names its chat");
+  assert.match(chatActions, /api\.chats\.delete\(chatId\)\.catch\(error => report\(error, chatId\)\);/, "Delete names its chat");
+  assert.ok(chatActions.includes("api.chats.keep(chatId, kept).catch(error => report(error, chatId))"), "Pin names its chat");
   assert.match(chatActions, /restoreUnsent = useCallback\(\(chatId, text, attachments = \[\]\) => \{/);
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /const report = useCallback\(error => actions\.report\(error, chat\.id\), \[chat\.id\]\);/);
@@ -703,12 +699,10 @@ test("useLoader tracks refresh, key and delay without reloading for a new fetche
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["UsageSettings.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
-    ["ScriptsPage.jsx", /useLoader\(\(\) => api\.script\(name, choice\?\.version\), null, choice\?\.version\)/],
-    ["ChangesPage.jsx", /useLoader\(\(\) => api\.change\(id\), null, id\)/],
     ["HelpPage.jsx", /api\.help\.topics\(words\)[^\n]+\s+null, words, words \? SEARCH_DELAY_MS : 0\)/],
     ["HelpPage.jsx", /api\.help\.topic\(selected\);\s+\}, null, selected\)/],
-    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
-    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
+    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(botId, name\), 0, name\)/],
+    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(botId, name\), refresh, name\)/],
     ["window-store.js", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
   ];
   for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
@@ -740,7 +734,7 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
   // What App re-renders on every frame is memoized, with props that keep their identity.
   const memoized = [["ChatView.jsx", "ChatView"], ["ActivityDrawer.jsx", "ActivityDrawer"], ["ActivityDrawer.jsx", "LogLine"], ["BrowserPanel.jsx", "BrowserPanel"],
     ["ArtifactPanel.jsx", "FilesPanel"], ["MemoryPage.jsx", "MemoryPage"], ["BotsPage.jsx", "BotsPage"], ["SkillsPage.jsx", "SkillsPage"],
-    ["ScriptsPage.jsx", "ScriptsPage"], ["ChangesPage.jsx", "ChangesPage"], ["UsageSettings.jsx", "UsageSettings"], ["HistoryPage.jsx", "HistoryPage"], ["HelpPage.jsx", "HelpPage"],
+    ["UsageSettings.jsx", "UsageSettings"], ["HelpPage.jsx", "HelpPage"],
     ["SettingsPanel.jsx", "SettingsPanel"]];
   for (const [file, name] of memoized) assert.match(await rendererSource(file), new RegExp(`const ${name} = memo\\(function ${name}\\(`), name);
   const app = await rendererSource("App.jsx");
@@ -778,22 +772,19 @@ test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a
   assert.match(componentBody(source, "MicrosoftSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
 });
 
-test("the background offer appears only with active scheduled work (#672c)", async () => {
+test("the scheduler reports its status without offering to switch sign-in (#672c)", async () => {
   const line = componentBody(await rendererSource("ScheduleParts.jsx"), "SchedulerLine");
-  // Only the dismissal is state: whether there is something to offer is read on each render.
-  assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
-  assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
-  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
+  assert.doesNotMatch(line, /autostart|offerBackground/);
   const { markup } = await import("./fixtures/renderer-components.js");
   const { SchedulerLine } = await import("../src/desktop/renderer/ScheduleParts.jsx");
   const options = { background: { supported: true, enabled: false }, count: 1, scheduler: { enabled: true } };
-  assert.match(markup(SchedulerLine, options), /background-offer/);
+  assert.doesNotMatch(markup(SchedulerLine, options), /background-offer/);
   assert.doesNotMatch(markup(SchedulerLine, { ...options, count: 0 }), /background-offer/);
   for (const scheduler of [{ runsDisabled: true }, { enabled: false }, { enabled: true, blocked: true }, null]) {
     assert.doesNotMatch(markup(SchedulerLine, { ...options, scheduler }), /background-offer/);
   }
   const paused = markup(SchedulerLine, { ...options, scheduler: { enabled: false } });
-  assert.match(paused, /Settings, Bots and tasks/);
+  assert.match(paused, /Settings, Behavior/);
   assert.match(paused, /can still message/);
 });
 
@@ -805,7 +796,6 @@ test("a failed search inside conversations says so instead of reading as no matc
   assert.equal(contentSearchNote("vpn client", { query: "vpn", results: [], pending: 0, failed: true }), "", "an answer for an earlier query says nothing");
   assert.equal(contentSearchNote("vpn", null), "");
   assert.equal(contentSearchNote("  ", { query: "  ", results: [], pending: 0, failed: true }), "");
-  assert.match(await rendererSource("HistoryPage.jsx"), /contentSearchNote\(query, content\)/);
 });
 
 test("Memory search keeps memories that hold every word typed, in any order (#672e)", async () => {

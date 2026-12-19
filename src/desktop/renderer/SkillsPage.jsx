@@ -1,4 +1,5 @@
 import React, { memo, useState } from 'react';
+import { MAIN_BOT } from './bot-appearance.js';
 import { Markdown } from './Markdown.jsx';
 import { useSubmission } from './EditorForm.jsx';
 import { LoadError } from './LoadError.jsx';
@@ -169,13 +170,14 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
   const shown = filterSkills(data, query);
   const personal = shown.filter(skill => !skill.builtIn);
   const builtIn = shown.filter(skill => skill.builtIn);
-  const use = skill => onCompose(`/skills run ${skill.name} `);
+  const compose = text => onCompose(botId ?? MAIN_BOT, text);
+  const use = skill => compose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
     <PageHeader description="Orion picks a skill when it fits your request. You can also start one here.">
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills', botId).catch(onError)}> Open folder</Button>
       <Button icon="layers" iconSize={15} title="Point Orion at a folder of SOPs, a document or a web page and it saves a skill for each procedure"
-        onClick={() => onCompose('/learn ')}> Learn from documents</Button>
-      <Button variant="primary" icon="plus" iconSize={16} onClick={() => onCompose('/author-skill ')}> Teach a new skill</Button>
+        onClick={() => compose('/learn ')}> Learn from documents</Button>
+      <Button variant="primary" icon="plus" iconSize={16} onClick={() => compose('/author-skill ')}> Teach a new skill</Button>
     </PageHeader>
     {learning && <LearningMode mode={learning.mode} />}
     <LoadError request={skills} label="skills" />

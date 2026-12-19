@@ -10,7 +10,6 @@ import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings
 import { readStoredFlag, readStoredText, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
 import { legacyStorageKey } from "../src/legacy-names.js";
 import { filterByWords, searchWords, offeredFilter } from "../src/desktop/renderer/search-view.js";
-import { filterChanges, statusesOf } from "../src/desktop/renderer/changes-view.js";
 import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
 import { filterSkills } from "../src/desktop/renderer/learning-view.js";
 import { healthTagClass, describeSchedule } from "../src/desktop/renderer/schedule-view.js";
@@ -19,15 +18,14 @@ import { botStatus, botListEntries, filterEntries } from "../src/desktop/rendere
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "bots", "safety", "models", "connections", "updates",
-    "model-details", "subagents", "web", "permissions", "system", "usage", "learning"]);
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "connections", "updates", "system", "permissions", "behavior", "model-details", "web", "subagents"]);
   // Everyday sections, followed by Advanced.
   assert.deepEqual(SETTINGS_TABS.filter((entry) => entry[3] === "plain").map(([, label]) => label),
-    ["General", "Bots and tasks", "Asking and safety", "AI model", "Accounts", "Updates"]);
+    ["General", "AI model", "Accounts", "Updates", "Data and transfer", "Rules"]);
   assert.equal(settingsPointer("connections"), "Settings, Accounts");
   assert.equal(settingsPointer("permissions"), "Settings, Rules");
   assert.equal(settingsPointer("models"), "Settings, AI model");
-  assert.equal(settingsPointer("system"), "Settings, Tools and folders");
+  assert.equal(settingsPointer("system"), "Settings, Data and transfer");
   assert.equal(settingsPointer("updates"), "Settings, Updates");
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
@@ -134,17 +132,7 @@ test("a filter whose value is no longer offered applies as All, and the pages us
   assert.equal(offeredFilter("", ["a"]), "");
   assert.equal(offeredFilter("host-1", []), "", "a hidden select filters nothing");
   assert.equal(offeredFilter("x", null), "");
-  // Filter by "Applying", the change finishes, the page refreshes: the list is not left empty.
-  const before = [{ id: "CHG-20260101-001", status: "applying", host: "localhost" }];
-  const after = [{ ...before[0], status: "applied" }];
-  const status = offeredFilter("applying", ["attention", ...statusesOf(after)]);
-  assert.deepEqual(filterChanges(after, { status }).map((change) => change.id), ["CHG-20260101-001"]);
-  assert.equal(filterChanges(before, { status: offeredFilter("applying", ["attention", ...statusesOf(before)]) }).length, 1);
-  for (const page of ["ChangesPage.jsx", "ScriptsPage.jsx"]) {
-    const source = readFileSync(join(root, "src/desktop/renderer", page), "utf8");
-    assert.ok(!/const \[(host|status|tag), set\w+\] = useState/.test(source), `${page} keeps no filter outside useOfferedFilter`);
-    assert.match(source, /useOfferedFilter\(/);
-  }
+  assert.match(readFileSync(join(root, "src/desktop/renderer/MemoryPage.jsx"), "utf8"), /useOfferedFilter\(/);
 });
 
 test("Skills and Bots search their own words", () => {
@@ -215,14 +203,13 @@ test("list rows, search boxes, icon buttons and delete confirmations share their
     if (file !== "Icons.jsx") assert.doesNotMatch(text, /<button\b[^>]*className="icon-button\b/, file);
     sources.set(file, text);
   }
-  for (const page of ["ChangesPage", "MemoryPage", "ScheduleRow", "ScriptsPage", "SkillsPage"]) {
+  for (const page of ["MemoryPage", "ScheduleRow", "SkillsPage"]) {
     assert.match(sources.get(`${page}.jsx`), /<ExpandableRow\b/, page);
   }
-  for (const page of ["BotsPage", "BrowserPanel", "ChangesPage", "HelpPage", "HistoryPage", "MemoryPage", "ModelPicker", "ScriptsPage", "SkillsPage"]) {
+  for (const page of ["BrowserPanel", "HelpPage", "MemoryPage", "ModelPicker", "SkillsPage"]) {
     assert.match(sources.get(`${page}.jsx`), /<SearchField\b/, page);
   }
   assert.match(sources.get("BotsPage.jsx"), /<ScheduleRow\b/);
-  assert.match(sources.get("HistoryPage.jsx"), /<ConfirmButton className="session-delete/);
 });
 
 // Lists the sandboxed preload and the renderer pages keep as their own copies
@@ -239,11 +226,6 @@ test("the renderer's memory types and id patterns match the ones main and the pr
   const preloadPattern = (name) => preload.match(new RegExp(`^const ${name} = /(.+)/;\\r?$`, "m"))?.[1];
   const { ARTIFACT_ID } = await import("../src/desktop/renderer/artifact-view.js");
   assert.equal(ARTIFACT_ID.source, preloadPattern("ARTIFACT_ID"));
-  const changesView = read("src/desktop/renderer/changes-view.js");
-  assert.equal(changesView.match(/^const CHANGE_ID = \/(.+)\/;\r?$/m)?.[1], preloadPattern("CHANGE_ID"));
   const learningView = read("src/desktop/renderer/learning-view.js");
-  assert.equal(learningView.match(/^const EDITABLE_NAME = \/(.+)\/;\r?$/m)?.[1], preloadPattern("SCRIPT_NAME"));
-  // An input's pattern attribute is anchored by the browser and escapes "-".
-  const { SCRIPT_NAME_INPUT_PATTERN } = await import("../src/desktop/renderer/scripts-view.js");
-  assert.equal(`^${SCRIPT_NAME_INPUT_PATTERN.replaceAll("\\-", "-")}$`, preloadPattern("SCRIPT_NAME"));
+  assert.equal(learningView.match(/^const EDITABLE_NAME = \/(.+)\/;\r?$/m)?.[1], "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
 });

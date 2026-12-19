@@ -33,7 +33,7 @@ function WelcomeScreen({ onNext }) {
     <ul className="first-run-list">
       <li><Icon name="folder" />Attach files or choose a folder to work in.</li>
       <li><Icon name="globe" />Watch Orion browse and take over at any time.</li>
-      <li><Icon name="shield" />Orion asks before making changes unless you choose otherwise.</li>
+      <li><Icon name="shield" />Orion handles routine changes and asks before sensitive actions.</li>
     </ul>
     <div className="first-run-actions">
       <Button id="first-run-start" variant="primary" onClick={onNext}>Get started</Button>
