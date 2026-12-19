@@ -213,7 +213,7 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
   const compose = text => onCompose(botId ?? MAIN_BOT, text);
   const use = skill => compose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
-    <PageHeader description="Orion picks a skill when it fits your request. You can also start one here.">
+    <PageHeader description="Orion can pick a matching skill. Start pstack skills here or ask for one by name.">
       <Button icon="download" iconSize={15} onClick={() => setPstack(true)}> Add from pstack</Button>
       <Button icon="folder" iconSize={15} onClick={() => api.openFolder('skills', botId).catch(onError)}> Open folder</Button>
       <Button icon="layers" iconSize={15} title="Point Orion at a folder of SOPs, a document or a web page and it saves a skill for each procedure"

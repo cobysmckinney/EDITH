@@ -3,7 +3,7 @@ import { MAX_TOOL_CALLS, MAX_WORKFLOW_CHARS, SHELL_DESCRIPTION, SHELL_SYNTAX_NOT
 import { formatTaskNotes } from "./task-notes.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "./tool-definitions.js";
 import { buildSkillsPromptContext } from "./extensions.js";
-import { namedSkills, isContinuation, skillIndex } from "./built-in-skills.js";
+import { allowsAutomaticUse, namedSkills, isContinuation, skillIndex } from "./built-in-skills.js";
 import { isRealUserMessage, isHostResultMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX, startsWithMarker, toolResultCalls } from "./context.js";
 import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines, toolGroup, LOAD_TOOLS_NAME } from "./toolsets.js";
@@ -355,7 +355,7 @@ function activeWorkflows(skills, history, anchors, { loaded, taskStart, currentU
     }
   }
   const order = [...new Set([...[...loaded].reverse().map((entry) => String(entry).toLowerCase()), ...named.keys()])];
-  return order.filter((key) => byName.has(key)).map((key) => ({
+  return order.filter((key) => byName.has(key) && (named.has(key) || allowsAutomaticUse(byName.get(key)))).map((key) => ({
     skill: byName.get(key),
     indices: [...(named.get(key) ?? []), ...(anchors.skills.get(key) ?? [])].sort((a, b) => a - b),
   }));

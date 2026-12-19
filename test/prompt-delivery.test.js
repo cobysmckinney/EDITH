@@ -39,6 +39,19 @@ function request(history, { profile = claude, activeSkills = [], toolGroups = []
     turnState: { now: new Date("2026-12-12T10:00:00Z"), activeSkills, toolGroups } });
 }
 
+test("pstack needs a named request even if an earlier model recorded the skill as active", () => {
+  const skill = { name: "pstack-example", description: "Example workflow", content: "Only named invocations should get this text.",
+    learned: { source: "https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/example/SKILL.md" } };
+  const build = (...requests) => buildRequestMessages({
+    history: requests.map(content => ({ role: "user", content })), profile: nativeApi, skills: [skill], toolDefinitions: TOOL_DEFINITIONS,
+    taskStart: requests.length - 1, turnState: { activeSkills: [skill.name] },
+  }).map(textOf).join("\n");
+  assert.equal(build("Review this task").includes(skill.content), false);
+  assert.equal(build("Use pstack-example").includes(skill.content), true);
+  assert.equal(build("Use pstack-example", "Continue").includes(skill.content), true);
+  assert.equal(build("Use pstack-example", "Start a separate task").includes(skill.content), false);
+});
+
 test("a workflow loaded with use_skill is sent once, after its result, and the turn context only names it", () => {
   const history = [
     { role: "user", content: "Copy the rows from contacts.csv into the CRM form." },

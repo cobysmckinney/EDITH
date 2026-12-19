@@ -67,12 +67,17 @@ export function namedSkills(skills, request) {
   return skills.filter((skill) => mentionsSkill(request, skill.name)).map((skill) => skill.name);
 }
 
+// A pstack procedure can only enter the request through the user's words.
+// Use the saved source, so an unrelated skill with the same name still works.
+export function allowsAutomaticUse(skill) {
+  const source = skill.learned?.source;
+  return typeof source !== "string" || !source.startsWith("https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/");
+}
+
 // The stable skill catalog for the cached context block: every skill as a
 // summary that says when to use it, whatever the task selects, so selection
 // never changes it.
 export function skillIndex(skills) {
-  // Imported pstack procedures are invoked by name. Keep third-party
-  // instructions out of the automatic catalog, including on scheduled work.
-  return skills.filter(skill => !skill.learned?.source?.startsWith("https://raw.githubusercontent.com/cursor/plugins/main/pstack/skills/"))
+  return skills.filter(allowsAutomaticUse)
     .map((skill) => ({ ...skill, selected: false, content: skillSummary(skill) }));
 }
