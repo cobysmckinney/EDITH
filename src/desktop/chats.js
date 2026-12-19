@@ -114,6 +114,9 @@ export function createChatManager(options) {
   // The chat the window showed at the last status: when another is shown,
   // the user has left it (Done by Wingman, ./chats/model-done.js).
   let shownChatId = null;
+  // Restoring a saved session takes time. A later selection, even of the
+  // current bot, should win while that work finishes in the background.
+  let openingToShow = null;
   // Whether the window shows the chat rather than a page over it (setInView).
   let chatInView = true;
 
@@ -538,8 +541,8 @@ export function createChatManager(options) {
 
   function create({ title, activate = true } = {}) {
     const chat = createChat(title === undefined ? {} : { title: cleanTitle(title), customTitle: true });
-    if (activate) activeChatId = chat.id;
-    if (configured) ensureStarted(chat).catch(() => {});
+    if (activate) showChat(chat);
+    else startWhenNeeded(chat);
     persistList();
     emitStatus();
     return summary(chat);
@@ -552,10 +555,7 @@ export function createChatManager(options) {
 
   function activate(chatId) {
     const chat = get(chatId);
-    activeChatId = chat.id;
-    chat.unseen = false;
-    // Shown for the first time since launch (or after it failed to start).
-    startWhenNeeded(chat);
+    showChat(chat);
     persistList();
     emitStatus();
     return snapshot(chat.id);
@@ -733,11 +733,10 @@ export function createChatManager(options) {
     return recent(open.filter((chat) => !chat.botId)) ?? recent(open);
   }
 
-  // Shows a chat because the shown one was made Done or closed. The renderer
-  // follows activeChatId without calling activate, so what activate does for
-  // a chat the user picks happens here: its result is seen, and it starts if
-  // it has not since launch.
+  // Every selection sees the result and starts the agent if needed, including
+  // the automatic selection when the previous item is done or closed.
   function showChat(chat) {
+    openingToShow = null;
     activeChatId = chat.id;
     chat.unseen = false;
     startWhenNeeded(chat);
@@ -749,7 +748,7 @@ export function createChatManager(options) {
     const empty = [...chats.values()].find((chat) => chat !== leaving && !chat.closing && !chat.opening && !chat.settled && !chat.botId &&
       !chat.restoreSessionId && !chat.agent.conversation.length && !isWorking(chat) && !chat.background);
     if (empty) { showChat(empty); return; }
-    try { activeChatId = create({ activate: true }).id; }
+    try { create(); }
     catch { showChat(chats.get(nextActiveChat(leaving) ?? leaving.id)); }
   }
 
@@ -1037,7 +1036,7 @@ export function createChatManager(options) {
         // A chat opened while this one was closing.
         const next = nextActiveChat(chat);
         if (next) showChat(chats.get(next));
-        else activeChatId = create({ activate: true }).id;
+        else create();
       }
       // Once the close is saved, opening the bot selects its latest session.
       const listed = persistList();
@@ -1104,7 +1103,10 @@ export function createChatManager(options) {
     const saved = loadSession(sessionId);
     const route = resumeRoute(sessionId, saved, { here });
     // Asked again while it is still opening: the same chat, or the same failure.
-    if (route.open?.opening) return route.open.opening.done;
+    if (route.open?.opening) {
+      openingToShow = route.open.id;
+      return route.open.opening.done;
+    }
     if (route.open) { activate(route.open.id); return summary(route.open); }
     // A conversation with a bot opens in that bot's chat.
     if (route.bot) return openBot(saved.botChat, { sessionId });
@@ -1112,6 +1114,7 @@ export function createChatManager(options) {
     // Recorded before anything is awaited: until /resume has filled the
     // chat's conversation nothing else says which session it is for, and a
     // second request would open the conversation in a second chat.
+    openingToShow = chat.id;
     chat.opening = { sessionId, conversationId: saved.conversationId ?? null, done: resumeInNewChat(chat, sessionId, here) };
     return chat.opening.done;
   }
@@ -1124,10 +1127,11 @@ export function createChatManager(options) {
       await run(chat, () => chat.agent.submit(`/resume ${sessionId}${here ? " --here" : ""}`));
       if (!chat.agent.conversation.length) throw new Error("The session was not resumed.");
     } catch (error) {
+      if (openingToShow === chat.id) openingToShow = null;
       await close(chat.id).catch(() => {});
       throw error;
     } finally { chat.opening = null; }
-    activeChatId = chat.id;
+    if (openingToShow === chat.id && !chat.closing) showChat(chat);
     persistList();
     emitStatus();
     return summary(chat);
@@ -1144,6 +1148,7 @@ export function createChatManager(options) {
     if (route.open) { activate(route.open.id); return { chatId: route.open.id }; }
     // A conversation with a bot continues in that bot's chat, not this one.
     if (route.bot) { const botChat = await openSession(sessionId); onSessionsChanged(); return { chatId: botChat.id }; }
+    openingToShow = null;
     const previousConversation = chat.agent.conversation;
     await command(chatId, `/resume ${sessionId}${here ? " --here" : ""}`);
     if (chat.agent.conversation === previousConversation) throw new Error("The session was not resumed. See the conversation for details.");
@@ -1219,10 +1224,8 @@ export function createChatManager(options) {
     if (!chat) chat = createChat({ botId, customTitle: true, restoreSessionId: sessionId ?? bots.session?.(botId) ?? null });
     // A bot's chat restored at launch starts when it is opened; its owed run
     // reports are placed once it has (ensureStarted).
-    startWhenNeeded(chat);
     chat.title = String(bot.name).slice(0, MAX_TITLE_CHARS);
-    activeChatId = chat.id;
-    chat.unseen = false;
+    showChat(chat);
     reports.deliverRunReports(chat);
     persistList();
     emitStatus();

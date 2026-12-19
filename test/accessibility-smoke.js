@@ -306,13 +306,14 @@ async function checkNewChat() {
   await until(`!${field}.value`, 'clear the draft');
 }
 
-// Types a request into the composer and sends it, as the demo's driver does.
-async function send(text) {
+// Types a request into the composer, as the demo's driver does.
+async function compose(text, send = false) {
   await js(`(() => { const input = document.getElementById('input');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
+    if (${send}) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
 }
+const send = text => compose(text, true);
 const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
 
 // After the zoom check the panel may have the whole workspace. Its
@@ -436,11 +437,29 @@ async function checkAttachments() {
   await until("!!document.getElementById('attach-files')", 'the attach menu');
   await js("document.getElementById('attach-files').click()");
   await until(`${files}.opened`, 'the stand-in picker opens');
+  await js('window.a11yDemo.holdBotOpen()');
   await select(other);
+  await compose('Unfinished note');
   await js(`${files}.picker.resolve([{ id: 'file1', name: 'agenda.txt', size: 6, kind: 'text' }])`);
   await until(`${chips} === 0`, 'the other chat has no files');
   await select(original);
   await until(`${chips} === 1`, 'a late file returns to its draft');
+  await js("window.a11yDemo.releaseOpen()");
+  await settle();
+  if (!await js(`document.querySelector('.bot-item.selected')?.dataset.botId === '${original}' && ${chips} === 1`)) {
+    failures.push('the late reply to opening a specialist stole focus from Wingman');
+  }
+  // A lesson is offered to the specialist with its own draft. Nothing is sent.
+  await js("document.getElementById('nav-bots').click()");
+  const row = `.bots-page .row[data-bot-id="${other}"]`;
+  await until(`!!document.querySelector('${row} .row-top > .icon-button')`, 'the specialist to teach');
+  await js(`document.querySelector('${row} .row-top > .icon-button').click()`);
+  await until(`!!document.querySelector('${row} .row-actions')`, 'specialist actions');
+  await js(`[...document.querySelectorAll('${row} .row-actions button')].find(b => b.textContent.includes('Teach bot')).click()`);
+  await until(`document.querySelector('.bot-item.selected')?.dataset.botId === '${other}' &&
+    document.querySelector('#input')?.value.startsWith('Unfinished note\\n\\nCarry out') && ${chips} === 0`, 'a lesson preserves its bot’s draft');
+  await select(original);
+  await until(`${chips} === 1 && !document.getElementById('input').value && !${files}.sent.length`, 'no lesson lands in the original draft');
   await send('/mode ask');
   await until(`${files}.sent[0]?.ids.length === 0 && ${chips} === 1`, 'a control command keeps the attachment');
   await check('chat: staged attachment', { keys: false });

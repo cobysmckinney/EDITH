@@ -28,8 +28,8 @@ function AttachmentChips({ attachments, note, onRemove }) {
 // The message box of one chat. It is keyed by chat, so its text and staged
 // attachments start from `saved` and report every change back through
 // onDraft; switching chats keeps each chat's draft.
-// draft: { text, nonce, ifEmpty? } replaces the text whenever nonce changes
-// (with ifEmpty, only when nothing is typed: a follow-up handed back).
+// Draft requests fill an empty box (returned follow-ups), append to the
+// existing draft (teaching and panel suggestions), or insert a starter.
 // attachRequest: opens the file picker whenever it changes.
 // While a task runs, plain text is a follow-up for it (onUpdate); "/btw
 // question" asks a side question at any time (onSide), answered in the side
@@ -145,13 +145,14 @@ export function Composer({ chatId, busy, waiting, answering = false, commands, s
     const recording = dictationBase.current;
     dictationBase.current = null;
     recording?.discard();
-    setText(draft.text);
+    const next = draft.append && text.trim() ? `${text}\n\n${draft.text}` : draft.text;
+    setText(next);
     // Focus while applying the starter. A later frame can steal focus
     // from a menu or another bot the user has just opened.
     const field = input.current;
     if (field && mayTakeFocus(document.activeElement, { ownField: field })) {
       field.focus();
-      field.setSelectionRange(draft.text.length, draft.text.length);
+      field.setSelectionRange(next.length, next.length);
     }
   }, [draft]);
   // Only a request made while this composer is shown opens the picker, not

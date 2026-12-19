@@ -1,8 +1,8 @@
 Message Wingman directly or create specialist bots with their own
 instructions, notebooks and schedules. Switch bots from the sidebar or with
-Ctrl+1 through Ctrl+9 (Command on Mac). Each bot keeps its drafts and has a
-customizable face that moves while it works. You can turn off animations in
-Settings. History keeps earlier work, including requests that need your
-attention. Opening specialists no longer counts toward Wingman’s limit
-of 24 open items. Shrink the sidebar to just the bot faces to make room for
-messages, Browser, Files and Remote Desktop.
+Ctrl+1 through Ctrl+9 (Command on Mac). Each bot keeps its drafts, even
+when you choose Teach bot. Customize a bot’s face and watch it move as it
+works or turn off animations in Settings. History keeps earlier work
+and requests that need you. A slow item opening there won’t pull you
+away from a bot you pick next. Specialists have their own space alongside
+Wingman’s 24 open items. Collapse the sidebar to show just the bot faces.

@@ -984,6 +984,23 @@ test("a working chat's provider is reported in use; one on the default is too (#
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("a slow History item opens without taking the user away from a newer selection", async () => {
+  const { manager, first } = await managerWith(async () => final("saved reply"));
+  try {
+    await manager.submit(first, "earlier work").done;
+    const main = await newChat(manager);
+    const { sessionId } = await manager.close(first);
+    const pending = manager.openSession(sessionId);
+    // Even choosing the already selected bot should keep it in view.
+    manager.activate(main);
+    const restored = await pending;
+    assert.notEqual(restored.id, main);
+    assert.equal(manager.activeChatId, main);
+    assert.equal((await manager.openSession(sessionId)).id, restored.id);
+    assert.equal(manager.activeChatId, restored.id);
+  } finally { await manager.quitAll({ timeoutMs: 2000 }); }
+});
+
 test("opening one saved conversation twice at once opens one chat (#669)", async () => {
   const { manager, first } = await managerWith(async () => final("kept reply"));
   await manager.submit(first, "a conversation for History").done;

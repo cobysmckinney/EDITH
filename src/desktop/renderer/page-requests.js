@@ -60,9 +60,13 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     finally { setPendingSettings(pending => pending.filter(edit => edit !== preview)); }
   });
 
-  // A message drafted into the shown chat's message box.
-  const compose = useStableCallback(text => { setComposeRequest({ text, nonce: Date.now() }); openPage('chat'); });
-  const consumeCompose = useCallback(() => setComposeRequest(null), []);
+  // The bot may have just opened, before the active id reaches the window.
+  const compose = useCallback((text, { chatId = storeRef.current.selectedChatId, append = false } = {}) => {
+    if (!chatId) return;
+    setComposeRequest({ chatId, text, append });
+    openPage('chat');
+  }, []);
+  const consumeCompose = useCallback(request => setComposeRequest(current => current === request ? null : current), []);
   // query: the words a History search found the chat by; it opens at them.
   const revealIn = useCallback((chatId, query) => setRevealRequest(query ? { chatId, query, nonce: Date.now() } : null), []);
   const consumeReveal = useCallback(nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)), []);

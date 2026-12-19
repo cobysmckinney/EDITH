@@ -1,9 +1,8 @@
 // Where things show in the window: the chat in view, the place open over it
 // (Settings, History...: one at a time), the right panel with the chat's
 // browser or its files beside it or with the whole place (solo), and the
-// sidebar, which gives way to the panel when the window is narrow. There is
-// no tab strip (#754): the sidebar is the only list of chats. The rules are
-// plain functions in panel-view.js and workspace-view.js.
+// sidebar, which gives way to the panel when the window is narrow. The
+// rules live in panel-view.js and workspace-view.js.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fitsBesideChat, NARROW_WIDTH } from './browser-panel-view.js';
 import { artifactToOpen } from './artifact-view.js';
@@ -12,6 +11,7 @@ import { backToChat, closeFrontAction, closePanel, filesArtifact, panelLayout, p
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { useLatest, useStableCallback, useStoredFlag } from './ui.jsx';
 import { mainConversation } from './bots-view.js';
+import { latestOnly } from './latest-only.js';
 import { placeToShow } from './workspace-view.js';
 import { placeOffered } from './nav-view.js';
 
@@ -74,7 +74,11 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const sidebar = useLatest({ collapsed, compact });
   useEffect(() => { if (!narrow) setOverlayClosed(true); }, [narrow]);
   // The place open over the chat (a page id: 'settings', 'history'...), or null.
-  const [place, setPlace] = useState(null);
+  const [place, showPlace] = useState(null);
+  // An IPC reply from an earlier choice must not reopen a bot over a
+  // different bot, History or an editor, even on the same page.
+  const [visits] = useState(latestOnly);
+  const setPlace = next => { visits.start(); showPlace(next); };
   const placeRef = useLatest(place);
   const featurePacksRef = useLatest(featurePacks);
   const lastMain = useRef(null);
@@ -90,15 +94,15 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // when the main process already made it the active chat. The panel stays
   // as it is: it shows the chat in view's browser or files (#809).
   const showChat = useCallback((chatId, tell = true) => {
-    if (!chatId) return;
     setPlace(null);
+    if (!chatId) return;
     if (chatId !== storeRef.current.selectedChatId) dispatch({ type: 'select', chatId });
     if (tell) api.chats.activate(chatId).catch(report);
   }, []);
   // Shows a place in the main area, in the place of the one shown, or the
   // chat ('chat'). A place this platform lacks is not opened.
   const openPage = useCallback((target, chatId = storeRef.current.selectedChatId) => {
-    if (target === 'chat') { setPlace(null); showChat(chatId, chatId !== storeRef.current.selectedChatId); return; }
+    if (target === 'chat') return showChat(chatId, chatId !== storeRef.current.selectedChatId);
     const next = placeToShow(target, featurePacksRef.current);
     if (next) setPlace(next);
   }, []);
@@ -245,7 +249,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
 
   return {
     page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
-    showChat, select, openPage, back, closeFront, main, currentMain: () => lastMain.current?.id,
+    beginVisit: visits.start, showChat, select, openPage, back, closeFront, main, currentMain: () => lastMain.current?.id,
     followBrowser, toggleRdp, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };

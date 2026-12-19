@@ -359,7 +359,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
   }, []);
   useEffect(() => {
     if (!chat.prompt) input.current?.focus();
-    if (composeRequest) actions.consumeCompose();
+    if (composeRequest) actions.consumeCompose(composeRequest);
     else if (chat.restoreInput) actions.inputRestored(chat.id, chat.restoreInput.nonce);
   }, []);
   // Keep scrolling with new output only while the reader is at the bottom.
@@ -375,7 +375,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, main
     return () => observer.disconnect();
   }, []);
   useChange(chat.restoreInput, value => { if (value) { setDraft(value); actions.inputRestored(chat.id, value.nonce); } });
-  useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
+  useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(value); } });
   // A finished reply offers the message box focus; it is not taken from
   // another field the user is in (a chat being renamed, the address bar).
   useChange(chat.focusRequest, () => { if (mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });

@@ -488,7 +488,8 @@ test("a loader shows only the newest request's reply", async () => {
   assert.equal(first(), false, "the previous chat's figures, arriving last, are dropped");
   assert.equal(second(), true);
   const ui = await rendererSource("ui.jsx");
-  assert.match(ui, /const newest = requests\.current\.start\(\);/);
+  assert.match(ui, /const \[requests\] = useState\(latestOnly\);/);
+  assert.match(ui, /const newest = requests\.start\(\);/);
   assert.match(ui, /data => \{ if \(newest\(\)\) setState/);
   assert.match(ui, /error => \{ if \(newest\(\)\) setState/);
 });

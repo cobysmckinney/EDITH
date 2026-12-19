@@ -20,7 +20,7 @@ const DONE_NOTICE_MS = 10_000;
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
 export function useChatHandlers({ store, storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
-  const { showChat, openPage, closeSidebarIfNarrow } = layout;
+  const { beginVisit, showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
@@ -59,15 +59,16 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
       .then(() => setDoneNotice(settled ? { chatId, title: chatTitle(summary) } : null))
       .catch(error => report(error, chatId));
   }, []);
-  // Undo on the notice: the chat comes back to Chats, and is shown after
-  // the user's own Done; after Done by Wingman the user stays where they are.
+  // Only the user's own Done brings the item back into view on Undo,
+  // and only if they haven't moved on while the change is saved.
   // Done made main show a new chat, so showing this one tells main too
   // (activate), or main would go on treating the new chat as shown (#996).
   const undoDone = useCallback(() => {
     const notice = doneNoticeRef.current;
     setDoneNotice(null);
     if (!notice) return;
-    api.chats.settle(notice.chatId, false).then(() => { if (undoShowsChat(notice)) showChat(notice.chatId); }).catch(report);
+    const stillHere = undoShowsChat(notice) ? beginVisit() : null;
+    api.chats.settle(notice.chatId, false).then(() => { if (stillHere?.()) showChat(notice.chatId); }).catch(report);
   }, []);
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;
@@ -86,17 +87,20 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
   const refreshSessions = () => api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() }));
   // query: the words a History search found it by; the chat opens at them.
   const resume = useCallback(async (sessionId, here = false, query = '') => {
+    const stillHere = beginVisit();
     const current = reusableChat(storeRef.current, savedDraft(storeRef.current.selectedChatId));
     try {
       const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
+      if (!stillHere()) return;
       setWorkspacePrompt(null);
       pages.revealIn(chatId, query);
       showChat(chatId, false);
       await refreshSessions();
     } catch (error) {
       // A session from another workspace asks before resuming here.
-      if (!here && error.message.includes('different workspace')) setWorkspacePrompt({ sessionId, query });
-      else report(error);
+      if (!here && error.message.includes('different workspace')) {
+        if (stillHere()) setWorkspacePrompt({ sessionId, query });
+      } else report(error);
     }
   }, []);
   const openSession = useCallback(id => resume(id), []);
@@ -147,14 +151,19 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
     closeSidebarIfNarrow();
     const current = botId === MAIN_BOT && layout.currentMain();
     if (current) { showChat(current); return current; }
+    const stillHere = beginVisit();
     try {
       const opened = botId === MAIN_BOT ? await api.chats.create() : await api.bots.chat(botId);
+      if (!stillHere()) return null;
       showChat(opened.id, false);
       return opened.id;
     } catch (error) { report(error); return null; }
   }, []);
   // Teaching happens in the bot's own chat: open it with the request drafted.
-  const teachBot = useCallback(async bot => { if (await openBot(bot.id)) compose(bot.teachPrompt); }, []);
+  const teachBot = useCallback(async bot => {
+    const chatId = await openBot(bot.id);
+    if (chatId) compose(bot.teachPrompt, { chatId, append: true });
+  }, []);
   const manageBot = useCallback((botId, section) => showBots(botId, 'all', section), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);

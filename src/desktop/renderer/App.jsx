@@ -227,7 +227,7 @@ export function App() {
     }
   }, []);
   // A read-only composer shows unconfirmed dictation. Keep the underlying
-  // draft for a restart or when adding a suggestion from a panel.
+  // draft for a restart.
   const draftText = chatId => {
     const input = document.getElementById('input');
     return input && !input.readOnly ? input.value : handlers.savedDraft(chatId)?.text ?? '';
@@ -333,8 +333,7 @@ export function App() {
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
   const askWingman = useStableCallback(text => {
-    const draft = draftText(selectedId);
-    requests.compose(draft.trim() ? `${draft}\n\n${text}` : text);
+    requests.compose(text, { append: true });
     if (browserSolo) showChatInView(null);
   });
   // A request for approval is in a chat, which solo mode hides: the panel says so.
@@ -382,7 +381,7 @@ export function App() {
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} mainBot={mainBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} rdpOpen={rdpShown} rdpActive={rdpActive} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
-              composeRequest={requests.composeRequest} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
+              composeRequest={requests.composeRequest?.chatId === chat.id ? requests.composeRequest : null} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
               revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
             : <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
               {launched

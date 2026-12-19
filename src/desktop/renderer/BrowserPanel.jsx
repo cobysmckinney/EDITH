@@ -466,10 +466,10 @@ function Suggestions({ rows, choice, onChoose, onPick }) {
 // fetched again when deps change (after a short pause while typing).
 function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
   const [value, setValue] = useState(initial);
-  const latest = useRef(latestOnly());
+  const [requests] = useState(latestOnly);
   const [again, setAgain] = useState(0);
   useEffect(() => {
-    const current = latest.current.start();
+    const current = requests.start();
     const timer = setTimeout(() => {
       Promise.resolve().then(fetch).then(result => { if (current()) setValue(result); }, () => { /* the list stays as it was */ });
     }, delay);

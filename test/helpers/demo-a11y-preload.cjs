@@ -43,6 +43,18 @@ Object.defineProperty(window, 'wingman', {
 
 window.a11yDemo = {
   deliver: (event) => { for (const listener of [...listeners]) listener(event); },
+  // Deliver the activation now, but hold the reply until another bot is selected.
+  holdBotOpen() {
+    const open = api.bots.chat;
+    const hold = Promise.withResolvers();
+    window.a11yDemo.releaseOpen = hold.resolve;
+    api.bots.chat = async id => {
+      api.bots.chat = open;
+      const result = await open(id);
+      await hold.promise;
+      return result;
+    };
+  },
   holdProviderCheck() {
     const { checkProvider } = api;
     api.checkProvider = () => {

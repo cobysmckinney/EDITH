@@ -68,11 +68,10 @@ export function useStableCallback(fn) {
 // (another chat's figures) an older reply arriving last is dropped.
 export function useLoader(fetcher, refresh, key) {
   const [state, setState] = useState({ data: null, error: '' });
-  const requests = useRef(null);
-  requests.current ??= latestOnly();
+  const [requests] = useState(latestOnly);
   const latest = useLatest(fetcher);
   const reload = useCallback(() => {
-    const newest = requests.current.start();
+    const newest = requests.start();
     return Promise.resolve().then(() => latest.current()).then(
       data => { if (newest()) setState({ data, error: '' }); },
       error => { if (newest()) setState(previous => ({ ...previous, error: error?.message || String(error) })); },
@@ -82,7 +81,7 @@ export function useLoader(fetcher, refresh, key) {
   const setData = useCallback(data => {
     // A save can finish before a refresh that started before it. Never
     // replace the save's result with that older list.
-    requests.current.start();
+    requests.start();
     setState({ data, error: '' });
   }, []);
   return React.useMemo(() => ({ ...state, reload, setData }), [state, reload, setData]);
