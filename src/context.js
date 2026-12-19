@@ -3,6 +3,9 @@
 // bounded deterministic record. With COMPACTION=model the dropped turns are
 // also summarized by the model, with the deterministic record as a backstop.
 
+import { REPLY_ROLES } from "./ui-roles.js";
+import { hasHostPrefix } from "./host-requests.js";
+
 export const HOST_RESULT_PREFIX = "WINGMAN HOST RESULT";
 export const SUMMARY_PREFIX = "WINGMAN CONVERSATION SUMMARY";
 export const PROTOCOL_ERROR_PREFIX = "WINGMAN HOST PROTOCOL ERROR";
@@ -11,15 +14,15 @@ export const CLIENT_NOTE_PREFIX = "WINGMAN CLIENT NOTE";
 // begins (src/agent/recovery.js): whether it ran is unknown.
 export const RECOVERY_BOUNDARY = "Recovery boundary:";
 
-// Before the rename to Wingman these markers began with EDITH, and
-// conversations saved then still hold them. Every check of a marker goes
-// through startsWithMarker, which accepts both spellings.
-const LEGACY_MARKER = (prefix) => prefix.replace(/^WINGMAN /, "EDITH ");
+// Only host-defined markers count. Keep old reports, compacted summaries
+// and tool results out of the user's request when a saved session reopens.
+const markerAliases = new Map([HOST_RESULT_PREFIX, SUMMARY_PREFIX, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX]
+  .map(prefix => [prefix, REPLY_ROLES.map(name => name + prefix.slice(prefix.indexOf(" ")))]));
 export function startsWithMarker(text, prefix) {
-  return typeof text === "string" && (text.startsWith(prefix) || text.startsWith(LEGACY_MARKER(prefix)));
+  return typeof text === "string" && (text.startsWith(prefix) || markerAliases.get(prefix)?.some(mark => text.startsWith(mark)) === true);
 }
 export function isMarkerLine(line, prefix) {
-  return line === prefix || line === LEGACY_MARKER(prefix);
+  return line === prefix || markerAliases.get(prefix)?.includes(line) === true;
 }
 
 // Host results and auto-generated digests are user-role messages in bridge mode,
@@ -172,7 +175,7 @@ export function summarizeHistory(messages, { scope = "conversation" } = {}) {
         assistantReplies++;
         // Keep the latest plans, decisions and unresolved task state. Tool
         // payloads are summarized; long text is shortened with a marker.
-        if (!message.content.trimStart().match(/^(?:wingman|edith|tool):/)) {
+        if (!hasHostPrefix(message.content.trimStart())) {
           replies.push(`Earlier assistant task state:\n${clipMiddle(message.content, RECORD_REPLY_CHARS)}`);
         }
       }

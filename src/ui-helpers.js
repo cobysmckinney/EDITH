@@ -1,4 +1,4 @@
-import { isHostRequestStart, FENCE_LINE } from "./host-requests.js";
+import { isHostRequestStart, mayStartHostRequest, FENCE_LINE } from "./host-requests.js";
 
 // Preserve only SGR sequences emitted by createColorizer. Untrusted escape
 // sequences must never reach the terminal unchanged.
@@ -198,14 +198,6 @@ export function createThinkingView(ui) {
       return entry !== null;
     },
   };
-}
-
-// A partial line that could still turn out to be a host request or a code
-// fence; it is held until the line is complete.
-function mayStartHostRequest(partial) {
-  const start = partial.trimStart().toLowerCase();
-  if (!start || start.startsWith("`")) return true;
-  return ["wingman:", "edith:", "tool:"].some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
 }
 
 // Streams a reply line by line. In bridge mode a reply may open with a short

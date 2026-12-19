@@ -23,7 +23,7 @@
 // reads as an ordinary final reply. In bridge mode that holds only when each
 // request is a whole "wingman: mark_done({})" line; otherwise the call runs
 // as a tool and the model writes its reply after it.
-import { isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
+import { hostLine, isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
 
 export const MARK_DONE_NAME = "mark_done";
 
@@ -48,7 +48,7 @@ export function markDoneOffered(dependencies = {}, headless = false) {
 }
 
 // A bridge line that is a whole mark_done request, with no arguments.
-const BRIDGE_DONE_LINE = /^(?:wingman|edith|tool):\s*mark_done\s*\(\s*(?:\{\s*\})?\s*\)$/i;
+const BRIDGE_DONE_LINE = hostLine(/\s*mark_done\s*\(\s*(?:\{\s*\})?\s*\)$/);
 const isDoneLine = (line) => BRIDGE_DONE_LINE.test(unwrapInlineCode(line.trim()));
 
 // A bridge reply's text without its mark_done lines (and a code fence left

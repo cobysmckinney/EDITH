@@ -24,7 +24,12 @@ const { checkSkillText, skillTextProblems } = await import("../src/learning/safe
 const { parseSkillMetadata } = await import("../src/skill-metadata.js");
 const { bodyDescription } = await import("../src/learning/skill-file.js");
 const { extractToolInvocations, prepareToolCalls, validateToolArguments, BridgeProtocolError } = await import("../src/protocol.js");
-const { isHostRequestStart } = await import("../src/host-requests.js");
+const { readStoredText } = await import("../src/desktop/renderer/stored-flag.js");
+const { isInternalUserMessage } = await import("../src/context.js");
+const { postedLabel } = await import("../src/agent/host-posts.js");
+const { modelReason } = await import("../src/approval-effect.js");
+const { withoutDoneText } = await import("../src/agent/mark-done.js");
+const { isHostRequestStart, mayStartHostRequest } = await import("../src/host-requests.js");
 const { failureKind } = await import("../src/diagnostics.js");
 const { tokenize } = await import("../src/search-terms.js");
 const { scriptOrigin } = await import("../src/scripts.js");
@@ -128,17 +133,45 @@ test("no hard-coded .edith path outside the resolver", () => {
 
 // --- #760: readers ----------------------------------------------------------------
 
-test("bridge requests are read under wingman:, edith: and tool:", () => {
-  for (const prefix of ["wingman", "edith", "tool", "Wingman", "EDITH"]) {
+test("an Orion preference wins even when blank, then the most recent older value wins", () => {
+  const data = new Map([["edith.introVersion", "first"]]);
+  const read = () => readStoredText("orion.introVersion", "missing", { getItem: key => data.get(key) });
+  assert.equal(read(), "first");
+  data.set("wingman.introVersion", "middle");
+  assert.equal(read(), "middle");
+  data.set("orion.introVersion", "");
+  assert.equal(read(), "");
+  assert.equal(data.get("wingman.introVersion"), "middle");
+});
+
+test("saved reports and internal markers keep their roles through both renames", () => {
+  for (const name of ["ORION", "WINGMAN", "EDITH"]) {
+    for (const kind of ["HOST RESULT", "CONVERSATION SUMMARY", "HOST PROTOCOL ERROR", "CLIENT NOTE"]) {
+      assert.equal(isInternalUserMessage(`${name} ${kind}\nfixture`), true);
+    }
+    const content = `${name} CLIENT NOTE\nMESSAGE PLACED BY ${name}, SHOWN AS: RUN REPORT\nfixture`;
+    assert.equal(postedLabel({ role: "user", content }), "RUN REPORT");
+    assert.equal(postedLabel({ role: "assistant", content }), null);
+    assert.equal(isInternalUserMessage(`Please show me the ${name} HOST RESULT`), false);
+  }
+});
+
+test("the parser, approval, stream and completion checks agree on every bridge prefix", () => {
+  for (const prefix of ["orion", "Orion", "wingman", "edith", "tool", "Wingman", "EDITH"]) {
     const reply = `Reading it.\n${prefix}: read_file({"path":"a.txt"})`;
+    assert.equal(modelReason(reply), "Reading it.");
+    assert.equal(mayStartHostRequest(prefix.slice(0, 3)), true);
+    assert.equal(withoutDoneText(`Finished\n${prefix}: mark_done({})`), "Finished");
     assert.deepEqual(extractToolInvocations(reply), [["read_file", { path: "a.txt" }]], prefix);
     assert.equal(isHostRequestStart(`\`${prefix}: read_file({})\``), true, prefix);
   }
   // A line of prose that opens with the name is not a request.
+  assert.equal(isHostRequestStart("Orion: done for today"), false);
+  assert.deepEqual(extractToolInvocations("Orion: done for today"), []);
   assert.equal(isHostRequestStart("Wingman: done for today"), false);
   assert.deepEqual(extractToolInvocations("Wingman: done for today"), []);
   // The name is a stop word in local searches, under either spelling.
-  assert.deepEqual(tokenize("wingman edith"), []);
+  assert.deepEqual(tokenize("orion wingman edith"), []);
 });
 
 test("every BridgeProtocolError the parser throws is recorded as protocol_error", () => {
@@ -168,11 +201,11 @@ test("every BridgeProtocolError the parser throws is recorded as protocol_error"
   }
 });
 
-test("skill metadata is read under both fences, and the safety check sees both", () => {
+test("skill metadata and the safety check recognize all three fences", () => {
   const metadata = { version: 1, summary: "Files invoices", prerequisites: ["Mail is open"], parameters: {}, applications: [],
     steps: ["Open the folder"], verification: ["The folder is empty"], failureRecovery: ["Ask the user"],
     provenance: { level: "proposed", source: "user-reviewed" } };
-  for (const fence of ["edith-skill-metadata", "wingman-skill-metadata"]) {
+  for (const fence of ["edith-skill-metadata", "wingman-skill-metadata", "orion-skill-metadata"]) {
     const text = `\`\`\`${fence}\n${JSON.stringify(metadata)}\n\`\`\`\n# File invoices\n\nFiles the invoices in the mailbox.\n`;
     assert.equal(parseSkillMetadata(text).metadata.summary, "Files invoices", fence);
     assert.equal(bodyDescription(text), "Files the invoices in the mailbox.", fence);
@@ -190,12 +223,15 @@ test("skill metadata is read under both fences, and the safety check sees both",
   for (const reason of ["wingman_settings", "metadata_block"]) assert.ok(checked.reasons.includes(reason), reason);
 });
 
-test("bot notebook versions are read under either header", () => {
+test("bot notebook versions are read under all three headers", () => {
   const bot = bots.createBot({ name: "Inbox", mission: "Sort my inbox." });
   bots.writeNotebook(bot.id, "## Steps\n- one\n");
   const history = join(home, ".edith", "bots", `${bot.id}.history`);
   writeFileSync(join(history, "2.md"), `<!-- wingman-notebook ${JSON.stringify({ at: "2026-12-11T10:00:00.000Z", by: "user" })} -->\n## Steps\n- two\n`);
-  const [newest, oldest] = bots.notebookHistory(bot.id);
+  writeFileSync(join(history, "3.md"), `<!-- orion-notebook ${JSON.stringify({ at: "2026-12-11T11:00:00.000Z", by: "user" })} -->\n## Steps\n- three\n`);
+  const [current, newest, oldest] = bots.notebookHistory(bot.id);
+  assert.equal(current.version, 3);
+  assert.equal(current.text, "## Steps\n- three");
   assert.equal(newest.version, 2);
   assert.equal(newest.by, "user");
   assert.equal(newest.at, "2026-12-11T10:00:00.000Z");
@@ -203,13 +239,14 @@ test("bot notebook versions are read under either header", () => {
   assert.equal(oldest.text, "## Steps\n- one");
 });
 
-test("a stored script origin wingman means edith", () => {
+test("script origins use the value older releases understand on disk", () => {
+  assert.equal(scriptOrigin("orion"), "edith");
   assert.equal(scriptOrigin("wingman"), "edith");
   for (const origin of ["edith", "user", "learned", undefined]) assert.equal(scriptOrigin(origin), origin);
 });
 
-test("the UI role WINGMAN is a reply everywhere EDITH is", () => {
-  for (const role of ["EDITH", "WINGMAN"]) {
+test("the UI recognizes replies from every release", () => {
+  for (const role of ["EDITH", "WINGMAN", "ORION"]) {
     assert.equal(isReplyRole(role), true);
     assert.ok(TURN_ROLES.has(role));
     assert.equal(replyMarkdown([{ role, text: "Done." }]), "Done.");
@@ -229,10 +266,11 @@ function writeExport(folder, { manifestName, dataFolder, format, release }) {
     keys_included: false, categories: [{ id: "memory", path: "memory", files: 1, bytes: 22 }], not_moved: [] }));
 }
 
-test("exports are imported under either name, and a 6.4 export still imports", () => {
+test("imports recognize new and existing export names, including 6.4", () => {
   const cases = [
     ["6.4", { manifestName: "edith-export.json", dataFolder: "edith-data", format: "edith-export", release: { edith: "6.4.0" } }, "6.4.0"],
-    ["new", { manifestName: "wingman-export.json", dataFolder: "wingman-data", format: "wingman-export", release: { wingman: "27.1.0" } }, "27.1.0"],
+    ["current", { manifestName: "orion-export.json", dataFolder: "orion-data", format: "orion-export", release: { orion: "fixture" } }, "fixture"],
+    ["old", { manifestName: "wingman-export.json", dataFolder: "wingman-data", format: "wingman-export", release: { wingman: "27.1.0" } }, "27.1.0"],
   ];
   for (const [label, shape, release] of cases) {
     const target = join(fixture, `import-home-${label}`);
@@ -250,7 +288,7 @@ test("exports are imported under either name, and a 6.4 export still imports", (
   }
 });
 
-test("debug packs are read, listed and pruned under either name, and a 6.4 pack still decodes", () => {
+test("debug packs are read, listed and pruned under every name, and a 6.4 pack still decodes", () => {
   const pack = debug.buildDebugPack();
   const debugDir = join(home, ".edith", "debug");
   mkdirSync(debugDir, { recursive: true });
@@ -272,6 +310,12 @@ test("debug packs are read, listed and pruned under either name, and a 6.4 pack 
   const oldName = "edith-debug-2098-01-01T00-00-00-000Z-abc123-manual.txt";
   writeFileSync(join(debugDir, oldName), oldText);
   assert.ok(debug.listDebugPacks().some((entry) => entry.name === oldName));
+  const newName = "orion-debug-2099-01-01T00-00-00-000Z-def456-manual.txt";
+  const newText = debug.formatDebugPack({ ...pack, schema: "orion-debug-v3" })
+    .replace(debug.PACK_BEGIN, "-----BEGIN ORION DEBUG PACK-----").replace(debug.PACK_END, "-----END ORION DEBUG PACK-----");
+  writeFileSync(join(debugDir, newName), newText);
+  assert.equal(debug.parseDebugPackFile(debug.savedDebugPackText(newName, "file")).schema, "orion-debug-v3");
+  assert.ok(debug.listDebugPacks().some(entry => entry.name === newName));
   const text = savedText;
   const name = "wingman-debug-2099-01-01T00-00-00-000Z-abc123-manual.txt";
   writeFileSync(join(debugDir, name), text);
@@ -282,12 +326,12 @@ test("debug packs are read, listed and pruned under either name, and a 6.4 pack 
   // The pruner counts both prefixes against its bound.
   const at = Date.parse("2020-01-01T00:00:00.000Z") / 1000;
   for (let index = 0; index < 50; index++) {
-    const file = join(debugDir, `${index % 2 ? "wingman" : "edith"}-debug-old-${String(index).padStart(2, "0")}-manual.txt`);
+    const file = join(debugDir, `${["orion", "wingman", "edith"][index % 3]}-debug-old-${String(index).padStart(2, "0")}-manual.txt`);
     writeFileSync(file, text);
     utimesSync(file, at + index, at + index);
   }
   debug.saveDebugPack({ ...pack, created_at: new Date(Date.parse(pack.created_at) + 1000).toISOString() });
-  const left = readdirSync(debugDir).filter((file) => /^(?:edith|wingman)-debug-.*\.txt$/.test(file));
+  const left = readdirSync(debugDir).filter((file) => /^(?:orion|wingman|edith)-debug-.*\.txt$/.test(file));
   assert.equal(left.length, 40);
   assert.ok(left.includes(name), "the newest packs stay");
   assert.ok(!left.some((file) => /-old-0[0-9]-/.test(file)), "the oldest of both names go");

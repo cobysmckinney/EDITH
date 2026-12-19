@@ -33,10 +33,10 @@ export const PACK_END = "-----END WINGMAN DEBUG PACK-----";
 // names, so it leaves these alone.
 const PACK_SCHEMA_WRITTEN = "wingman-debug-v3";
 const PACK_FILE_PREFIX = "wingman-debug-";
-const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
-const PACK_FILE = /^(?:edith|wingman)-debug-.*\.txt$/;
-const PACK_FILE_PARTS = /^(?:edith|wingman)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
-const PACK_SCHEMA = /^(?:edith|wingman)-debug-v\d+$/;
+const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN ORION DEBUG PACK-----", "-----END ORION DEBUG PACK-----"], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
+const PACK_FILE = /^(?:orion|wingman|edith)-debug-.*\.txt$/;
+const PACK_FILE_PARTS = /^(?:orion|wingman|edith)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
+const PACK_SCHEMA = /^(?:orion|wingman|edith)-debug-v\d+$/;
 
 // The settings a debug pack may show (safeForDiagnostics in
 // src/settings-registry.js), only when their value has the expected shape:
@@ -479,7 +479,7 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
       `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
-    `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
+    `Stored:    ${storedLine(pack.data_dir ?? pack.orion_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
     ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
     ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
     ...(Array.isArray(pack.crash_dumps) ? [`Crashes:   ${crashDumpsLine(pack.crash_dumps)}`] : []),
@@ -511,7 +511,7 @@ export function readDebugPackFile(path) {
 // A saved pack's text, chosen by its name in listDebugPacks (never a path):
 // "contents" is the plain-text summary above, "file" the pack file itself
 // (what the user pastes into a report). Both are plain text.
-const SAVED_PACK_NAME = /^(?:edith|wingman)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
+const SAVED_PACK_NAME = /^(?:orion|wingman|edith)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
 export function savedDebugPackText(name, view = "contents") {
   if (typeof name !== "string" || !SAVED_PACK_NAME.test(name)) throw userError("Unknown debug pack.");
   if (view !== "contents" && view !== "file") throw userError("Choose the pack's contents or its file.");

@@ -40,12 +40,13 @@ export const DATA_FOLDER = "edith-data";
 const FORMAT = "edith-export";
 // The names a later release writes. An export is read under either name, so
 // one written by another copy of Wingman, older or newer, still imports.
-const NEW_MANIFEST_NAME = "wingman-export.json";
-const NEW_DATA_FOLDER = "wingman-data";
-const NEW_FORMAT = "wingman-export";
-const MANIFEST_NAMES = [NEW_MANIFEST_NAME, MANIFEST_NAME];
-const DATA_FOLDERS = { [NEW_MANIFEST_NAME]: [NEW_DATA_FOLDER, DATA_FOLDER], [MANIFEST_NAME]: [DATA_FOLDER, NEW_DATA_FOLDER] };
-const FORMATS = [FORMAT, NEW_FORMAT];
+const EXPORT_FOLDERS = new Map([
+  ["orion-export.json", "orion-data"],
+  ["wingman-export.json", "wingman-data"],
+  [MANIFEST_NAME, DATA_FOLDER],
+]);
+const MANIFEST_NAMES = [...EXPORT_FOLDERS.keys()];
+const FORMATS = [FORMAT, "wingman-export", "orion-export"];
 
 // A secret setting: one the settings registry marks secret (API_KEY,
 // SEARCH_API_KEY, ...), or a key it does not know whose name says it holds a
@@ -318,12 +319,12 @@ export function readExport(folder) {
   }
   catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
   if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
-  const folders = DATA_FOLDERS[manifestName];
+  const folders = [EXPORT_FOLDERS.get(manifestName), ...EXPORT_FOLDERS.values()];
   const contentFolder = folders.find(entry) ?? folders[0];
   if (!entry(contentFolder)?.isDirectory()) throw new Error(`The data folder in ${source} is missing or is a link. Choose a complete Wingman export.`);
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
   const categories = CATEGORIES.filter((category) => ids.has(category.id));
-  const release = [manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
+  const release = [manifest.orion, manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
   return { folder: source, contentFolder, manifest, categories, keysIncluded: manifest.keys_included === true,
     createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: release ? release.slice(0, 40) : "" };
 }

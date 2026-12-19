@@ -11,7 +11,8 @@ import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
 import { oneLine } from "../plain-text.js";
 
 const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
-// Notes saved before the rename to Wingman carry this one.
+// A saved note keeps the product name it was written with.
+const ORION_POST_MARK = "MESSAGE PLACED BY ORION, SHOWN AS: ";
 const LEGACY_POST_MARK = "MESSAGE PLACED BY EDITH, SHOWN AS: ";
 const LABEL_PATTERN = /^[A-Z][A-Z ]{0,30}[A-Z]$/;
 export const validPostId = (id) => typeof id === "string" && /^[a-zA-Z0-9:._-]{1,128}$/.test(id);
@@ -32,7 +33,7 @@ export function postNote(label, note) {
 export function postedLabel(message) {
   if (message?.role !== "user" || typeof message.content !== "string") return null;
   const lines = message.content.split("\n");
-  const mark = [POST_MARK, LEGACY_POST_MARK].find((prefix) => lines[1]?.startsWith(prefix));
+  const mark = [POST_MARK, ORION_POST_MARK, LEGACY_POST_MARK].find((prefix) => lines[1]?.startsWith(prefix));
   if (!isMarkerLine(lines[0], CLIENT_NOTE_PREFIX) || !mark) return null;
   const label = lines[1].slice(mark.length);
   return LABEL_PATTERN.test(label) ? label : null;

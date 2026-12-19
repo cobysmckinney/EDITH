@@ -11,6 +11,7 @@
 // way; a tool without either has no effect and keeps its usual description.
 import { basename, dirname, parse, posix, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
+import { hostLine } from "./host-requests.js";
 import { readdirSync } from "node:fs";
 import { resolveAbsPath, shellFolder, wildcardToRegExp } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
@@ -216,13 +217,15 @@ export function buildApprovalEffect(tool, { detail = null, shellTool = (name) =>
   return effectView(effect);
 }
 
+const CALL_LINE = hostLine(/\s*[\w.-]+\s*\(/);
+
 // The model's explanation for a round of calls: the prose of its reply,
 // without the lines that are calls (wingman: NAME({...}) in the text
 // protocol, or edith: and tool:, which the parser also reads), as one
 // line. It travels as the approval's `reason`, apart from the effect.
 export function modelReason(text) {
   if (typeof text !== "string" || !text.trim()) return "";
-  const prose = text.split(/\r?\n/).filter((line) => !/^\s*(?:wingman|edith|tool):\s*[\w.-]+\s*\(/i.test(line)).join("\n").trim();
+  const prose = text.split(/\r?\n/).filter((line) => !CALL_LINE.test(line.trimStart())).join("\n").trim();
   const paragraphs = prose.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter(Boolean);
   return plainLine(paragraphs.at(-1) ?? "", 400);
 }

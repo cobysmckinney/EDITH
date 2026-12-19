@@ -21,7 +21,7 @@ export function Author({ label, error = false, state, children }) {
 
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
 // BTW: a side question that could not be shown in the side panel.
-const ROLE_LABELS = { EDITH: BRAND, WINGMAN: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
+const ROLE_LABELS = { ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
   TASK: 'Task', SESSIONS: 'History', BTW: 'Side question' };
 
 // Where a resumed conversation picks up: a quiet line across the column,
@@ -79,7 +79,7 @@ export const Message = memo(function Message({ entry, onLearnedAction, author, o
   // a reply, not like a notice.
   const reply = isReplyRole(entry.role);
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
-    <Author error={error} label={(reply && author) || ROLE_LABELS[entry.role] || entry.role} />
+    <Author error={error} label={reply ? author || BRAND : ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
     {error && <ProblemActions entry={entry} onRetry={onRetry} onHelp={onHelp} />}
     {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}

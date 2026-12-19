@@ -320,7 +320,7 @@ export const NOTEBOOK_VERSIONS_KEPT = 30;
 const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
 const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
 // Written as edith-notebook; a later release writes wingman-notebook, read alike.
-const VERSION_HEADER = /^<!-- (?:edith|wingman)-notebook (\{.*\}) -->\n/;
+const VERSION_HEADER = /^<!-- (?:orion|wingman|edith)-notebook (\{.*\}) -->\n/;
 
 function checkAuthor(author) {
   const by = NOTEBOOK_AUTHORS.includes(author?.by) ? author.by : "chat";

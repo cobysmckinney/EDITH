@@ -48,8 +48,7 @@ export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];
 // The same origins as the model and the window are told them: "wingman".
 export const SHOWN_SCRIPT_ORIGINS = ["user", "wingman", "learned"];
-const ORIGIN_ALIASES = Object.freeze({ wingman: "edith" });
-export const scriptOrigin = (origin) => (typeof origin === "string" && Object.hasOwn(ORIGIN_ALIASES, origin) ? ORIGIN_ALIASES[origin] : origin);
+export const scriptOrigin = origin => origin === "orion" || origin === "wingman" ? "edith" : origin;
 export const shownScriptOrigin = (origin) => (scriptOrigin(origin) === "edith" ? "wingman" : origin);
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;

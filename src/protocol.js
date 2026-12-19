@@ -7,7 +7,7 @@ import { namedSkills, isContinuation, skillIndex } from "./built-in-skills.js";
 import { isRealUserMessage, isHostResultMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX, startsWithMarker, toolResultCalls } from "./context.js";
 import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines, toolGroup, LOAD_TOOLS_NAME } from "./toolsets.js";
-import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
+import { hostLine, isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 import { workspaceDirectory, hasChosenDirectory } from "./workspace.js";
 import { interactiveWebRoute } from "./web-routing.js";
 import { defaultProfile } from "./model-profiles.js";
@@ -769,7 +769,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
   return args;
 }
 
-const CONTROL_CALL = /^(?:wingman|edith|tool):[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/i;
+const CONTROL_CALL = hostLine(/[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/);
 // Pretty-printed JSON arguments may span lines; stop looking for the closing
 // parenthesis after this many.
 const MAX_REQUEST_LINES = 200;

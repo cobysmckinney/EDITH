@@ -109,8 +109,20 @@ export const WRITTEN_FOR_64 = Object.freeze({
   exportReleaseField: "edith",
 });
 
-// The localStorage key releases before 27.1 used for a wingman.* key, or
-// null for a key of another shape.
+// Before Orion, the app shipped as Wingman. Continue to understand its
+// preferences, reply role and bridge requests in saved work. The same
+// names in the data and installer formats are documented above.
+export const BEFORE_ORION = Object.freeze({
+  storageKeyPrefix: "wingman.",
+  replyRole: "WINGMAN",
+  bridgePrefix: "wingman",
+});
+
+// Step back one generation at a time. An empty saved value is a real
+// choice, so the caller must only try this key when the newer one is absent.
 export function legacyStorageKey(key) {
-  return typeof key === "string" && key.startsWith("wingman.") ? `${DUAL_READ.storageKeyPrefix}${key.slice("wingman.".length)}` : null;
+  if (typeof key !== "string") return null;
+  if (key.startsWith("orion.")) return BEFORE_ORION.storageKeyPrefix + key.slice("orion.".length);
+  if (key.startsWith(BEFORE_ORION.storageKeyPrefix)) return DUAL_READ.storageKeyPrefix + key.slice(BEFORE_ORION.storageKeyPrefix.length);
+  return null;
 }

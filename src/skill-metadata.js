@@ -5,10 +5,10 @@ const MAX_SKILL_FILE_CHARS = 32_000;
 // wingman-skill-metadata, and both are read alike. Every check that looks for
 // the block (src/learning/safety.js, src/learning/skill-file.js) uses these,
 // so none of them can miss a block the parser reads.
-const HEADER = /^```(?:edith|wingman)-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;
-export const SKILL_METADATA_MARKER = /```(?:edith|wingman)-skill-metadata/;
+const HEADER = /^```(?:orion|wingman|edith)-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;
+export const SKILL_METADATA_MARKER = /```(?:orion|wingman|edith)-skill-metadata/;
 // The block at the start of a skill body, for removing it.
-export const LEADING_SKILL_METADATA = /^\s*```(?:edith|wingman)-skill-metadata\r?\n[\s\S]*?\r?\n```/;
+export const LEADING_SKILL_METADATA = /^\s*```(?:orion|wingman|edith)-skill-metadata\r?\n[\s\S]*?\r?\n```/;
 const MARKER = SKILL_METADATA_MARKER;
 const PRIVATE = /(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/|(?:[A-Za-z]:\\|\/(?:home|Users|tmp|var|etc)\/)|\b(?:sk-[\w-]{20,}|AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/i;
 const keys = (obj, required, optional = []) => {
