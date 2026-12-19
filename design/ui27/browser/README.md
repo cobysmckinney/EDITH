@@ -1,21 +1,8 @@
-# Browser quality of life: three directions
+# Browser design archive
 
-Mockups for a large quality-of-life upgrade of Wingman's Browser panel,
-for the owner to pick one direction. They build on board M12 (the Browser
-panel per chat, [../m12-browser-per-chat.html](../m12-browser-per-chat.html)),
-which stays the baseline: one panel per chat, Browser and Files, shared
-profile and bookmarks, 8 Wingman-opened tabs per chat and 24 loaded.
+These three proposals build on the [original desktop boards](../README.md). The screenshots preserve the earlier names and navigation. See the [research](RESEARCH.md) for sources and tradeoffs. Use the [Orion design guide](../../README.md) to review the current browser.
 
-The research behind them, with sources and what Electron 44.4.5 allows, is in
-[RESEARCH.md](RESEARCH.md). Nothing here changes `src/`; no behaviour was
-built or tested. Sites, people and chats are invented (`.example` domains).
-
-## Viewing
-
-Open [index.html](index.html) through a local web server from the repository
-root (the boards load `../../../src/desktop/style.css`). Light or dark follows
-the system; the switch at the top of each board overrides it. Each board has
-the same nine scenes, numbered alike for comparison:
+Each proposal covers the same nine scenes.
 
 1. at rest, 2. bookmarks, 3. hovering a link, 4. the address bar,
 5. find (and zoom), 6. many tabs and unloaded tabs, 7. downloads,
@@ -30,18 +17,7 @@ light and dark, and scene 1 alone at 1280 and 480 px in both:
 | B Compact | [light](screenshots/b-compact-light-1280.png) · [dark](screenshots/b-compact-dark-1280.png) | [light](screenshots/b-compact-main-light-1280.png) · [dark](screenshots/b-compact-main-dark-1280.png) | [light](screenshots/b-compact-main-light-480.png) · [dark](screenshots/b-compact-main-dark-480.png) |
 | C Wingman-first | [light](screenshots/c-wingman-light-1280.png) · [dark](screenshots/c-wingman-dark-1280.png) | [light](screenshots/c-wingman-main-light-1280.png) · [dark](screenshots/c-wingman-main-dark-1280.png) | [light](screenshots/c-wingman-main-light-480.png) · [dark](screenshots/c-wingman-main-dark-480.png) |
 
-To regenerate them (Node 22+ and Chrome; Chrome's path can be set in `CHROME`):
-
-```
-node design/ui27/browser/tools/shoot.mjs                       # every direction
-node design/ui27/browser/tools/shoot.mjs c-wingman             # one
-node design/ui27/browser/tools/shoot.mjs --scenes --out=<dir>  # also every scene, both widths
-```
-
-The boards use the desktop's real stylesheet and the kit of the UI 27
-boards (`../kit.js`, `../ui27.css`); `bkit.js` and `browser.css` add the
-browser pieces (classes start with `b-`), with the same colour tokens and
-nothing new.
+The original board sources and capture tools remain at the [desktop archive revision](../README.md).
 
 ## The one constraint that separates them
 
@@ -59,19 +35,19 @@ the address dropdown, the star popover) need a technique here
 
 ## The directions
 
-**A. Classic, made solid** ([a-classic.html](a-classic.html)). The browser
+**A. Classic, made solid**. The browser
 everyone knows, done properly at 530 px: readable tabs with a "+n" list,
 the site shown plainly in the address, suggestions from this chat's tabs,
 bookmarks and visited pages, a bookmarks bar with folders, a star that opens
 an editor, a status line for link addresses, loading, zoom and downloads.
 
-**B. Compact** ([b-compact.html](b-compact.html)). The page gets almost the
+**B. Compact**. The page gets almost the
 whole panel: tabs become a 44 px rail of site letters (titles on demand), and
 one command field (Ctrl+L) finds addresses, tabs, bookmarks, history,
 downloads and actions. The link bubble, find, the palette and Wingman's ring
 and pill float over the live page.
 
-**C. Wingman-first** ([c-wingman.html](c-wingman.html)). A classic toolbar,
+**C. Wingman-first**. A classic toolbar,
 but organised around the chat and the agent: tabs grouped into Wingman's
 (with its budget) and yours, one Library for this chat's pages with a
 timeline of what Wingman did, bookmarks, history and downloads, and an

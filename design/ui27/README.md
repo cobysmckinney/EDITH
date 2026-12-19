@@ -1,59 +1,29 @@
-# Wingman 27 UI mockups
+# Desktop design archive
 
-Static boards for #743: every structural UI change in Wingman 27, drawn
-before code. They are not shipped and nothing in `src/` loads them.
+[Open the Orion design guide](../README.md) to capture the current app.
 
-Each board links the desktop's real stylesheet (`src/desktop/style.css`) and
-uses its class names, so the boards look like the app: black on white and
-white on black, the glow under the message box, the current logo, the
-system font. `ui27.css` adds only the proposed pieces (classes starting with
-`u-`), using the same colour tokens and nothing new. Every board works in
-light and dark at 1280 and 480 px.
+These screenshots and notes document the earlier proposals for #743. They keep the language, branding and open questions from that review. For the original interactive boards and their capture tools, see `design/ui27` at commit `f78ac4d1454a0d352cc9134d48cd7446d221dd64`. Use the desktop stylesheet from that same commit.
 
-## Viewing
+## Screenshots
 
-Open `index.html` through any local web server from the repository root
-(the boards load `../../src/desktop/style.css`), for example the one in
-`tools/shoot.mjs`. Light or dark follows the system, as the app does; the
-switch at the top of each board overrides it.
-
-Screenshots, one per board, theme and width (full page):
-`screenshots/<board>-<light|dark>-<1280|480>.png`.
-
-To regenerate them (Node 22+ and Chrome; Chrome's path can be set in `CHROME`):
-
-```
-node design/ui27/tools/shoot.mjs              # every board
-node design/ui27/tools/shoot.mjs m01 m12      # some boards
-node design/ui27/tools/shoot.mjs m12 --scenes --out=<folder>   # also one PNG per scene
-```
-
-`tools/icons.mjs` copies the app's icons from `src/desktop/renderer/Icons.jsx`
-into `icons.js`; run it if those icons change.
-
-## Boards
-
-| Board | File | Serves | Screenshots (1280 px) |
+| Board | Issues | 1280 px | 480 px |
 |---|---|---|---|
-| M1 Main window without the tab strip | [m01-main-window.html](m01-main-window.html) | #746, #754 | [light](screenshots/m01-main-window-light-1280.png) · [dark](screenshots/m01-main-window-dark-1280.png) |
-| M2 Chat lifecycle: Done, Pin, Delete | [m02-chat-lifecycle.html](m02-chat-lifecycle.html) | #748 | [light](screenshots/m02-chat-lifecycle-light-1280.png) · [dark](screenshots/m02-chat-lifecycle-dark-1280.png) |
-| M3 Approvals and questions | [m03-approvals.html](m03-approvals.html) | #751, #750 | [light](screenshots/m03-approvals-light-1280.png) · [dark](screenshots/m03-approvals-dark-1280.png) |
-| M4 Composer and chat header | [m04-composer-header.html](m04-composer-header.html) | #749 | [light](screenshots/m04-composer-header-light-1280.png) · [dark](screenshots/m04-composer-header-dark-1280.png) |
-| M5 First run | [m05-first-run.html](m05-first-run.html) | #820 (first run), #751 | [light](screenshots/m05-first-run-light-1280.png) · [dark](screenshots/m05-first-run-dark-1280.png) |
-| M6 Settings | [m06-settings.html](m06-settings.html) | #756, #747 | [light](screenshots/m06-settings-light-1280.png) · [dark](screenshots/m06-settings-dark-1280.png) |
-| M7 Update line and What's new | [m07-updates.html](m07-updates.html) | #736 | [light](screenshots/m07-updates-light-1280.png) · [dark](screenshots/m07-updates-dark-1280.png) |
-| M8 Search and command palette | [m08-search.html](m08-search.html) | #746 (palette deferred) | [light](screenshots/m08-search-light-1280.png) · [dark](screenshots/m08-search-dark-1280.png) |
-| M9 Bots with scheduled tasks | [m09-bots.html](m09-bots.html) | #757 | [light](screenshots/m09-bots-light-1280.png) · [dark](screenshots/m09-bots-dark-1280.png) |
-| M10 Help home | [m10-help.html](m10-help.html) | #820 (Help) | [light](screenshots/m10-help-light-1280.png) · [dark](screenshots/m10-help-dark-1280.png) |
-| M11 Live work and the type scale | [m11-live-work-type.html](m11-live-work-type.html) | #747, #749 | [light](screenshots/m11-live-work-type-light-1280.png) · [dark](screenshots/m11-live-work-type-dark-1280.png) |
-| M12 The Browser panel per chat | [m12-browser-per-chat.html](m12-browser-per-chat.html) | #809, #808, #810 | [light](screenshots/m12-browser-per-chat-light-1280.png) · [dark](screenshots/m12-browser-per-chat-dark-1280.png) |
+| M1 Main window without the tab strip | #746, #754 | [light](screenshots/m01-main-window-light-1280.png) · [dark](screenshots/m01-main-window-dark-1280.png) | [light](screenshots/m01-main-window-light-480.png) · [dark](screenshots/m01-main-window-dark-480.png) |
+| M2 Chat lifecycle: Done, Pin, Delete | #748 | [light](screenshots/m02-chat-lifecycle-light-1280.png) · [dark](screenshots/m02-chat-lifecycle-dark-1280.png) | [light](screenshots/m02-chat-lifecycle-light-480.png) · [dark](screenshots/m02-chat-lifecycle-dark-480.png) |
+| M3 Approvals and questions | #751, #750 | [light](screenshots/m03-approvals-light-1280.png) · [dark](screenshots/m03-approvals-dark-1280.png) | [light](screenshots/m03-approvals-light-480.png) · [dark](screenshots/m03-approvals-dark-480.png) |
+| M4 Composer and chat header | #749 | [light](screenshots/m04-composer-header-light-1280.png) · [dark](screenshots/m04-composer-header-dark-1280.png) | [light](screenshots/m04-composer-header-light-480.png) · [dark](screenshots/m04-composer-header-dark-480.png) |
+| M5 First run | #820 (first run), #751 | [light](screenshots/m05-first-run-light-1280.png) · [dark](screenshots/m05-first-run-dark-1280.png) | [light](screenshots/m05-first-run-light-480.png) · [dark](screenshots/m05-first-run-dark-480.png) |
+| M6 Settings | #756, #747 | [light](screenshots/m06-settings-light-1280.png) · [dark](screenshots/m06-settings-dark-1280.png) | [light](screenshots/m06-settings-light-480.png) · [dark](screenshots/m06-settings-dark-480.png) |
+| M7 Update line and What's new | #736 | [light](screenshots/m07-updates-light-1280.png) · [dark](screenshots/m07-updates-dark-1280.png) | [light](screenshots/m07-updates-light-480.png) · [dark](screenshots/m07-updates-dark-480.png) |
+| M8 Search and command palette | #746 (palette deferred) | [light](screenshots/m08-search-light-1280.png) · [dark](screenshots/m08-search-dark-1280.png) | [light](screenshots/m08-search-light-480.png) · [dark](screenshots/m08-search-dark-480.png) |
+| M9 Bots with scheduled tasks | #757 | [light](screenshots/m09-bots-light-1280.png) · [dark](screenshots/m09-bots-dark-1280.png) | [light](screenshots/m09-bots-light-480.png) · [dark](screenshots/m09-bots-dark-480.png) |
+| M10 Help home | #820 (Help) | [light](screenshots/m10-help-light-1280.png) · [dark](screenshots/m10-help-dark-1280.png) | [light](screenshots/m10-help-light-480.png) · [dark](screenshots/m10-help-dark-480.png) |
+| M11 Live work and the type scale | #747, #749 | [light](screenshots/m11-live-work-type-light-1280.png) · [dark](screenshots/m11-live-work-type-dark-1280.png) | [light](screenshots/m11-live-work-type-light-480.png) · [dark](screenshots/m11-live-work-type-dark-480.png) |
+| M12 The Browser panel per chat | #809, #808, #810 | [light](screenshots/m12-browser-per-chat-light-1280.png) · [dark](screenshots/m12-browser-per-chat-dark-1280.png) | [light](screenshots/m12-browser-per-chat-light-480.png) · [dark](screenshots/m12-browser-per-chat-dark-480.png) |
 
-The 480 px screenshots sit beside these with `-480` in the name.
+The [browser studies](browser/README.md) compare three designs based on M12 and include the original research.
 
-Three directions for a quality-of-life upgrade of the Browser panel, built
-on M12, are in [browser/](browser/README.md), with their research.
-
-## Questions for the owner, with recommendations
+## Original questions and recommendations
 
 B2's open questions 1 to 13 (tracker #825, B2 notes, section 3), where each
 is drawn, then the new questions the boards raised. Each board also lists
