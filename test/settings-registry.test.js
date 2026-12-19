@@ -170,7 +170,7 @@ test("/config lists what is set and where it comes from, explains one setting an
     assert.doesNotMatch(text, /super-secret|search-secret/);
   }
   const explained = configCommandText("max_working_chats", { config: {}, env: {} });
-  assert.match(explained, /^MAX_WORKING_CHATS: Chats working at once/);
+  assert.match(explained, /^MAX_WORKING_CHATS: Concurrent tasks/);
   assert.match(explained, /Value: 4 \(default\); default 4\./);
   assert.match(explained, /whole number of at least 1 \(above 16 counts as 16\)/);
   assert.match(explained, /Also in Settings\./);

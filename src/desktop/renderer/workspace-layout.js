@@ -245,7 +245,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
 
   return {
     page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
-    showChat, select, openPage, back, closeFront, main,
+    showChat, select, openPage, back, closeFront, main, currentMain: () => lastMain.current?.id,
     followBrowser, toggleRdp, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };

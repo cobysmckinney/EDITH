@@ -59,8 +59,8 @@ function windowWithChats() {
     if (tell) window.wingman.chats.activate(chatId);
   };
   const props = {
-    storeRef: store, dispatch: () => {}, report: (error) => errors.push(error),
-    layout: { showChat, openPage: () => {}, closeSidebarIfNarrow: () => {} },
+    store: store.current, storeRef: store, dispatch: () => {}, report: (error) => errors.push(error),
+    layout: { showChat, currentMain: () => store.current.list[0].id, openPage: () => {}, closeSidebarIfNarrow: () => {} },
     pages: { navigate: () => {}, compose: () => {}, showBots: () => {}, showMemory: () => {} },
     reloadBots: () => {}, setProviders: () => {},
   };
@@ -70,7 +70,7 @@ function windowWithChats() {
 
 test("Undo after the user's own Done shows the chat and tells main, which had moved to a new chat", { skip }, async () => {
   const { store, errors, render } = windowWithChats();
-  render().settle("chat-a", true);
+  render().chatActions.settle("chat-a", true);
   await flush();
   // Main showed a new chat after Done, and the window followed it.
   store.current.selectedChatId = "chat-new";

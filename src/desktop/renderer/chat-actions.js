@@ -5,7 +5,6 @@
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { MAIN_BOT } from './bot-appearance.js';
-import { useStableCallback } from './ui.jsx';
 import { idleChatId, reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
@@ -144,18 +143,16 @@ export function useChatHandlers({ store, storeRef, dispatch, report, layout, pag
 
   // Wingman reuses its current work. Only a specialist has a job id to
   // send to the bot service. Selecting it also delivers any new reports.
-  const openBot = useStableCallback(async botId => {
+  const openBot = useCallback(async botId => {
     closeSidebarIfNarrow();
-    if (botId === MAIN_BOT && layout.main) {
-      layout.select(layout.main.id);
-      return layout.main.id;
-    }
+    const current = botId === MAIN_BOT && layout.currentMain();
+    if (current) { showChat(current); return current; }
     try {
       const opened = botId === MAIN_BOT ? await api.chats.create() : await api.bots.chat(botId);
       showChat(opened.id, false);
       return opened.id;
     } catch (error) { report(error); return null; }
-  });
+  }, []);
   // Teaching happens in the bot's own chat: open it with the request drafted.
   const teachBot = useCallback(async bot => { if (await openBot(bot.id)) compose(bot.teachPrompt); }, []);
   const manageBot = useCallback((botId, section) => showBots(botId, 'all', section), []);

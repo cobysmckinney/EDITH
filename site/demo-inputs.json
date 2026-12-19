@@ -77,7 +77,7 @@
     "src/desktop/renderer/brand.js": "0b7f27c27d829dc9341bd14f12c6f71ae4af5aad7dbe01a90cf846fb84c9691a",
     "src/desktop/renderer/browser-panel-view.js": "46d82471c80dd650a9be92494ae2391c90f0d9818d26458c1cef623b3e10dff3",
     "src/desktop/renderer/changes-view.js": "2adb2847067824a175012ea03de590417151014884044b0f819b1405b0a936e7",
-    "src/desktop/renderer/chat-actions.js": "141e9040c82a85c6246523026f4e4c25dbb269c16ff9391ab37cec8d1bb3956f",
+    "src/desktop/renderer/chat-actions.js": "64ab91ad4882cbd7704783834204c3d49660f9b297077a859c741456975cb264",
     "src/desktop/renderer/chat-store.js": "d6f109e7abd99da4dd3a3eb9df47ca9bf258ebba3447687137fea9e4d7a43d76",
     "src/desktop/renderer/clipboard.js": "8d63be2f2c31c27602226a4ffe1375711a9632725e3de76b01ad432e2c79fdfc",
     "src/desktop/renderer/composer-input.js": "1ea187fd17037a3bb462f263f9ed73a8ee3288f82723d11da691dbd3f73c7ef2",
@@ -122,7 +122,7 @@
     "src/desktop/renderer/use-stage.js": "062fc9e845fd10b114cb1103ea9f6009e545e986f68312fbdb177956ae4ba71c",
     "src/desktop/renderer/whats-new-view.js": "bad9b86f1453b7e952b912916e402f3f7d2107e911ff9b002b0b08ac490279cd",
     "src/desktop/renderer/window-store.js": "fb62fc99e66f2fe81610536533433c2091752a70c82d53ab914257fc8c64efe3",
-    "src/desktop/renderer/workspace-layout.js": "7dbc84c153a3ab9458f6bf027acf26c83c3a7d80ef0ea28890a057b08e66c5da",
+    "src/desktop/renderer/workspace-layout.js": "69b566376d0fdb660a0d369ef0bca6fdf90eca83d7543ec75ca9a80de2fd317d",
     "src/desktop/renderer/workspace-view.js": "b879016a0c0cefad33d64323479958f2996ad5904b85a9d0c543f2fd554c2380",
     "src/desktop/shortcuts.js": "42174e49ac29d10ced88ab7341f3e52d5b83d011adb6d43bf7f982539e2c5b52",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
@@ -146,7 +146,7 @@
   },
   "outputs": {
     "assets/index-BgcHH9bn.css": "ebd951adb04cf406790add73fc77e752829c96897d9693f6223749fc104d6a0c",
-    "assets/index-CQimp954.js": "da82f5af2057661751f52becfb1542064cff518ac1cf0219df6ceec565e84b8e",
-    "index.html": "f46827533bae4a1dea565724718fdc4fd160cbe20a9ecda06a55918e827984a7"
+    "assets/index-wFgsFksU.js": "a349ca3dcee8814d7beacc61337a13e6b0f331d7c54172e30afed8c6133804df",
+    "index.html": "375ed4e9137622c1b0351475862eee2df89e1496224a84b5974a3c767a8c8723"
   }
 }
