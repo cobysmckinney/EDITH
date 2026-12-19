@@ -15,6 +15,7 @@ const { default: botsFeature } = await import("../src/features/bots.js");
 const { startScheduler, runJobHere } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { availableToSubagents } = await import("../src/agent/subagents.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
@@ -29,7 +30,6 @@ beforeEach(() => {
   bots.setActiveBotRun(null);
 });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, args) => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id: `call-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 

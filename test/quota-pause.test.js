@@ -12,6 +12,7 @@ const { workspace } = agentFixture("quota");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { RESUME_TEXT } = await import("../src/agent/quota-pause.js");
 const { shortenEarlierResults } = await import("../src/context.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -20,7 +21,6 @@ beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 function mockUi(extra = {}) {
   return approvingUi({ also: ["beginRun", "endRun"], ...extra });
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 // A usage limit whose provider is back almost at once (the pause adds a
 // minute of grace to the reset, so this one waits about a second).

@@ -26,6 +26,7 @@ const { visibleToolDefinitions } = await import("../src/toolsets.js");
 const { createAgent } = await import("../src/agent.js");
 const { interactiveSetup } = await import("../src/agent/setup.js");
 const { finishReply, buildCompletionRequest, executeLlmCall } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { fitRequestHistory, summarizeHistory } = await import("../src/context.js");
 const { saveConfig } = await import("../src/config.js");
 const { boundToolResult, toolResultFingerprint } = await import("../src/tool-results.js");
@@ -50,7 +51,6 @@ function custom(name, execute, effect) {
 function calls(...names) {
   return finishReply({ role: "assistant", content: null, tool_calls: names.map((name, index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: "{}" } })) }, "tool_calls");
 }
-function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
 // One native call with arguments.
 function callWith(name, args, id = `id-${name}`) {
   return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
@@ -60,7 +60,6 @@ async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
   await agent.start();
   return { agent, ui };
 }
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 
 for (const mode of ['native', 'bridge']) test(`${mode} memory tools retain scoped provenance on disk without promoting model verification`, async () => {
   process.env.TOOL_MODE = mode;
@@ -96,7 +95,7 @@ for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel
   const source = join(workspace, `gate-${mode}-${scenario}.csv`), output = join(workspace, `gate-${mode}-${scenario}.txt`);
   writeFileSync(source, `id,destination\na,${output}\n`);
   const base = { path: source, id_column: 'id', method_version: 'v1', parameters: '{"output_path_column":"destination"}' };
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   const ui = mockUi();
   ui.confirmTool = async () => { entered.resolve(); await release.promise; return scenario !== 'deny'; };
   let step = 0, agent;
@@ -341,8 +340,8 @@ test('interrupted batch interpretation retains atomic recovery ledger and resume
   const path = join(workspace, 'batch-interrupt.csv');
   writeFileSync(path, 'id,text\na,one\nb,two\n');
   const base = { path, id_column: 'id', method_version: 'v1', parameters: '{}' };
-  const pending = deferred();
-  const completion = deferred();
+  const pending = Promise.withResolvers();
+  const completion = Promise.withResolvers();
   let step = 0;
   const snapshots = [];
   const issue = (name, args) => finishReply({ role: 'assistant', content: null, tool_calls: [{ id: `interrupted-${++step}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls');
@@ -446,7 +445,7 @@ test("native dispatch is sequential, passes context, strips metadata and forward
 
 test("read-only calls in one turn run concurrently as a batch; a mutating call isolates and reorders nothing", async () => {
   const started = []; const finished = [];
-  const gates = { ra: deferred(), rb: deferred() };
+  const gates = { ra: Promise.withResolvers(), rb: Promise.withResolvers() };
   const tools = [
     custom("ra", async () => { started.push("ra"); await gates.ra.promise; finished.push("ra"); return { ok: "ra" }; }, "read-only"),
     custom("rb", async () => { started.push("rb"); await gates.rb.promise; finished.push("rb"); return { ok: "rb" }; }, "read-only"),
@@ -518,7 +517,7 @@ test("CONFIRM_TOOLS_SKIP exempts named mutating tools while leaving others gated
 
 test("cancellation during approval executes nothing and preserves every native result", async () => {
   config("CONFIRM_TOOLS=1\n");
-  const entered = deferred(); let ran = 0;
+  const entered = Promise.withResolvers(); let ran = 0;
   const ui = mockUi(); ui.confirmTool = (_tool, context) => { entered.resolve(context.signal); return new Promise(() => {}); };
   const { agent } = await agentWith(async () => calls("mutator", "mutator"), [custom("mutator", () => { ran++; })], ui);
   const turn = agent.submit("pending approval");
@@ -529,7 +528,7 @@ test("cancellation during approval executes nothing and preserves every native r
 });
 
 test("/stop detaches an uncooperative tool and ignores late completion, preserving native groups", async () => {
-  const entered = deferred(); const completion = deferred(); let second = 0;
+  const entered = Promise.withResolvers(); const completion = Promise.withResolvers(); let second = 0;
   const { agent, ui } = await agentWith(async () => calls("slow", "second"), [custom("slow", (_args, context) => { entered.resolve(context); return completion.promise; }), custom("second", () => { second++; })]);
   const turn = agent.submit("cancel fixture"); const context = await entered.promise;
   agent.cancel(); await turn; assert(context.signal.aborted); assert.equal(second, 0);
@@ -544,7 +543,7 @@ test("/stop detaches an uncooperative tool and ignores late completion, preservi
 });
 
 for (const action of ["/new", "quit"]) test(`${action} prevents stale tool UI and history updates`, async () => {
-  const entered = deferred(); const completion = deferred();
+  const entered = Promise.withResolvers(); const completion = Promise.withResolvers();
   const { agent, ui } = await agentWith(async () => calls("slow", "slow"), [custom("slow", () => { entered.resolve(); return completion.promise; })]);
   const turn = agent.submit("stale fixture"); await entered.promise;
   const oldHistory = agent.conversation;
@@ -1133,7 +1132,7 @@ test('unknown custom mutation outcome is not reported as finished', async () => 
 for (const mode of ['native', 'bridge']) {
   test(`${mode} checkpoints a queued correction during inference and cancels it without replay`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred(); let writes = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let writes = 0;
     const { agent } = await agentWith(async () => { entered.resolve(); await release.promise; return final('obsolete'); },
       [custom('old_destination', () => { writes++; return { ok: true }; }, 'mutating')]);
     const run = agent.submit('Original'); await entered.promise;
@@ -1149,7 +1148,7 @@ for (const mode of ['native', 'bridge']) {
   });
   test(`${mode} refuses a correction when its receipt checkpoint fails`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred(); let fail = false, writes = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let fail = false, writes = 0;
     const { agent, ui } = await agentWith(async () => { entered.resolve(); await release.promise; return final('unchanged'); },
       [custom('unused', () => { writes++; return { ok: true }; }, 'mutating')], mockUi(),
       { saveRecovery: () => { if (fail) throw new Error('fixture disk full'); } });
@@ -1164,7 +1163,7 @@ for (const mode of ['native', 'bridge']) {
   });
   test(`${mode} refuses to act on a correction when its applied checkpoint fails`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred(); let failApplied = false, callsMade = 0, writes = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let failApplied = false, callsMade = 0, writes = 0;
     const { agent } = await agentWith(async () => {
       callsMade++;
       if (callsMade === 1) { entered.resolve(); await release.promise; return final('obsolete'); }
@@ -1181,7 +1180,7 @@ for (const mode of ['native', 'bridge']) {
   });
   test(`${mode} applies an inference-time task update before a proposed mutation or final answer`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
     let round = 0, oldWrites = 0, newWrites = 0;
     const api = async () => {
       round++;
@@ -1212,7 +1211,7 @@ for (const mode of ['native', 'bridge']) {
 
   test(`${mode} rejects a pending approved action after steering, without undoing dispatched effects`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
-    const entered = deferred(), release = deferred();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
     let round = 0, dispatched = 0;
     const ui = mockUi();
     ui.confirmTool = async () => { entered.resolve(); await release.promise; return true; };
@@ -1228,7 +1227,7 @@ for (const mode of ['native', 'bridge']) {
 
   test(`${mode} replaces a stale final reply with the latest update and rejects wrong task IDs`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\n`);
-    const entered = deferred(), release = deferred(); let rounds = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let rounds = 0;
     const { agent, ui } = await agentWith(async messages => {
       if (++rounds === 1) { entered.resolve(); await release.promise; return final('stale final'); }
       assert(JSON.stringify(messages).includes('latest correction'));
@@ -1249,7 +1248,7 @@ for (const mode of ['native', 'bridge']) {
 
   test(`${mode} steering after a dispatched effect preserves its receipt but rejects the next proposed effect`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred(); let first = 0, second = 0, round = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let first = 0, second = 0, round = 0;
     const api = async () => ++round === 1 ? (mode === 'native' ? calls('first_action', 'second_action')
       : final('edith: first_action({})\nedith: second_action({})')) : final('revised after first action');
     const { agent } = await agentWith(api, [
@@ -1266,7 +1265,7 @@ for (const mode of ['native', 'bridge']) {
 
   test(`${mode} cancellation rejects queued updates and leaves no new mutation`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
-    const entered = deferred(), release = deferred(); let dispatched = 0;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(); let dispatched = 0;
     const api = async () => { entered.resolve(); await release.promise; return mode === 'native' ? calls('old_destination') : final('edith: old_destination({})'); };
     const { agent } = await agentWith(api, [custom('old_destination', () => { dispatched++; return { ok: true }; }, 'mutating')]);
     const run = agent.submit('Old destination'); await entered.promise;
@@ -1860,7 +1859,7 @@ test("a clean round resets the protocol-retry budget, so isolated errors later i
 });
 
 test("late provider text/reasoning/usage/retry callbacks cannot update reset UI", async () => {
-  const entered = deferred(); const completion = deferred(); let sinks;
+  const entered = Promise.withResolvers(); const completion = Promise.withResolvers(); let sinks;
   const { agent, ui } = await agentWith(async (_messages, onText, _signal, options) => {
     sinks = { onText, ...options }; entered.resolve(); return completion.promise;
   });
@@ -1974,7 +1973,7 @@ test("real readline dispatches /stop during an active agent request", async () =
   const stdout = new PassThrough();
   stdout.resume();
   const ui = createReplUI({ stdin, stdout });
-  const entered = deferred();
+  const entered = Promise.withResolvers();
   const { agent } = await agentWith(async (_messages, _text, signal) => {
     entered.resolve();
     return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));

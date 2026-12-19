@@ -19,6 +19,7 @@ const { CONFIG_DIR, CONFIG_PATH, SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MES
 const sessions = await import("../src/sessions.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { readTunables } = await import("../src/config.js");
 const { TOOL_REGISTRY } = await import("../src/tools.js");
 fs.mkdirSync(CONFIG_DIR);
@@ -55,7 +56,6 @@ function uiFixture() {
   ui.enterConversation = () => { ui.viewMode = "conversation"; };
   return ui;
 }
-function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
 function tool(execute, effect = "mutating") {
   return { name: "fixture_tool", execute, definition: { type: "function", effect, function: { name: "fixture_tool", description: "Fixture", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
 }
@@ -64,7 +64,6 @@ async function agentWith(api = async () => final(), tools = [], extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start(); return { agent, ui };
 }
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 
 // Persistence tests use only isolated files; provider/TUI/tool adapters below are mocks.
 test('batch ledger round-trips atomically with task evidence and rejects mismatched or corrupt progress', async () => {
@@ -582,7 +581,7 @@ test("resume requires explicit workspace choice, retains model and mode metadata
 
 test("session commands guard active requests and reset prevents stale recovery writes", async () => {
   const saved = sessions.saveSession(state());
-  const entered = deferred(); const done = deferred();
+  const entered = Promise.withResolvers(); const done = Promise.withResolvers();
   const { agent, ui } = await agentWith(async () => finishReply(callMessage("a"), "tool_calls"), [tool(() => { entered.resolve(); return done.promise; })]);
   const turn = agent.submit("running operation"); await entered.promise;
   const id = sessions.listSessions().find((entry) => entry.recovery).id;

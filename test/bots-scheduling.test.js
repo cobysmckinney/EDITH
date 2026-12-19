@@ -18,6 +18,7 @@ const bots = await import("../src/bots.js");
 const scheduler = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const data = await import("../src/desktop/data.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
@@ -32,7 +33,6 @@ beforeEach(() => {
   bots.setActiveBotRun(null);
 });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, args) => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id: `call-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 

@@ -11,6 +11,7 @@ agentFixture("mark-done");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { subagentDefinitions } = await import("../src/agent/subagents.js");
 const { BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
@@ -28,7 +29,6 @@ function mockUi() {
   ui.endRun = (outcome, extra = {}) => ui.events.push(["endRun", outcome, extra]);
   return ui;
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 let serial = 0;
 const toolCall = (name, args = {}) => ({ id: `call-${++serial}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
 const calls = (text, ...list) => finishReply({ role: "assistant", content: text, tool_calls: list }, "tool_calls");

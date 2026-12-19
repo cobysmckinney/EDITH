@@ -17,6 +17,7 @@ const { workspace } = agentFixture("outcome-surfaces");
 const { SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createReplUI } = await import("../src/repl.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { applyChatEvent, createChat, outcomeView, foldSummary } = await import("../src/desktop/renderer/chat-store.js");
@@ -32,7 +33,6 @@ const { outcomeTone } = await import("../src/outcomes.js");
 let callId = 0;
 const callsWith = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) =>
   ({ id: `call-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const fixtureTool = (name, execute) => ({ name, execute, definition: { type: "function", effect: "mutating",
   function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } });
 const ranTools = (messages) => messages.some((message) => message.role === "tool");

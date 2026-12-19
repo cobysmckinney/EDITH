@@ -23,7 +23,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const elevation = await import("../src/elevation.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, declareCommandTools } = await import("../src/approvals.js");
 // The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
 // elsewhere run_shell_elevated is declared a local shell command here, as
@@ -120,14 +120,6 @@ function mockUi(answer = false) {
   ui.adminSession = (view) => { ui.admin.push(view.active); };
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
   return ui;
-}
-function callsWith(name, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-}
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runTool(name, args, ui = mockUi(), deps = {}, { quit = true } = {}) {
   const agent = createAgent(ui, { executeLlmCall: scripted(callsWith(name, args), final()), loadCustomTools: async () => [], ...deps });

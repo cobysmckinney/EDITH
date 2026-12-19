@@ -13,6 +13,7 @@ const { workspace } = agentFixture("context");
 const { CONFIG_PATH, CONFIG_DIR, DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { workingSetBoundary, fitRequestHistory, compactHistory, measureRequest, IMAGE_ALLOWANCE_CHARS } = await import("../src/context.js");
 const { modelContextWindow, contextWindowsFromListing, windowBudgetChars, resolveContextBudget, createWindowDetector, cloudProviderWindow, UNKNOWN_WINDOW_TOKENS } =
   await import("../src/context-window.js");
@@ -22,7 +23,6 @@ beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 function mockUi() {
   return approvingUi({ also: ["beginRun", "endRun"] });
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 const activities = (ui) => ui.events.filter((event) => event[0] === "activity").map((event) => String(event[1]));
 

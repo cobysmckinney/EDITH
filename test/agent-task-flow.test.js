@@ -12,6 +12,7 @@ const { home, workspace } = agentFixture("task-flow");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { subagentDefinitions } = await import("../src/agent/subagents.js");
 const { BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
@@ -38,7 +39,6 @@ function mockUi() {
   ui.setContinuation = (value) => ui.events.push(["continuation", value]);
   return ui;
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 let callSerial = 0;
 function call(name, args = {}) {
   return finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${++callSerial}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");

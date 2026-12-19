@@ -25,6 +25,7 @@ Object.assign(process.env, FIXTURE_ENV);
 
 const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { executeLlmCall, finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { classifyRequestFailure, describeRequestFailure, statedContextLimit, redactKey, explainRequestFailure } = await import("../src/request-failure.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
 const { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, OTHER_PRESET } = await import("../src/provider-presets.js");
@@ -51,7 +52,6 @@ after(() => {
   removeTree(fixture);
 });
 
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const listingCall = (id = "probe-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name: "list_files", arguments: JSON.stringify({ path: "." }) } }] }, "tool_calls");
 const httpError = (status, message) => Response.json({ error: { message } }, { status });

@@ -17,6 +17,7 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { COMMANDS, COMMAND_DETAILS, DESKTOP_COMMAND_DETAILS, HELP_TEXT } = await import("../src/agent/command-catalog.js");
 const { commandSuggestions, busyInputAction, sentMessages, recallStep } = await import("../src/desktop/renderer/composer-input.js");
 const { SHORTCUTS, browserShortcut, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
@@ -286,7 +287,6 @@ test("a chat's file record gives each reply's files ids, bounded, and resolves o
   assert.equal(record.pathOf(second.files[1].id), null);
 });
 
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const callsWith = (...entries) => finishReply({ role: "assistant", content: null, tool_calls: entries.map(([name, args], index) => ({
   id: `call-${index}-${Math.random().toString(36).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 

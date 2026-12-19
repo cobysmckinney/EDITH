@@ -13,6 +13,7 @@ delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { stripStoredReasoning } = await import("../src/protocol.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 // LEARNING=off: these tests count model calls; a background learning review would add one.
@@ -30,7 +31,6 @@ function callsWith(...entries) {
     id: `call-${Math.random().toString(36).slice(2)}-${index}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args ?? {}) } })) }, "tool_calls");
 }
 const calls = (...names) => callsWith(...names.map((name) => [name, {}]));
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 async function agentWith(api, tools = [], ui = approvingUi(), extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start();

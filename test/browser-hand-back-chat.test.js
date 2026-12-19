@@ -14,6 +14,7 @@ agentFixture("hand-back-chat");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, MAX_HELD_NOTE_CHARS } = await import("../src/desktop/chats.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 const { MAX_HAND_BACK_NOTE_CHARS } = await import("../src/desktop/renderer/browser-panel-view.js");
@@ -21,9 +22,7 @@ const { createChat, applyChatEvent, withBrowserWaits, chatStatusView, liveLabel,
 mkdirSync(CONFIG_DIR);
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, id) => finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: "{}" } }] }, "tool_calls");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 async function until(condition, label = "condition", timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
@@ -110,7 +109,7 @@ test("an idle chat shows a handed-back note queued as the user's message and sen
 });
 
 test("a working chat's running task reads a handed-back note before its next step, as the user's follow-up", async () => {
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   let rounds = 0;
   const tool = { name: "slow_step", execute: async () => { entered.resolve(); await release.promise; return { ok: true }; },
     definition: { type: "function", function: { name: "slow_step", description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };

@@ -14,7 +14,7 @@ const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR } = await import("../src/constants.
 mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
 const chats = await import("../src/desktop/chats.js");
 const { createReplayBuffer } = await import("../src/desktop/chats/replay-buffer.js");
@@ -23,7 +23,6 @@ const { createBotReports } = await import("../src/desktop/chats/bot-reports.js")
 const { createBackgroundHandoff, BACKGROUND_NOTES } = await import("../src/desktop/chats/background-handoff.js");
 const { createProvidersController } = await import("../src/desktop/providers-controller.js");
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 async function until(condition, label = "condition") {
   for (let i = 0; i < 600; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
   throw new Error(`Timed out waiting for ${label}`);

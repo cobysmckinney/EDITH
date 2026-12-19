@@ -16,7 +16,7 @@ const elsewhere = join(fixture, "elsewhere");
 mkdirSync(elsewhere);
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { canonicalPath } = await import("../src/paths.js");
 const { WAITING_FOR_ANSWER } = await import("../src/approval-wording.js");
 const { WAITING_FOR_ANSWER: TERMINAL_WAITING_FOR_ANSWER } = await import("../src/terminal-ui-shared.js");
@@ -511,14 +511,6 @@ function mockUi(answer) {
   const ui = recordingUi({ approvals: [] });
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
   return ui;
-}
-function callsWith(name, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-}
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runShell(args, answer = false) {
   const ui = mockUi(answer);

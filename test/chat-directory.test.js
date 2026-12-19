@@ -26,6 +26,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
 const { workspaceDirectory, hasChosenDirectory, runInWorkspace, normalizeDirectory, checkDirectory } = await import("../src/workspace.js");
 const { resolveAbsPath, describeDeletionHazard } = await import("../src/paths.js");
@@ -43,10 +44,8 @@ after(() => {
   removeTree(fixture);
 });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, args, id = "call-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 async function until(condition, label = "condition") {
   for (let i = 0; i < 400; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
   throw new Error(`Timed out waiting for ${label}`);
@@ -114,7 +113,7 @@ test("folder paths are validated", () => {
 });
 
 test("two chats working at once each read from their own folder", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const requests = new Map();
   const { manager, events, first } = await managerWith(async (messages) => {
     const name = said(messages, "chat one") ? "one" : "two";
@@ -160,7 +159,7 @@ test("changing the folder mid-conversation tells the model once and clearing ret
 });
 
 test("a folder cannot change while the chat works, and must exist", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async () => { await gate.promise; return final("done"); });
   assert.throws(() => manager.setDirectory(first, join(fixture, "missing")), /does not exist/);
   assert.throws(() => manager.setDirectory(first, "project-a"), /full path/);

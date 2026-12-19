@@ -13,6 +13,7 @@ const { root: fixture } = agentFixture("model-done");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
 const { createModelDone, windowInFront } = await import("../src/desktop/chats/model-done.js");
 const { preferencesView, checkPreferenceChanges } = await import("../src/desktop/preferences.js");
@@ -22,7 +23,6 @@ mkdirSync(CONFIG_DIR);
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
 
 let serial = 0;
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const doneReply = (text) => finishReply({ role: "assistant", content: text,
   tool_calls: [{ id: `call-${++serial}`, type: "function", function: { name: "mark_done", arguments: "{}" } }] }, "tool_calls");
 // The text the user typed in this chat (the request also carries client context).

@@ -17,7 +17,7 @@ const elsewhere = join(fixture, "elsewhere");
 mkdirSync(elsewhere);
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { canonicalPath } = await import("../src/paths.js");
 const {
   decideApproval, parseRules, alwaysAllowOffer, addApprovalRule, loadApprovalRules, readApprovalRules, moveApprovalRule, removeApprovalRule, exactCommandText, ruleId, ruleNote, declareCommandTools,
@@ -130,12 +130,6 @@ function mockUi(answer) {
     return typeof answer === "function" ? answer(tool) : answer;
   };
   return ui;
-}
-const callsWith = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runTool(name, args, answer = false) {
   const ui = mockUi(answer);

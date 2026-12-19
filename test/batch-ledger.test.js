@@ -13,6 +13,7 @@ const { workspace } = agentFixture("batch-ledger");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
 const features = await import("../src/features/index.js");
 const { accountBatch, validateBatch, createBatch } = await import("../src/features/batch-accounting.js");
@@ -20,8 +21,6 @@ const ledgerFeature = (await import("../src/features/batch-ledger.js")).default;
 const { pathHasSymlink } = await import("../src/features/batch-ledger.js");
 mkdirSync(CONFIG_DIR);
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
-
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 
 // Runs one turn whose model makes the calls `next(state)` returns, one per
 // round, until it returns null. Returns the agent and every tool result.

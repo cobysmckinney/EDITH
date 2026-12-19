@@ -11,15 +11,14 @@ const { root: fixture } = agentFixture("multi-chat");
 const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
 mkdirSync(CONFIG_DIR);
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => { config(); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const call = (name, id = "call-1") => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name, arguments: "{}" } }] }, "tool_calls");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 function custom(name, execute) {
   return { name, execute, definition: { type: "function", function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
 }
@@ -72,7 +71,7 @@ function writeBotRun(botId, started, outcome, report) {
 const chatEvents = (events, id) => events.filter((event) => event.chatId === id);
 
 test("two chats run at once with independent conversations, events and recovery records", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, events, first } = await managerWith(async (messages, signal) => {
     if (userSaid(messages, "alpha task")) { await abortable(gate.promise, signal); return final("alpha done"); }
     return final("beta done");
@@ -145,7 +144,7 @@ test("approvals are per chat: answering or cancelling one never touches the othe
 });
 
 test("cancelling one chat leaves the other running", async () => {
-  const gates = { a: deferred(), b: deferred() };
+  const gates = { a: Promise.withResolvers(), b: Promise.withResolvers() };
   const { manager, events, first } = await managerWith(async (messages, signal) => {
     const key = userSaid(messages, "first long task") ? "a" : "b";
     await abortable(gates[key].promise, signal);
@@ -168,7 +167,7 @@ test("cancelling one chat leaves the other running", async () => {
 });
 
 test("the working-chat limit is enforced and global settings wait for every chat", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => {
     if (userSaid(messages, "hold")) await abortable(gate.promise, signal);
     return final("ok");
@@ -198,7 +197,7 @@ test("the working-chat limit is enforced and global settings wait for every chat
 test("a chat whose first task is still running is already in the saved list, with its recovery record (#774)", async () => {
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("reply"); }, { store });
   assert.equal(saved, null, "nothing has changed yet");
   const run = manager.submit(first, "a long first task").done;
@@ -212,7 +211,7 @@ test("a chat whose first task is still running is already in the saved list, wit
 test("closing a working chat stops only it, and the open-chat list is restored on restart", async () => {
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => {
     if (userSaid(messages, "hold forever")) await abortable(gate.promise, signal);
     return final("reply");
@@ -281,7 +280,7 @@ test("closing the shown chat shows the next one at once", async () => {
 test("Done saves a chat, shows a new chat, persists, and a new message or Undo brings it back (#748)", async () => {
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => {
     if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
     return final("done");
@@ -548,7 +547,7 @@ test("a run report that arrives while the bot's chat works is placed after the r
   const botStore = await import("../src/bots.js");
   const { botChatDirectory } = await import("../src/desktop/bots-data.js");
   const bot = botStore.createBot({ name: "Price watch", mission: "Watch the price." });
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const reply = async (messages, signal) => {
     if (userSaid(messages, "do the task")) { await abortable(gate.promise, signal); return final("Done: it is $4."); }
     return final("ok");
@@ -638,7 +637,7 @@ for (const retry of ["restart", "poll", "close"]) {
 
 for (const path of ["reopen", "save after close", "unlisted at restart", "background handoff"]) {
   test(`restoring a bot's saved report avoids a duplicate after a blocked list and ${path}`, async (t) => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     let records = [];
     const background = {
       publish(chats) { records = [{ pid: 1001, alive: false, chats }]; },
@@ -652,7 +651,7 @@ for (const path of ["reopen", "save after close", "unlisted at restart", "backgr
     if (path === "background handoff") {
       const task = manager.submit(fixture.id, "Check those orders.").done;
       await until(() => statusOf(manager, fixture.id) === "working");
-      const done = deferred();
+      const done = Promise.withResolvers();
       assert.equal(manager.drain({ onDone: done.resolve, pollMs: 5 }), 1);
       gate.resolve();
       await task;
@@ -744,7 +743,7 @@ test("a restart keeps each chat's creation and last-activity times, and lists sa
 });
 
 test("the chat shown after the shown one is made Done or closed is no longer unseen (#667)", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages) => {
     // A request that does not stop when asked: closing its chat takes a while.
     if (userSaid(messages, "stubborn task")) await gate.promise;
@@ -782,7 +781,7 @@ test("the chat shown after the shown one is made Done or closed is no longer uns
 });
 
 test("/exit asks the app to close and leaves the chat working when the close is cancelled (#668)", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   let exitRequests = 0;
   // The app's answer here is the close question's Cancel: nothing happens.
   const { manager, events, first } = await managerWith(async (messages, signal) => {
@@ -844,7 +843,7 @@ test("chats idle long enough become Done by themselves, never while working, wai
   let clock = Date.parse("2026-12-01T09:00:00.000Z");
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const tool = custom("fixture_write", () => ({ ok: true }));
   const { manager, first } = await managerWith(async (messages, signal) => {
     if (messages.some((message) => message.role === "tool")) return final("written");
@@ -930,7 +929,7 @@ test("the open-chat list switches from a save to recovery only once the running 
   config("RECOVERY_ENABLED=0\n");
   let saved = null;
   const store = { load: () => null, save: data => { saved = structuredClone(data); } };
-  const started = deferred(), reply = deferred();
+  const started = Promise.withResolvers(), reply = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => {
     if (userSaid(messages, "next task")) { started.resolve(); await abortable(reply.promise, signal); }
     return final("noted");
@@ -979,7 +978,7 @@ test("whenStarted waits until a reopened chat's conversation is restored, so a m
   await manager.submit(first, "a conversation to reopen").done;
   await manager.quitAll({ timeoutMs: 2000 });
   // The agent is ready before its conversation is restored: hold the restore.
-  const restore = deferred();
+  const restore = Promise.withResolvers();
   let restoring = false;
   const slowRestore = (ui, dependencies) => {
     const agent = createAgent(ui, dependencies);
@@ -1005,7 +1004,7 @@ test("whenStarted waits until a reopened chat's conversation is restored, so a m
 });
 
 test("a working chat's provider is reported in use; one on the default is too (#901)", async () => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("done"); });
   assert.deepEqual(manager.providersInUse(), { ids: new Set(), usesDefault: false }, "nothing while idle");
   const run = manager.submit(first, "hold").done;

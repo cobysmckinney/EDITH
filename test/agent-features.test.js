@@ -9,6 +9,7 @@ const { home, workspace } = agentFixture("agent-features");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final, recordingProvider } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalRules } = await import("../src/approvals.js");
 const { canonicalPath } = await import("../src/paths.js");
 // The folder an "always allow" rule for a shell command is tied to.
@@ -30,16 +31,10 @@ function custom(name, execute, effect) {
 function callsWith(...specs) {
   return finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}], index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 }
-function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
 async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
   await agent.start();
   return { agent, ui };
-}
-function scripted(...replies) {
-  const sent = [];
-  const api = async (messages, _onText, _signal, options) => { sent.push({ messages, options }); return replies[Math.min(sent.length - 1, replies.length - 1)]; };
-  return { api, sent };
 }
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
@@ -71,7 +66,7 @@ test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal to
 test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a narrow allow rule", async () => {
   let ran = 0;
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "wipe", decision: "deny" }] }));
-  const blocked = scripted(callsWith(["wipe"]), final());
+  const blocked = recordingProvider(callsWith(["wipe"]), final());
   const { agent } = await agentWith(blocked.api, [custom("wipe", () => { ran++; return { ok: true }; })]);
   await agent.submit("clean up");
   assert.equal(ran, 0);
@@ -82,7 +77,7 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   config("CONFIRM_TOOLS=1\n");
   const ui = mockUi();
   ui.confirmTool = async (tool, context) => { ui.events.push(["approval", tool.name, context.allowAlways]); return "always"; };
-  const flow = scripted(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
+  const flow = recordingProvider(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
   const { agent: second } = await agentWith(flow.api, [], ui);
   await second.submit("say hi");
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
@@ -100,7 +95,7 @@ test("a tool with several operations can say which of them never ask", async () 
   const shelf = custom("shelf", (args) => { ran.push(args.operation); return { ok: true }; });
   // Putting something on the shelf is the tool's own note; a faulty rule asks.
   shelf.definition.approval = (args) => { if (args.operation === "broken") throw new Error("no rule"); return args.operation === "add" ? "never" : undefined; };
-  const flow = scripted(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
+  const flow = recordingProvider(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
   const { agent, ui } = await agentWith(flow.api, [shelf]);
   await agent.submit("tidy the shelf");
   assert.deepEqual(ran, ["add", "clear", "broken"]);
@@ -112,7 +107,7 @@ test("update_plan shows a checklist, repeats it in turn context, and persists wi
   const ui = mockUi();
   const plans = [];
   ui.setPlan = (plan) => plans.push(plan);
-  const flow = scripted(
+  const flow = recordingProvider(
     callsWith(["update_plan", { items: [{ text: "Find flights", status: "in_progress" }, { text: "Book hotel", status: "pending" }] }]),
     final("Working on it."),
   );
@@ -138,7 +133,7 @@ test("use_skill brings a personal workflow into the conversation once, until the
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "expense-report.md"), "# Expense report\n\nFile receipts monthly.\n\nSECRET-STEP: attach the PDF receipts.");
-  const flow = scripted(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
+  const flow = recordingProvider(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
   const { agent } = await agentWith(flow.api);
   await agent.submit("Help with my receipts");
   const steps = (messages) => JSON.stringify(messages).split("SECRET-STEP").length - 1;
@@ -161,7 +156,7 @@ test("plan and loaded method input/receipt remain bound to their task across new
   const { SKILLS_DIR } = await import("../src/constants.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, "task-method.md"), "# Task method\n\nPrivate fixture workflow.");
-  const flow = scripted(
+  const flow = recordingProvider(
     callsWith(["update_plan", { items: [{ text: "Old task step", status: "in_progress" }] }]),
     callsWith(["use_skill", { name: "task-method" }]), final("Old task ready"), final("New task"), final("Resumed"),
   );
@@ -193,7 +188,7 @@ test("bridge task plan and loaded method receipt do not leak to a new objective"
   const { SKILLS_DIR } = await import('../src/constants.js');
   mkdirSync(SKILLS_DIR, { recursive: true });
   writeFileSync(join(SKILLS_DIR, 'bridge-method.md'), '# Bridge method\n\nBOUND-WORKFLOW');
-  const flow = scripted(final('edith: update_plan({"items":[{"text":"Old bridge step","status":"pending"}]})'),
+  const flow = recordingProvider(final('edith: update_plan({"items":[{"text":"Old bridge step","status":"pending"}]})'),
     final('edith: use_skill({"name":"bridge-method"})'), final('ready'), final('new task'));
   const { agent } = await agentWith(flow.api);
   await agent.submit('Old task');
@@ -209,7 +204,7 @@ test("bridge task plan and loaded method receipt do not leak to a new objective"
 test("view_image attaches a local PNG to the next request only", async () => {
   const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
   writeFileSync(join(workspace, "chart.png"), Buffer.concat([png, Buffer.alloc(16)]));
-  const flow = scripted(callsWith(["view_image", { path: "chart.png" }]), final("It is a chart."), final("ok"));
+  const flow = recordingProvider(callsWith(["view_image", { path: "chart.png" }]), final("It is a chart."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("What is in chart.png?");
   const image = flow.sent[1].messages.at(-1);
@@ -226,7 +221,7 @@ test("an image sent with a reply that had to be corrected is sent again with the
   writeFileSync(join(workspace, "chart2.png"), Buffer.concat([png, Buffer.alloc(16)]));
   const malformed = finishReply({ role: "assistant", content: null,
     tool_calls: [{ id: "cut-off", type: "function", function: { name: "view_image", arguments: '{"path": ' } }] }, "tool_calls");
-  const flow = scripted(callsWith(["view_image", { path: "chart2.png" }]), malformed, final("It is a chart."), final("ok"));
+  const flow = recordingProvider(callsWith(["view_image", { path: "chart2.png" }]), malformed, final("It is a chart."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("What is in chart2.png?");
   const images = (request) => (JSON.stringify(request.messages).match(/"image_url":/g) ?? []).length;
@@ -240,7 +235,7 @@ test("an image sent with a reply that had to be corrected is sent again with the
 test("memory index is part of the stable context", async () => {
   const { saveMemory } = await import("../src/memory.js");
   saveMemory({ name: "home-city", description: "Lives in Portland", type: "user", content: "Portland, Oregon." });
-  const flow = scripted(final("Hi"));
+  const flow = recordingProvider(final("Hi"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("hello");
   assert.match(flow.sent[0].messages[0].content, /MEMORY\nSaved memories[\s\S]*- home-city \(user\): Lives in Portland/);
@@ -251,7 +246,7 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
   process.env.TOOL_MODE = "bridge";
   const ran = [];
   const step = (name, fail = false) => custom(name, () => { ran.push(name); return fail ? { error: `${name} failed` } : { ok: true }; }, "mutating");
-  const flow = scripted(final("edith: fill_name({})\nedith: fill_email({})\nedith: submit_form({})"), final("Stopped at the email field."));
+  const flow = recordingProvider(final("edith: fill_name({})\nedith: fill_email({})\nedith: submit_form({})"), final("Stopped at the email field."));
   const { agent } = await agentWith(flow.api, [step("fill_name"), step("fill_email", true), step("submit_form")]);
   await agent.submit("fill the form");
   assert.deepEqual(ran, ["fill_name", "fill_email"]);
@@ -514,7 +509,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
   assert.ok(csv.path.startsWith(join(home, ".edith", "attachments")));
   assert.equal(image.name, "screen shot.png");
 
-  const flow = scripted(final("Two rows."), final("ok"));
+  const flow = recordingProvider(final("Two rows."), final("ok"));
   const { agent } = await agentWith(flow.api);
   await agent.submit("", { attachments: [csv, image] });
   const current = flow.sent[0].messages.find((message) => message.role === "user");
@@ -533,7 +528,7 @@ test("attachments are copied privately, text is inlined, and images go with the 
 
 test("/attach stages a file for the next message in the terminal", async () => {
   writeFileSync(join(workspace, "notes.txt"), "remember the milk");
-  const flow = scripted(final("Noted."));
+  const flow = recordingProvider(final("Noted."));
   const { agent, ui } = await agentWith(flow.api);
   await agent.submit("/attach notes.txt");
   assert.ok(ui.events.some((event) => /notes\.txt will be attached/.test(String(event[2] ?? event[1]))));

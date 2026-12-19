@@ -53,6 +53,7 @@ const { classifyCommand } = await import("../src/command-safety.js");
 const { createAgent } = await import("../src/agent.js");
 const { availableToSubagents, subagentDefinitions } = await import("../src/agent/subagents.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
 
@@ -2839,7 +2840,6 @@ function mockUi(answer = true) {
   ui.confirmTool = async (tool, options) => { prompts.push({ tool, options }); return answer; };
   return ui;
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const call = (id, args) => finishReply({ role: "assistant", content: null,
   tool_calls: [{ id, type: "function", function: { name: "graph_request", arguments: JSON.stringify(args) } }] }, "tool_calls");
 const toolResult = (agent, id) => JSON.parse(agent.conversation.find((message) => message.role === "tool" && message.tool_call_id === id).content);

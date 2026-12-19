@@ -10,6 +10,7 @@ const { workspace } = agentFixture("modes");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 
@@ -21,7 +22,6 @@ function mockUi({ approve = true } = {}) {
 }
 let id = 0;
 const calls = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) => ({ id: `c${++id}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const results = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 const approvals = (ui) => ui.events.filter((event) => event[0] === "approval");
 const toolNames = (options) => (options.tools ?? []).map((tool) => tool.function.name);

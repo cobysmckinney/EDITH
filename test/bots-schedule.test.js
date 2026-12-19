@@ -19,7 +19,7 @@ const bots = await import("../src/bots.js");
 const { reviewBotChat } = await import("../src/bot-chat-review.js");
 const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const data = await import("../src/desktop/data.js");
 const sessions = await import("../src/sessions.js");
 const botsData = await import("../src/desktop/bots-data.js");
@@ -30,8 +30,6 @@ beforeEach(() => {
   removeTreeSync(CONFIG_DIR);
   bots.setActiveBotRun(null);
 });
-
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 
 // Runs a job here with a scripted model: `api(messages)` answers each request.
 function runScripted(id, api, notifications = []) {

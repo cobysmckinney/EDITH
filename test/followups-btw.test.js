@@ -10,7 +10,7 @@ import { approvingUi } from "./helpers/agent-ui.js";
 agentFixture("followups");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const sessions = await import("../src/sessions.js");
 const { historyEntries, interruptedOperations, replyProse, resumeSummary } = await import("../src/agent/history-view.js");
 const { sideQuestionMessage, MAX_SIDE_QUESTION_CHARS } = await import("../src/agent/side-question.js");
@@ -27,13 +27,11 @@ beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
 function mockUi(extra = {}) {
   return Object.assign(approvingUi({ recordReset: true, also: ["restoreInput"] }), extra);
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 async function agentWith(api, ui = mockUi(), extraDeps = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [], ...extraDeps });
   await agent.start();
   return { agent, ui };
 }
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 const isSide = (messages) => JSON.stringify(messages).includes("SIDE QUESTION");
 const messagesOf = (ui, role) => ui.events.filter((e) => e[0] === "message" && e[1] === role).map((e) => String(e[2]));
 async function until(condition, label = "condition") {
@@ -141,7 +139,7 @@ test("/resume leaves one short notice and keeps the model's caution out of the c
 // --- Follow-ups while a task runs ---------------------------------------------
 
 test("a follow-up is reported as queued, then applied, through the UI's followUp", async () => {
-  const entered = deferred(), release = deferred(); let rounds = 0;
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(); let rounds = 0;
   const followUps = [];
   const ui = mockUi({ followUp: (event) => { followUps.push(event); ui.events.push(["followUp", event.status]); } });
   const { agent } = await agentWith(async () => { if (++rounds === 1) { entered.resolve(); await release.promise; return final("stale"); } return final("revised"); }, ui);
@@ -161,7 +159,7 @@ test("a follow-up is reported as queued, then applied, through the UI's followUp
 });
 
 test("stopping the task hands an unread follow-up back as cancelled", async () => {
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   const followUps = [];
   const { agent } = await agentWith(async () => { entered.resolve(); await release.promise; return final("never used"); },
     mockUi({ followUp: (event) => followUps.push(event) }));
@@ -177,7 +175,7 @@ for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
   const ending = paused ? "stopping a paused task" : "a failed request";
   test(`${ending} returns an unread follow-up without replaying it (recovery ${recovery ? "on" : "off"})`, async (t) => {
     config(`RECOVERY_ENABLED=${recovery ? 1 : 0}\n`);
-    const entered = deferred(), release = deferred(), followUps = [], outcomes = [];
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), followUps = [], outcomes = [];
     const ui = mockUi({ followUp: (event) => followUps.push(event), endRun: (outcome) => outcomes.push(outcome) });
     let calls = 0;
     const { agent } = await agentWith(async () => {
@@ -213,7 +211,7 @@ for (const [paused, recovery] of [[false, true], [true, true], [true, false]]) {
 for (const command of ["/task new", "/learn how to file reports", "/author-skill file-reports", "/tools test", "/stop", "/continue", "Go on", "Failed continuation"]) {
   test(`an unread follow-up to a paused task stays with that task after ${command}`, async (t) => {
     config("RECOVERY_ENABLED=1\n");
-    const entered = deferred(), release = deferred(), followUps = [];
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), followUps = [];
     const ui = mockUi({ followUp: (event) => followUps.push(event) });
     let calls = 0;
     const { agent } = await agentWith(async () => {
@@ -257,7 +255,7 @@ for (const command of ["/task new", "/learn how to file reports", "/author-skill
 for (const mode of ["native", "bridge"]) {
   test(`${mode} /btw answers beside a running task without touching the conversation or the task`, async () => {
     process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\n`);
-    const entered = deferred(), release = deferred();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const side = [];
     let sideRequest = null;
     const ui = mockUi({ sideAnswer: (event) => side.push(event) });
@@ -476,7 +474,7 @@ test("follow-ups sent before the task reads them are combined, within the limit"
 // --- A desktop chat ------------------------------------------------------------------
 
 test("a desktop chat answers a side question while it works, without changing its status", async () => {
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   const events = [];
   const manager = createChatManager({
     createAgent, send: (event) => events.push(event),

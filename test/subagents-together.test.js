@@ -26,6 +26,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const sessions = await import("../src/sessions.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
@@ -46,7 +47,6 @@ after(() => {
 // --- The scripted model ------------------------------------------------------
 
 let callId = 0;
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 // One reply with these calls: native tool calls, or bridge "edith:" lines.
 function calls(...specs) {
   if (mode === "native") {

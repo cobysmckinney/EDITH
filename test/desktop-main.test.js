@@ -12,7 +12,7 @@ const { root: fixture } = agentFixture("desktop-main");
 // between groups can otherwise run the fixture's after hook too early.
 const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, ATTACHMENTS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore, createReplayBuffer } = await import("../src/desktop/chats.js");
 const { createBackgroundRegistry } = await import("../src/desktop/background.js");
 const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
@@ -24,7 +24,6 @@ mkdirSync(CONFIG_DIR);
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => config());
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 async function until(condition, label = "condition") {
   for (let i = 0; i < 600; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
   throw new Error(`Timed out waiting for ${label}`);

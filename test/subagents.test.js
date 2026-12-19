@@ -25,6 +25,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR, SUBAGENTS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { groupToolBatches, MAX_PARALLEL_AGENTS } = await import("../src/agent/tool-dispatch.js");
 const { parseSubagentFile, readSubagentProfiles, delegateTaskDefinition, BUILT_IN_SUBAGENTS, defaultProfileName, findProfile } = await import("../src/subagents/profiles.js");
@@ -58,7 +59,6 @@ let callId = 0;
 function callsWith(...specs) {
   return finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) => ({ id: `id-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 }
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const report = (fields) => callsWith(["submit_report", { status: "complete", summary: "Done.", ...fields }]);
 async function agentWith(api, ui = mockUi()) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });

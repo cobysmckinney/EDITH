@@ -14,6 +14,7 @@ const { workspace } = agentFixture("job-mode");
 const { CONFIG_PATH, CONFIG_DIR, SCHEDULE_RUNS_DIR, SCHEDULE_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const schedule = await import("../src/schedule.js");
 const { runJobHere } = await import("../src/scheduler.js");
 const { lastRun, listRunStems } = await import("../src/run-records.js");
@@ -30,7 +31,6 @@ beforeEach(() => { confirmTools(true); rmSync(SCHEDULE_PATH, { force: true }); }
 let callId = 0;
 const calls = (...specs) => finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) =>
   ({ id: `call-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 const toolResults = (messages) => messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
 // A step that asks under CONFIRM_TOOLS=1 (it changes something) and one that

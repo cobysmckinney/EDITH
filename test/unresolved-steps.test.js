@@ -11,6 +11,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createTaskEvidence } = await import("../src/task-evidence.js");
 const { unresolvedStepNotes, UNRESOLVED_TITLE } = await import("../src/agent/unresolved-steps.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -28,7 +29,6 @@ function mockUi(denied = new Set()) {
 }
 const custom = (name, execute) => ({ name, execute, definition: { type: "function", effect: "mutating",
   function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } });
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 function calls(mode, entries) {
   if (mode === "bridge") return final(entries.map(([, name]) => `orion: ${name}({})`).join("\n"));
   return finishReply({ role: "assistant", content: null, tool_calls: entries.map(([id, name]) => ({ id, type: "function", function: { name, arguments: "{}" } })) }, "tool_calls");

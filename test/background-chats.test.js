@@ -11,13 +11,12 @@ const { root: fixture } = agentFixture("background");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createChatManager, createChatListStore, BACKGROUND_PHASE } = await import("../src/desktop/chats.js");
 const { createBackgroundRegistry } = await import("../src/desktop/background.js");
 mkdirSync(CONFIG_DIR);
 writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
 
-const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 function abortable(promise, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -95,7 +94,7 @@ test("the list keeps the result while the new window is still resuming a backgro
   const { env, id, owner, result, publish, listed } = await backgroundResult({ active: true });
   publish(false);
   const fresh = await processWith(async () => final("ok"), { ...env, pid: 1002 });
-  const agent = fresh.manager.get(id).agent, submit = agent.submit, gate = deferred();
+  const agent = fresh.manager.get(id).agent, submit = agent.submit, gate = Promise.withResolvers();
   t.after(async () => { gate.resolve(); await fresh.manager.quitAll(); });
   let restoring = false;
   agent.submit = async (...args) => { restoring = true; await gate.promise; return submit(...args); };
@@ -111,7 +110,7 @@ test("the list keeps the result while the new window is still resuming a backgro
 
 test("closing the window keeps a working chat going; the next window opens it when it is done", async () => {
   const env = setup();
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const reply = async (messages, signal) => {
     if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
     return final("ok");
@@ -220,7 +219,7 @@ test("a background task that needs an approval stops instead of waiting for a wi
   const ran = [];
   const tool = { name: "fixture_write", execute: () => { ran.push(1); return { ok: true }; },
     definition: { type: "function", function: { name: "fixture_write", description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const reply = async (messages, signal) => {
     if (messages.some((message) => message.role === "tool")) return final("finished");
     if (userSaid(messages, "write it")) {

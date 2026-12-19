@@ -15,7 +15,7 @@ const fixture = fixtureHome("alongside", { workspace: true, env: {
 const { workspace } = fixture;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
-const { finishReply } = await import("../src/api.js");
+const { callsWith, final, scripted } = await import("./helpers/model-replies.js");
 const { decideApproval, parseRules, shellCommandRisk } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
@@ -41,14 +41,6 @@ function mockUi() {
   ui.approvals = [];
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return false; };
   return ui;
-}
-function callsWith(name, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-}
-const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
-function scripted(...replies) {
-  let count = 0;
-  return async () => replies[Math.min(count++, replies.length - 1)];
 }
 async function runShell(command, ui = mockUi(), deps = {}) {
   rmSync(marker, { force: true });

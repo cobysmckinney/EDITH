@@ -14,6 +14,7 @@ const { workspace } = agentFixture("task-engine");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
+const { final } = await import("./helpers/model-replies.js");
 const { createTaskEvidence, validTaskEvidence, taskOutcome } = await import("../src/task-evidence.js");
 const { exceedsStorage, fitRequestHistory, shortenEarlierResults } = await import("../src/context.js");
 const sessions = await import("../src/sessions.js");
@@ -32,9 +33,7 @@ function custom(name, execute, effect) {
 }
 let callSerial = 0;
 const call = (name, args = {}) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${++callSerial}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
-const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 async function until(condition, label, ms = 8_000) {
   const end = Date.now() + ms;
   while (!condition()) {
@@ -216,7 +215,7 @@ test("a resumed conversation near the session limit is compacted before its next
 // --- Follow-ups for a task that continued by itself (#160) ------------------
 
 test("a follow-up is accepted for a task that continued by itself after a usage-limit pause", async () => {
-  const entered = deferred(), release = deferred();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   let requests = 0;
   const manager = createChatManager({
     createAgent, send: () => {},
@@ -321,7 +320,7 @@ test("a call to a tool declared with evidence: false leaves no action in the tas
 test("a stopped call that has not returned yet holds back the same change, and a look taken meanwhile does not release it", async () => {
   config("RECOVERY_ENABLED=1\n");
   let executions = 0, round = 0;
-  const started = deferred(), returned = deferred();
+  const started = Promise.withResolvers(), returned = Promise.withResolvers();
   // The tool ignores the stop signal: it returns only when the test lets it.
   const post = custom("post_once", async () => {
     if (++executions === 1) { started.resolve(); await returned.promise; }
