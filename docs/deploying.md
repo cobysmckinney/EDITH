@@ -10,7 +10,7 @@ Administrators can set [machine policy](#machine-policy) for Orion on Windows. E
 
 Deploy a UTF-8 JSON file at `C:\Program Files\Wingman\policy.json` using the system's Program Files directory. Keep the directory and file writable only by administrators and SYSTEM, and readable by users. Use a regular file and directory. Replace the file atomically and restart all Orion processes, including the tray app and any scheduler. Each process reads the policy once. It applies to every user of a build that supports it, including per-user installs.
 
-For example, this policy permits the Remote Desktop panel, requires approval for each remote command and prevents custom JavaScript tools from loading.
+This policy requires approval for each remote command and prevents custom JavaScript tools from loading.
 
 ```json
 {
@@ -18,8 +18,7 @@ For example, this policy permits the Remote Desktop panel, requires approval for
   "disabledTools": ["run_shell_elevated"],
   "requireApproval": ["run_remote", "script_run"],
   "disableCustomTools": true,
-  "disableScheduledRuns": true,
-  "disableRemoteDesktop": false
+  "disableScheduledRuns": true
 }
 ```
 
@@ -31,9 +30,8 @@ Only `version` is required. Omitted switches are off and omitted lists are empty
 | `requireApproval` | Asks every time, including in Auto and with a saved allow rule. Unattended runs refuse these calls. User rules can still deny them. |
 | `disableCustomTools` | Prevents Orion from importing user JavaScript tools. A disabled tool name alone does not prevent a module from loading. |
 | `disableScheduledRuns` | Pauses scheduled tasks, bots, direct jobs and Run now. Existing schedules stay on disk. Review overdue jobs before lifting the restriction. |
-| `disableRemoteDesktop` | Removes the panel and blocks connections from the user interface and agent. To restrict only agent requests, list `open_remote_desktop` in `disabledTools`. |
 
-Use the exact case-sensitive tool names from the deployed build, up to 256 per list. Names accept ASCII letters, digits and underscores, start with a letter or underscore, and are at most 64 characters. There are no wildcards. A valid name that matches no tool has no effect. The file limit is 32 KiB. A missing file leaves the normal settings in force. An unreadable file, invalid field, unknown setting or unsupported version pauses agent tools, scheduled runs, custom JavaScript and Remote Desktop. The desktop displays an alert. Fix the file and restart Orion.
+Use the exact case-sensitive tool names from the deployed build, up to 256 per list. Names accept ASCII letters, digits and underscores, start with a letter or underscore, and are at most 64 characters. There are no wildcards. A valid name that matches no tool has no effect. The file limit is 32 KiB. A missing file leaves the normal settings in force. An unreadable file, invalid field, unknown setting or unsupported version pauses agent tools, scheduled runs and custom JavaScript. The desktop displays an alert. Fix the file and restart Orion.
 
 Open **Managed by your organization** above the workspace to review the active restrictions. These controls apply to Orion's named capabilities. A shell, script, custom extension or another application can perform similar work. Use Windows application control, user rights and network policy to enforce isolation. Apply the same review when rolling back to an older build that may predate these settings.
 
@@ -45,7 +43,6 @@ Before broad deployment, use a managed test computer and a disposable account wi
 | --- | --- |
 | Fresh install and upgrade | An ordinary user can launch the approved runtime. The version reported to deployment tools agrees with the active release. Existing chats and settings survive an upgrade. |
 | Restrictions | A blocked tool stays unavailable. A required approval still appears with Auto and an allow rule. An unattended call is refused. Removing a restriction takes effect after restart. |
-| Remote Desktop | Windows Security owns certificate selection and PIN entry. Check the trusted destination, cancel, card removal, reconnect, chat switch, sign-out and disconnect under the site's policies. Verify a separate command shows the intended host and account type. |
 | Microsoft 365 | Use a test tenant to check the configured cloud and permissions. Verify the recipient list and file before any share and confirm that denying it leaves the item private. |
 | Recovery | Stop an in-progress task, reopen the app and inspect uncertain effects before continuing. Exercise signed rollback and verify the older build can open the same data. |
 | Support | Verify accessibility with the assistive technologies in use, review local diagnostic contents and confirm how to collect a report with the user's consent. |

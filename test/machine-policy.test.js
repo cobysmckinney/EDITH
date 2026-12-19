@@ -14,7 +14,6 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
-const { createRemoteDesktop } = await import("../src/desktop/remote-desktop.js");
 const { overviewView, schedulerView, jobTimingView } = await import("../src/desktop/data.js");
 const { startScheduler, runDirectJobHere, runJobHere } = await import("../src/scheduler.js");
 const { addJob, findJob, queueJobRun } = await import("../src/schedule.js");
@@ -36,7 +35,7 @@ test("only the Windows machine folder supplies policy and it may be absent", () 
   assert.deepEqual(readMachinePolicy(options), restricted);
   assert.equal(readMachinePolicy({ ...options, platform: "linux" }).managed, false);
   assert.ok(Object.isFrozen(restricted) && Object.isFrozen(restricted.disabledTools));
-  assert.equal(toolDisabled("open_remote_desktop", restricted), true);
+  assert.equal("disableRemoteDesktop" in restricted, false, "accept retired settings without exposing them");
   assert.equal(toolDisabled("fixture_block", restricted), true);
   assert.equal(toolDisabled("fixture_ask", restricted), false);
 });
@@ -54,24 +53,18 @@ test("an invalid, linked, oversized or unreadable policy pauses managed capabili
     { read: () => Buffer.from("bad-private") }, { read: () => Buffer.alloc(32769) },
   ]) {
     const broken = readMachinePolicy({ ...options, ...overrides });
-    assert.ok(broken.invalid && broken.disableRemoteDesktop && broken.disableScheduledRuns && broken.disableCustomTools);
+    assert.ok(broken.invalid && broken.disableScheduledRuns && broken.disableCustomTools);
     assert.equal(toolDisabled("read_file", broken), true);
     assert.doesNotMatch(JSON.stringify(broken), /private/);
   }
 });
 
-test("disabled extensions never execute module initialization and RDP never opens a dialog or child", async () => {
+test("disabled extensions never execute module initialization", async () => {
   mkdirSync(TOOLS_DIR, { recursive: true });
   const marker = join(fixture.root, "loaded");
   writeFileSync(join(TOOLS_DIR, "fixture.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', "loaded");');
   assert.deepEqual(await loadCustomTools(restricted), []);
   assert.equal(existsSync(marker), false);
-  const sideEffects = [];
-  const stop = () => sideEffects.push("called");
-  const desktop = createRemoteDesktop({ policy: restricted, confirm: stop, launch: stop, notify: stop });
-  await assert.rejects(desktop.connect("chat", "test.invalid", 3389), /administrator/);
-  await assert.rejects(desktop.request("chat", "test.invalid", 3389), /administrator/);
-  assert.deepEqual(sideEffects, []);
 });
 
 test("scheduled, direct and command-line jobs stay paused without claiming their slot", async () => {

@@ -247,7 +247,7 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
 // bot: the chat is the one with this bot. conversation(): the conversation
 // as Markdown, for Copy conversation. artifacts: how many documents this
 // chat has; artifactOpen: the panel shows one.
-function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activityOpen, browserOpen, rdpOpen, rdpActive, onToggleRdp, artifacts, artifactOpen, conversation,
+function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activityOpen, browserOpen, artifacts, artifactOpen, conversation,
   onKeep, onSettle, onRename, onDelete, onToggleActivity, onToggleBrowser, onToggleArtifacts, onOpenUsage, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const actions = useChatActions();
@@ -280,9 +280,6 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
       <button id="browser-toggle" type="button" className="header-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title={withShortcut("Watch the bot work on a site or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
         <Icon name="globe" size={19} /></button>
-      {onToggleRdp && <button id="rdp-toggle" type="button" className="header-button" onClick={onToggleRdp} aria-pressed={rdpOpen}
-        aria-label={rdpActive ? 'RDP · Remote Desktop session active' : 'RDP · Remote Desktop'} title="Remote Desktop (RDP) with CAC sign-in">
-        <Icon name="monitor" size={19} />{rdpActive && <span className="rdp-dot" />}</button>}
       <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
         aria-label={artifacts ? `Files (${artifacts})` : 'Files'} title="Files from this bot">
         <Icon name="folder" size={19} />{artifacts > 0 && <span className="artifact-count" aria-hidden="true">{artifacts}</span>}</button>
@@ -296,7 +293,7 @@ function ChatHeader({ title, summary, bot, profile, presence, busy, usage, activ
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, rdpOpen, rdpActive, artifactOpen, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots, mainBot = orion, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null }) {
   const actions = useChatActions();
   const conversation = useRef(null);
@@ -423,8 +420,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, bots
   return <main className="chat" aria-labelledby="chat-title">
     <ErrorBoundary area="chat-header">
     <ChatHeader title={title} summary={summary} bot={bot} profile={profile} presence={presence} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
-      activityOpen={activityOpen} browserOpen={browserOpen} rdpOpen={rdpOpen} rdpActive={rdpActive}
-      onToggleRdp={overview?.featurePacks?.windowsAdmin && !overview.policy?.disableRemoteDesktop ? actions.toggleRdp : null} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
+      activityOpen={activityOpen} browserOpen={browserOpen}
+      artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onRename={value => actions.rename(chat.id, value)}
       onDelete={() => setDeleting(true)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser} onOpenUsage={() => actions.navigate('usage')}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />

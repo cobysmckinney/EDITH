@@ -1,14 +1,14 @@
 // The right panel (board M1, #754): one panel beside the chat that shows the
-// chat in view's browser, files or remote desktop with a switch,
+// active bot’s browser or files with a switch,
 // or has the whole place (wide). There is no tab strip: the sidebar is the
 // only list of chats, and Ctrl+Tab and Ctrl+1..9 walk its order. Pure
 // functions over a plain state, unit-tested in Node; useWorkspaceLayout
 // (workspace-layout.js) holds the state.
 //
-// The panel: { open, kind: 'browser' | 'files' | 'rdp', wide }.
+// The panel: { open, kind: 'browser' | 'files', wide }.
 import { fitsBesideChat } from './browser-panel-view.js';
 
-export const PANEL_KINDS = Object.freeze(['browser', 'files', 'rdp']);
+export const PANEL_KINDS = Object.freeze(['browser', 'files']);
 export const CLOSED_PANEL = Object.freeze({ open: false, kind: 'browser', wide: false });
 
 const panelOf = ({ open, kind, wide }) => ({ open: open === true, kind: PANEL_KINDS.includes(kind) ? kind : 'browser', wide: open === true && wide === true });
@@ -19,7 +19,7 @@ export const samePanel = (a, b) => a.open === b.open && a.kind === b.kind && a.w
 // storedPanel), or, before there was one, the browser's place in the tabs
 // an earlier release saved (legacyTabs: their JSON text, { keys, active,
 // beside, ... }): beside the chat, or in front (wide). Documents were never
-// saved with the tabs. Anything unreadable gives a closed panel.
+// saved with the tabs. A retired panel always opens closed.
 export function readPanel(text, legacyTabs = null) {
   const parsed = parse(text);
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed.kind === 'rdp' ? CLOSED_PANEL : panelOf(parsed);
@@ -35,7 +35,7 @@ function parse(text) {
 }
 
 // The state worth keeping across launches, as JSON text.
-export const storedPanel = panel => JSON.stringify(panel.kind === 'rdp' ? CLOSED_PANEL : panelOf(panel));
+export const storedPanel = panel => JSON.stringify(panelOf(panel));
 
 // A header button (Browser or Files): the panel on that kind closes; closed
 // or on the other kind, it opens on this one.

@@ -21,7 +21,7 @@ const SIDEBAR_KEY = 'orion.sidebarCollapsed';
 // user: kept across launches, so closing the panel after a relaunch brings
 // the sidebar back (#962).
 const SIDEBAR_FOR_PANEL_KEY = 'orion.sidebarHiddenForPanel';
-// Browser, Files or Remote Desktop, beside the chat or in the whole window.
+// Browser or Files, beside the chat or in the whole window.
 const PANEL_KEY = 'orion.panel';
 // The tabs releases before 27.1 kept as edith.tabs (never written now; read
 // through readStoredText's fallback): the panel starts from the browser's
@@ -151,8 +151,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   // for another chat's): the browser shows unless the user closed it; a
   // page that needs the user always shows.
   const followBrowser = useCallback(requested => {
-    const { open, kind } = panelRef.current;
-    if (requested || (!(open && kind === 'rdp') && readFlag(BROWSER_FOLLOW_KEY, true))) showBrowser();
+    if (requested || readFlag(BROWSER_FOLLOW_KEY, true)) showBrowser();
   }, []);
   const closeShownPanel = useCallback(() => {
     if (panelRef.current.open && panelRef.current.kind === 'browser') writeFlag(BROWSER_FOLLOW_KEY, false);
@@ -173,7 +172,6 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     if (kind === 'browser') writeFlag(BROWSER_FOLLOW_KEY, true);
     openPanel(kind);
   }, []);
-  const toggleRdp = useCallback(() => choosePanel('rdp', { toggle: true }), []);
   const toggleBrowser = useCallback(() => choosePanel('browser', { toggle: true }), []);
   // A document of the chat in view, in the Files panel.
   const showArtifact = useCallback((chatId, id) => {
@@ -250,7 +248,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   return {
     page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
     beginVisit: visits.start, showChat, select, openPage, back, closeFront, main, currentMain: () => lastMain.current?.id,
-    followBrowser, toggleRdp, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
+    followBrowser, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, toggleWide, switchPanel, showChatInView, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };
 }

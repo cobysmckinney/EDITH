@@ -69,9 +69,9 @@ test("number keys and cycling visit the same bots in roster order without stoppi
   assert.equal(botForShortcut([], MAIN_BOT, "previous-chat"), MAIN_BOT);
 });
 
-test("a compact roster gives up only its own width for Browser, Remote Desktop or Files", () => {
+test("a compact roster gives up only its own width for Browser or Files", () => {
   const room = SIDE_BY_SIDE_MIN_WIDTH + COMPACT_SIDEBAR_WIDTH;
-  for (const kind of ["browser", "rdp", "files"]) {
+  for (const kind of ["browser", "files"]) {
     const panel = { kind, open: true, wide: false };
     assert.equal(panelLayout(panel, { windowWidth: room, compact: true }).beside, true);
     assert.equal(panelLayout(panel, { windowWidth: room, compact: false }).solo, true);

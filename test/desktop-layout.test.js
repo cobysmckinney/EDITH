@@ -23,6 +23,7 @@ const BROWSER = { open: true, kind: "browser", wide: false };
 test("the panel is kept across launches, and a layout saved with tabs by an earlier release loads without errors", () => {
   for (const panel of [CLOSED_PANEL, BROWSER, { open: true, kind: "files", wide: true }]) assert.ok(samePanel(readPanel(storedPanel(panel)), panel));
   for (const bad of [null, "", "{", "[]", "\"browser\"", "7"]) assert.deepEqual(readPanel(bad), CLOSED_PANEL, String(bad));
+  assert.deepEqual(readPanel(JSON.stringify({ open: true, kind: "rdp", wide: true })), CLOSED_PANEL);
   assert.deepEqual(readPanel(JSON.stringify({ open: true, kind: "nowhere", wide: "yes" })), BROWSER, "unknown values fall back");
   assert.deepEqual(readPanel(JSON.stringify({ open: false, kind: "files", wide: true })), { open: false, kind: "files", wide: false });
   // Before 27.1 the window saved tabs ("edith.tabs"): the browser beside the chat, or in front.

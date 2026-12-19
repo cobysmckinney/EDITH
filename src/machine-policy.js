@@ -6,18 +6,20 @@ import { join } from "node:path";
 import { TOOL_NAME_PATTERN } from "./constants.js";
 import { knownMachineFolders } from "./windows-system.js";
 
-const FLAGS = ["disableCustomTools", "disableScheduledRuns", "disableRemoteDesktop"];
+const FLAGS = ["disableCustomTools", "disableScheduledRuns"];
 const LISTS = ["disabledTools", "requireApproval"];
-const KEYS = new Set(["version", ...FLAGS, ...LISTS]);
+// Older administrator policies still include this retired switch.
+const KEYS = new Set(["version", "disableRemoteDesktop", ...FLAGS, ...LISTS]);
 const MAX_BYTES = 32 * 1024;
 const NONE = Object.freeze([]);
 const UNMANAGED = Object.freeze({ managed: false, disabledTools: NONE, requireApproval: NONE });
 const INVALID = Object.freeze({ ...UNMANAGED, managed: true, invalid: true,
-  disableCustomTools: true, disableScheduledRuns: true, disableRemoteDesktop: true });
+  disableCustomTools: true, disableScheduledRuns: true });
 export const SCHEDULE_BLOCKED = "Scheduled tasks and bot runs are disabled by your administrator.";
 
 export function parseMachinePolicy(value) {
   if (value?.version !== 1 || Object.keys(value).some(key => !KEYS.has(key))) return INVALID;
+  if (Object.hasOwn(value, "disableRemoteDesktop") && typeof value.disableRemoteDesktop !== "boolean") return INVALID;
   const result = { managed: true };
   for (const key of FLAGS) {
     if (Object.hasOwn(value, key) && typeof value[key] !== "boolean") return INVALID;
@@ -62,6 +64,5 @@ export function machinePolicy() {
 }
 
 export function toolDisabled(name, policy = machinePolicy()) {
-  return policy.invalid === true || policy.disabledTools.includes(name)
-    || (name === "open_remote_desktop" && policy.disableRemoteDesktop === true);
+  return policy.invalid === true || policy.disabledTools.includes(name);
 }

@@ -128,18 +128,6 @@ Shows a desktop notification: a Windows toast, notify-send on Linux, or osascrip
 
 Windows only; the tool groups load on demand: scripts (the script library and `check_script`), health (health checks, baselines and model-free scheduled health jobs), eventlog, changes (recorded, reversible system changes), admin (`run_shell_elevated`, whose Administrator session closes after `ADMIN_IDLE_MINUTES` unused) and hosts (inventory hosts, `run_remote`). On Linux and macOS the pack is not loaded: its groups, tools and the desktop Scripts page are absent, and a saved health job fails instead of running.
 
-### Remote Desktop and CAC sign-in
-
-On Windows, open **RDP** beside the chat. Choose a saved Windows host or enter its DNS name and RDP port (normally 3389). Prefer the full name on its server certificate. Orion can also request this panel for an inventory host with `open_remote_desktop` in the foreground chat. It waits up to five minutes for sign-in. Scheduled runs and subagents cannot request a session.
-
-Check the destination in the confirmation window. Connecting redirects your smart card to that computer. Select the CAC sign-in certificate in Windows Security and enter the PIN there. The Windows client controls the available sign-in methods. Enforcing smart-card-only sign-in requires host policy. Orion does not collect the PIN, read the desktop or type into it.
-
-The computer needs the Microsoft Remote Desktop ActiveX control and permission to load its Windows Forms host through PowerShell. The reader, card middleware, domain, trusted server certificate and remote logon policy must support smart-card sign-in. If Windows offers no smart card, cancel and check with your administrator. A failed client start can also mean application control blocked the host.
-
-Use the expand button for a larger desktop. Closing the panel hides the session. **Disconnect**, switching chats or closing Orion ends the connection. Sign out inside Windows to end the remote login. **Draft setup** helps you add a computer to inventory. **Draft task** adds a request to the message box when exactly one inventory host matches the address. Review and send it to use `run_remote` through WinRM or SSH with its own identity and approval rules. Commands run separately from the graphical session.
-
-Keep the **Remote Desktop target** line in the draft. It identifies the inventory entry and limits the task to that computer. A confirmed chat request to open the desktop sets the same limit. Orion checks the saved destination and account settings again before dispatch and asks you to approve each `run_remote` call. The task cannot change inventory or switch to local shell commands, scripts, health checks, event queries or recorded changes. Closing the panel leaves the task limit in place. If the inventory changes, or you want another computer, use `/task new` and draft a fresh request.
-
 When a command stops before its result arrives, check the computer's state before trying again. A recorded change interrupted during apply needs `change_verify`. If the check fails, review the difference, then decide whether to roll back or plan a new change.
 
 One Orion process at a time can work on a recorded change. If a rollback stops before it finishes, take a fresh `change_snapshot` with phase `after`. Orion compares each target to the original snapshot. If everything matches, the rollback is complete. If differences remain, review them before approving another attempt. An incomplete comparison keeps the retry on hold.

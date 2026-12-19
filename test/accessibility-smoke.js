@@ -14,7 +14,7 @@
 //     visibly marked.
 // Screens: a new chat, a finished reply, a risky approval, every place in
 // the sidebar (Settings with each of its tabs, Help, History, Memory,
-// Skills, Bots, Upcoming), Browser, Remote Desktop and first-run setup.
+// Skills, Bots, Upcoming), Browser and first-run setup.
 //
 // Why the demo and not the desktop app: the demo replays recorded runs, so
 // every screen looks the same on every run, with no model, network or
@@ -204,7 +204,7 @@ async function check(screen, { keys = true, required = [], from } = {}) {
 // Its menus must fit in the chat, even when the toolbar wraps.
 async function checkNewChat() {
   await until("!!document.getElementById('mode-chip') && !!document.querySelector('.model-trigger')", 'the chat controls load');
-  await check('new chat', { from: 'settings', required: ['#input', '#attach', '#mode-chip', '.model-trigger', '.starter', '.brief-row'] });
+  await check('new chat', { from: 'settings', required: ['#input', '#attach', '#invite-bot', '#mode-chip', '.model-trigger', '.starter', '.brief-row'] });
   // Reusing an empty chat schedules focus for its next frame. Opening a
   // menu in that frame takes precedence over the older focus request.
   await js(`document.querySelector('[data-bot-id=main] .chat-open').click();
@@ -270,8 +270,14 @@ async function checkNewChat() {
     await press(' ', 32);
     await until("document.activeElement.id === 'attach-files'", 'the attachment actions reopen');
     await press('Tab');
-    await until("document.activeElement.id === 'mode-chip' && !document.querySelector('.attach-menu')", 'Tab leaves the attachment actions');
-    await js("document.getElementById('input').focus()");
+    await until("document.activeElement.id === 'invite-bot' && !document.querySelector('.attach-menu')", 'Tab reaches Invite a bot');
+    await press('Tab');
+    await until("document.activeElement.id === 'mode-chip'", 'Tab reaches the approval mode');
+    await js("document.getElementById('invite-bot').focus()");
+    await press(' ', 32);
+    await until("document.activeElement.id === 'input' && !!document.querySelector('#suggestions.bot-options')", 'invite a bot by keyboard');
+    await press('Escape', 27);
+    await until("!document.getElementById('suggestions') && document.activeElement.id === 'input' && !document.activeElement.value", 'Escape removes the temporary @');
     await window.webContents.insertText('/');
     await until("!!document.getElementById('suggestions')", 'the command list');
     if (!await js("document.getElementById('suggestions').scrollWidth <= document.getElementById('suggestions').clientWidth + 1")) {
@@ -315,19 +321,6 @@ async function compose(text, send = false) {
 }
 const send = text => compose(text, true);
 const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
-
-// After the zoom check the panel may have the whole workspace. Its
-// keyboard route back to the chat is then Chat instead of Close.
-async function closeDesktopPanel() {
-  await until(`(() => {
-    const button = document.querySelector('#rdp-panel #panel-close, #rdp-panel #panel-chat');
-    if (!button) return false;
-    button.focus();
-    return document.activeElement === button;
-  })()`, 'focus the Remote Desktop panel’s Close or Chat button');
-  await press(' ', 32);
-  await until("!document.getElementById('rdp-panel')", 'the Remote Desktop panel closes');
-}
 
 async function selectWork(id) {
   await js("document.getElementById('nav-history').click()");
@@ -759,60 +752,16 @@ async function run() {
   await js("document.getElementById('browser-toggle').click()");
   await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
 
-  // Check the Windows panel's controls. There is no native client in the demo.
-  await js("window.a11yDemo.windows = true; window.a11yDemo.deliver({ type: 'schedule-changed' })");
-  await until("!!document.getElementById('rdp-toggle')", 'the Windows pack');
-  await js("document.getElementById('rdp-toggle').click()");
-  await until("!!document.querySelector('#rdp-panel select')", 'the Windows inventory');
-  await js(`(() => {
-    const picker = document.querySelector('#rdp-panel select');
-    picker.value = 'lab';
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await until("!document.getElementById('rdp-connect').disabled", 'the selected computer');
-  await check('Remote Desktop sign-in', { required: ['#rdp-panel select', '#rdp-address', '#rdp-port', '#rdp-connect'] });
-  await js("document.getElementById('rdp-connect').click()");
-  await until(`document.querySelector('#rdp-panel form [role="alert"]')?.textContent === 'Disconnect the current remote desktop first.'`,
-    'the connection refusal explains how to proceed');
-  const chatId = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
-  const showDesktop = phase => js(`window.a11yDemo.deliver(${JSON.stringify({ type: 'rdp-state', chatId,
-    view: { id: 1, address: 'lab.example.invalid', port: 3389, phase } })})`);
-  await showDesktop('signed-in');
-  await until("!!document.querySelector('#rdp-panel .rdp-work button')", 'the desktop controls');
-  await check('Remote Desktop session', { required: ['.rdp-bar button', '.rdp-work button'] });
-  // The real native child sits above the renderer. An overlay should
-  // hide the child, and removing the overlay should restore the same chat.
-  const visible = `window.a11yDemo.surface?.chatId === ${JSON.stringify(chatId)} && window.a11yDemo.surface.id === 1 && window.a11yDemo.surface.bounds?.width > 250`;
-  await until(visible, 'the desktop has a usable surface');
-  await js(`(() => {
-    const mask = document.createElement('div');
-    mask.id = 'desktop-overlay';
-    mask.style.cssText = 'position:fixed;inset:0;z-index:5000';
-    document.body.append(mask);
-  })()`);
-  await until("window.a11yDemo.surface?.bounds === null", 'an overlay hides the desktop');
-  await js("document.getElementById('desktop-overlay').remove()");
-  await until(visible, 'closing the overlay reveals the desktop');
-  await closeDesktopPanel();
-  await until("!!document.querySelector('.rdp-hidden') && window.a11yDemo.surface?.bounds === null", 'the active session remains visible while hidden');
-  // Settings is the last sidebar button before the workspace banners.
-  await check('Hidden Remote Desktop', { from: 'settings', required: ['.rdp-hidden button:first-of-type', '.rdp-hidden button:last-of-type'] });
-  await js("document.querySelector('.rdp-hidden button').click()");
-  await until(visible, 'reopening the same remote desktop');
-  await showDesktop('ended');
-  // The native surface can disappear before the sign-in form returns.
-  await until("window.a11yDemo.surface?.bounds === null && !!document.getElementById('rdp-connect')",
-    'disconnect returns to the Remote Desktop sign-in form');
-  await closeDesktopPanel();
+  // Administrator settings come from the host.
+  await js("window.a11yDemo.windows = true");
   await js(`window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
-      disableRemoteDesktop: true, disableCustomTools: true, disableScheduledRuns: true };
+      disableCustomTools: true, disableScheduledRuns: true };
     window.a11yDemo.deliver({ type: 'schedule-changed' })`);
-  await until("!!document.querySelector('.managed-notice summary') && !document.getElementById('rdp-toggle')", 'the administrator policy takes effect');
+  await until("!!document.querySelector('.managed-notice summary')", 'the administrator policy');
   await js("document.querySelector('.managed-notice summary').click()");
   await check('Managed by your organization', { from: 'settings', required: ['.managed-notice summary'] });
   await js("window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
   await until("!document.querySelector('.managed-notice')", 'the managed policy sample closes');
-  await until("!document.getElementById('rdp-toggle') && !document.getElementById('rdp-panel')", 'the demo closes Remote Desktop');
 
   // Frequent destinations and Tools, then Settings tab by tab.
   const openTools = async () => {

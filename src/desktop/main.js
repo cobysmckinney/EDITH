@@ -44,7 +44,6 @@ import { useClipboard } from '../clipboard.js';
 import { pruneRetiredCuaFolders } from '../image-store.js';
 import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
-import { createDesktopUI } from './ui.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { windowInFront } from './chats/model-done.js';
 import { SESSION_ID_PATTERN } from './ids.js';
@@ -57,7 +56,6 @@ import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
-import { createRemoteDesktop, startControl } from './remote-desktop.js';
 import { createBrowserManager, MAX_FIND_CHARS, MAX_HAND_BACK_NOTE_CHARS } from './browser-view.js';
 import { hardenRendererProcesses } from './page-hardening.js';
 import { isTabId } from '../browser/operations.js';
@@ -414,12 +412,6 @@ function runAutoDone() {
 function createChats() {
   const manager = createChatManager({
     createAgent, send: sendEvent,
-    createUI: (send, close) => Object.assign(createDesktopUI(send, close), {
-      requestRemoteDesktop(chatId, address, port, signal) {
-        if (!windowsAdminAvailable() || machinePolicy().disableRemoteDesktop || closing || !windowInFront(window) || chats.activeChatId !== chatId) return 'unavailable';
-        return remoteDesktop.request(chatId, address, port, signal);
-      },
-    }),
     store: createChatListStore(OPEN_CHATS_PATH),
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
@@ -429,9 +421,9 @@ function createChats() {
     conversations: { history: () => sessionList() },
     // The Browser panel shows the tabs of the chat in view (#808): which chat
     // that is comes from here, never from the renderer's browser calls.
-    onStatus: view => { attention.status(view); remoteDesktop.showChat(view.activeChatId); browser?.showChat(view.activeChatId); },
+    onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
-    onChatEnd: (chatId, options) => { remoteDesktop.endChat(chatId); browser?.endChat(chatId, options); },
+    onChatEnd: (chatId, options) => browser?.endChat(chatId, options),
     resetBrowser: chatId => browser?.endChat(chatId),
     // Done by Orion (./chats/model-done.js): the setting, whether the
     // window is on screen (visible, not minimized, and focused), and the
@@ -806,40 +798,6 @@ function panelBounds(input, panel) {
   // Rounding at a zoom level may reach one pixel past the edge.
   if (value.x + value.width > contentWidth + 1 || value.y + value.height > contentHeight + 1) throw new Error(`Invalid ${panel} bounds.`);
   return { ...value, width: Math.min(value.width, contentWidth - value.x), height: Math.min(value.height, contentHeight - value.y) };
-}
-
-const remoteDesktop = createRemoteDesktop({
-  confirm: async ({ address, port }, signal) => {
-    const result = await dialog.showMessageBox(window, {
-      signal, type: 'question', buttons: ['Cancel', 'Connect'], defaultId: 0, cancelId: 0,
-      message: `Connect to ${address} on port ${port}?`,
-      detail: 'This computer can use your redirected smart card while connected. Only connect to a computer you trust. Choose your CAC in Windows Security. Switching bots or opening other work disconnects this session.',
-    });
-    return result.response === 1;
-  },
-  launch: target => startControl(target, window.getNativeWindowHandle().readUInt32LE()),
-  notify: (chatId, view) => sendEvent({ type: 'rdp-state', chatId, view }),
-});
-
-function installRemoteDesktopHandlers() {
-  const active = chatId => {
-    if (machinePolicy().disableRemoteDesktop) throw new Error('Remote Desktop is disabled by your administrator.');
-    if (!windowsAdminAvailable() || closing || !window.isVisible() || chats.activeChatId !== chatId) {
-      throw new Error('Open the bot on this Windows computer before starting Remote Desktop.');
-    }
-    return chats.get(chatId);
-  };
-  handle('rdp:hosts', chatId => active(chatId).agent?.featureAction('remoteDesktopHosts') ?? []);
-  handle('rdp:connect', (chatId, address, port) => {
-    active(chatId);
-    return remoteDesktop.connect(chatId, address, port);
-  });
-  handle('rdp:disconnect', (chatId, id) => remoteDesktop.disconnect(chatId, id));
-  handle('rdp:bounds', (chatId, id, value) => {
-    if (value !== null) active(chatId);
-    const box = panelBounds(value, 'remote desktop');
-    return remoteDesktop.bounds(chatId, id, box, screen.getDisplayMatching(window.getBounds()).scaleFactor);
-  });
 }
 
 // Artifacts: the documents a chat created, shown in the Artifacts panel
@@ -1309,7 +1267,6 @@ async function closeChoice() {
 // The page that placed the Browser and Artifacts panels is gone, and its
 // replacement starts with them closed: take their native views out (#500).
 function hideNativePanels() {
-  remoteDesktop.reset();
   try { browser?.user.setBounds(null); } catch { /* not created yet */ }
   try { artifacts?.user.setBounds(null); artifacts?.user.clear(); } catch { /* not created yet */ }
 }
@@ -1451,8 +1408,6 @@ app.whenReady().then(async () => {
     allowed: () => !inTray && !closing && Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
   window.webContents.session.setPermissionCheckHandler(permissions.check);
-  window.webContents.on('did-start-loading', () => remoteDesktop.reset());
-  window.on('closed', () => remoteDesktop.reset());
   window.on('focus', () => { window.flashFrame(false); attention.focused(); chats?.windowShown(); });
   // Back on screen: the shown chat's finished reply is seen (Done by Orion).
   for (const name of ['show', 'restore']) window.on(name, () => chats?.windowShown());
@@ -1528,7 +1483,6 @@ app.whenReady().then(async () => {
   installDataHandlers();
   installBrowserHandlers();
   installArtifactHandlers();
-  installRemoteDesktopHandlers();
   installDictationHandlers();
   installZoomHandlers();
   installContextMenu();
@@ -1583,7 +1537,6 @@ app.whenReady().then(async () => {
   // choice: "background" keeps chats with a task working without the
   // window (in the tray where there is one); "stop" stops them and quits.
   const closeWindow = choice => {
-    remoteDesktop.reset();
     // The user left the shown chat: Orion may mark it Done now, before
     // the chats quit (./chats/model-done.js).
     try { chats.windowLeft(); } catch { /* best effort */ }

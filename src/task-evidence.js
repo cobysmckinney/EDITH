@@ -99,6 +99,7 @@ const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
 // These tools multiplex unrelated requests and destinations. For example,
 // updating an inbox category cannot settle a denied send. Their receipts
 // already carry an operation digest, so no addresses or bodies are needed.
+// Keep matching receipts for retired tools in existing work records.
 const MATCH_OPERATION = new Set(['graph_request', 'run_remote', 'script_run', 'open_remote_desktop',
   'change_snapshot', 'change_apply', 'change_rollback', 'change_verify', 'memory_save', 'memory_delete']);
 // archived: the record's verified actions no longer in `actions`. A retry

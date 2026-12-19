@@ -7,7 +7,6 @@ import { SectionPage } from './SectionPage.jsx';
 import { useAppShortcuts } from './app-shortcuts.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
-import { HiddenDesktop, RemoteDesktopPanel, isSessionOpen } from './RemoteDesktopPanel.jsx';
 import { ManagedNotice } from './ManagedNotice.jsx';
 import { FilesPanel } from './ArtifactPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf } from './browser-panel-view.js';
@@ -197,15 +196,6 @@ export function App() {
   const { navigate } = requests;
 
   const selectedId = store.selectedChatId;
-  const [remote, setRemote] = useState(null);
-  useEffect(() => api.chats.onEvent(event => {
-    if (event?.type !== 'rdp-state') return;
-    setRemote(event);
-    if (event.view.phase === 'starting' && event.chatId === storeRef.current.selectedChatId) layout.switchPanel('rdp');
-  }), []);
-  const rdp = overview?.featurePacks?.windowsAdmin === true && !overview.policy?.disableRemoteDesktop;
-  const rdpView = remote?.chatId === selectedId ? remote?.view : null;
-  const rdpActive = isSessionOpen(rdpView);
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
@@ -334,11 +324,10 @@ export function App() {
   const { toggleWide, closeBrowser, pickArtifact, switchPanel, showChatInView, openLink: openArtifactLink } = layout;
   const artifactCount = chat?.artifacts.length ?? 0;
   // The panel's head: one object per change, so the memoized panels keep still.
-  const rdpShown = panelShown && layout.panel.kind === 'rdp';
   const botName = shownBot?.name ?? orion.name;
   const ownBrowser = shownBot?.computer?.ownBrowser === true;
-  const panelHead = useMemo(() => ({ rdp, rdpActive, botName, ownBrowser, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
-    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [rdp, rdpActive, botName, ownBrowser, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
+  const panelHead = useMemo(() => ({ botName, ownBrowser, kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
+    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [botName, ownBrowser, layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Orion" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
   const askOrion = useStableCallback(text => {
@@ -373,8 +362,6 @@ export function App() {
     {sidebarOverlay && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace" inert={sidebarOverlay}>
       <ManagedNotice policy={overview?.policy} />
-      {rdpActive && !rdpShown && <HiddenDesktop chatId={selectedId} view={rdpView}
-        onShow={() => { layout.openPage('chat'); switchPanel('rdp'); }} onError={report} />}
       {browserSolo && notice}
       {hiddenRequest && <div className="browser-waiting-bar" role="alert">
         <span>{hiddenRequest.text}</span>
@@ -388,7 +375,7 @@ export function App() {
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} bots={sidebarBots} mainBot={mainBot} providers={providers} overview={overview}
-              setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} rdpOpen={rdpShown} rdpActive={rdpActive} artifactOpen={filesShown}
+              setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
               composeRequest={requests.composeRequest?.chatId === chat.id ? requests.composeRequest : null} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
               revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
@@ -409,8 +396,6 @@ export function App() {
         </div>
         {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
-        {rdpShown && <ErrorBoundary key={selectedId} area="remote-desktop"><RemoteDesktopPanel head={panelHead} chatId={selectedId}
-          view={rdpView} onAsk={askOrion} onError={report} refresh={refresh} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
           artifact={layout.artifact} artifacts={chat?.artifacts ?? NO_ARTIFACTS} head={panelHead} onPick={pickArtifact}
           onOpenLink={openArtifactLink} onError={report} /></ErrorBoundary>}

@@ -32,9 +32,9 @@ An empty message area shows the bot's face, a message box and a few ways to star
 
 The header shows the bot's name and status. **Stop** interrupts work. Under **⋯** you can copy messages, check activity and diagnostics or see usage. A specialist also has a **Notebook** and **Run history**. Its messages and reports stay with the bot, even after you end a session.
 
-Open **Browser**, **Files** (when there are documents) or **RDP** (on Windows) beside the messages. Switch views at the top of the panel. **Expand** gives the panel the whole window. **Bot** brings the messages back. The panel fills a narrow window automatically. If a request needs an answer, the panel offers a way back to it.
+Open **Browser** or **Files** (when there are documents) beside the messages. Switch views at the top of the panel. **Expand** gives the panel the whole window. **Bot** brings the messages back. The panel fills a narrow window automatically. If a request needs an answer, the panel offers a way back to it.
 
-Closing the panel with × or Ctrl+W keeps pages and remote desktops connected. Switching bots disconnects Remote Desktop and shows the selected bot's panel. Orion remembers the size and visibility of Browser and Files across launches. Remote Desktop starts closed.
+Closing the panel with × or Ctrl+W keeps the pages open. Switching bots shows the selected bot's panel. Orion remembers the size and visibility of Browser and Files across launches.
 
 ### Returning to earlier work
 
@@ -87,14 +87,6 @@ A reply whose tools created, changed, moved, copied or downloaded files lists th
 Activity and diagnostics, in the bot's ⋯ menu, opens a drawer: what Orion did (the live log) first, then how full the context window is, token usage for the conversation, today and recent days, and debug packs. "Show reasoning in replies" there (or `/thinking`) opens reasoning by default. Debug packs save themselves when something fails; Save snapshot adds one now and Open shows `~/.orion/debug` (see [Troubleshooting](troubleshooting.md)).
 
 **Show usage and cost** (Settings, General, Messages and History) adds token figures to each finished reply's summary line and to Usage in the bot's ⋯ menu. It is off in a new installation and on in one that had Orion before; when it is off, token and cost figures appear only in Settings and the Activity drawer. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.orion/usage.json`.
-
-## Remote Desktop on Windows
-
-Choose **RDP** in the bot header. Select a Windows computer from your inventory or enter its full name and port. You can also ask Orion to open Remote Desktop for an inventory host. Check the destination before you connect. The remote computer can use your redirected smart card during the connection.
-
-Select your CAC in Windows Security and enter your PIN only there. You control the live desktop. A dot beside RDP means there is an active session or sign-in. When the panel is hidden, the bar above the workspace shows the destination and status. Choose **Show desktop**, **Cancel** or **Disconnect** there. To end your Windows session, sign out on the remote computer first.
-
-To have Orion do work on the computer, choose **Draft task**, keep the destination line, finish the request in the message box and send it. Commands use a separate WinRM or SSH connection with its own permissions. Review the destination and account type before approving each command. For a computer outside your inventory, **Draft setup** helps you get started. See [Remote Desktop and CAC sign-in](tools.md#remote-desktop-and-cac-sign-in) for requirements.
 
 ## Orion's browser
 

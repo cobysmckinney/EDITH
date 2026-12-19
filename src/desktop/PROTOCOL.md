@@ -313,21 +313,6 @@ it is no longer saved, otherwise `chats.resume`/`openSession` open it.
 the memory had replaced another, that one is current again. Memory text is
 model-influenced: render it as plain text.
 
-### Remote Desktop (`window.orion.rdp`)
-
-Windows only. The `rdp-state` event carries `chatId` and a `view` with
-`id, address, port, phase, reason`. Switching chats ends the connection.
-The control draws directly into a native child of the app window.
-
-<!-- BEGIN GENERATED ipc rdp: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
-| Method | Resolves to | Notes |
-| --- | --- | --- |
-| `hosts(chatId)` | host list | Windows inventory names, addresses, command transports and protection flags for the chat in view. |
-| `connect(chatId, address, port)` | void | Requests native confirmation before starting the Windows client. Only Windows handles sign-in. |
-| `setBounds(chatId, session, bounds)` | boolean | Positions the native child inside the content area. Null hides it. Stale sessions return false. |
-| `disconnect(chatId, session)` | void | Ends this connection without signing the user out of Windows. |
-<!-- END GENERATED ipc -->
-
 ### Browser (`window.orion.browser`)
 
 Orion's own browser (`src/desktop/browser-view.js`). Its tabs are native views
@@ -1074,10 +1059,6 @@ in main.
 | `browser.importBookmarks()` | `browser:bookmark-import` | none | |
 | `browser.removeBookmark(bookmarkId)` | `browser:bookmark-remove` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
 | `browser.openBookmark(bookmarkId, chatId?)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid bookmark. |
-| `rdp.hosts(chatId)` | `rdp:hosts` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
-| `rdp.connect(chatId, address, port)` | `rdp:connect` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `address`: text of 1 to 253 characters; `port`: a safe integer, from 1 to 65535 | Invalid remote desktop target. |
-| `rdp.setBounds(chatId, session, bounds)` | `rdp:bounds` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `session`: a safe integer, at least 1; `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid remote desktop bounds. |
-| `rdp.disconnect(chatId, session)` | `rdp:disconnect` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `session`: a safe integer, at least 1 | Invalid remote desktop session. |
 | `artifacts.show(chatId, id)` | `artifacts:show` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `id`: an artifact id (`/^a[1-9][0-9]{0,5}$/`) | |
 | `artifacts.reload()` | `artifacts:reload` | none | |
 | `artifacts.clear()` | `artifacts:clear` | none | |

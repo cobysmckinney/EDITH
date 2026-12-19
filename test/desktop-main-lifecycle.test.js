@@ -64,7 +64,7 @@ test("the reasoning box and /thinking change one flag (#502)", () => {
 test("a crashed renderer's replacement does not inherit the native panels (#500)", () => {
   const handler = mainSource.slice(mainSource.indexOf("'render-process-gone'"));
   assert.ok(handler.indexOf("hideNativePanels();") < handler.indexOf("window.loadURL(page)"));
-  assert.match(mainSource, /function hideNativePanels\(\) \{\n\s+remoteDesktop\.reset\(\);\n.*browser\?\.user\.setBounds\(null\).*\n.*artifacts\?\.user\.setBounds\(null\); artifacts\?\.user\.clear\(\)/);
+  assert.match(mainSource, /function hideNativePanels\(\) \{\n.*browser\?\.user\.setBounds\(null\).*\n.*artifacts\?\.user\.setBounds\(null\); artifacts\?\.user\.clear\(\)/);
 });
 
 test("the page starts loading before the chats, scheduler and handlers are set up (#537)", () => {

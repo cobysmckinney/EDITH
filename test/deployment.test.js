@@ -44,7 +44,7 @@ test("the deployment example is a working Windows policy", () => {
   const policy = parseMachinePolicy(JSON.parse(fences.find(([, language]) => language === "json")[2]));
   assert.ok(policy.managed && !policy.invalid);
   assert.equal(toolDisabled("run_shell_elevated", policy), true);
-  assert.equal(toolDisabled("open_remote_desktop", policy), false);
+  assert.equal(toolDisabled("run_remote", policy), false);
   assert.deepEqual(policy.requireApproval, ["run_remote", "script_run"]);
   assert.ok(policy.disableCustomTools && policy.disableScheduledRuns);
 });
