@@ -457,7 +457,7 @@ test("every prompt card takes focus by the typing rule, never straight to its fi
   const cards = await rendererSource("ApprovalCard.jsx");
   // Each card asks usePromptFocus (focus-policy.js) where focus goes.
   assert.doesNotMatch(cards, /first\.current\?\.focus\(\)/, "no card focuses its first field by itself");
-  for (const card of ["CredentialCard", "ApprovalCard", "QuestionCard", "PlanCard"]) {
+  for (const card of ["CredentialCard", "ApprovalCard", "QuestionCard"]) {
     const body = cards.slice(cards.indexOf(`function ${card}(`)).split(/\n(?:export )?function /)[0];
     assert.match(body, /usePromptFocus\(prompt\.id, cardRef, /, card);
     assert.match(body, /<section id="prompt" ref=\{cardRef\} tabIndex=\{-1\}/, `${card}: the card can hold focus`);
@@ -723,11 +723,9 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
     assert.equal(formatDate(when, options), when[method](undefined, options), JSON.stringify(options));
   }
   const { clockLabel } = await import("../src/desktop/renderer/activity-view.js");
-  const { rowDate } = await import("../src/desktop/renderer/history-view.js");
   const now = new Date(2026, 10, 30, 9, 0).getTime();
   assert.equal(clockLabel(when.getTime(), now), `${when.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`);
-  assert.equal(rowDate(when.toISOString(), new Date(now)), when.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
-  for (const file of ["activity-view.js", "history-view.js", "chat-store.js", "schedule-view.js"]) {
+  for (const file of ["activity-view.js", "chat-store.js", "schedule-view.js"]) {
     assert.doesNotMatch(await rendererSource(file), /toLocale(?:Time|Date)?String\(undefined, \{/, `${file} uses the cached formatters`);
   }
 
@@ -786,16 +784,6 @@ test("the scheduler reports its status without offering to switch sign-in (#672c
   const paused = markup(SchedulerLine, { ...options, scheduler: { enabled: false } });
   assert.match(paused, /Settings, Behavior/);
   assert.match(paused, /can still message/);
-});
-
-test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {
-  const { contentSearchNote } = await import("../src/desktop/renderer/history-view.js");
-  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0, failed: true }), "Could not search inside conversations; showing title matches only.");
-  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 3 }), "Older conversations are still being indexed (3 left); results will fill in.");
-  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0 }), "");
-  assert.equal(contentSearchNote("vpn client", { query: "vpn", results: [], pending: 0, failed: true }), "", "an answer for an earlier query says nothing");
-  assert.equal(contentSearchNote("vpn", null), "");
-  assert.equal(contentSearchNote("  ", { query: "  ", results: [], pending: 0, failed: true }), "");
 });
 
 test("Memory search keeps memories that hold every word typed, in any order (#672e)", async () => {

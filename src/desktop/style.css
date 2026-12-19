@@ -641,7 +641,6 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
   #composer #suggestions { position-anchor: --composer; width: 100%; max-height: min(260px, 100% - 24px); }
   #composer { anchor-name: --composer; }
 }
-.plan-body { max-height: 420px; overflow: auto; margin: 4px 0 10px; padding: 12px 14px; border-radius: var(--radius); background: var(--well); }
 #input { field-sizing: content; min-width: 0; min-height: 48px; max-height: min(200px, 50vh - 106px); padding: 4px; border: 0; background: transparent; resize: none; outline: 0; line-height: 1.5; }
 #input:focus-visible { outline: 0; }
 /* A placeholder stays on one line instead of wrapping out of the box (Chromium
@@ -1091,11 +1090,6 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .field > span, .field > label { font-size: var(--t-ui); font-weight: 600; }
 .field small { color: var(--faint); font-size: var(--t-small); line-height: 1.45; }
 .model-row { display: flex; gap: 8px; }
-.model-choices { max-height: 170px; overflow: auto; padding: 4px; border-radius: var(--radius); background: var(--ground); }
-.model-choices button { display: block; width: 100%; padding: 7px 9px; border-radius: 5px; text-align: left; }
-.model-choices button:hover { background: var(--hover); }
-.model-choices button[aria-selected="true"] { background: var(--hover); font-weight: 600; }
-.model-choices-note { padding: 7px 9px; }
 .envision-models { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
 .envision-models .tag { display: inline-flex; align-items: center; gap: 6px; }
 .check-row { gap: 10px 14px; }

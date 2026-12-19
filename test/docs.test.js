@@ -157,7 +157,7 @@ test("the manual and the guides name Settings' tabs and rows where they are", ()
     }
   }
   assert.deepEqual(wrong, []);
-  assert.deepEqual(rowTab.get("Default approval mode"), "Asking and safety", "the registry names rows");
+  assert.deepEqual(rowTab.get("Concurrent tasks"), "Behavior", "the registry names rows");
 });
 
 test("no paragraph of the manual or the guide is over 1,200 characters", () => {

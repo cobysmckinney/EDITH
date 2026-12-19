@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CloseButton } from './Icons.jsx';
 import { approvalView } from './chat-store.js';
-import { Markdown } from './Markdown.jsx';
 import { Button, SettingsLink } from './ui.jsx';
 import { usePromptFocus } from './focus-policy.js';
-import { MODE_NAMES } from '../../approval-wording.js';
 
 // A question from the agent, shown inline in the chat that asked it: an
 // approval for a tool call, a choice, a line of text (masked for secrets) or
@@ -228,27 +226,8 @@ function QuestionCard({ prompt, onAnswer }) {
   </section>;
 }
 
-// A plan from plan mode. Approving it switches this chat (only) to auto and runs it;
-// "Change the plan" leaves it in plan mode for your feedback.
-function PlanCard({ prompt, onAnswer }) {
-  const cardRef = useRef(null);
-  const approveRef = useRef(null);
-  const armed = usePromptFocus(prompt.id, cardRef, approveRef);
-  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card approval plan-approval" data-kind="plan" role="alertdialog" aria-modal="false"
-    aria-labelledby="prompt-title" onKeyDown={dismissOnEscape(() => onAnswer(null))}>
-    <PromptHeading icon="?" title="Orion's plan"><p>Read-only so far. Nothing has changed.</p></PromptHeading>
-    <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
-    <p id="prompt-description" className="always-scope subtext">Approval switches <strong>only this session</strong> to {MODE_NAMES.auto.label}. Orion will carry out the plan now.</p>
-    <div className="prompt-actions">
-      <Button id="cancel" onClick={() => onAnswer(null)}>Change the plan</Button>
-      <Button id="confirm" ref={approveRef} variant="primary" aria-disabled={!armed} aria-describedby="prompt-description"
-        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this session</Button>
-    </div>
-  </section>;
-}
-
 export function PromptCard({ prompt, onAnswer, onCredential }) {
   if (prompt.kind === 'credential') return <CredentialCard key={prompt.id} prompt={prompt} onCredential={onCredential} />;
-  const Card = prompt.kind !== 'confirm' ? QuestionCard : prompt.plan === true ? PlanCard : ApprovalCard;
+  const Card = prompt.kind !== 'confirm' ? QuestionCard : ApprovalCard;
   return <Card key={`${prompt.kind}:${prompt.id}`} prompt={prompt} onAnswer={onAnswer} />;
 }

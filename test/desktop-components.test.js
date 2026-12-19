@@ -105,14 +105,6 @@ test("a described approval leads with What, Where, Undo and Why, and keeps the e
   assert.doesNotMatch(tricked, /<img/);
 });
 
-test("a plan approval explicitly limits the change to this session", () => {
-  const html = markup(PromptCard, { prompt: { id: 98, kind: "confirm", plan: true, planText: "1. Read the invoices\n2. Rename them" }, onAnswer: NOOP });
-  assert.match(html, /<h2 id="prompt-title">Orion&#x27;s plan<\/h2>/);
-  assert.match(html, /Approval switches <strong>only this session<\/strong> to Works on its own\. Orion will carry out the plan now\./);
-  assert.match(html, /<button id="cancel" type="button" class="outline-button">Change the plan<\/button>/);
-  assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this session<\/button>/);
-});
-
 test("only a free-form question pairs suggestions with a typed answer", () => {
   const card = (kind, fields) => markup(PromptCard, { prompt: { id: 1, kind, items: [{ key: 2, label: "Tomorrow" }], ...fields }, onAnswer: NOOP });
   const question = card("question");

@@ -39,7 +39,11 @@ test("every setting the desktop changes names a tab that exists", () => {
 
 test("every Settings field is on the tab its changedIn names, and on no other", () => {
   const fields = SETTINGS.filter((setting) => setting.field);
-  assert.ok(fields.length >= 18, `found ${fields.length}`);
+  assert.deepEqual(fields.map(setting => setting.key).sort(), [
+    "COMPACTION", "CONTEXT_TOKENS", "LEARNING", "MAX_WORKING_CHATS", "NOTIFY_CHATS", "ON_CLOSE",
+    "PRICE_CACHED_INPUT_PER_MTOK", "PRICE_INPUT_PER_MTOK", "PRICE_OUTPUT_PER_MTOK", "SCHEDULER_ENABLED",
+    "SEARCH_API_KEY", "SEARCH_PROVIDER", "SEARCH_URL", "STREAM_USAGE",
+  ]);
   for (const setting of fields) {
     const tab = tabNamed(setting.changedIn);
     assert.ok(tab, `${setting.key} names no tab: ${setting.changedIn}`);
