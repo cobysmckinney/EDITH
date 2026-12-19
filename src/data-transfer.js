@@ -14,8 +14,9 @@
 // a store that has its own export (`portable`) is checked as that store
 // reads it and written through the store; one that is not usable is left
 // out, and the import says so.
+import { createHash } from "node:crypto";
 import { readEnv } from "./env-names.js";
-import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -116,11 +117,10 @@ export const CATEGORIES = Object.freeze([
   { id: "learning", path: "learning", directory: true, label: "Skill versions and learning records" },
   { id: "tools", path: "tools", directory: true, label: "Custom tools" },
   { id: "subagents", path: "subagents", directory: true, label: "Personal subagents" },
-  { id: "scripts", path: "scripts", directory: true, label: "Script library" },
   { id: "sessions", path: "sessions", directory: true, label: "Saved and recovered conversations" },
   { id: "schedule", path: "schedule.json", label: "Scheduled tasks and bots" },
-  { id: "bots", path: "bots", directory: true, label: "Bot notebooks" },
-  { id: "runs", path: "schedule-runs", directory: true, label: "Run reports" },
+  { id: "bots", path: "bots", directory: true, label: "Bot notebooks, memory and skills" },
+  { id: "runs", path: "schedule-runs", directory: true, label: "Task reports" },
   { id: "approvals", path: "approvals.json", label: "Permission rules" },
   { id: "usage", path: "usage.json", label: "Usage totals" },
   { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
@@ -136,11 +136,12 @@ export const CATEGORIES = Object.freeze([
 // Said with every export and import: what is not in an export, and why.
 export const NOT_MOVED = Object.freeze([
   "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Accounts",
+  "the GitHub CLI sign-in (connect your own account in Settings, Accounts)",
   "Orion's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
   "remote host credentials (encrypted for this account): store them again with host_credential_set",
   "connections.json, the retired connector's tokens, which Orion never reads",
   "the event log, debug packs, crash dumps, the search index, downloads, attachments, generated files, update downloads and the dictation model",
-  "health baselines and change records, which describe this computer",
+  "health baselines, which describe this computer",
   "locks, background-process records, the open-chat list and the tour state",
 ]);
 
@@ -167,7 +168,7 @@ function localPaths(category) {
 
 // Count the files we actually copy. With no destination this is the same
 // walk for an import preview. Never follow a link in either direction.
-function transferTree(source, destination = null, copied = null) {
+function transferTree(source, destination = null, copied = null, visitFile = null) {
   let files = 0, bytes = 0, links = 0;
   function visit(from, to) {
     const stats = lstatSync(from);
@@ -183,11 +184,14 @@ function transferTree(source, destination = null, copied = null) {
       }
       // A writer can release a lock or rename a temporary file between
       // listing this folder and statting it. Skip those files by name.
-      for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const entries = readdirSync(from, { withFileTypes: true });
+      if (visitFile) entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      for (const entry of entries) {
         if (!entry.isDirectory() && SKIPPED_FILE.test(entry.name)) continue;
         visit(join(from, entry.name), to && join(to, entry.name));
       }
     } else if (stats.isFile()) {
+      visitFile?.(from);
       if (to) {
         copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
         bytes += copied ? rememberCopy(to, copied) : lstatSync(to).size;
@@ -360,6 +364,9 @@ function checkImportSource(exported, category, now, values) {
 function planImport(folder, home, now, values) {
   const exported = readExport(folder);
   const target = edithFolder(home);
+  if (isWithin(target, exported.folder) || isWithin(join(exported.folder, exported.contentFolder), target)) {
+    throw new Error("Choose an export outside your Orion data folder.");
+  }
   const categories = [], unusable = [];
   // Recognize our own warning without displaying arbitrary manifest text.
   const omissions = exported.manifest.not_moved;
@@ -396,7 +403,7 @@ function redoList(imported, keysIncluded, home, unusable = []) {
   const ids = new Set(imported.map((category) => category.id));
   const redo = [...unusable];
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, AI model (the export did not include them).");
-  redo.push("Sign in to Microsoft 365 again in Settings, Accounts, if you used it.");
+  redo.push("Reconnect Microsoft 365 and GitHub in Settings, Accounts, if you used them.");
   redo.push("Sign in again to the websites you used in Orion's browser.");
   if (ids.has("hosts")) redo.push("Store remote host credentials again (host_credential_set); they never leave the computer they were saved on.");
   for (const job of missingJobFolders(home)) redo.push(`Scheduled task ${job}: that folder does not exist here; edit or recreate the task.`);
@@ -467,14 +474,64 @@ function importCategory(preview, category, target, values, copied) {
   for (const path of paths) if (existsSync(path)) rememberCopy(path, copied);
 }
 
+// Bind the confirmation to the exact categories, replacement decision and
+// bytes that were previewed. Compare the copy before committing the import,
+// including its relative file names. Portable stores write validated values
+// rather than the original bytes. Neither digest is exposed over IPC.
+function importSelection({ folder, contentFolder, categories, keysIncluded, createdAt, edith, unusable }) {
+  return JSON.stringify({ folder, contentFolder, categories, keysIncluded, createdAt, edith, unusable });
+}
+
+function importDigest(root, categories, values) {
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (const category of categories) {
+    hash.update(JSON.stringify(category.id));
+    if (values.has(category.id)) {
+      hash.update(JSON.stringify(values.get(category.id)));
+      continue;
+    }
+    const { links } = transferTree(join(root, category.path), null, null, (path) => {
+      const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+      try {
+        const info = fstatSync(fd);
+        if (!info.isFile()) throw new Error("An import file changed. Review the export again.");
+        hash.update(JSON.stringify([relative(root, path), info.size]));
+        let bytes = 0;
+        for (let n; (n = readSync(fd, buffer, 0, buffer.length)) > 0; ) {
+          hash.update(buffer.subarray(0, n));
+          bytes += n;
+        }
+        if (bytes !== info.size) throw new Error("An import file changed. Review the export again.");
+      } finally { closeSync(fd); }
+    });
+    if (links) throw new Error("The export contains links. Choose a complete export.");
+  }
+  return hash.digest("hex");
+}
+
+export function reviewDesktopImport(folder, options = {}) {
+  const home = options.home ?? homedir();
+  const values = new Map();
+  const now = new Date();
+  const preview = planImport(folder, home, now, values);
+  if (!preview.categories.length) throw new Error("This folder holds no usable Orion data.");
+  const root = join(preview.folder, preview.contentFolder);
+  return {
+    view: desktopImportView(preview, { ...options, home }),
+    review: { time: now.getTime(), selection: importSelection(preview), digest: importDigest(root, preview.categories, values) },
+  };
+}
+
 // Imports folder into home's ~/.edith. Throws, changing nothing, when data is
 // already there and replace is not set. A failure partway is undone; if that
 // cannot be done either, the error names the backup folder that holds what
 // was replaced. Returns { imported, backup, redo }.
-export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
+export function importData(folder, { home = homedir(), replace = false, now = new Date(), review = null } = {}) {
   if (typeof replace !== "boolean") throw new Error("Choose whether to replace existing data.");
   const values = new Map();
-  const preview = planImport(folder, home, now, values);
+  const preview = planImport(folder, home, review ? new Date(review.time) : now, values);
+  if (review && importSelection(preview) !== review.selection) throw new Error("The export or the data here changed. Review the export again.");
   const { categories, unusable } = preview;
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = categories.filter((category) => category.conflict);
@@ -495,22 +552,33 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
       movedAside.push(path);
     }
     for (const category of categories) importCategory(preview, category, target, values, copied);
+    if (review && importDigest(target, categories, values) !== review.digest) {
+      throw new Error("An export file changed after review. Review the export again.");
+    }
   } catch (error) {
     const { undone, remaining } = undoImport(target, backup, copied, movedAside);
     const outcome = undone ? "Nothing was imported; your data here is as it was."
       : remaining ? `The import is incomplete. What it replaced is in ${remaining}. Check the files in ${target} before restoring them.`
         : `The import is incomplete. Check for changed files in ${target} before importing again.`;
-    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: remaining });
+    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: remaining, incomplete: !undone || Boolean(remaining) });
   }
   return { imported: categories, backup, redo: redoList(categories, preview.keysIncluded, home, unusable) };
 }
 
 // Orion processes that would race an import: [{ pid, what }].
-function runningEdith(home) {
+function runningEdith(home, ownProcesses = []) {
   const root = installRoot(fileURLToPath(new URL("../", import.meta.url)));
-  const selfPids = new Set([process.pid, process.ppid]);
+  const selfPids = new Set([process.pid, process.ppid, ...ownProcesses]);
   return [...recordedEdithProcesses({ root, home, selfPids }),
     ...scannedEdithProcesses(listProcesses(), { root, runtimeDirectory: runtimeCacheDirectory(), selfPids })];
+}
+
+// After the initiating desktop has released its stores. Its renderer, GPU
+// and other Electron helpers are still running, but no other host may be.
+export function finishDesktopImport({ folder, review, ownProcesses }, { home = homedir(), running = runningEdith } = {}) {
+  if (!review?.digest) throw new Error("Review the export before importing it.");
+  if (running(home, ownProcesses).length) throw new Error("Another Orion process is running. Close it and review the export again.");
+  return importData(folder, { home, replace: true, review });
 }
 
 // `orion` (and `edith`) is the command the installers create; a Windows install has no
@@ -519,7 +587,7 @@ export const TRANSFER_USAGE = [
   "Usage: orion export <folder> [--with-keys]    (or: node src/main.js export ...)",
   "       orion import <folder> [--replace]      (or: node src/main.js import ...)",
   "",
-  "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
+  "export copies your memories, skills, tools, subagents, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory, browser bookmarks and history, and settings",
   "into a new or empty folder.",
   "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
@@ -597,8 +665,11 @@ function launcherCommand(main, args, { platform, program }) {
 // What importing a chosen export would do, and the command that does it
 // once Orion is closed (import refuses while Orion runs). program: what
 // runs the launcher here (ORION_NODE, src/launcher-executable.js).
-export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform, program = readEnv(process.env, "NODE") } = {}) {
-  const preview = previewImport(folder, { home });
+export function importPreviewForDesktop(folder, options = {}) {
+  return desktopImportView(previewImport(folder, options), options);
+}
+
+function desktopImportView(preview, { home = homedir(), platform = process.platform, program = readEnv(process.env, "NODE") } = {}) {
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");
   const replace = preview.categories.some((category) => category.conflict);
   const args = `import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`;

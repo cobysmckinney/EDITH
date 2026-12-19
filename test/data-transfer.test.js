@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { dataDir } from "../src/data-dir.js";
+import { finishDesktopImport, reviewDesktopImport, exportData, exportForDesktop, importData, importPreviewForDesktop, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
 import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
 import { createVisitStore } from "../src/browser/visits.js";
 import { removeTree } from "./helpers/fixture-home.js";
@@ -705,4 +706,55 @@ test("an import never follows a link in place of the history file", (t) => {
   assert.ok(!imported.some((category) => category.id === "browser-history"));
   assert.ok(redo.includes("Browser history: not imported (the file in the export could not be read)."));
   assert.equal(existsSync(join(home, ".edith", "browser-visits.json")), false);
+});
+
+test("the desktop moves each bot's own skills and memory and leaves machine sign-ins behind", () => {
+  const source = machineA(), home = fresh("desktop");
+  const origin = dataDir({ home: source });
+  write(join(origin, "bots", "bot-1", "memory", "local.md"), "first bot");
+  write(join(origin, "bots", "bot-2", "skills", "pstack-how.md"), "second bot");
+  write(join(origin, "scripts", "unused.ps1"), "retired script marker");
+  const { folder } = exportData(fresh("move"), { home: source });
+  assert.doesNotMatch(allText(folder), /retired script marker|sk-secret|graph-token-marker/);
+  const { view, review } = reviewDesktopImport(folder, { home });
+  assert.match(view.notMoved.join(" "), /GitHub CLI/);
+  assert.doesNotMatch(JSON.stringify(view), /first bot|second bot|sk-secret|digest/);
+  const running = (target, own) => { assert.equal(target, home); assert.deepEqual(own, [55]); return []; };
+  const { imported, backup, redo } = finishDesktopImport({ folder, review, ownProcesses: [55] }, { home, running });
+  assert.equal(backup, null);
+  assert.ok(imported.some(item => item.id === "bots"));
+  assert.match(redo.join(" "), /GitHub/);
+  const destination = dataDir({ home });
+  assert.equal(readFileSync(join(destination, "bots", "bot-1", "memory", "local.md"), "utf8"), "first bot");
+  assert.equal(readFileSync(join(destination, "bots", "bot-2", "skills", "pstack-how.md"), "utf8"), "second bot");
+  assert.equal(existsSync(join(destination, "bots", "bot-1", "skills")), false);
+});
+
+test("desktop import refuses other processes, new conflicts and changed bytes without losing the existing profile", () => {
+  const source = machineA(), home = fresh("with-local-data");
+  const { folder } = exportData(fresh("review-before-overwrite"), { home: source });
+  const { review } = reviewDesktopImport(folder, { home });
+  assert.throws(() => finishDesktopImport({ folder }, { home }), /Review/);
+  assert.throws(() => finishDesktopImport({ folder, review }, { home, running: () => [{ pid: 1 }] }), /Another Orion/);
+  const original = join(dataDir({ home }), "memory", "local.md");
+  write(original, "my original");
+  const apply = reviewed => finishDesktopImport({ folder, review: reviewed }, { home, running: () => [] });
+  assert.throws(() => apply(review), /changed/);
+  const second = reviewDesktopImport(folder, { home });
+  assert.equal(second.view.categories.find(item => item.label === "Memories").conflict, true);
+  const changed = join(folder, DATA_FOLDER, "memory", "office.md");
+  const content = readFileSync(changed, "utf8");
+  write(changed, content.replace("5th", "8th"));
+  assert.throws(() => apply(second.review), /changed after review.*Nothing was imported/);
+  assert.equal(readFileSync(original, "utf8"), "my original");
+  assert.equal(existsSync(join(dataDir({ home }), "schedule.json")), false);
+  write(changed, content);
+  const { backup } = apply(second.review);
+  assert.equal(readFileSync(join(backup, "memory", "local.md"), "utf8"), "my original");
+});
+
+test("an import refuses an export that overlaps the profile it would replace", () => {
+  const source = machineA(), home = machineA();
+  const { folder } = exportData(join(dataDir({ home }), "memory", "export"), { home: source });
+  assert.throws(() => previewImport(folder, { home }), /outside your Orion data folder/);
 });
