@@ -472,7 +472,10 @@ test("macOS and Linux keep the Microsoft 365 sign-in in the keyring across resta
   controller.abort(new Error("cancelled while waiting for the lock"));
   await assert.rejects(pending, /cancelled/);
   assert.deepEqual(await restarted.load(), record);
+  const over = store.version();
   assert.equal(await restarted.clear(), true);
+  assert.equal(await store.save(record, { over }), null, "a late refresh cannot undo sign-out");
+  assert.equal(store.readAccount(), null);
   assert.equal(backend.secrets.size, 0);
   assert.equal(await restarted.load(), null);
   // Without a keyring the sign-in stays in memory, as before.
