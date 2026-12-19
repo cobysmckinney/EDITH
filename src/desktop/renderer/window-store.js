@@ -132,9 +132,10 @@ export function useOverview(refresh, { entries, profiles }) {
     window.addEventListener('focus', back);
     return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
   }, []);
-  const { data } = useLoader(api.overview, refresh);
-  return useMemo(() => data && { ...data, ...welcomeSchedule({ entries, profiles }, overviewSince) },
+  const { data, reload } = useLoader(api.overview, refresh, overviewSince);
+  const overview = useMemo(() => data && { ...data, ...welcomeSchedule({ entries, profiles }, overviewSince) },
     [data, entries, profiles, overviewSince]);
+  return { overview, reloadOverview: reload };
 }
 
 // A locked schedule returns empty lists with an error. A failed read must

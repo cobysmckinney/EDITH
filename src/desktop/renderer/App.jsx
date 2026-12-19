@@ -161,7 +161,7 @@ export function App() {
   const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
   const { bots: sidebarBots, mainBot, reloadBots, directory, timetable } = useBots(refresh);
-  const overview = useOverview(refresh, directory);
+  const { overview, reloadOverview } = useOverview(refresh, directory);
   // The chats, each with what its browser waits on the user for (#809): a
   // chat out of view whose page needs the user is marked Needs you; the
   // panel stays with the chat in view. A working chat whose tab the user
@@ -365,7 +365,7 @@ export function App() {
                 : <p className="page-note">Starting Orion…</p>}
             </main>)}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} onBack={layout.back} refresh={refresh}
+          <SectionPage page={page} onBack={layout.back} refresh={refresh} onLibraryChanged={reloadOverview}
             requests={requests} handlers={handlers} onError={report} directory={directory} timetable={timetable} list={list}
             providers={providers} onProvidersChanged={setProviders} update={update} onStartTour={startTour}
             unknownWindows={windowsUnknown} />

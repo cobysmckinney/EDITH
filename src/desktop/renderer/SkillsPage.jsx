@@ -196,7 +196,7 @@ function PstackDialog({ botId, onClose, onChanged }) {
   </EditorDialog>;
 }
 
-export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose }) {
+export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, onCompose, onChanged }) {
   const [pstack, setPstack] = useState(false);
   const [version, setVersion] = useState(0);
   const revision = `${refresh}:${version}`;
@@ -205,7 +205,7 @@ export const SkillsPage = memo(function SkillsPage({ botId, refresh, onError, on
   const data = skills.data;
   const learning = lessons.data;
   const [query, setQuery] = useState('');
-  const changed = () => setVersion(value => value + 1);
+  const changed = () => { setVersion(value => value + 1); onChanged?.(); };
   const searching = Boolean(query.trim());
   const shown = filterSkills(data, query);
   const personal = shown.filter(skill => !skill.builtIn);

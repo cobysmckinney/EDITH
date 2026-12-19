@@ -156,7 +156,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   }
 
   function overview() {
-    return { ...data.overview, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length };
+    return { ...data.overview, memories: data.memories.filter(memory => memory.status !== 'replaced').length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.

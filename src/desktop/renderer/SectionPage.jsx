@@ -16,15 +16,16 @@ import { SidebarOpener } from './Sidebar.jsx';
 const NOTHING = () => {};
 
 // Remount a library on owner change so drafts and late replies cannot cross bots.
-function placeContent({ page, owner, refresh, requests, handlers, onError, directory, timetable, onBack,
+function placeContent({ page, owner, refresh, requests, handlers, onError, directory, timetable, onBack, onLibraryChanged = NOTHING,
   providers, onProvidersChanged, update, onStartTour, unknownWindows }) {
   const botId = owner?.id === MAIN_BOT ? null : owner?.id;
   if (['memory', 'skills'].includes(page) && !owner) return <main className="page">This bot is unavailable.</main>;
+  const libraryChanged = botId === null ? onLibraryChanged : NOTHING;
   switch (page) {
-    case 'memory': return <MemoryPage key={owner.id} botId={botId} refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
+    case 'memory': return <MemoryPage key={owner.id} botId={botId} refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={libraryChanged} onOpenSession={handlers.openSession} />;
     case 'bots': return <BotsPage key={requests.botFocus?.nonce} bots={directory} tasks={timetable} focus={requests.botFocus}
       onEdit={handlers.manageBot} onCancel={onBack} onError={onError} onChat={handlers.openBot} onOpenSession={handlers.openSession} />;
-    case 'skills': return <SkillsPage key={owner.id} botId={botId} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} />;
+    case 'skills': return <SkillsPage key={owner.id} botId={botId} refresh={refresh} onError={onError} onCompose={handlers.composeForBot} onChanged={libraryChanged} />;
     case 'usage': return <main className="page" aria-label="Usage"><UsageSettings refresh={refresh} /></main>;
     case 'help': return <HelpPage request={requests.helpRequest} />;
     case 'settings': return <SettingsPanel loads={requests.loads} target={requests.settingsTarget} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}

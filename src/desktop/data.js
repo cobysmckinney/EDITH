@@ -375,7 +375,7 @@ export function diagnosticsView() {
 // library counts and policy here so each job is read once per refresh.
 export function overviewView(policy = machinePolicy()) {
   return {
-    memories: listMemories().length,
+    memories: listMemories().filter(memory => memory.status !== 'replaced').length,
     personalSkills: readUserSkills().length,
     ...(policy.managed ? { policy } : {}),
   };

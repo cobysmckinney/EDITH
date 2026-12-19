@@ -2769,6 +2769,10 @@ try {
   await js("[...document.querySelectorAll('.memory-status-actions button')].find(button => button.textContent.startsWith('Review inferred')).click()");
   await until(`${memoryRows}.length === 1 && ${memoryRows}[0].textContent.includes('Prefers green tea')`);
   assert.equal(await js("document.querySelector('main[aria-label=Memory] input[type=search]').value"), '');
+  // Four current memories, including the newly accepted suggestion. The
+  // earlier version is retained but is no longer a separate active memory.
+  await clickBot('#place-back');
+  await until("document.getElementById('welcome')?.textContent.includes('Review 4 saved memories')");
   // Only bots go in the roster. Tasks appear under their owner.
   const botsPage = 'main.bots-page';
   const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;

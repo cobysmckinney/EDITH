@@ -703,7 +703,7 @@ test("useLoader tracks refresh, key and delay without reloading for a new fetche
     ["HelpPage.jsx", /api\.help\.topic\(selected\);\s+\}, null, selected\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(botId, name\), 0, name\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(botId, name\), refresh, name\)/],
-    ["window-store.js", /useLoader\(api\.overview, refresh\)/],
+    ["window-store.js", /useLoader\(api\.overview, refresh, overviewSince\)/],
     ["window-store.js", /welcomeSchedule\(\{ entries, profiles \}, overviewSince\)[\s\S]*?\[data, entries, profiles, overviewSince\]/],
   ];
   for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
