@@ -21,10 +21,17 @@ Node.js 24 or newer. Run `npm ci` once, then:
 | `npm run budget:update` | Record the request budget snapshot again (`test/fixtures/request-budget.json`) after a change that makes requests larger or smaller on purpose. |
 | `npm run build` | Regenerate the desktop bridge (`build:ipc`: `src/desktop/preload.cjs` and the method tables in `src/desktop/PROTOCOL.md`, from `src/desktop/ipc/`), then rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
 | `npm run docs:build` | Rebuild the generated parts of `docs/`. |
+| `npm run disk` | Show the size of generated folders in this checkout and estimate what unused optional packages take up. |
 | `npm run site:record` | Record the demo's runs again (Windows). |
 | `npm run release:vendored` | Build the vendored bundle. |
 | `npm run release:key` | Create the release key, once. |
 | `npm run install:windows`, `npm run install:shortcut` | Create shortcuts for this folder (see [Installing and updating](installing.md#setting-up-a-checkout)). |
+
+### Reclaiming space in a checkout
+
+Run `npm run disk` to inspect this checkout. To remove the listed packages, run `npm run disk -- --prune-unused` after any install or build finishes. The command checks each installed name and version against the lockfile and skips linked directories. It removes the Claude SDK's bundled CLI and the PDF drawing packages Orion leaves out of releases. It keeps the SDK, your own Claude Code installation, type declarations and source maps. Running `npm ci` restores the optional packages.
+
+Release bundles, test output and npm caches are counted when present and left alone. The command never scans Orion's user data, other worktrees or installed versions.
 
 ## Tests
 

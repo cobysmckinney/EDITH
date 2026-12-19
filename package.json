@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/main.js",
     "debug": "node src/debug.js",
+    "disk": "node scripts/workspace-disk.js",
     "build": "npm run build:ipc && npm run build:desktop && npm run build:site",
     "build:ipc": "node scripts/build-ipc.js",
     "build:desktop": "vite build",
