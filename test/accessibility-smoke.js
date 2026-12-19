@@ -13,8 +13,8 @@
 //   - tabs through the screen and checks that each stop is on screen and
 //     visibly marked.
 // Screens: a new chat, a finished reply, a risky approval, every place in
-// the sidebar (Settings with each of its tabs, Help, History, Memory,
-// Skills, Bots, Upcoming), Browser and first-run setup.
+// the sidebar (Usage, Help and each Settings tab), bot menus and their
+// settings, tasks, memory and skills, Browser and first-run setup.
 //
 // The offline demo starts from local files in a fresh, sandboxed window.
 // The same fixtures drive the design gallery.
@@ -125,8 +125,8 @@ function shortcut(key, shiftKey = false) {
 }
 
 // A key press the page takes as the user's own (trusted).
-async function press(key, code = 9) {
-  const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code };
+async function press(key, code = 9, modifiers = 0) {
+  const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, modifiers };
   await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
   await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
 }
@@ -187,11 +187,62 @@ async function check(screen, { keys = true, required = [], from, approval = fals
   console.log(`checked: ${screen}`);
 }
 
+const botRow = id => `#bots-list [data-bot-id="${id}"]`;
+const botMenu = id => `${botRow(id)} [role=menu]`;
+
+// Right-click a bot even while another one is open. The first menu item
+// gets focus and the built-in context menu must be suppressed.
+async function openBotMenu(id) {
+  const prevented = await js(`(() => {
+    const row = document.querySelector('${botRow(id)} .chat-open');
+    row.scrollIntoView({ block: 'nearest' });
+    const { left, top, width, height } = row.getBoundingClientRect();
+    return !row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+      button: 2, clientX: left + width / 2, clientY: top + height / 2 }));
+  })()`);
+  if (!prevented) failures.push('bot options: right click also opened the system menu');
+  await until(`document.activeElement.matches('${botMenu(id)} [role=menuitem]:first-child')`, 'focus enters the requested bot’s menu');
+}
+
+async function botAction(id, label) {
+  await openBotMenu(id);
+  const action = `[...document.querySelectorAll('${botMenu(id)} [role=menuitem]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
+  await until(`!!${action}`, `${label} is offered for this bot`);
+  await js(`${action}.click()`);
+  await until(`!document.querySelector('${botMenu(id)}')`, `${label} closes the menu`);
+}
+
+async function checkBotMenuKeys() {
+  const row = botRow('main');
+  const menu = botMenu('main');
+  const items = `document.querySelectorAll('${menu} [role=menuitem]')`;
+  await press('F10', 121, 8); // Shift+F10, the keyboard equivalent of right-click.
+  await until(`document.activeElement === ${items}[0]`, 'Shift+F10 opens bot options');
+  const actions = await js(`[...${items}].map(item => item.textContent.trim())`);
+  if (actions.join() !== 'Bot settings,Scheduled tasks,Skills,Memory,Computer') failures.push(`Unexpected Orion menu: ${actions.join()}`);
+  await check('bot menu at 200%', { keys: false });
+  for (const [key, code, index] of [['ArrowDown', 40, 1], ['End', 35, actions.length - 1], ['Home', 36, 0]]) {
+    await press(key, code);
+    await until(`document.activeElement === ${items}[${index}]`, `${key} focuses ${actions[index]}`);
+    const visible = await js(`(() => {
+      const { x, y, width, height } = document.activeElement.getBoundingClientRect();
+      return document.activeElement.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })()`);
+    if (!visible) failures.push(`bot options: ${actions[index]} is obscured at 200% zoom`);
+  }
+  await press('Escape', 27);
+  await until(`document.activeElement.matches('${row} .chat-open[aria-expanded=false]') && !document.querySelector('${menu}')`,
+    'Escape returns focus to the bot without closing the sidebar');
+}
+
 // A centered composer has much less space below it at large text sizes.
 // Its menus must fit in the chat, even when the toolbar wraps.
 async function checkNewChat() {
   await until("!!document.getElementById('mode-chip') && !!document.querySelector('.model-trigger')", 'the chat controls load');
-  await check('new chat', { from: 'settings', required: ['#input', '#attach', '#invite-bot', '#mode-chip', '.model-trigger', '.starter', '.brief-row'] });
+  await check('new chat', { from: 'settings', required: ['#input', '#attach', '#invite-bot', '.model-trigger', '.starter', '.brief-row'] });
+  if (!await js("document.querySelector('#mode-chip')?.textContent.trim() === 'Works on its own' && document.querySelector('#mode-chip').tabIndex < 0")) {
+    failures.push('new chat: the permanent behavior should be a static label');
+  }
   // Reusing an empty chat schedules focus for its next frame. Opening a
   // menu in that frame takes precedence over the older focus request.
   await js(`document.querySelector('[data-bot-id=main] .chat-open').click();
@@ -225,8 +276,13 @@ async function checkNewChat() {
     await until("document.activeElement.id === 'new-bot'", 'New bot follows search');
     await press('Tab');
     await until("document.activeElement.matches('[data-bot-id=main] .chat-open')", 'Orion is first in the roster');
+    await checkBotMenuKeys();
     await press('Tab');
-    await until("document.activeElement.getAttribute('aria-label') === 'Manage Orion'", 'Orion settings follow the bot');
+    await until("document.activeElement.getAttribute('aria-label') === 'Options for Orion'", 'Orion options follow the bot');
+    await press(' ', 32);
+    await until("document.activeElement.matches('#bots-list [role=menuitem]')", 'Space opens bot options from the visible button');
+    await press('Escape', 27);
+    await until("!document.querySelector('#bots-list [role=menu]')", 'the bot menu closes');
     await js("document.getElementById('settings').focus()");
     await press('Tab');
     await until(sidebarFocus, 'Tab wraps inside the sidebar');
@@ -235,7 +291,6 @@ async function checkNewChat() {
       'Escape closes the sidebar and returns focus');
     for (const [button, popup, target, selection] of [
       ['#attach', '.attach-menu', '#attach-files'],
-      ['#mode-chip', '.mode-menu', '[aria-checked=true]', '[aria-checked=true]'],
       ['.model-trigger', '.model-menu', 'input[type=search]', '.model-option[aria-selected=true]'],
       ['#chat-menu-toggle', '.header-menu', '#copy-conversation'],
     ]) {
@@ -267,7 +322,7 @@ async function checkNewChat() {
     await press('Tab');
     await until("document.activeElement.id === 'invite-bot' && !document.querySelector('.attach-menu')", 'Tab reaches Invite a bot');
     await press('Tab');
-    await until("document.activeElement.id === 'mode-chip'", 'Tab reaches the approval mode');
+    await until("document.activeElement.matches('.model-trigger')", 'Tab skips the static behavior label');
     await js("document.getElementById('invite-bot').focus()");
     await press(' ', 32);
     await until("document.activeElement.id === 'input' && !!document.querySelector('#suggestions.bot-options')", 'invite a bot by keyboard');
@@ -331,18 +386,19 @@ const send = text => compose(text, true);
 const idle = "document.getElementById('stop')?.hidden === true && !document.getElementById('prompt')";
 
 async function selectWork(id) {
-  await js("document.getElementById('nav-history').click()");
-  const item = `document.querySelector('.session-row[data-work-id="${id}"] .session-open')`;
-  await until(`!!${item}`, 'History includes the earlier work');
-  await js(`${item}.click()`);
+  await openBotMenu('main');
+  const drafts = `document.querySelectorAll('${botMenu('main')} [role=menuitem] small')`;
+  await until(`${drafts}.length === 1`, 'Orion offers the other unfinished conversation');
+  await js(`${drafts}[0].closest('[role=menuitem]').click()`);
   await until(`!!document.querySelector('[data-chat-id="${id}"].selected') && !!document.getElementById('input')`, 'the selection opens in Orion');
 }
 
 async function checkDictation() {
   const previous = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
   await js("window.a11yDemo.enableDictation()");
-  // Simulate work left open by an earlier version. Switch through History,
-  // including when the only thing identifying this session is a draft.
+  // Simulate two drafts left open by an earlier version. The same bot's
+  // options offer the unfinished conversation when switching either way.
+  await compose('Notes to finish');
   const active = await js("window.orion.chats.create().then(item => item.id)");
   await until(`!!document.querySelector('[data-chat-id="${active}"].selected') && !!document.getElementById('dictate')`, 'the simulated microphone');
   const input = "document.getElementById('input')";
@@ -374,7 +430,7 @@ async function checkDictation() {
   await speak();
   const chat = await js("document.querySelector('[data-chat-id].selected').dataset.chatId");
   await selectWork(previous);
-  await until(`${mic}.stops === 2 && ${input}.value === ''`, 'changing chats releases the microphone');
+  await until(`${mic}.stops === 2 && ${input}.value === 'Notes to finish'`, 'changing chats releases the microphone');
   await selectWork(chat);
   await until(ready, 'partial words were never saved over the original draft');
   await speak();
@@ -401,15 +457,16 @@ async function checkDictation() {
   await js(`${mic}.restore()`);
   await selectWork(previous);
   await until("!!document.querySelector('#messages .turn')", 'back in the original chat');
+  await compose('');
 }
 
 // A long range still takes one Tab stop. Use the same horizontal keys a
 // toolbar uses and leave the selected column visible at both edges.
 async function checkUsageKeys() {
   const bars = "document.querySelectorAll('.usage-bar')";
-  await js("document.querySelector('#settings-usage .segmented button:last-child').click()");
+  await js("document.querySelector('#usage-report .segmented button:last-child').click()");
   await until(`${bars}.length === 90`, '90 days of usage');
-  await js("document.querySelector('#settings-usage .segmented button:last-child').focus()");
+  await js("document.querySelector('#usage-report .segmented button:last-child').focus()");
   for (const [key, code, index] of [['Tab', 9, 0], ['ArrowRight', 39, 1], ['End', 35, 89], ['ArrowLeft', 37, 88], ['Home', 36, 0]]) {
     await press(key, code);
     await until(`document.activeElement === ${bars}[${index}] && document.activeElement.classList.contains('active')`, `${key} focuses day ${index + 1}`);
@@ -450,15 +507,12 @@ async function checkAttachments() {
   if (!await js(`document.querySelector('.bot-item.selected')?.dataset.botId === '${original}' && ${chips} === 1`)) {
     failures.push('the late reply to opening a specialist stole focus from Orion');
   }
-  // A lesson is offered to the specialist with its own draft. Nothing is sent.
-  await js("document.getElementById('nav-bots').click()");
-  const row = `.bots-page .row[data-bot-id="${other}"]`;
-  await until(`!!document.querySelector('${row} .row-top > .icon-button')`, 'the specialist to teach');
-  await js(`document.querySelector('${row} .row-top > .icon-button').click()`);
-  await until(`!!document.querySelector('${row} .row-actions')`, 'specialist actions');
-  await js(`[...document.querySelectorAll('${row} .row-actions button')].find(b => b.textContent.includes('Teach bot')).click()`);
+  // A preference belongs with the specialist's draft. Nothing is sent.
+  await select(other);
+  await until("document.querySelector('#input')?.value === 'Unfinished note'", 'the specialist kept its own draft');
+  await js("[...document.querySelectorAll('#welcome .starter')].find(b => b.textContent.includes('Set a preference')).click()");
   await until(`document.querySelector('.bot-item.selected')?.dataset.botId === '${other}' &&
-    document.querySelector('#input')?.value.startsWith('Unfinished note\\n\\nCarry out') && ${chips} === 0`, 'a lesson preserves its bot’s draft');
+    document.querySelector('#input')?.value.startsWith('Unfinished note\\n\\nFrom now on,') && ${chips} === 0`, 'a preference preserves its bot’s draft');
   // A failed schedule read must not relabel a specialist as Orion.
   const recipient = await js(`(() => {
     const saved = orion.bots.view;
@@ -475,7 +529,7 @@ async function checkAttachments() {
   await js("document.querySelector('.load-error button').click()");
   await until("!document.querySelector('.load-error') && document.getElementById('input').value.startsWith('Unfinished note')", 'retry kept the draft');
   await select(original);
-  await until(`${chips} === 1 && !document.getElementById('input').value && !${files}.sent.length`, 'no lesson lands in the original draft');
+  await until(`${chips} === 1 && !document.getElementById('input').value && !${files}.sent.length`, 'no preference lands in the original draft');
   // Two identical names must remain distinct before and after Tab.
   const second = await js(`(async () => {
     const saved = orion.bots.view, view = await saved();
@@ -493,7 +547,7 @@ async function checkAttachments() {
     document.getElementById('invite-scope')?.textContent.includes('attachments')`, 'the chosen bot and sharing scope are explicit');
   await js("document.querySelector('.invited-bots button').click(); a11yDemo.deliver({ type: 'schedule-changed' })");
   await until(`${chips} === 1 && !document.getElementById('input').value`, 'removing the invitation leaves the file');
-  await send('/mode ask');
+  await send('/status');
   await until(`${files}.sent[0]?.ids.length === 0 && ${chips} === 1`, 'a control command keeps the attachment');
   await check('chat: staged attachment', { keys: false });
   await send('/skills run ticket-triage Read the agenda');
@@ -572,6 +626,14 @@ async function checkThemeChanges() {
     await js(`window.orion.preferences().then(original => ${calls}[1](original))`);
     await until("document.querySelector('.settings-status')?.textContent.includes('Saved')", 'theme saved');
   } finally { await js(`${calls}.restore()`); }
+  const motion = "document.getElementById('animate-bots')";
+  const wasOn = await js(`${motion}.checked`);
+  await js(`${motion}.focus()`);
+  for (const enabled of [!wasOn, wasOn]) {
+    await press(' ', 32);
+    await until(`window.orion.preferences().then(value => value.animateBots === ${enabled} && ${motion}.checked === ${enabled}
+      && localStorage.getItem('orion.animateBots') === '${enabled ? 1 : 0}')`, 'motion choice persists with the desktop preferences');
+  }
 }
 
 // A failed read must leave the rule editor locked until the list is known.
@@ -606,29 +668,35 @@ async function checkSettingsSearch() {
         'settings search is focused and visible');
     };
     await focus();
-    await window.webContents.insertText('launch at login');
-    await until("document.querySelector('.settings-results button')?.textContent.includes('Start at sign-in')", 'search by phrase');
+    await window.webContents.insertText('bot animations');
+    await until("document.querySelector('.settings-results button')?.textContent.includes('Animate bot avatars')", 'search by phrase');
     await check('settings search', { keys: false });
     await press('Enter', 13);
-    await until(`document.activeElement.closest('.setting-toggle')?.querySelector('#start-at-sign-in')
-      && document.activeElement.closest('.setting-toggle').getBoundingClientRect().bottom <= innerHeight`, 'jump to startup');
+    await until(`document.activeElement.id === 'animate-bots'
+      && document.activeElement.closest('.setting-toggle').getBoundingClientRect().bottom <= innerHeight`, 'jump to motion preferences');
     await js("document.querySelector('.settings-panel').scrollTop = 10000");
     await until(`document.querySelector('.settings-panel').scrollTop > 0
       && document.querySelector('.settings-compact').getBoundingClientRect().top >= document.querySelector('.place-nav').getBoundingClientRect().bottom`,
       'compact navigation stays visible at the bottom');
-    // Storage can grow above a search result when the data folder arrives.
+    // The data page can grow after the transfer section has been focused.
     await js("a11yDemo.holdRequests('storage')");
     try {
       await focus();
-      await window.webContents.insertText('Custom tools');
-      await until("!!document.querySelector('.settings-results button')", 'find custom tools');
+      await window.webContents.insertText('import and export');
+      await until("document.querySelector('.settings-results button')?.textContent.includes('Import and export')", 'find data transfer');
       await press('Enter', 13);
-      const result = "document.activeElement.id === 'settings-custom-tools-title'";
-      await until(`${result} && a11yDemo.calls.length === 1`, 'custom tools before storage loads');
+      const result = "document.activeElement.id === 'settings-transfer-title'";
+      await until(`${result} && a11yDemo.calls.length === 1`, 'data transfer before storage loads');
       await js(`a11yDemo.calls.restore(); orion.diagnostics().then(data => a11yDemo.calls[0]({ ...data, dataFolder: 'Long folder name '.repeat(16) }))`);
       await until(`document.getElementById('settings-storage').textContent.includes('Long folder name')
         && ${result} && document.activeElement.getBoundingClientRect().bottom <= innerHeight`, 'result stays in view after storage loads');
     } finally { await js("a11yDemo.calls.restore()"); }
+    await focus();
+    await window.webContents.insertText('custom tools');
+    await until("!!document.querySelector('.settings-results button')", 'find custom tools');
+    await press('Enter', 13);
+    await until("document.activeElement.id === 'settings-custom-tools-title' && document.querySelector('.settings-tabs details').open",
+      'search opens the matching advanced section');
     await focus();
     await window.webContents.insertText('dark mode');
     await until("document.querySelector('.settings-results button')?.textContent.includes('Appearance')", 'search again');
@@ -667,7 +735,7 @@ async function checkReleaseGuide() {
   await until("innerWidth > 760", 'restore the setup window');
 }
 
-async function checkCreation(kind) {
+async function checkCreation(kind, botId) {
   const saves = 'window.a11yDemo.calls';
   const selector = { task: '.task-dialog[open] .bot-editor', bot: '.bot-editor', memory: 'form[aria-label="Add a memory"]' }[kind];
   const form = `document.querySelector(${JSON.stringify(selector)})`;
@@ -684,6 +752,8 @@ async function checkCreation(kind) {
       await until(`${name}.matches(':disabled') && !${form}.querySelector('.form-error')`, 'pending save protects the draft');
       if (kind !== 'bot') await press('Escape', 27);
       if (await js(`${saves}.length !== ${attempt}`)) throw new Error('Repeated submission added a duplicate.');
+      if (kind === 'task' && await js(`${saves}.last.botId`) !== botId) throw new Error('A task was sent to the wrong bot.');
+      if (kind === 'memory' && await js(`${saves}.last`) !== botId) throw new Error('A memory was sent to the wrong bot.');
       if (kind === 'bot' && !await js(`${saves}.last.schedule === null && ${saves}.last.firstTask === null &&
         ${saves}.last.mission.startsWith('${attempt === 1 ? 'Help with requests' : 'Review the morning list.'}')`)) {
         throw new Error('A custom bot should start on demand, with default instructions only when left blank.');
@@ -695,17 +765,76 @@ async function checkCreation(kind) {
   } finally { await js(`${saves}.restore()`); }
 }
 
+async function click(selector) {
+  const node = `document.querySelector(${JSON.stringify(selector)})`;
+  await until(`!!${node}`, selector);
+  await js(`${node}.click()`);
+}
+
+async function checkTaskEditor(id, name) {
+  await js("document.getElementById('new-task').focus()");
+  await press(' ', 32);
+  await until("!!document.querySelector('.task-dialog[open] .when-fields')", 'new task dialog');
+  if (await js("document.querySelector('.task-dialog[open] h2').textContent.trim()") !== name) {
+    failures.push('new task: the owner does not match the selected bot');
+  }
+  await check(`new scheduled task for ${name}`, { keys: false });
+  await checkCreation('task', id === 'main' ? null : id);
+  await press('Escape', 27);
+  await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to the bot’s task list');
+}
+
+async function checkPstack(id) {
+  const dialog = 'dialog[open] .skill-editor';
+  const owners = 'window.a11yDemo.owners';
+  await js("[...document.querySelectorAll('main[aria-label=Skills] .page-header button')].find(button => button.textContent.includes('pstack')).focus()");
+  await press(' ', 32);
+  await until(`document.querySelector('${dialog} select')?.options.length === 2 && document.querySelector('${dialog} .primary-button')?.disabled`,
+    'adding a skill requires a review');
+  await js(`(() => { const select = document.querySelector('${dialog} select');
+    select.value = 'example'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(`document.querySelector('${dialog} textarea[readonly]')?.value.includes('<strong>exact text</strong>')
+    && !document.querySelector('${dialog} .primary-button').disabled && ${owners}.preview === '${id}'`, 'the skill preview shows literal Markdown for the right bot');
+  await check('pstack review', { keys: false });
+  await js(`document.querySelector('${dialog} .primary-button').focus()`);
+  await press(' ', 32);
+  await until(`!document.querySelector('dialog[open]') && ${owners}.install?.id === '${id}' && ${owners}.install?.review === 'review'`,
+    'adding a skill uses the reviewed version and owner');
+}
+
+async function checkBotLibraries(id, name) {
+  const owners = 'window.a11yDemo.owners';
+  await js('window.a11yDemo.watchLibraries()');
+  try {
+    for (const [label, method] of [['Skills', 'skills'], ['Memory', 'memories']]) {
+      await botAction(id, label);
+      await until(`document.querySelector('.place-nav h1')?.textContent === ${JSON.stringify(name + ' · ' + label)}
+        && ${owners}.${method} === '${id}' && ${owners}.learning === '${id}'`, `${name}’s ${label} and learning suggestions`);
+      await check(`${name}’s ${label}`, { from: 'place-back', required: ['.page-header .primary-button'] });
+      if (label === 'Skills') await checkPstack(id);
+      else {
+        await click('main[aria-label=Memory] .page-header .primary-button');
+        await until("!!document.querySelector('form[aria-label=\"Add a memory\"]')", 'memory editor');
+        await checkCreation('memory', id);
+        // Changing the menu owner on the same page must drop this unsaved draft.
+        await botAction('main', 'Memory');
+        await until(`${owners}.memories === null && ${owners}.learning === null
+          && !document.querySelector('form[aria-label="Add a memory"]')`, 'Orion’s memory opens without the specialist’s draft');
+        await check('Orion memory', { from: 'place-back' });
+      }
+    }
+    await botAction('main', 'Skills');
+    await until(`${owners}.skills === null && ${owners}.learning === null`, 'Orion’s skills load separately');
+    await check('Orion skills', { from: 'place-back' });
+  } finally { await js(`${owners}.restore()`); }
+}
+
 async function checkBotProfiles() {
-  const click = async selector => {
-    const node = `document.querySelector(${JSON.stringify(selector)})`;
-    await until(`!!${node}`, selector);
-    await js(`${node}.click()`);
-  };
-  await click('.bots-page .page-actions button');
+  await click('#new-bot');
   await until("!!document.querySelector('.bot-editor input')", 'the profile loads');
   await check('new bot', { from: 'place-back', required: ['.bot-starters button', '.bot-editor input', '.preview-button', '.avatar-shapes button', '.custom-shape', '.avatar-colors button', '.custom-color', '.bot-editor [type=submit]'] });
   await click('.bot-editor details summary');
-  await check('bot options', { from: 'place-back', required: ['#bot-approval-mode'] });
+  await check('bot computer options', { from: 'place-back', required: ['#bot-own-folder', '#bot-own-browser'] });
   await js("document.querySelector('.preview-button').focus()");
   await press(' ', 32);
   await until("!!document.querySelector('dialog[open] .avatar-editor')", 'the avatar preview');
@@ -738,14 +867,19 @@ async function checkBotProfiles() {
   await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.preview-button')", 'Escape returns to the profile');
   await checkCreation('bot');
   await click('#place-back');
-  await click('.bots-page .row[data-bot-id]:not([data-bot-id=main]) .row-controls button:last-child');
+  const { id, name } = await js("window.orion.bots.view().then(data => data.bots[0])");
+  await botAction(id, 'Bot settings');
   await until("!!document.querySelector('.bot-sections')", 'a bot opens for editing');
-  for (const index of [1, 2, 3, 4, 5]) {
-    const selector = '.bot-sections button:nth-child(' + index + ')';
-    await click(selector);
-    await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`, 'the selected section');
-    await check('bot ' + await js(`document.querySelector('${selector}').textContent`), { from: 'place-back' });
-    if (index === 1) {
+  const profileSize = window.getContentSize();
+  window.setContentSize(520, 800);
+  try { await reflow('compact bot settings'); } finally { window.setContentSize(...profileSize); }
+  await until("innerWidth > 760", 'restore the bot settings window');
+  for (const section of ['Profile', 'Tasks', 'Notebook', 'Computer']) {
+    const button = `[...document.querySelectorAll('.bot-sections button')].find(item => item.textContent === '${section}')`;
+    await js(`${button}.click()`);
+    await until(`${button}.getAttribute('aria-pressed') === 'true'`, `${section} is selected`);
+    await check('bot ' + section, { from: 'place-back', required: section === 'Tasks' ? ['#new-task'] : [] });
+    if (section === 'Profile') {
       await js("document.querySelector('.delete-profile').focus()");
       await press(' ', 32);
       await until("document.activeElement.id === 'delete-bot-browser'", 'review starts on the optional switch, away from Delete');
@@ -757,20 +891,13 @@ async function checkBotProfiles() {
       await press('Escape', 27);
       await until("!document.querySelector('dialog[open]') && document.activeElement.matches('.delete-profile')", 'Escape keeps the bot and returns focus');
     }
-    if (index === 2) {
-      await js("document.getElementById('new-task').focus()");
-      await press(' ', 32);
-      await until("!!document.querySelector('dialog[open] .when-fields')", 'new task dialog');
-      await check('new scheduled task', { keys: false });
-      await checkCreation('task');
-      await press('Escape', 27);
-      await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to task list');
-    }
+    if (section === 'Tasks') await checkTaskEditor(id, name);
   }
+  await checkBotLibraries(id, name);
   await click('#place-back');
   // Leave a creation pending, then save Orion’s own look first. Both
   // choices must survive, even when the two completions arrive out of order.
-  await click('.bots-page .page-actions button');
+  await click('#new-bot');
   const saves = 'window.a11yDemo.calls';
   const looks = "JSON.parse(localStorage.getItem('orion.botLooks'))";
   await js("window.a11yDemo.holdRequests('bot')");
@@ -780,7 +907,8 @@ async function checkBotProfiles() {
     await click('.bot-editor button[type=submit]');
     await until(`${saves}.length === 1`, 'pending bot creation');
     await click('#place-back');
-    await click('.bots-page .row[data-bot-id=main] .row-controls button:last-child');
+    await botAction('main', 'Bot settings');
+    await until("!!document.querySelector('.avatar-editor')", 'Orion’s profile');
     await check('Orion appearance', { from: 'place-back', required: ['.avatar-expressions button', '.avatar-editor .primary-button'] });
     await click('.avatar-editor [aria-label=Lime]');
     await click('.avatar-editor .primary-button');
@@ -789,38 +917,61 @@ async function checkBotProfiles() {
     await js(`window.orion.bots.view().then(data => ${saves}[0]({ ...data, created: 'bb77cc33' }))`);
     await until(`!!${looks}?.bb77cc33`, 'the earlier bot finishes saving');
     if (await js(`JSON.stringify(${looks}.main)`) !== saved) throw new Error('Late creation lost the newer look.');
+    await until(`window.orion.preferences().then(value => JSON.stringify(value.botLooks) === JSON.stringify(${looks}))`,
+      'both appearances are saved in transferable preferences');
   } finally { await js(`${saves}.restore()`); }
-  await click('#bots-view-upcoming');
-  await check('Upcoming', { from: 'place-back', required: ['#new-task'] });
-  await js("document.getElementById('new-task').focus()");
-  await press(' ', 32);
-  await until("!!document.querySelector('.task-dialog[open] .task-owner select')", 'choose a bot in Upcoming');
-  await check('Upcoming task with bot selector', { keys: false });
-  await press('Escape', 27);
-  await until("!document.querySelector('dialog[open]') && document.activeElement.matches('#new-task')", 'Escape returns to Upcoming');
+  await botAction('main', 'Scheduled tasks');
+  await until("!!document.getElementById('new-task')", 'Orion’s scheduled tasks');
+  await check('Orion tasks', { from: 'place-back', required: ['#new-task'] });
+  await checkTaskEditor('main', 'Orion');
+}
+
+async function selectOption(id, value) {
+  await js(`(() => {
+    const field = document.getElementById(${JSON.stringify(id)});
+    field.value = ${JSON.stringify(value)};
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
 }
 
 // An older answer must not populate the edited address's status or model choices.
 async function checkProviderEdit() {
   await js("document.querySelector('.add-provider')?.click()");
   await until("!!document.getElementById('provider-service')", 'provider editor');
-  await js(`(() => {
-    const service = document.getElementById('provider-service');
-    service.value = 'other';
-    service.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
+  const services = await js("[...document.querySelectorAll('#provider-service option')].map(item => item.value)");
+  if (services.join() !== 'openai,openrouter,anthropic,google,palantir,ollama,lmstudio,other') failures.push(`Unexpected providers: ${services.join()}`);
+  await selectOption('provider-service', 'other');
   const address = "document.querySelector('.editor input[type=url]')";
-  await until(`!!${address}`, 'server address');
+  await until(`!!${address} && !!document.getElementById('provider-service-format')`, 'custom server address and format');
   await js(`${address}.focus()`);
   await window.webContents.insertText('https://first.example/v1');
-  await js("window.a11yDemo.holdRequests('provider'); document.querySelector('.editor .check-row button').click()");
-  await until("!!document.querySelector('.editor .check-result')", 'the check is running');
-  await js(`${address}.focus(); ${address}.select()`);
-  await window.webContents.insertText('https://second.example/v1');
-  await until(`${address}.value === 'https://second.example/v1' && !document.querySelector('.editor .check-result')`, 'the address changed');
-  await js("window.a11yDemo.calls[0]({ message: 'Earlier reply', models: ['earlier-model'] }); window.a11yDemo.calls.restore()");
-  await settle();
-  if (await js("!!document.querySelector('.editor .check-result, .editor select#provider-model')")) failures.push('an earlier provider check reached the edited address');
+  const calls = 'window.a11yDemo.calls';
+  await js("window.a11yDemo.holdRequests('provider')");
+  try {
+    await click('.editor .check-row button');
+    await until(`${calls}.length === 1 && !!document.querySelector('.editor .check-result')`, 'the check is running');
+    await js(`${address}.focus(); ${address}.select()`);
+    await window.webContents.insertText('https://second.example/v1');
+    await until(`${address}.value === 'https://second.example/v1' && !document.querySelector('.editor .check-result')`, 'the address changed');
+    await js(`${calls}[0]({ message: 'Earlier reply', models: ['earlier-model'] })`);
+    await settle();
+    if (await js("!!document.querySelector('.editor .check-result, .editor select#provider-model')")) failures.push('an earlier provider check reached the edited address');
+    await js("document.querySelector('.editor input[type=password]').focus()");
+    await window.webContents.insertText('offline-fixture');
+    await until(`${calls}.length === 2 && !${calls}.last.model`, 'the completed address and key automatically request models');
+    await js(`${calls}[1]({ message: 'Models listed', models: ['sample-a', 'sample-b'] })`);
+    await until("!!document.querySelector('select#provider-model option[value=sample-b]')", 'available models appear as choices');
+    await check('provider model list', { from: 'place-back', required: ['#provider-service-format', 'select#provider-model'] });
+    await selectOption('provider-model', 'sample-b');
+    await until(`${calls}.length === 3 && ${calls}.last.model === 'sample-b'`, 'the selected model is checked');
+    await js(`${calls}[2]({ message: 'Available' })`);
+    await selectOption('provider-service', 'ollama');
+    await until(`${calls}.length === 4 && !${calls}.last.model && ${calls}.last.apiKey !== 'offline-fixture'`, 'a local provider starts its own discovery');
+    await js(`${calls}[3]({ message: 'No models', models: [] })`);
+    await until("!!document.querySelector('input#provider-model') && document.querySelector('.editor .check-result')?.textContent === 'No models'",
+      'manual model entry is available for an empty list');
+    await check('provider manual model ID', { from: 'place-back', required: ['input#provider-model'] });
+  } finally { await js(`${calls}.restore()`); }
 }
 
 // A snapshot from the first save must not reset the second control or
@@ -829,22 +980,22 @@ async function checkProviderEdit() {
 async function checkSaving() {
   const edits = 'window.a11yDemo.edits';
   const limit = "document.querySelector('[data-setting=MAX_WORKING_CHATS] select')";
-  const recovery = "document.querySelector('[data-setting=RECOVERY_ENABLED] input')";
+  const scheduler = "document.querySelector('[data-setting=SCHEDULER_ENABLED] input')";
   const status = "document.querySelector('.settings-status')";
-  const prior = await js(`${recovery}.checked`);
+  const prior = await js(`${scheduler}.checked`);
   const original = await js(`Number(${limit}.value)`);
   const next = original === 2 ? 3 : 2;
   const changeLimit = number => `${limit}.value = ${number}; ${limit}.dispatchEvent(new Event('change', { bubbles: true }))`;
   await js("window.a11yDemo.holdSettings()");
   try {
-    await js(`${changeLimit(next)}; ${recovery}.click()`);
-    await until(`${edits}.length === 2 && ${edits}[0].changes.maxWorkingChats === ${next} && ${edits}[1].changes.recoveryEnabled === ${!prior}`, 'two typed settings changes');
+    await js(`${changeLimit(next)}; ${scheduler}.click()`);
+    await until(`${edits}.length === 2 && ${edits}[0].changes.maxWorkingChats === ${next} && ${edits}[1].changes.schedulerEnabled === ${!prior}`, 'two typed settings changes');
     await js(`${edits}[0].save()`);
     await settle();
-    if (!await js(`${status}.textContent.includes('Saving') && ${recovery}.checked === ${!prior}`)) failures.push('the first save lost the pending change');
+    if (!await js(`${status}.textContent.includes('Saving') && ${scheduler}.checked === ${!prior}`)) failures.push('the first save lost the pending change');
     await js(`document.querySelector('.settings-page').scrollTop = 10000;
       ${edits}[1].reject(new Error('Sample refusal. ' + 'Long message '.repeat(120)))`);
-    await until(`${status}.role === 'alert' && ${recovery}.checked === ${prior} && Number(${limit}.value) === ${next}`, 'the refused change alone reverts');
+    await until(`${status}.role === 'alert' && ${scheduler}.checked === ${prior} && Number(${limit}.value) === ${next}`, 'the refused change alone reverts');
     if (!await js(`(() => {
       const note = ${status}, line = document.createRange();
       line.setStart(note.firstChild, 0);
@@ -865,6 +1016,43 @@ async function checkSaving() {
     if (!await js(`Number(${limit}.value) === ${original}`)) failures.push('an old Settings snapshot reversed the latest save');
   } finally {
     await js(`${edits}.restore()`);
+  }
+}
+
+// Exercise transfer from the keyboard without opening a folder picker,
+// reading any files or asking the runtime to restart.
+async function checkTransfer() {
+  const calls = 'window.a11yDemo.calls';
+  const keys = "document.getElementById('export-keys')";
+  const result = "document.querySelector('#settings-transfer .transfer-result')";
+  const sample = {
+    folder: 'Copies/Orion setup for another computer', dataFolder: 'Local data', keysIncluded: false,
+    categories: [{ label: 'Bots', files: 2 }, { label: 'Desktop preferences', files: 1, conflict: true }],
+    notMoved: ['Account sign-ins'], command: 'orion import "Copies/Orion setup for another computer"',
+  };
+  if (await js(`${keys}.checked`)) failures.push('transfer: API keys are enabled by default');
+  for (const [kind, selector] of [['export', '.folder-list button:first-child'], ['preview', '.folder-list button:last-child'], ['import', '.transfer-result .primary-button']]) {
+    await js(`window.a11yDemo.holdRequests('${kind}'); document.querySelector('#settings-transfer ${selector}').focus()`);
+    try {
+      await press(' ', 32);
+      await until(`${calls}.length === 1 && ${keys}.disabled`, `one pending transfer request (${kind})`);
+      if (kind === 'export') {
+        if (await js(`${calls}.last`) !== false) failures.push('transfer: the export did not honor the key setting');
+        await js(`${calls}[0](${JSON.stringify(sample)})`);
+        await until(`${result}?.role === 'status' && ${result}.textContent.includes('Bots (2 files)')`, 'the completed export is announced');
+        await check('export summary', { from: 'place-back', required: ['#export-keys'] });
+      } else if (kind === 'preview') {
+        await js(`${calls}[0](${JSON.stringify({ ...sample, id: 'reviewed' })})`);
+        await until(`${result}?.textContent.includes('replaces data here') && !${keys}.disabled`, 'import preview identifies existing data');
+        await js(`${result}.querySelectorAll('summary').forEach(item => item.click()); true`);
+        await check('import review', { from: 'place-back', required: ['.transfer-result .primary-button', '.transfer-result summary'] });
+      } else {
+        if (await js(`${calls}.last`) !== 'reviewed') failures.push('transfer: import did not identify the reviewed folder');
+        await js(`${calls}[0]()`);
+        await until(`document.querySelector('#settings-transfer [role=alert]')?.textContent.includes('Sample refusal')
+          && !${keys}.disabled && !!${result}`, 'a refused import leaves the review open');
+      }
+    } finally { await js(`${calls}.restore()`); }
   }
 }
 
@@ -969,7 +1157,7 @@ async function run() {
   await js("document.getElementById('settle-chat').click()");
   await until("!!document.getElementById('input') && !document.querySelector('#messages .turn')", 'Orion is ready again');
   await until("!!document.getElementById('done-undo')", 'Undo appears');
-  await check('finished work in History', { from: 'settings', required: ['#done-undo', '.done-toast [aria-label=Dismiss]'] });
+  await check('finished work', { from: 'settings', required: ['#done-undo', '.done-toast [aria-label=Dismiss]'] });
   await js("document.querySelector('.done-toast [aria-label=Dismiss]').click()");
   await until("!document.getElementById('done-undo')", 'the Undo notice closes');
   await send("Clear out last year's build folders under builds.");
@@ -1030,66 +1218,51 @@ async function run() {
   await until("!document.getElementById('browser-panel')", 'the Browser panel closes');
 
   // Administrator settings come from the host.
-  await js("window.a11yDemo.windows = true");
   await js(`window.a11yDemo.policy = { managed: true, disabledTools: ['run_shell'], requireApproval: ['run_remote'],
       disableCustomTools: true, disableScheduledRuns: true };
     window.a11yDemo.deliver({ type: 'schedule-changed' })`);
   await until("!!document.querySelector('.managed-notice summary')", 'the administrator policy');
   await js("document.querySelector('.managed-notice summary').click()");
   await check('Managed by your organization', { from: 'settings', required: ['.managed-notice summary'] });
-  await js("window.a11yDemo.windows = false; window.a11yDemo.deliver({ type: 'schedule-changed' })");
+  await js("window.a11yDemo.policy = null; window.a11yDemo.deliver({ type: 'schedule-changed' })");
   await until("!document.querySelector('.managed-notice')", 'the managed policy sample closes');
 
-  // Frequent destinations and Tools, then Settings tab by tab.
-  const openTools = async () => {
-    await js("document.querySelector('.sidebar-tools > button').click()");
-    await until("!!document.querySelector('.sidebar-tools [role=menu]')", 'Tools opens');
-  };
-  await openTools();
-  await check('Tools', { keys: false });
-  const tools = await js("[...document.querySelectorAll('.sidebar-tools [id^=nav-]')].map(row => row.id)");
-  if (tools.join() !== 'nav-upcoming,nav-skills,nav-memory') failures.push(`Unexpected tools: ${tools.join()}`);
-  await press('Escape', 27);
-  await until("!document.querySelector('.sidebar-tools [role=menu]')", 'Tools closes');
+  await checkBotProfiles();
+  // Only app-wide destinations belong in the sidebar's navigation.
   const places = await js("[...document.querySelectorAll('#places > .place-row, .sidebar-foot .place-row')].map(row => row.id)");
-  if (places.join() !== 'nav-bots,nav-history,nav-help,settings') failures.push(`Unexpected sidebar: ${places.join()}`);
-  for (const id of [...tools, ...places]) {
-    if (tools.includes(id)) await openTools();
+  if (places.join() !== 'nav-usage,nav-help,settings') failures.push(`Unexpected sidebar: ${places.join()}`);
+  for (const id of places) {
     await js(`document.getElementById(${JSON.stringify(id)}).click()`);
-    const place = id === 'nav-upcoming' ? 'bots' : id.replace(/^nav-/, '');
+    const place = id.replace(/^nav-/, '');
     await until(`document.querySelector('.place')?.dataset.place === '${place}'`, `${id} opens`);
-    if (id === 'nav-upcoming') await until("document.querySelector('#bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'", 'Upcoming is selected');
     if (id !== 'settings') {
-      await check(id.replace(/^nav-/, ''));
-      if (id === 'nav-memory') {
-        await js("document.querySelector('main[aria-label=Memory] .page-header .primary-button').click()");
-        await until("!!document.querySelector('form[aria-label=\"Add a memory\"]')", 'memory editor');
-        await checkCreation('memory');
-        await js("document.querySelector('form[aria-label=\"Add a memory\"] .editor-actions button').click()");
-      }
-      if (id === 'nav-bots') {
-        const size = window.getContentSize();
-        window.setContentSize(520, 800);
-        try { await reflow('compact bots'); } finally { window.setContentSize(...size); }
-        await checkBotProfiles();
-      }
+      await check(place);
+      if (id === 'nav-usage') await checkUsageKeys();
       continue;
     }
-    const tabs = await js("[...document.querySelectorAll('.settings-tabs [role=tab]')].map(tab => tab.id)");
+    const tabs = await js("[...document.querySelectorAll('.settings-tabs [role=tab]')].map(tab => tab.value)");
+    if (tabs.join() !== 'general,models,connections,updates,system,permissions,behavior,model-details,web,subagents') {
+      failures.push(`Unexpected Settings sections: ${tabs.join()}`);
+    }
     for (const tab of tabs) {
-      if (tab === 'settings-tab-permissions') await checkRulesRetry();
-      else await js(`document.getElementById(${JSON.stringify(tab)}).click()`);
-      await until(`document.getElementById(${JSON.stringify(tab)})?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
-      await check(`settings: ${tab.replace(/^settings-tab-/, '')}`);
-      if (tab === 'settings-tab-general') {
+      if (tab === 'behavior') {
+        await js("document.querySelector('.settings-tabs summary').focus()");
+        await press(' ', 32);
+        await until("document.querySelector('.settings-tabs details').open", 'Space expands advanced settings');
+      }
+      if (tab === 'permissions') await checkRulesRetry();
+      else await click(`#settings-tab-${tab}`);
+      await until(`document.getElementById('settings-tab-${tab}')?.getAttribute('aria-selected') === 'true'`, `${tab} opens`);
+      await check(`settings: ${tab}`);
+      if (tab === 'general') {
         await checkForcedColors('.setting-toggle input');
         await checkThemeChanges();
       }
-      if (tab === 'settings-tab-bots') await checkSaving();
-      if (tab === 'settings-tab-models') await checkProviderEdit();
-      if (tab === 'settings-tab-model-details') await checkTextEdits();
-      if (tab === 'settings-tab-updates') await checkForcedColors('.channel-option input');
-      if (tab === 'settings-tab-usage') await checkUsageKeys();
+      if (tab === 'behavior') await checkSaving();
+      if (tab === 'models') await checkProviderEdit();
+      if (tab === 'system') await checkTransfer();
+      if (tab === 'model-details') await checkTextEdits();
+      if (tab === 'updates') await checkForcedColors('.channel-option input');
     }
   }
 
@@ -1108,14 +1281,22 @@ async function run() {
   await check('first run: no key');
   await js("[...document.querySelectorAll('.first-run button')].find(button => button.textContent === 'Back').click()");
   await until("document.querySelector('.first-run')?.dataset.screen === 'connect'", 'back to Connect');
-  await js(`(() => { const service = document.getElementById('first-run-service');
-    service.value = 'codex'; service.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await js(`(() => { const input = document.getElementById('first-run-model');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a11y-model');
-    input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-  await js("document.getElementById('first-run-continue').click()");
-  await until("document.querySelector('.first-run')?.dataset.screen === 'ask'", 'the last screen');
-  await check('first run: ask');
+  const calls = 'window.a11yDemo.calls';
+  await js("window.a11yDemo.holdRequests('provider')");
+  try {
+    await selectOption('first-run-service', 'ollama');
+    await until(`${calls}.length === 1 && !${calls}.last.model`, 'setup lists the local models automatically');
+    await js(`${calls}[0]({ message: 'Available', models: ['sample-model'] })`);
+    await until("!!document.querySelector('select#first-run-model option[value=sample-model]')", 'setup offers the provider’s model');
+    await check('first run: choose model', { required: ['select#first-run-model'] });
+    await selectOption('first-run-model', 'sample-model');
+    await until(`${calls}.length === 2 && ${calls}.last.model === 'sample-model'`, 'setup checks the chosen model');
+    await js(`${calls}[1]({ message: 'Available', reachable: true })`);
+    await until("!document.getElementById('first-run-continue').disabled", 'the model is ready');
+    await click('#first-run-continue');
+    await until("document.querySelector('.first-run')?.dataset.screen === 'ready'", 'the last screen');
+    await check('first run: ready', { required: ['#first-run-finish'] });
+  } finally { await js(`${calls}.restore()`); }
 }
 
 runDemo(async view => {
