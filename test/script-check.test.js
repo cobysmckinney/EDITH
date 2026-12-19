@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // HOME and the workspace are set before src/ is imported; after the tests
 // the harness runs the teardowns below, restores the environment and
@@ -49,12 +50,7 @@ const categories = (findings) => findings.map((finding) => finding.category);
 const labels = (findings) => findings.map((finding) => finding.label);
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi();
   ui.approvals = [];
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return false; };
   return ui;

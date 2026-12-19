@@ -10,6 +10,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-together-"));
 const originalCwd = process.cwd();
@@ -87,16 +88,9 @@ function router({ root, child }) {
 // --- The agent ---------------------------------------------------------------
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash",
-    "toolStarted", "beginRun", "setPlan", "setContinuation"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.toolFinished = (tool, result, nested) => events.push(["toolFinished", tool.name, nested?.agent ?? null, result]);
-  ui.endRun = (outcome) => events.push(["endRun", outcome]);
-  ui.confirmTool = async () => true;
+  const ui = approvingUi({ also: ["toolStarted", "beginRun", "setPlan", "setContinuation"] });
+  ui.toolFinished = (tool, result, nested) => ui.events.push(["toolFinished", tool.name, nested?.agent ?? null, result]);
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
   return ui;
 }
 const outcomes = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 const { workspace } = agentFixture("quota");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -17,14 +18,7 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 
 function mockUi(extra = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash", ...extra };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ also: ["beginRun", "endRun"], ...extra });
 }
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");

@@ -9,6 +9,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-provider-setup-"));
 const originalCwd = process.cwd();
@@ -57,14 +58,7 @@ const httpError = (status, message) => Response.json({ error: { message } }, { s
 const connectionFailure = (code, message = `connect ${code}`) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code }) });
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "conversation" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ viewMode: "conversation" });
 }
 const messages = (ui, role) => ui.events.filter(([name, label]) => name === "message" && label === role).map(([, , text]) => text);
 // Detection stands still in these tests: windows come from providers.json.

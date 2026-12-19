@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 const { workspace } = agentFixture("task-engine");
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
@@ -24,14 +25,7 @@ function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); rmSync(APPROVALS_PATH, { force: true }); });
 
 function mockUi(extra = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return Object.assign(ui, extra);
+  return Object.assign(approvingUi({ also: ["beginRun", "endRun"] }), extra);
 }
 function custom(name, execute, effect) {
   return { name, execute, definition: { type: "function", ...(effect ? { effect } : {}), function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };

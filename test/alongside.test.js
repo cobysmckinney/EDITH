@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // HOME and the workspace are set before src/ is imported; the fixture quits
 // the agents and removes the folder (with retries: a PowerShell child can
@@ -36,12 +37,7 @@ const SAFE = process.platform === "win32" ? "Write-Output edith-safe" : "echo ed
 const marker = join(workspace, "marker.txt");
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi();
   ui.approvals = [];
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return false; };
   return ui;

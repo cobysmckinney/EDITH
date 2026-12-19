@@ -9,6 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
 const originalCwd = process.cwd();
@@ -47,15 +48,10 @@ after(() => {
 });
 
 function mockUi({ approve = true } = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.toolStarted = (tool, nested) => events.push(["toolStarted", tool.name, nested?.agent ?? null, nested?.parent?.name ?? null]);
-  ui.toolFinished = (tool, result, nested) => events.push(["toolFinished", tool.name, nested?.agent ?? null, result]);
-  ui.confirmTool = async (tool, options) => { events.push(["approval", tool.name, tool.agent ?? null, options.agent ?? null]); return approve; };
+  const ui = recordingUi({ recordReset: true });
+  ui.toolStarted = (tool, nested) => ui.events.push(["toolStarted", tool.name, nested?.agent ?? null, nested?.parent?.name ?? null]);
+  ui.toolFinished = (tool, result, nested) => ui.events.push(["toolFinished", tool.name, nested?.agent ?? null, result]);
+  ui.confirmTool = async (tool, options) => { ui.events.push(["approval", tool.name, tool.agent ?? null, options.agent ?? null]); return approve; };
   return ui;
 }
 let callId = 0;

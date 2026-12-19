@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 const { root: fixture, workspace } = agentFixture("learning");
@@ -959,14 +960,8 @@ test("session_read opens a saved session: redacted, bounded, tool results shorte
 // --- The agent: one background reflection ------------------------------------------------------
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.learned = (notice) => { events.push(["learned", notice]); };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async () => true;
+  const ui = approvingUi({ recordReset: true });
+  ui.learned = (notice) => { ui.events.push(["learned", notice]); };
   return ui;
 }
 function custom(name, execute) {

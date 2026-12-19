@@ -7,6 +7,7 @@ import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, existsSync } from "node:fs";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
@@ -120,12 +121,10 @@ test("saving the same rule again replaces it, whatever its note says", () => {
 // --- the approval run, desktop card and terminal (#252) -------------------------
 
 function mockUi(answer) {
-  const events = [];
-  const ui = { events, approvals: [], viewMode: "splash", streamsResponses: true, setWelcome() {}, startResponse: () => ({ write() {}, finish() {} }) };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({
+    approvals: [], streamsResponses: true, setWelcome() {},
+    startResponse: () => ({ write() {}, finish() {} }),
+  });
   ui.confirmTool = async (tool, options) => {
     ui.approvals.push({ tool, options });
     return typeof answer === "function" ? answer(tool) : answer;

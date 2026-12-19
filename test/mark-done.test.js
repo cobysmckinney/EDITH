@@ -5,6 +5,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { agentFixture } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 agentFixture("mark-done");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -21,15 +22,10 @@ const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-se
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); process.env.TOOL_MODE = "native"; });
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "setPlan"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
+  const ui = recordingUi({ also: ["setPlan"] });
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return true; };
   ui.askUser = async () => "yes";
-  ui.endRun = (outcome, extra = {}) => events.push(["endRun", outcome, extra]);
+  ui.endRun = (outcome, extra = {}) => ui.events.push(["endRun", outcome, extra]);
   return ui;
 }
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");

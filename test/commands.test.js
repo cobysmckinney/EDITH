@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 agentFixture("commands");
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
@@ -18,18 +19,8 @@ beforeEach(() => {
   config(); process.env.TOOL_MODE = "native"; process.env.MODEL = "fixture"; process.env.API_KEY = "fixture-not-a-secret";
   rmSync(APPROVALS_PATH, { force: true }); rmSync(PROVIDERS_PATH, { force: true });
 });
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
-async function agentWith(api, tools = [], ui = mockUi(), extra = {}) {
+async function agentWith(api, tools = [], ui = approvingUi(), extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start();
   return { agent, ui };

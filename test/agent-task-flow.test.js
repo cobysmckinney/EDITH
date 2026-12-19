@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const { home, workspace } = agentFixture("task-flow");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -31,15 +32,10 @@ const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "setPlan"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
-  ui.endRun = (outcome) => events.push(["endRun", outcome]);
-  ui.setContinuation = (value) => events.push(["continuation", value]);
+  const ui = recordingUi({ recordReset: true, also: ["setPlan"] });
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return true; };
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  ui.setContinuation = (value) => ui.events.push(["continuation", value]);
   return ui;
 }
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");

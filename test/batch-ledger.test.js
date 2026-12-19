@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 const { workspace } = agentFixture("batch-ledger");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -20,23 +21,13 @@ const { pathHasSymlink } = await import("../src/features/batch-ledger.js");
 mkdirSync(CONFIG_DIR);
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 
 // Runs one turn whose model makes the calls `next(state)` returns, one per
 // round, until it returns null. Returns the agent and every tool result.
 async function scripted(next) {
   let step = 0, agent;
-  agent = createAgent(mockUi(), { executeLlmCall: async () => {
+  agent = createAgent(approvingUi(), { executeLlmCall: async () => {
     const call = next(agent.sessionSnapshot().taskBatch, step);
     if (!call) return final();
     step++;

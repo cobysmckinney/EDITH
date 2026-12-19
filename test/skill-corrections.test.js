@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 agentFixture("skill-corrections");
@@ -358,13 +359,7 @@ test("changedLines keeps the changes and nearby lines of a diff", () => {
 // --- In a chat --------------------------------------------------------------------------------
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "learned"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  return ui;
+  return recordingUi({ also: ["learned"] });
 }
 const toolCall = (name, args = {}) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random()}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 const final = (text = "Done.") => finishReply({ role: "assistant", content: text }, "stop");

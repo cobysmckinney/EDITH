@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig, removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // Modules that read ~/.edith load after HOME points at a fixture.
 const { workspace } = agentFixture("learn");
@@ -40,14 +41,9 @@ function resetState() {
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; resetState(); });
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.learned = (notice) => { events.push(["learned", notice]); };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name, tool.approval_text ?? ""]); return true; };
+  const ui = recordingUi({ recordReset: true });
+  ui.learned = (notice) => { ui.events.push(["learned", notice]); };
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name, tool.approval_text ?? ""]); return true; };
   return ui;
 }
 let callId = 0;

@@ -5,6 +5,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { agentFixture } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 agentFixture("toolsets");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -25,14 +26,7 @@ function config(mode) {
 beforeEach(() => config("native"));
 
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async () => true;
-  return ui;
+  return approvingUi({ recordReset: true });
 }
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 // One tool call in the agent's current mode.

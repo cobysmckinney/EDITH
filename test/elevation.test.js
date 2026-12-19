@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { fixtureHome } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const windows = process.platform === "win32";
 // HOME and the workspace are set before src/ is imported; after the tests
@@ -115,12 +116,7 @@ function probePipe(name, send = "") {
 // --- agent harness ----------------------------------------------------------
 
 function mockUi(answer = false) {
-  const events = [];
-  const ui = { events, viewMode: "splash", approvals: [], admin: [] };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({ approvals: [], admin: [] });
   ui.adminSession = (view) => { ui.admin.push(view.active); };
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
   return ui;

@@ -16,6 +16,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsSystemTool } from "../src/windows-system.js";
 import { removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
@@ -2833,13 +2834,8 @@ test("Connections page wording follows the connection's state", () => {
 // Through the real dispatcher
 
 function mockUi(answer = true) {
-  const events = [];
   const prompts = [];
-  const ui = { events, prompts, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({ prompts });
   ui.confirmTool = async (tool, options) => { prompts.push({ tool, options }); return answer; };
   return ui;
 }

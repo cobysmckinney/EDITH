@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { fixtureHome, removeTree } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 // HOME and the workspace are set before src/ is imported; after the tests
 // the harness runs the teardowns below, restores the environment and
@@ -39,13 +40,8 @@ const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-se
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
 function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
+  const ui = recordingUi({ recordReset: true });
+  ui.confirmTool = async (tool) => { ui.events.push(["approval", tool.name]); return true; };
   return ui;
 }
 function custom(name, execute, effect) {

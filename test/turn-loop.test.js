@@ -7,6 +7,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { agentFixture } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 agentFixture("turn-loop");
 delete process.env.MODEL_RUNTIME;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
@@ -21,16 +22,6 @@ beforeEach(() => {
   config(); process.env.TOOL_MODE = "native"; process.env.MODEL = "fixture"; process.env.API_KEY = "fixture-not-a-secret";
   rmSync(APPROVALS_PATH, { force: true }); rmSync(PROVIDERS_PATH, { force: true });
 });
-function mockUi() {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async () => true;
-  return ui;
-}
 function custom(name, execute, effect, parameters = { type: "object", properties: {}, additionalProperties: false }) {
   return { name, execute, definition: { type: "function", ...(effect ? { effect } : {}), function: { name, description: "Fixture operation", parameters } } };
 }
@@ -40,7 +31,7 @@ function callsWith(...entries) {
 }
 const calls = (...names) => callsWith(...names.map((name) => [name, {}]));
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
-async function agentWith(api, tools = [], ui = mockUi(), extra = {}) {
+async function agentWith(api, tools = [], ui = approvingUi(), extra = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extra });
   await agent.start();
   return { agent, ui };
@@ -162,7 +153,7 @@ test("a custom mutating tool without a verification path gets no follow-up round
 
 // 10. Steps are always closed, also after /stop.
 test("toolFinished is reported for a tool cancelled mid-flight", async () => {
-  const ui = mockUi(); const finished = [];
+  const ui = approvingUi(); const finished = [];
   ui.toolFinished = (tool, result) => finished.push([tool.name, result]);
   let entered;
   const started = new Promise((resolve) => { entered = resolve; });
@@ -187,7 +178,7 @@ test("/stop ends the request while a call's approval detail never settles, and n
   const tool = custom("stuck_detail", () => { runs++; return { ok: true }; }, "mutating");
   // A detail that waits on something that stopped answering (a hung page).
   tool.definition.approvalDetail = () => { entered(); return new Promise(() => {}); };
-  const ui = mockUi(); let asked = 0;
+  const ui = approvingUi(); let asked = 0;
   ui.confirmTool = async () => { asked++; return true; };
   const { agent } = await agentWith(async () => calls("stuck_detail"), [tool], ui);
   const run = agent.submit("change it");
@@ -203,7 +194,7 @@ test("/stop ends the request while a call's approval detail never settles, and n
 // 11 and 19. Recovery saves: /continue turns are saved; one save per batch.
 test("/continue turns are saved to recovery when they finish", async () => {
   const saves = [];
-  const { agent } = await agentWith(async () => final("ok"), [], mockUi(), { saveRecovery: (state) => saves.push(state.messages.length) });
+  const { agent } = await agentWith(async () => final("ok"), [], approvingUi(), { saveRecovery: (state) => saves.push(state.messages.length) });
   await agent.submit("first");
   const taskId = agent.sessionSnapshot().taskEvidence.taskId;
   const before = saves.length;
@@ -215,7 +206,7 @@ test("/continue turns are saved to recovery when they finish", async () => {
 test("tool batches save recovery once before each dispatch and once after the reply", async () => {
   let saves = 0, requests = 0;
   const tools = [custom("reader", () => ({ ok: true }), "read-only"), custom("writer", () => ({ ok: true }), "mutating")];
-  const { agent } = await agentWith(async () => (++requests === 1 ? calls("reader", "writer", "reader") : final()), tools, mockUi(),
+  const { agent } = await agentWith(async () => (++requests === 1 ? calls("reader", "writer", "reader") : final()), tools, approvingUi(),
     { saveRecovery: () => { saves++; } });
   await agent.submit("read, write, read");
   // Three batches: three pre-dispatch saves, one after the reply's last
@@ -226,7 +217,7 @@ test("tool batches save recovery once before each dispatch and once after the re
 // 16. Approval prompts never overlap.
 test("concurrent read-only tools that need approval are asked one at a time", async () => {
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "reader_a", decision: "ask" }, { tool: "reader_b", decision: "ask" }] }));
-  const ui = mockUi();
+  const ui = approvingUi();
   let open = 0, maxOpen = 0, asked = 0;
   ui.confirmTool = async () => {
     asked++; open++; maxOpen = Math.max(maxOpen, open);

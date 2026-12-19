@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const { workspace } = agentFixture("modes");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -13,14 +14,9 @@ mkdirSync(CONFIG_DIR, { recursive: true });
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
 
 function mockUi({ approve = true } = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.setMeta = (meta) => events.push(["meta", meta]);
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
-  ui.confirmTool = async (tool, options) => { events.push(["approval", tool.name, options.plan === true]); return typeof approve === "function" ? approve(tool) : approve; };
+  const ui = recordingUi({ also: ["beginRun", "endRun"] });
+  ui.setMeta = (meta) => ui.events.push(["meta", meta]);
+  ui.confirmTool = async (tool, options) => { ui.events.push(["approval", tool.name, options.plan === true]); return typeof approve === "function" ? approve(tool) : approve; };
   return ui;
 }
 let id = 0;

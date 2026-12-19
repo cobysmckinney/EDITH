@@ -5,6 +5,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { approvingUi } from "./helpers/agent-ui.js";
 
 agentFixture("followups");
 const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
@@ -24,14 +25,7 @@ function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
 
 function mockUi(extra = {}) {
-  const events = [];
-  const ui = { events, viewMode: "splash" };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "restoreInput"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
-  ui.confirmTool = async () => true;
-  return Object.assign(ui, extra);
+  return Object.assign(approvingUi({ recordReset: true, also: ["restoreInput"] }), extra);
 }
 const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
 async function agentWith(api, ui = mockUi(), extraDeps = {}) {

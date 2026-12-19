@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentFixture, baseConfig } from "./helpers/fixture-home.js";
+import { recordingUi } from "./helpers/agent-ui.js";
 
 const { root: fixture, home, workspace } = agentFixture("approval-rules");
 const elsewhere = join(fixture, "elsewhere");
@@ -507,12 +508,7 @@ test("a file full of broken rules lists the first problems and counts the rest",
 // --- through the agent ---------------------------------------------------------
 
 function mockUi(answer) {
-  const events = [];
-  const ui = { events, viewMode: "splash", approvals: [] };
-  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
-  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
-  ui.enterConversation = () => { ui.viewMode = "conversation"; };
-  ui.reset = () => { ui.viewMode = "splash"; };
+  const ui = recordingUi({ approvals: [] });
   ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
   return ui;
 }
