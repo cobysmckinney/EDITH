@@ -22,7 +22,7 @@ import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createPreferences } from './preferences.js';
 import { createLaunchTimings } from './launch-timings.js';
-import { saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
+import { saveConfigAsync, readSavedConfig, readTunables } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
@@ -654,7 +654,7 @@ function installSettingsHandlers() {
   const settingsSnapshot = () => {
     const saved = readSavedConfig();
     const chat = chats.configured ? chats.settingsChat() : null;
-    return { ...desktopSettingsSnapshot(saved, process.env, guidanceSharingEnabled()),
+    return { ...desktopSettingsSnapshot(saved, process.env),
       ...(machinePolicy().disableScheduledRuns ? { runsDisabled: true } : {}),
       ...(chat?.agent.ready ? { toolMode: chat.agent.toolMode } : {}) };
   };
@@ -662,7 +662,7 @@ function installSettingsHandlers() {
   // Endpoint, key and tool mode belong to providers (provider-save/use-model).
   handle('save-settings', orderedSettingsWriter(async values => {
     const changes = desktopSettingsChanges(values);
-    // The window's own settings (chats at once, keep awake, notifications,
+    // The window's own settings (chats at once, notifications,
     // closing) also change while chats work: raising the limit is how a
     // chat that was refused starts.
     if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
