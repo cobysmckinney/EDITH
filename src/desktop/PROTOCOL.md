@@ -86,8 +86,11 @@ that bot. A `bots.action` of `profile` changes name, instructions and default
 run mode. A `timing` action changes only the original mission's schedule
 (text, or null to stop scheduling it). Removing a profile stops and removes
 its own tasks, leaving saved conversations in History. The desktop sends
-`remove` with `{ tasks, clearBrowser }` after review. The count includes
-the original mission if scheduled. An outdated count aborts the request.
+`remove` with `{ tasks, taskIds, clearBrowser }` after review. The count
+and list include the bot’s id for a scheduled mission. Main compares the
+list before closing, before clearing and under the schedule lock. A change
+aborts deletion and the window refreshes the review. Older callers can
+omit `taskIds` and get a count check followed by the same checks under lock.
 `hasPrivateBrowser: true` means a dedicated profile exists, including one
 left after switching to shared. Only an explicit `clearBrowser: true` also
 clears that dedicated profile. Its key stays in main.

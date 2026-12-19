@@ -27,8 +27,8 @@
     "src/desktop/renderer/AvatarPicker.jsx": "96f75925e6cb9ce887e3bb85d4f7febc9652a7af629c22eb45d2bfa9e77d546d",
     "src/desktop/renderer/BotAvatar.jsx": "beacc29961ed221602a9dc34c9e058a37a31e14a384e5bacdb31bb2055068db6",
     "src/desktop/renderer/BotChat.jsx": "258b54cc5b2ccde214fa2c2f78fbf04ea3e5150f6827dfe54146e6b69909ac13",
-    "src/desktop/renderer/BotEditor.jsx": "a8054d0f31ffde0c3ef6948b1a126abc37a6dbd51da2246f32dd5fac07e26879",
-    "src/desktop/renderer/BotsPage.jsx": "c41096701861d0be6dd2873326b509834b9cbcffff15586bfd0c21bd0a6357d6",
+    "src/desktop/renderer/BotEditor.jsx": "3c3bd8754540790668a0ca20657c2e63ad3bbce90c098d1150ea900edf088b6d",
+    "src/desktop/renderer/BotsPage.jsx": "dd9fb83da5613a5474c74f3b0af1506d66cbf07db0285f49e3c49bffba03bcdd",
     "src/desktop/renderer/BrowserPanel.jsx": "bf1219f6a87219f8cd6cbc8b42952a164a21f55949b5f093947c8d2cc88136af",
     "src/desktop/renderer/ChangesPage.jsx": "540ed53aca5c7f36b8e4b6c8cd1bedb1d5da2e73b7c19441cbe43845f1ac0889",
     "src/desktop/renderer/ChatView.jsx": "f1d34c6a60ff121d59956893af8c1cbe489d1225426d6013617f3274e601648a",
@@ -132,7 +132,7 @@
     "src/desktop/renderer/workspace-view.js": "eaaa7b5cf7c44de74bf769887597877b538f2a7e4f3dde49adf280798a8130b5",
     "src/desktop/shortcuts.js": "42174e49ac29d10ced88ab7341f3e52d5b83d011adb6d43bf7f982539e2c5b52",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
-    "src/desktop/style.css": "e975787bd316065dee16ba30939981d4c29fa92685459e2fa1921b7007932bb4",
+    "src/desktop/style.css": "d0ec1dbd5d855af1ba41e459efb88091ed2a1ffb582be8b413265bd89b12d192",
     "src/legacy-names.js": "1e9a8df8252302ef97e0c4762ad4307acf3dddf9dbab0b4daa07e273a43d4c26",
     "src/message-input.js": "4d3af0c8399b38e8b76a524ecdf16552da7ff88d63ce92f0e92a307457a571f0",
     "src/model-profiles.js": "f0dc4517d2bdcc32f75961f03c35a283a06f2548ccd2b9467aa4d6f6e13776a5",
@@ -151,9 +151,9 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-Brm8deBq.js": "e7d5833100ecff29fa7cff6f609516c1c8abd008defceaa72bfc1398e665e4f2",
-    "assets/index-z3atNK8H.css": "0d908338d885e33b7fb7cd10ba7e6a376d37bbbe572cc23ca4fdc0672bb68d38",
+    "assets/index-BtkU52ed.css": "ad871e1745f25e8390164575fec5daba8aca1e1845569fdcda2117cdca83718c",
+    "assets/index-CcFdEHW6.js": "95c2fa5c674e51d8b24e4ec5a22d4d8622a540b94d7637f50cb40f01b016788e",
     "assets/orion-mark-DKcq56kO.png": "86efc1762e3d34c6911cd5f8a3650aa9a67a76eb9f92273ebc94512c9e187b90",
-    "index.html": "d173a41762991a983fc697cb8f069055e46df634b95167c82d54c6677b240e18"
+    "index.html": "f1f183e1e8e6de91144a53184b73bb9a8a8760cbafcb6c421ad07b4301ae73f9"
   }
 }

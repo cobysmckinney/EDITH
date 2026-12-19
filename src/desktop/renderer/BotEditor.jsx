@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Button, FormError, Field, Toggle, SettingRow, SettingsGroup } from './ui.jsx';
 import { EditorDialog, EditorForm, useFields, useSubmission } from './EditorForm.jsx';
 import { MAIN_BOT } from './bot-appearance.js';
-import { taskCount, taskCountText } from './bots-view.js';
+import { taskCountText } from './bots-view.js';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { AvatarEditor, AvatarPicker } from './AvatarPicker.jsx';
 import { WhenFields } from './ScheduleParts.jsx';
@@ -78,16 +78,25 @@ export function BotEditor({ entry, duplicate, limits, onSave, onCancel, onDuplic
 
 export function DeleteBotDialog({ bot, onDelete, onCancel }) {
   const [clear, setClear] = useState(false);
-  const tasks = taskCount(bot);
+  const tasks = bot.schedule ? [bot, ...bot.tasks] : bot.tasks;
+  const remove = async () => {
+    const clearBrowser = Boolean(clear && bot.hasPrivateBrowser);
+    try { await onDelete({ tasks: tasks.length, taskIds: tasks.map(task => task.id), clearBrowser }); }
+    catch (error) { setClear(false); throw error; }
+  };
   const label = `Delete ${bot.name}?`;
   return <EditorDialog label={label} className="task-dialog" onCancel={onCancel}>
     <EditorForm className="delete-bot" onCancel={onCancel} submitVariant="danger" submitLabel="Delete bot" savingLabel="Deleting…"
-      onSubmit={() => onDelete({ tasks, clearBrowser: Boolean(clear && bot.hasPrivateBrowser) })}>
+      onSubmit={remove}>
       <div className="profile-header"><h2><BotAvatar id={bot.id} size={36} />{label}</h2></div>
-      <p className="row-text">This stops work in progress and deletes {tasks ? `${taskCountText(bot)}, the notebook and run records` : 'the notebook and run records'}.</p>
+      <p className="row-text">This stops work in progress and deletes {tasks.length ? `${taskCountText(bot)}, the notebook and run records` : 'the notebook and run records'}.</p>
       <p className="row-text">Saved messages move to History. Files and shared sign-ins stay on this computer.</p>
       {bot.hasPrivateBrowser && <Toggle id="delete-bot-browser" label="Clear this bot’s separate browser" checked={clear} onChange={setClear}
         description="Sign out of websites and clear site data, cache and browsing history for this bot only." />}
+      {tasks.length > 0 && <details>
+        <summary>Review tasks</summary>
+        <ul>{tasks.map(task => <li key={task.id}>{task.name} <span className="subtext">· {describeSchedule(task.schedule)}{!task.enabled && ' · Paused'}</span></li>)}</ul>
+      </details>}
     </EditorForm>
   </EditorDialog>;
 }

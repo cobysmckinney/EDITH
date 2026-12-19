@@ -210,7 +210,11 @@ export const BotsPage = memo(function BotsPage({ bots, tasks, list, focus, onSho
     } catch (problem) { onError(problem); throw problem; }
   };
   const removeBot = async options => {
-    bots.setData(await api.bots.action(removing, 'remove', options));
+    try { bots.setData(await api.bots.action(removing, 'remove', options)); }
+    catch (error) {
+      await Promise.all([bots.reload(), tasks.reload()]);
+      throw error;
+    }
     saveLook(removing, null);
     tasks.reload();
     setRemoving(null);

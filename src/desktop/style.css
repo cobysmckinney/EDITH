@@ -957,7 +957,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .bot-fields { flex: 1; min-width: 0; display: grid; gap: 16px; }
 .bot-fields .page-note, .bot-fields .page-warning { margin-top: -8px; }
 .bot-editor > fieldset > .page-note { margin: -10px 0 20px; }
-.bot-fields summary { font-size: var(--t-ui); cursor: pointer; color: var(--muted); }
+.bot-fields summary, .delete-bot summary { font-size: var(--t-ui); cursor: pointer; color: var(--muted); }
 .bot-fields details > :not(summary) { margin-top: 16px; }
 .when-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .when-fields .field { flex: 1 1 132px; }
@@ -970,6 +970,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .delete-profile { margin-right: auto; }
 .delete-profile:hover { color: var(--danger); }
 .delete-bot .row-text + .row-text { margin-top: 8px; }
+.delete-bot details { margin-top: 16px; }
+.delete-bot ul { display: grid; gap: 6px; margin: 10px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .delete-bot .setting-toggle { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 
 /* One palette for a new bot, a profile and the full motion preview. */

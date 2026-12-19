@@ -669,6 +669,8 @@ try {
     await until("document.querySelector('.delete-bot')?.textContent.includes('3 tasks') && !!document.querySelector('#delete-bot-browser')");
     assert.equal(await js("document.getElementById('delete-bot-browser').checked"), false);
     await clickBot('#delete-bot-browser');
+    await clickBot('.delete-bot summary');
+    await until("document.querySelectorAll('.delete-bot details[open] li').length === 3 && document.querySelector('.delete-bot ul').textContent.includes('Research brief')");
     await shot('bot-delete-review');
     await clickBot('.delete-bot .editor-actions .text-button');
     await until("!document.querySelector('.delete-bot')");
@@ -2770,6 +2772,12 @@ try {
   await clickBot(removing + ' .danger-button');
   await until("!!document.getElementById('delete-bot-browser')");
   assert.equal(await js("document.getElementById('delete-bot-browser').checked"), false);
+  await clickBot('#delete-bot-browser');
+  // Simulate a different window adding work after the confirmation opened.
+  await js(`window.orion.createScheduledTask({ botId: "${formBot.id}", name: "Late addition", prompt: "Check notes.", schedule: "every 6h" })
+    .then(() => document.querySelector('.delete-bot [type=submit]').click())`);
+  await until("document.querySelector('.delete-bot .form-error')?.textContent.includes('task list changed') && document.querySelector('.delete-bot ul')?.textContent.includes('Late addition')");
+  assert.equal(await js("document.getElementById('delete-bot-browser').checked"), false, 'a fresh review needs a fresh choice to clear');
   await clickBot('#delete-bot-browser');
   await clickBot('.delete-bot [type=submit]');
   await until(`window.orion.bots.view().then(view => !view.bots.some(bot => bot.id === "${formBot.id}"))`);
