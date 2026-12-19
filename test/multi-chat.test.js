@@ -332,6 +332,35 @@ test("Done saves a chat, shows a new chat, persists, and a new message or Undo b
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("specialists never displace Wingman's open work, even at the old list limit", async t => {
+  const { createChatListStore, MAX_OPEN_CHATS } = await import("../src/desktop/chats/chat-list-store.js");
+  const path = join(fixture, "loaded-roster.json");
+  const store = createChatListStore(path);
+  const ids = Array.from({ length: 40 }, (_, index) => (index + 1).toString(16).padStart(8, "0"));
+  const bots = { ids: () => new Set(ids), find: id => ({ id, name: `Bot ${id}` }) };
+  const start = () => managerWith(async () => final("Ready."), { store, bots });
+  let { manager } = await start();
+  t.after(() => manager.quitAll({ timeoutMs: 2000 }));
+  while (manager.list().chats.length < MAX_OPEN_CHATS) manager.create({ activate: false });
+  const original = manager.list().chats.map(chat => chat.id);
+  const opened = ids.map(id => manager.openBot(id).id);
+  await Promise.all([...original, ...opened].map(id => manager.whenStarted(id)));
+  assert.equal(manager.list().chats.length, original.length + opened.length);
+  assert.deepEqual(store.load().chats.filter(row => !row.botId).map(row => row.id).sort(), [...original].sort());
+  assert.equal(manager.openBot(ids[0]).id, opened[0]);
+  const legacy = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(legacy.chats.length, MAX_OPEN_CHATS);
+  assert.ok(legacy.chats.some(chat => chat.id === legacy.activeChatId));
+  assert.equal(legacy.moreChats.length, ids.length);
+  assert.throws(() => manager.create(), /at most|limit/i, "general work still has its own limit");
+  await manager.quitAll({ timeoutMs: 2000 });
+  manager = (await start()).manager;
+  assert.equal(manager.activeChatId, opened[0]);
+  for (const [index, id] of ids.entries()) assert.equal(manager.get(opened[index]).botId, id);
+  for (const id of original) assert.equal(manager.get(id).botId, null);
+  assert.equal(manager.openBot(ids.at(-1)).id, opened.at(-1));
+});
+
 test("an unavailable computer blocks just its bot and can be repaired without losing the conversation", async t => {
   const bots = await import("../src/bots.js");
   const api = await import("../src/desktop/bots-data.js");

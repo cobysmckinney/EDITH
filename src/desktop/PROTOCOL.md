@@ -37,10 +37,10 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
-| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Wingman is configured. At most 24 open chats. |
+| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Wingman is configured. Up to 24 general sessions can be open, plus one for each specialist. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Done: marks the chat's work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot's chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes. |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Wingman. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Wingman needs room for more work, the oldest finished session closes if it is idle and off screen. |
 | `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Wingman mark it Done (see Done by Wingman). |
 | `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
@@ -73,6 +73,11 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 ### Bot chats
 
 A bot has its own profile and zero or more scheduled tasks.
+Each specialist has a separate slot in the open session list. The first
+24 entries stay in `chats`, with the active one and general work first
+when the list overflows. `moreChats` holds up to 40 additional entries.
+When an older desktop has reopened the same bot or session, the record
+in `chats` wins.
 `createScheduledTask(fields)` accepts an optional `botId` checked against
 the schedule under its lock. A missing or null owner means Wingman. A task
 in `schedule().jobs` has its own id, timing, approval mode and history. A

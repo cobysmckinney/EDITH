@@ -11,7 +11,7 @@
     "site/demo/index.html": "4748ed3f47909913835857393fe64298b1ca7edc2c2df203c85edb81c701a57c",
     "site/demo/install.js": "9469917d1073287fcf3f10809f77dc63159bed26f1547f039579deb4e101f5d7",
     "site/demo/main.jsx": "9ebbe36b4d7ecbf3806bd9f51f87e8b7c3e878b893af974c003bf8f8b84ae77b",
-    "site/demo/recorded.json": "6dfb136dff338c08a15d600d37da9565442da0a867d830390306e8fc4126ccc0",
+    "site/demo/recorded.json": "a6f7fc51008e8cf05a934284fb4a1193e0778f529edac4bc0099f3f580f6bea1",
     "site/demo/scenarios.js": "1584248823b9cb8f322c5f52c16bae66cbd4fd1f5eec1de9c377236e0fe3ce05",
     "site/vite.config.js": "513145f8e26380d3af83f73b47e2770471caba1c73c25d3471d191d6b3fcbcb3",
     "src/approval-wording.js": "eb3866c9a2320f4a96ed95e0b21d156cda77b2107e7f27494391324b965398aa",
@@ -146,7 +146,7 @@
   },
   "outputs": {
     "assets/index-B-GvPeHN.css": "6294aa969b0b4e51e2c7c57dc4571fe178d2c67e96d51d95a5cfc2e2da33e16c",
-    "assets/index-CpmHJg7m.js": "7679e13e2598d1d39c37db3d48e2daa2e64bf7b9ba82ffc3aa7d0f963ef24800",
-    "index.html": "2dbd9955658df90f5048b73cccb9412ecc8a572e67a9cc0c643f2264a53c02d9"
+    "assets/index-qybe9Ks9.js": "875501070840fde4c081c9b8918df215cea1da98e57987b44fa79da3c47cbaa2",
+    "index.html": "13a405a88a8e9eea64853a8fdf4942403a238e483375c24200bf022475fd0a2e"
   }
 }

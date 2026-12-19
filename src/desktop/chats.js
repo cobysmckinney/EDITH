@@ -11,7 +11,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "./ids.js";
 import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
-import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
+import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_SAVED_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
 import { createBotReports } from "./chats/bot-reports.js";
 import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-handoff.js";
 import { createModelDone } from "./chats/model-done.js";
@@ -303,27 +303,24 @@ export function createChatManager(options) {
     try { chat.agent.featureAction?.("bindBotChat", botId); } catch { /* an agent without the bots feature */ }
   }
 
-  // Chats in the list, Done ones included; one being closed no longer counts.
-  const listedCount = () => [...chats.values()].filter((chat) => !chat.closing).length;
-
   // A Done chat that may be closed to make room: idle, not shown, and not
   // finishing elsewhere. Its conversation stays in History.
   const closable = (chat) => chat.settled && !chat.closing && !chat.opening && !chat.background && chat.id !== activeChatId &&
     !isWorking(chat) && !chat.ui.prompting && !chat.starting;
 
-  // There is no Clear: at the limit, the Done chat made Done longest ago
-  // closes to make room for a new one. Only when every listed chat is in
-  // Chats (none is Done) is a new chat refused.
-  function makeRoom() {
-    if (listedCount() < MAX_OPEN_CHATS) return;
+  // Every specialist has its own slot. Only new general work counts
+  // toward the old limit or needs to close the oldest finished item.
+  function makeRoom(botId, restoring) {
+    const open = [...chats.values()].filter(chat => !chat.closing);
+    if (open.length < MAX_SAVED_CHATS && (restoring || botId || open.filter(chat => !chat.botId).length < MAX_OPEN_CHATS)) return;
     const oldest = [...chats.values()].filter(closable).sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))[0];
-    if (!oldest) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be in Chats at once. Mark one Done first; its conversation stays in History.`);
+    if (!oldest) throw new Error(`Wingman has reached its limit of ${MAX_OPEN_CHATS} open items. Mark one Done first. You can reopen it from History.`);
     close(oldest.id).catch(() => { /* its conversation is in History already */ });
   }
 
-  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, settledAuto = false, settledByModel = false, selection = null,
+  function createChat({ id = newChatId(), restoring = false, title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, settledAuto = false, settledByModel = false, selection = null,
     backgroundOwner = null, botId = null, directory, createdAt = null, lastActivity = null } = {}) {
-    makeRoom();
+    makeRoom(botId, restoring);
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
       id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, settledAuto: settled && settledAuto === true,
@@ -494,7 +491,7 @@ export function createChatManager(options) {
         // The saved list's id is the chat's recovery record, which a task
         // keeps; the record's id covers a chat saved without one, and a task
         // that ended names the session it was saved as (handoffSession).
-        const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle,
+        const chat = createChat({ id: entry.id, restoring: true, title: entry.title, customTitle: entry.customTitle,
           restoreSessionId: ended ? handoffs.handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
           settled: entry.settled, settledAt: entry.settledAt, settledAuto: entry.settledAuto, settledByModel: entry.settledByModel, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
           directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,

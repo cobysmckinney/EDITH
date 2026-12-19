@@ -101,7 +101,13 @@ export function createChatListStore(path) {
     },
     save(data) {
       if (state.blocked) throw new Error("The saved chat list could not be read; it is left as it is.");
-      store.update((saved) => ({ ...saved, version: 1, ...data }), { waitMs: SAVE_WAIT_MS });
+      // Keep the selected item and general work in the part older desktops
+      // can open. Most lists fit there unchanged.
+      const rank = row => row.id === data.activeChatId ? 0 : row.botId ? 2 : 1;
+      const split = data.chats.length > MAX_OPEN_CHATS;
+      const rows = split ? data.chats.toSorted((a, b) => rank(a) - rank(b)) : data.chats;
+      store.update(saved => ({ ...saved, version: 1, ...data, chats: rows.slice(0, MAX_OPEN_CHATS),
+        moreChats: split ? rows.slice(MAX_OPEN_CHATS, MAX_SAVED_CHATS) : undefined }), { waitMs: SAVE_WAIT_MS });
     },
   };
 }

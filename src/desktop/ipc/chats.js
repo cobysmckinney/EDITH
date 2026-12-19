@@ -11,7 +11,7 @@ export default [
     doc: {
       table: 'chats',
       returns: '`ChatSummary`',
-      notes: 'Starts the agent once Wingman is configured. At most 24 open chats.',
+      notes: 'Starts the agent once Wingman is configured. Up to 24 general sessions can be open, plus one for each specialist.',
       signature: 'create({ title?, activate? = true })',
     },
   }),
@@ -35,7 +35,7 @@ export default [
     doc: {
       table: 'chats',
       returns: '`{ settled, activeChatId }`',
-      notes: 'Done: marks the chat\'s work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot\'s chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes.',
+      notes: 'Marks the work Done in History or, with `false`, brings it back (Undo). Completing the active session opens an empty one with Wingman. Rejects for a specialist, while the session is busy or when it has no conversation. Sending a message in a finished session brings it back. When Wingman needs room for more work, the oldest finished session closes if it is idle and off screen.',
     },
   }),
   // Whether the chat on screen is in view (false while a page such as Settings or History covers
