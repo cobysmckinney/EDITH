@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import React, { useLayoutEffect, useRef, useState, memo } from 'react';
 import { LoadError } from './LoadError.jsx';
 import { BotAvatar, useBotProfiles } from './BotAvatar.jsx';
 import { Icon, IconButton } from './Icons.jsx';
@@ -103,17 +103,16 @@ function ConfigWarnings({ warnings }) {
   </section>;
 }
 
-// A typed value, saved when the field is left (or Enter is pressed) and
-// only if it changed. Secrets are cleared after saving.
-function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => { setDraft(value); }, [value]);
+// Keep unsent typing separate from the latest submitted value. A reply to
+// an earlier save can arrive while the user is already editing again.
+function TextSetting({ value, onCommit, secret = false, ...input }) {
+  const [draft, setDraft] = useState(null);
   const commit = () => {
-    if (secret ? draft === '' : draft === saved) return;
-    onCommit(draft);
-    if (secret) setDraft('');
+    if (draft === null) return;
+    setDraft(null);
+    if (draft !== value) onCommit(draft);
   };
-  return <input {...input} type={secret ? 'password' : input.type ?? 'text'} value={draft} autoComplete="off"
+  return <input {...input} type={secret ? 'password' : input.type ?? 'text'} value={draft ?? value} autoComplete="off"
     onChange={event => setDraft(event.target.value)} onBlur={commit}
     onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />;
 }
@@ -258,7 +257,7 @@ export function Appearance({ preferences, onPreferences, textSize, onTextSize, b
 // When an idle chat becomes Done by itself (src/desktop/preferences.js AUTO_DONE_CHOICES).
 const AUTO_DONE_LABELS = [[0, 'Never'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After 7 days'], [14, 'After 14 days'], [30, 'After 30 days']];
 
-function ContextSettings({ values, saved, commit }) {
+function ContextSettings({ values, commit }) {
   return <>
     <SettingsGroup title="Message history">
       <SettingSelect setting="COMPACTION" label="When messages fill the context window" description="How older messages are kept within the model's limit."
@@ -267,7 +266,7 @@ function ContextSettings({ values, saved, commit }) {
         <option value="deterministic">Keep a plain record</option>
       </SettingSelect>
       <SettingRow setting="CONTEXT_TOKENS" label="Context window" description="In tokens, if you know your model's limit. Empty uses a character budget.">
-        <TextSetting inputMode="numeric" className="short-input" value={values.contextTokens} saved={saved.contextTokens}
+        <TextSetting inputMode="numeric" className="short-input" value={values.contextTokens}
           onCommit={value => commit({ contextTokens: value })} placeholder="200000" aria-label="Context window" />
       </SettingRow>
     </SettingsGroup>
@@ -277,7 +276,7 @@ function ContextSettings({ values, saved, commit }) {
       <SettingRow setting="PRICE_INPUT_PER_MTOK PRICE_CACHED_INPUT_PER_MTOK PRICE_OUTPUT_PER_MTOK" label="Prices" description="Dollars per million tokens: input, cached input, output.">
         <div className="price-grid">
           {[['priceInput', 'Input'], ['priceCachedInput', 'Cached'], ['priceOutput', 'Output']].map(([key, label]) =>
-            <TextSetting key={key} inputMode="decimal" value={values[key]} saved={saved[key]} onCommit={value => commit({ [key]: value })}
+            <TextSetting key={key} inputMode="decimal" value={values[key]} onCommit={value => commit({ [key]: value })}
               placeholder={label} aria-label={`${label} price`} />)}
         </div>
       </SettingRow>
@@ -285,24 +284,28 @@ function ContextSettings({ values, saved, commit }) {
   </>;
 }
 
-function WebSettings({ values, saved, commit }) {
+function WebSettings({ values, savedProvider, commit }) {
   const needsKey = ['brave', 'tavily'].includes(values.searchProvider);
-  return <SettingsGroup title="Web search" description="Where web_search looks things up. Pages are read directly either way.">
-    <SettingSelect setting="SEARCH_PROVIDER" label="Search provider" value={values.searchProvider} onChange={searchProvider => commit({ searchProvider })}>
+  const hasKey = values.searchProvider === savedProvider && values.searchKeyConfigured;
+  return <div className="settings-card">
+    <SettingSelect setting="SEARCH_PROVIDER" label="Search provider" description="Bots use this service to find pages. They can still read a link directly."
+      value={values.searchProvider} onChange={searchProvider => commit({ searchProvider })}>
       <option value="duckduckgo">DuckDuckGo (no key needed)</option>
       <option value="brave">Brave Search API</option>
       <option value="tavily">Tavily</option>
       <option value="searxng">SearXNG (your instance)</option>
     </SettingSelect>
-    {needsKey && <SettingRow setting="SEARCH_API_KEY" label="API key" description={values.searchKeyConfigured ? 'A key is saved. Enter a new one to replace it.' : 'Saved when you leave the field.'}>
-      <TextSetting secret value="" saved="" onCommit={value => commit({ searchKey: value, searchProvider: values.searchProvider })}
-        placeholder={values.searchKeyConfigured ? 'Saved' : 'Provider key'} aria-label="Search API key" />
+    {needsKey && <SettingRow setting="SEARCH_API_KEY" label="API key" description={hasKey
+      ? 'A key is saved for this provider. Leave the field blank to keep it.'
+      : 'Orion keeps one search key. Entering a new key replaces the previous one when you leave this field.'}>
+      <TextSetting key={values.searchProvider} secret value="" onCommit={value => commit({ searchKey: value, searchProvider: values.searchProvider })}
+        placeholder={hasKey ? 'Saved' : 'Provider key'} aria-label="Search API key" />
     </SettingRow>}
     {values.searchProvider === 'searxng' && <SettingRow setting="SEARCH_URL" label="SearXNG address">
-      <TextSetting type="url" value={values.searchUrl} saved={saved.searchUrl} onCommit={value => commit({ searchUrl: value })}
+      <TextSetting type="url" value={values.searchUrl} onCommit={value => commit({ searchUrl: value })}
         placeholder="https://search.example.org" aria-label="SearXNG address" />
     </SettingRow>}
-  </SettingsGroup>;
+  </div>;
 }
 
 const DECISIONS = [['allow', 'Allow'], ['ask', 'Ask first'], ['deny', 'Block']];
@@ -428,7 +431,6 @@ export function SettingsStatus({ saving, error, saved }) {
 
 export const SettingsPanel = memo(function SettingsPanel({ loads, target, onTab, onSave: commit, bot, onManageBot, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, update, values, onError, refresh,
   preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null, configWarnings = [] }) {
-  const initial = loads.config.data;
   const [id, label] = settingsTab(target.tab) ?? SETTINGS_TABS[0];
   const page = useRef(null);
   useLayoutEffect(() => {
@@ -496,8 +498,8 @@ export const SettingsPanel = memo(function SettingsPanel({ loads, target, onTab,
           {id === 'bots' && <BotSettings bot={bot} onManageBot={onManageBot} values={values} commit={commit}
             onEditGuidance={onEditGuidance} preferences={preferences} onPreferences={onPreferences} />}
           {id === 'safety' && <SafetySettings values={values} commit={commit} onTab={onTab} />}
-          {id === 'model-details' && <ContextSettings values={values} saved={initial} commit={commit} />}
-          {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
+          {id === 'model-details' && <ContextSettings values={values} commit={commit} />}
+          {id === 'web' && <WebSettings values={values} savedProvider={loads.config.data?.searchProvider} commit={commit} />}
           {id === 'learning' && <LearningSettings values={values} commit={commit} />}
         </>}
         {id === 'general' && settingsReady && <DictationSettings onError={onError} requested={target.anchor === 'dictation'} />}

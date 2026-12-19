@@ -810,6 +810,40 @@ async function checkSaving() {
   }
 }
 
+// Reverting a pending price is itself an edit. A rejection must not erase
+// a new value that hasn't left the input yet.
+async function checkTextEdits() {
+  const edits = 'window.a11yDemo.edits';
+  const field = "document.querySelector('[aria-label=\"Input price\"]')";
+  const original = await js(`${field}.value`);
+  const type = async (value, leave = true) => {
+    await js(`(() => {
+      const input = ${field};
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    if (leave) await js(`${field}.blur()`);
+  };
+  await js("window.a11yDemo.holdSettings()");
+  try {
+    await type('13.75');
+    await type(original);
+    await until(`${edits}.length === 2 && ${edits}[1].changes.priceInput === ${JSON.stringify(original)}`, 'revert a pending price');
+    await js(`${edits}[0].save(); ${edits}[1].save()`);
+    await until("document.querySelector('.settings-status')?.textContent.includes('Saved')", 'price restored');
+    await type('5.25');
+    await type('3.20', false);
+    await js(`${edits}[2].reject(new Error("Sample refusal"))`);
+    await settle();
+    if (await js(`${field}.value !== '3.20'`)) failures.push('an earlier refusal erased unsent typing');
+    await js(`${field}.blur(); ${edits}[3].save()`);
+    await type(original);
+    await js(`${edits}[4].save()`);
+    await until(`${field}.value === ${JSON.stringify(original)} && ${edits}.length === 5`, 'reset test price');
+  } finally { await js(`${edits}.restore()`); }
+}
+
 const media = forced => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
   { name: 'prefers-reduced-motion', value: 'reduce' },
   { name: 'forced-colors', value: forced ? 'active' : 'none' },
@@ -994,6 +1028,7 @@ async function run() {
       }
       if (tab === 'settings-tab-bots') await checkSaving();
       if (tab === 'settings-tab-models') await checkProviderEdit();
+      if (tab === 'settings-tab-model-details') await checkTextEdits();
       if (tab === 'settings-tab-updates') await checkForcedColors('.channel-option input');
       if (tab === 'settings-tab-usage') await checkUsageKeys();
     }
