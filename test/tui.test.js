@@ -184,6 +184,7 @@ for (const [how, cancel] of [
   ["Esc", (t) => t.press("escape")],
   ["Ctrl+C", (t) => t.controller.handleKey("c", { ctrl: true })],
   ["the turn's signal", (t, abort) => abort.abort()],
+  ["closing the prompt", (t) => t.ui.cancelModal()],
 ]) {
   test(`a secret prompt cancelled by ${how} leaves nothing typed behind`, async () => {
     const t = harness();
@@ -201,6 +202,58 @@ for (const [how, cancel] of [
     assert(!t.texts().some((text) => text.includes("hunter2")));
   });
 }
+
+test("an unnamed hidden answer is never a queued task or a steering command", async () => {
+  const t = harness();
+  t.ui.setState("Working", true);
+  t.type("queued task");
+  t.press("return");
+  const secret = t.ui.readLine(undefined, { secret: true });
+  assert.equal(t.snapshot().composer.secret, true);
+  t.type("/update secret-fixture");
+  assert.doesNotMatch(JSON.stringify(t.snapshot()), /secret-fixture/);
+  t.press("return");
+  assert.equal(await secret, "/update secret-fixture");
+  assert.doesNotMatch(JSON.stringify(t.snapshot()), /secret-fixture/);
+  assert.equal(await t.ui.readLine(), "queued task");
+});
+
+test("a question and an approval cannot receive keys from a hidden answer", async () => {
+  const t = harness();
+  const answer = t.ui.ask("Password", true);
+  const question = t.ui.askUser({ question: "Name?" });
+  const approval = t.ui.confirmTool({ name: "example", args: {} });
+  t.advance(APPROVAL_ARM_DELAY_MS);
+  t.controller.handlePaste("hidden-fixture");
+  assert.equal(t.snapshot().card, null);
+  t.press("return");
+  assert.equal(await answer, "hidden-fixture");
+  assert.equal(t.snapshot().card.kind, "question");
+  t.type("Ada");
+  t.press("return");
+  assert.equal(await question, "Ada");
+  t.type("y");
+  assert.match(t.snapshot().hint, /too soon/);
+  t.press("escape");
+  assert.equal(await approval, false);
+  assert.doesNotMatch(JSON.stringify(t.snapshot()), /hidden-fixture/);
+});
+
+test("queued questions never take the active answer or the saved draft", async () => {
+  const t = harness();
+  t.type("draft");
+  const first = t.ui.ask("API key", true);
+  t.type("first-fixture");
+  const second = t.ui.ask("Password", true);
+  t.press("return");
+  assert.equal(await first, "first-fixture");
+  assert.equal(t.snapshot().composer.text, "");
+  t.type("second-fixture");
+  t.press("return");
+  assert.equal(await second, "second-fixture");
+  assert.equal(t.snapshot().composer.text, "draft");
+  assert.doesNotMatch(JSON.stringify(t.snapshot()), /fixture/);
+});
 
 test("a cancelled secret prompt gives back the draft typed before it", async () => {
   const t = harness();

@@ -190,8 +190,7 @@ function CommandPicker({ picker }) {
 }
 
 // The draft with a block cursor; long drafts show the lines around the cursor.
-function draftLines(text, cursor, secret) {
-  const shown = secret ? "•".repeat(text.length) : text;
+function draftLines(shown, cursor) {
   const before = shown.slice(0, cursor);
   const at = shown[cursor];
   const after = shown.slice(cursor + 1);
@@ -216,7 +215,7 @@ function DraftLine({ line, active }) {
 }
 
 function Composer({ composer, busy }) {
-  const { lines, hidden } = draftLines(composer.text, composer.cursor, composer.secret);
+  const { lines, hidden } = draftLines(composer.text, composer.cursor);
   const borderColor = !composer.active ? "gray" : composer.label ? "yellow" : busy ? "gray" : ACCENT;
   const prompt = composer.label ? `${composer.label}${composer.secret ? " (hidden)" : ""} › ` : "› ";
   return h(Box, { flexDirection: "column", borderStyle: "round", borderColor, paddingX: 1, marginTop: 1 },

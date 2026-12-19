@@ -168,8 +168,53 @@ export function credentialPrompt({ host, address } = {}, clean = terminalText) {
   };
 }
 
-// Both terminal front ends supply a line reader. A password never appears
-// in a default label and must be entered after its prompt is visible.
+// Only the visible question owns the editor. A queued prompt that is
+// cancelled never opens, discards a draft or changes how input is echoed.
+// Keyboard input typed ahead stays queued during approvals and hidden
+// prompts. Piped input is always consumed in order, including after EOF.
+export function terminalLines({ typed = true, closed, show, finish, replay }) {
+  const lines = [];
+  const waiters = [];
+
+  function deliver(waiter, value) {
+    const index = waiters.indexOf(waiter);
+    if (index < 0) return;
+    waiters.splice(index, 1);
+    waiter.signal?.removeEventListener("abort", waiter.abort);
+    if (index === 0) {
+      finish(waiter, value);
+      if (waiters.length) show(waiters[0]);
+    }
+    waiter.resolve(value);
+  }
+
+  function readLine(prompt, { signal, secret = false, commands = prompt === undefined, fresh = false } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    fresh = fresh || secret;
+    if ((!fresh || !typed) && lines.length) {
+      const line = lines.shift();
+      replay?.(line);
+      return Promise.resolve(line);
+    }
+    if (closed()) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const waiter = { prompt, secret, commands: commands && !secret, fresh, signal, resolve };
+      waiter.abort = () => deliver(waiter, null);
+      signal?.addEventListener("abort", waiter.abort, { once: true });
+      waiters.push(waiter);
+      if (waiters.length === 1) show(waiter);
+    });
+  }
+
+  return {
+    lines, readLine,
+    get current() { return waiters[0]; },
+    answer(value) { if (waiters.length) deliver(waiters[0], value); },
+    cancelAll() { while (waiters.length) waiters.at(-1).abort(); },
+  };
+}
+
+// A password never appears in a default label.
 export function terminalPrompts({ read, announce, clean = terminalText }) {
   return {
     async ask(label, secret = false, { initial, cancelMessage } = {}) {

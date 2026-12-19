@@ -235,6 +235,69 @@ test("a secret prompt cancelled by its signal leaves nothing typed behind", asyn
   } finally { t.ui.close(); }
 });
 
+test("closing a hidden prompt discards its paste, undo history and cut text", async () => {
+  for (const stop of ["cancel", "abort", "submit"]) {
+    const t = terminal();
+    try {
+      const abort = new AbortController();
+      const hidden = t.ui.readLine("Password", { secret: true, signal: abort.signal });
+      t.stdin.write("cut-fixture\x15\x1b[200~paste-fixture\ntail-fixture\x1b[201~");
+      if (stop === "cancel") t.ui.cancelModal();
+      if (stop === "abort") abort.abort();
+      if (stop === "submit") t.stdin.write("\r");
+      assert.equal(await hidden, stop === "submit" ? "paste-fixture\ntail-fixture" : null);
+      const next = t.ui.readLine();
+      t.stdin.write("\x1f\x19next\r"); // undo, yank, then type
+      assert.equal(await next, "next", stop);
+      assert.doesNotMatch(t.text(), /fixture/);
+    } finally { t.ui.close(); }
+  }
+});
+
+test("cancelling during a paste discards the remainder up to paste-end", async () => {
+  const t = terminal();
+  try {
+    const hidden = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("\x1b[200~start-fixture\npartial-fixture");
+    t.ui.cancelModal();
+    assert.equal(await hidden, null);
+    const next = t.ui.readLine();
+    t.stdin.write("tail-fixture\nlast-fixture\x1b[201~next\r");
+    assert.equal(await next, "next");
+    assert.doesNotMatch(t.text(), /fixture/);
+  } finally { t.ui.close(); }
+});
+
+test("a hidden prompt waits its turn and keeps the ordinary input history", async () => {
+  const t = terminal();
+  try {
+    const first = t.ui.readLine();
+    t.stdin.write("draft");
+    const secret = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("\r/stop\r");
+    assert.equal(await first, "draft");
+    assert.equal(await secret, "/stop");
+    const next = t.ui.readLine();
+    t.stdin.write("\x1b[A\r");
+    assert.equal(await next, "draft");
+    assert.doesNotMatch(t.text(), /\/stop/);
+  } finally { t.ui.close(); }
+});
+
+test("cancelling a hidden prompt clears a partial piped line and preserves later input", async () => {
+  const t = terminal({ tty: false });
+  try {
+    const hidden = t.ui.readLine("Password", { secret: true });
+    t.stdin.write("partial-fixture");
+    t.ui.cancelModal();
+    assert.equal(await hidden, null);
+    t.stdin.write("next\nfollowing\n");
+    assert.equal(await t.ui.readLine(), "next");
+    assert.equal(await t.ui.readLine(), "following");
+    assert.equal(t.ui.pendingInput(), 0);
+  } finally { t.ui.close(); }
+});
+
 test("piped input still answers prompts in order, with no delay", async () => {
   const t = terminal({ tty: false });
   try {
