@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeUnusedFiles, removeUnusedModules } from "../src/update/unused-modules.js";
+import { removeUnusedFiles, removeUnusedModules, unusedModuleNames } from "../src/update/unused-modules.js";
 import { installModules } from "../src/update/updater.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
@@ -36,6 +36,24 @@ test("the canvas packages are removed", t => {
   const modules = join(folder, "node_modules");
   assert.deepEqual(removeUnusedModules(modules).sort(), ["@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc"]);
   assert.ok(existsSync(join(modules, "pdfjs-dist")));
+});
+
+test("dependency cleanup leaves a shared node_modules and linked package scopes alone", t => {
+  const folder = nodeModulesWith(t, ["@napi-rs/canvas"]);
+  const shared = join(folder, "node_modules");
+  const keep = join(shared, "@napi-rs/canvas/keep.map");
+  writeFileSync(keep, "other checkout");
+  const rootLink = join(folder, "root-link"), modules = join(folder, "local");
+  const linkKind = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(shared, rootLink, linkKind);
+  mkdirSync(modules);
+  symlinkSync(join(shared, "@napi-rs"), join(modules, "@napi-rs"), linkKind);
+  for (const path of [rootLink, modules]) {
+    assert.deepEqual(unusedModuleNames(path), []);
+    assert.deepEqual(removeUnusedModules(path), []);
+    assert.equal(removeUnusedFiles(path), 0);
+    assert.equal(readFileSync(keep, "utf8"), "other checkout");
+  }
 });
 
 test("source maps and TypeScript files are removed; what Node.js loads stays", t => {
