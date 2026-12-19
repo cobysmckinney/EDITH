@@ -2,7 +2,7 @@
 // The desktop smoke test exercises real saves through the sandboxed window.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botLook, COLORS, SHAPES, MAIN_BOT } from "../src/desktop/renderer/bot-appearance.js";
+import { botLook, COLORS, SHAPES, MAIN_BOT, colorHex, facePaint } from "../src/desktop/renderer/bot-appearance.js";
 import { BOT_STARTERS, editorForm, randomLook } from "../src/desktop/renderer/bot-editor.js";
 import { botForShortcut, botPresence, botRoster, mainConversation, orion, filterEntries, upcomingDays } from "../src/desktop/renderer/bots-view.js";
 import { scheduleFrom } from "../src/desktop/renderer/schedule-view.js";
@@ -109,8 +109,12 @@ test("live prompts, browser handoffs and unattended reports take priority over d
   assert.equal(botPresence(scout, null, undefined, { attachments: [{}] }).sub, "Attachment");
 });
 
-test("only valid palette indices can override the default face", () => {
+test("adding colors preserves assigned faces, saved indices and random looks", () => {
   const plain = botLook(scout.id);
+  assert.deepEqual(plain, { shape: 3, color: 5 });
+  assert.equal(colorHex(plain.color), "#f13966");
+  assert.equal(new Set(COLORS.map(([, hex]) => hex)).size, COLORS.length);
+  for (let i = 0; i < 8; i++) assert.equal(facePaint(i).eyes, "white");
   for (const invalid of [null, [], { shape: -1, color: 1 }, { shape: "1", color: 4 },
     { shape: 0, color: 1.5 }, { shape: SHAPES.length, color: 0 }, { shape: 1, color: COLORS.length }]) {
     assert.deepEqual(botLook(scout.id, invalid), plain);
@@ -124,6 +128,20 @@ test("only valid palette indices can override the default face", () => {
       assert.notEqual(next.color, color);
       assert.deepEqual(botLook(MAIN_BOT, next), next);
     }
+  }
+});
+
+test("custom colors are opaque RGB values with visible eyes, never external paints or markup", () => {
+  for (const color of ["#000000", "#FFFFFF", "#Ba415C"]) {
+    const saved = botLook(scout.id, { shape: 4, color });
+    assert.deepEqual(saved, { shape: 4, color: color.toLowerCase() });
+    const next = randomLook(saved);
+    assert.ok(Number.isInteger(next.color) && colorHex(next.color));
+  }
+  assert.notEqual(facePaint("#ffffff").eyes, facePaint("#000000").eyes);
+  for (const color of [null, "0", "#fff", "#ff0a12cc", "red", "#1234g9", "url(https://example.org)", ["#abcdef"]]) {
+    assert.equal(colorHex(color), undefined);
+    assert.deepEqual(botLook(scout.id, { shape: 4, color }), botLook(scout.id));
   }
 });
 

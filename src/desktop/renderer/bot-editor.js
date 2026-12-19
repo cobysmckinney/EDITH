@@ -32,5 +32,6 @@ export function editorForm(entry, lookFor, duplicate = false) {
 
 export function randomLook({ shape, color }) {
   const another = (current, length) => (current + 1 + Math.floor(Math.random() * (length - 1))) % length;
-  return { shape: another(shape, SHAPES.length), color: another(color, COLORS.length) };
+  const index = typeof color === 'string' ? COLORS.findIndex(([, hex]) => hex === color) : color;
+  return { shape: another(shape, SHAPES.length), color: index < 0 ? Math.floor(Math.random() * COLORS.length) : another(index, COLORS.length) };
 }

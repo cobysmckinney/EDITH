@@ -1,5 +1,5 @@
 import React, { createContext, memo, useContext, useMemo, useState } from 'react';
-import { botLook, SHAPES, COLORS, MAIN_BOT } from './bot-appearance.js';
+import { botLook, SHAPES, facePaint, MAIN_BOT } from './bot-appearance.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { useStoredFlag } from './ui.jsx';
 
@@ -42,11 +42,12 @@ export const BotAvatar = memo(function BotAvatar({ id, look, size = 40, state = 
   const speaker = useContext(SpeakingBot);
   const { shape, color } = look ?? lookFor(id ?? speaker);
   const [, path, tilt, y, angle] = SHAPES[shape];
+  const { fill, eyes, edge } = facePaint(color);
   return <svg className={`bot-avatar face-${state}${animate || state === 'still' ? '' : ' face-still'}`} aria-hidden="true"
     width={size} height={size} viewBox="0 0 64 64" fill="none" style={{ '--blink': `-${.32 + shape * .67}s` }}>
     <g className="sway"><g transform={`rotate(${tilt} 32 32)`}>
-      <path d={path} fill={COLORS[color][1]} />
-      <g transform={`translate(34.5 ${31 + y}) rotate(${angle})`} stroke="white" strokeLinecap="round">
+      <path d={path} fill={fill} stroke={edge ? 'var(--line-strong)' : undefined} vectorEffect="non-scaling-stroke" />
+      <g transform={`translate(34.5 ${31 + y}) rotate(${angle})`} stroke={eyes} strokeLinecap="round">
         <g className="turn-eyes"><g className="glance">
           {state === 'done'
             ? <path strokeWidth="5.25" d="M-11 1.75 Q-7 -6 -2.7 1.75 M3.5 1.25 Q7.25 -6.6 11.25 1.25" />
