@@ -1,6 +1,7 @@
 // What the Browser panel shows, apart from React: labels, the page area's
 // bounds, and whether the panel fits beside the bot.
 import { editDistance } from '../../core/edit-distance.js';
+import { plural } from './text-format.js';
 
 export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
 // Below this much room for chat and browser together, the browser (or a
@@ -11,8 +12,6 @@ export const COMPACT_SIDEBAR_WIDTH = 73;
 export const NARROW_WIDTH = 760; // Matches the sidebar media query in style.css.
 const MIN_STAGE = 50;
 const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
-// From this many bookmarks on, the list has a field to narrow it.
-export const BOOKMARK_FILTER_FROM = 8;
 
 // The saved pages as the panel lists them, or [] when the payload is not a
 // list. Titles and notes come from pages and the model: plain text only.
@@ -29,30 +28,25 @@ export function bookmarkFolders(bookmarks) {
   return [...new Set(bookmarks.map(bookmark => bookmark.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
 
-// The chips above the bookmarks list: [key, label] pairs. All, each folder,
-// and Saved by Orion when there are any. A folder's key is "folder:" and its
-// name, so a folder named "all" or "agent" is a folder like any other (#997).
-const FOLDER_CHIP = 'folder:';
-export function bookmarkChips(bookmarks) {
+// Distinct keys keep folders named "all" or "agent" selectable (#997).
+const FOLDER = 'folder:';
+export function bookmarkFilters(bookmarks) {
   return [
-    ['all', 'All'],
-    ...bookmarkFolders(bookmarks).map(name => [`${FOLDER_CHIP}${name}`, name]),
+    ['all', 'All bookmarks'],
     ...(bookmarks.some(bookmark => bookmark.byAgent) ? [['agent', 'Saved by a bot']] : []),
+    ...bookmarkFolders(bookmarks).map(name => [`${FOLDER}${name}`, name]),
   ];
 }
 
-// What the bookmarks list shows for a chip's key (bookmarkChips): 'all',
-// 'agent' (saved by Orion) or a folder's.
-export function bookmarksIn(bookmarks, chip) {
-  if (chip === 'agent') return bookmarks.filter(bookmark => bookmark.byAgent);
-  if (typeof chip === 'string' && chip.startsWith(FOLDER_CHIP)) return bookmarks.filter(bookmark => bookmark.folder === chip.slice(FOLDER_CHIP.length));
+export function bookmarksIn(bookmarks, filter) {
+  if (filter === 'agent') return bookmarks.filter(bookmark => bookmark.byAgent);
+  if (typeof filter === 'string' && filter.startsWith(FOLDER)) return bookmarks.filter(bookmark => bookmark.folder === filter.slice(FOLDER.length));
   return bookmarks;
 }
 
 // The sentence after an import: what was added and what was not.
 export function importSummary(counts) {
   if (!counts) return '';
-  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
   const parts = [counts.added ? `Imported ${plural(counts.added, 'bookmark')}.` : 'No bookmarks were added.'];
   if (counts.existing) parts.push(`${plural(counts.existing, 'page')} ${counts.existing === 1 ? 'was' : 'were'} already saved.`);
   if (counts.unusable) parts.push(`${plural(counts.unusable, 'link')} ${counts.unusable === 1 ? 'is not a web address' : 'are not web addresses'} and ${counts.unusable === 1 ? 'was' : 'were'} left out.`);
@@ -157,7 +151,6 @@ function lastActionOf(action) {
   return { operation: action.operation, at: action.at };
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const named = (target, otherwise) => (target ? `"${target}"` : otherwise);
 
 // The activity line's words for what Orion is doing: "Orion is reading

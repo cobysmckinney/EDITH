@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { createBookmarkStore, bookmarkMatches, MAX_BOOKMARKS } from "../src/browser/bookmarks.js";
 import { parseBookmarksHtml, decodeEntities, looksLikeBookmarksFile } from "../src/browser/bookmark-import.js";
 import { nextPageZoom, linkAddress, PAGE_ZOOM_FACTORS } from "../src/browser/addresses.js";
-import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkChips, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
+import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkFilters, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
   browserViewOf, addressParts, failureKind } from "../src/desktop/renderer/browser-panel-view.js";
 import { fixtureHome } from "./helpers/fixture-home.js";
 
@@ -248,26 +248,26 @@ test("an error page suggests a site one or two letters off, from this chat's tab
     ["not-found", "offline", "insecure", "blocked", "other"]);
 });
 
-test("bookmark chips narrow the list to a folder or to Orion's; an import says what it did", () => {
+test("bookmark filters narrow the list to a folder or to Orion's; an import says what it did", () => {
   const list = bookmarksOf([
     { id: "b3", url: "https://a.example/", title: "A", folder: "Work", by: "agent" },
     { id: "b2", url: "https://b.example/", title: "B", folder: "Travel" },
     { id: "b1", url: "https://c.example/", title: "C" },
   ]);
   assert.deepEqual(bookmarkFolders(list), ["Travel", "Work"]);
-  assert.deepEqual(bookmarkChips(list), [["all", "All"], ["folder:Travel", "Travel"], ["folder:Work", "Work"], ["agent", "Saved by a bot"]]);
+  assert.deepEqual(bookmarkFilters(list), [["all", "All bookmarks"], ["agent", "Saved by a bot"], ["folder:Travel", "Travel"], ["folder:Work", "Work"]]);
   assert.deepEqual(bookmarksIn(list, "folder:Work").map((bookmark) => bookmark.id), ["b3"]);
   assert.deepEqual(bookmarksIn(list, "agent").map((bookmark) => bookmark.id), ["b3"]);
   assert.equal(bookmarksIn(list, "all").length, 3);
-  // Folders named like the built-in chips are folders like any other (#997).
+  // Folders named like the built-in filters are folders like any other (#997).
   const named = bookmarksOf([
     { id: "b1", url: "https://a.example/", title: "A", folder: "all" },
     { id: "b2", url: "https://b.example/", title: "B", folder: "agent" },
     { id: "b3", url: "https://c.example/", title: "C", by: "agent" },
   ]);
-  const chips = bookmarkChips(named);
-  assert.equal(new Set(chips.map(([key]) => key)).size, chips.length, "every chip has a key of its own");
-  assert.deepEqual(chips, [["all", "All"], ["folder:agent", "agent"], ["folder:all", "all"], ["agent", "Saved by a bot"]]);
+  const filters = bookmarkFilters(named);
+  assert.equal(new Set(filters.map(([key]) => key)).size, filters.length, "every filter has a key of its own");
+  assert.deepEqual(filters, [["all", "All bookmarks"], ["agent", "Saved by a bot"], ["folder:agent", "agent"], ["folder:all", "all"]]);
   assert.deepEqual(bookmarksIn(named, "folder:all").map((bookmark) => bookmark.id), ["b1"]);
   assert.deepEqual(bookmarksIn(named, "folder:agent").map((bookmark) => bookmark.id), ["b2"]);
   assert.deepEqual(bookmarksIn(named, "agent").map((bookmark) => bookmark.id), ["b3"]);

@@ -77,6 +77,7 @@ export function browserShortcut(key, shift = false) {
     case "f": return shift ? null : "find";
     case "d": return shift ? null : "bookmark";
     case "p": return shift ? "take-over" : null;
+    case "l": return "address";
     case "h": return shift ? null : "library";
     default: return null;
   }

@@ -564,17 +564,10 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);
 });
 
-test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown, not again each time the panel is mounted (#663)", async () => {
-  // The app counts the Ctrl+L presses and never resets the count, and the
-  // panel is mounted anew each time it is shown.
-  const app = await rendererSource("App.jsx");
-  assert.match(app, /else if \(event\?\.type === 'browser-focus-address'\) setFocusAddress\(value => value \+ 1\);/);
-  assert.match(app, /\{browserShown && (?:<ErrorBoundary [^>]*>)?<BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
-  // So the count the bar mounts with is an old request: only a change takes focus.
-  const address = componentBody(await rendererSource("BrowserPanel.jsx"), "AddressBar");
-  assert.match(address, /const shownFocusRequest = useRef\(focusRequest\);\n  useEffect\(\(\) => \{\n    if \(focusRequest === shownFocusRequest\.current\) return;\n    shownFocusRequest\.current = focusRequest;\n    field\.current\?\.focus\(\);\n    field\.current\?\.select\(\);\n  \}, \[focusRequest\]\);/);
-  assert.equal(address.match(/field\.current\?\.select\(\)/g).length, 1, "nothing else selects the address by itself");
-  assert.doesNotMatch(address, /if \(focusRequest\) \{ field\.current\?\.focus\(\)/);
+test("the panel ignores browser shortcuts from before it mounted (#663)", async () => {
+  const panel = await rendererSource("BrowserPanel.jsx");
+  assert.match(panel, /useChange\(shortcut\?\.count, .*runShortcut\(shortcut\.action\)/);
+  assert.equal(panel.match(/addressField\.current\?\.select\(\)/g).length, 1, "only an explicit request selects the address");
 });
 
 test("a problem is shown while the browser or an artifact has the whole pane (#664)", async () => {

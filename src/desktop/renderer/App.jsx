@@ -61,7 +61,6 @@ function useBrowserPanel(onShow) {
   // A live change can arrive before either startup request finishes.
   const { data: view, setData: setView } = useLoader(() => api.browser.state().then(browserViewOf));
   const { data: bookmarks, setData: setBookmarks } = useLoader(() => api.browser.bookmarks().then(bookmarksOf));
-  const [focusAddress, setFocusAddress] = useState(0);
   // A browser key pressed in a page ({ action, count }) and the latest find result.
   const [shortcut, setShortcut] = useState(null);
   const [findResult, setFindResult] = useState(null);
@@ -70,7 +69,6 @@ function useBrowserPanel(onShow) {
       if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) setView(next); }
       else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') onShow(event.requested === true);
-      else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
       else if (event?.type === 'browser-shortcut' && typeof event.action === 'string') setShortcut(value => ({ action: event.action, count: (value?.count ?? 0) + 1 }));
       else if (event?.type === 'browser-find' && typeof event.tab === 'string') {
         setFindResult({ tab: event.tab, active: Number(event.active) || 0, matches: Number(event.matches) || 0 });
@@ -78,7 +76,7 @@ function useBrowserPanel(onShow) {
     });
     return unsubscribe;
   }, []);
-  return { view: view ?? EMPTY_BROWSER_VIEW, bookmarks: bookmarks ?? EMPTY_LIST, focusAddress, shortcut, findResult };
+  return { view: view ?? EMPTY_BROWSER_VIEW, bookmarks: bookmarks ?? EMPTY_LIST, shortcut, findResult };
 }
 
 // Once per launch, when the shown chat is ready and nothing waits on the
@@ -378,7 +376,7 @@ export function App() {
             unknownWindows={windowsUnknown} />
           </ErrorBoundary>
         </div>
-        {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
+        {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead}
           shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askOrion} onError={report} /></ErrorBoundary>}
         {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
           artifact={layout.artifact} artifacts={chat?.artifacts ?? EMPTY_LIST} head={panelHead} onPick={pickArtifact}

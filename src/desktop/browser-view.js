@@ -879,12 +879,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const history = tab.view.webContents.navigationHistory;
     if (input.alt && key === "arrowleft") { if (canGoBack(history)) history.goBack(); return true; }
     if (input.alt && key === "arrowright") { if (history.canGoForward()) history.goForward(); return true; }
-    if (command && key === "l") {
-      // The address bar is in the app's own page: give it the keyboard first.
-      if (mainUsable()) mainWindow.webContents.focus();
-      send({ type: "browser-focus-address" });
-      return true;
-    }
     if (command && key === "w") { closeTab(tab.id); return true; }
     // The panel in the app's window handles the other browser commands.
     if (browserAction) {

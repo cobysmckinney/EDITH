@@ -481,7 +481,31 @@ async function checkAttachments() {
   await js(`${files}.restore()`);
 }
 
-// Holding the save open catches duplicate submissions before React disables the button.
+async function checkBrowserBookmarks() {
+  const toggle = "document.getElementById('browser-toggle').click()";
+  const address = "document.activeElement.id === 'browser-address'";
+  const rows = "document.querySelectorAll('.browser-bookmark').length";
+  await js(`a11yDemo.deliver({ type: 'browser-bookmarks', bookmarks: Array.from({ length: 10 }, (_, i) => ({
+    id: 'b' + (i + 1), title: 'Supplier ' + i, url: 'https://example.invalid/' + i, folder: 'Team ' + i,
+  })) })`);
+  await until(`${rows} === 4 && !document.querySelector('.browser-empty .search-field')`, 'only recent bookmarks on the start page');
+  await js("document.getElementById('browser-library-toggle').click()");
+  await until(`${rows} === 10 && !document.getElementById('browser-address')`, 'the whole collection with a single search field');
+  await check('browser bookmarks', { required: ['#browser-library-page', 'select.browser-bookmark-filter'] });
+  await js("document.querySelector('#browser-library input').focus()");
+  await window.webContents.insertText('Supplier 9');
+  await until(`${rows} === 1 && document.querySelector('.browser-bookmark').dataset.bookmarkId === 'b10'`, 'search past recent bookmarks');
+  await js("a11yDemo.deliver({ type: 'browser-shortcut', action: 'address' })");
+  await until(address, 'Ctrl+L goes back to the address');
+  await js(toggle);
+  await until("!document.getElementById('browser-panel')", 'browser closes');
+  await js("a11yDemo.deliver({ type: 'browser-bookmarks', bookmarks: [] }); document.getElementById('input').focus()");
+  await js(toggle);
+  await until("!!document.getElementById('browser-address')", 'browser reopens');
+  await settle();
+  if (!await js("document.activeElement.id === 'input'")) throw new Error('An old Ctrl+L took focus from the message box.');
+}
+
 // Each title also matches the next query. Filtering the previous result a
 // second time would still show it while waiting for this bot's history.
 async function checkAddressSuggestions() {
@@ -768,6 +792,7 @@ async function checkProviderEdit() {
 
 // A snapshot from the first save must not reset the second control or
 // announce that everything has been saved. A refusal rolls back its own edit.
+// Holding the save open catches duplicate submissions before React disables the button.
 async function checkSaving() {
   const edits = 'window.a11yDemo.edits';
   const limit = "document.querySelector('[data-setting=MAX_WORKING_CHATS] select')";
@@ -950,6 +975,7 @@ async function run() {
   await js("document.getElementById('browser-toggle').click()");
   await until("!!document.getElementById('browser-panel')", 'the Browser panel');
   await check('browser panel', { required: ['#panel-files', '#browser-address', '#browser-library-toggle'] });
+  await checkBrowserBookmarks();
   await js("document.getElementById('browser-profile').click()");
   await until("!!document.getElementById('browser-more')", 'profile options');
   await check('browser sign-ins', { required: ['#browser-more .outline-button', '#browser-more .danger-button'] });

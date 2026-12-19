@@ -837,7 +837,7 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .view-error p { margin: 0; }
 .view-error-overlay { position: fixed; z-index: 40; right: 16px; bottom: 16px; margin: 0; box-shadow: 0 12px 30px var(--shadow); }
 .page-warning { margin-top: 18px; padding: 10px 14px; border-radius: var(--radius); background: var(--attention-tint); color: var(--attention); font-size: var(--t-ui); overflow-wrap: anywhere; }
-/* A store that could not be read (#778): one quiet line, as the u-banner of the UI 27 boards (design/ui27). */
+/* A store that could not be read (#778). */
 .store-notice { gap: 12px; margin-top: 14px; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; }
 .store-notice span { flex: 1; min-width: 0; }
 .row-error { margin-top: 4px; color: var(--danger); font-size: var(--t-small); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1656,7 +1656,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-star[aria-pressed=true] { color: var(--attention); }
 .browser-star[aria-pressed=true] svg { fill: currentColor; }
 .browser-bookmarks-note { padding: 4px 6px; font-size: var(--t-small); color: var(--muted); }
-.browser-empty-bookmarks .search-field { flex: none; height: 32px; }
+.browser-empty-bookmarks h3 { padding: 0 8px; font-size: var(--t-small); font-weight: 600; }
 .browser-bookmark-list, .browser-rows, .browser-download-list { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .browser-bookmark { gap: 6px; border-radius: var(--radius); }
 .browser-bookmark:hover, .browser-bookmark:focus-within { background: var(--hover); }
@@ -1696,7 +1696,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-editor-field input { min-height: 30px; padding: 4px 10px; font-size: var(--t-ui); }
 .browser-editor-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
 .browser-editor-remove { margin-right: auto; }
-.browser-bookmark-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; }
+.browser-bookmark-filter { max-width: 100%; margin-block: 4px 8px; font-size: var(--t-ui); }
 .browser-bookmark-edit { width: 24px; height: 24px; color: var(--faint); }
 .browser-bookmarks-foot { flex: none; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--line); }
 .browser-bookmarks-foot .browser-bookmarks-note { padding: 0; }
@@ -1756,6 +1756,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-empty .browser-suggestions { width: 100%; flex: 1 1 auto; padding-top: 6px; }
 @container pane (width < 400px) {
   .browser-places .text-button { font-size: var(--t-small); padding-inline: 6px; }
+  .browser-places .text-button svg { display: none; }
   .browser-launcher .browser-address input { font-size: var(--t-ui); }
 }
 /* The Library, and the address bar's suggestions: in the page's place while
@@ -1786,7 +1787,6 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-row-end { flex: none; gap: 6px; padding-right: 6px; }
 .browser-row-time { flex: none; min-width: 40px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .browser-row-close { width: 26px; height: 26px; }
-.browser-library .browser-bookmark-chips { padding: 6px 4px 2px; }
 .browser-library .browser-bookmarks-foot { margin-top: 8px; padding: 8px 4px 0; }
 .browser-library .browser-download-list { padding-top: 4px; }
 /* This chat's downloads, in the drawer under the toolbar. */

@@ -16,7 +16,7 @@ export function byteLabel(bytes) {
 }
 
 // "1 time", "3 times".
-export const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 // A string field from an event, at most limit characters; '' for anything else.
 export const boundedText = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');

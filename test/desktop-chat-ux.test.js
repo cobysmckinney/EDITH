@@ -123,7 +123,7 @@ test("every shortcut needs Ctrl (Cmd on a Mac); single keys, Alt and IME composi
 
 test("the browser and its toolbar agree on command keys, including their shifted forms", () => {
   for (const [key, normal, shifted = normal] of [
-    ["t", "new-tab", "reopen"], ["p", null, "take-over"], ["h", "library", null],
+    ["t", "new-tab", "reopen"], ["p", null, "take-over"], ["h", "library", null], ["l", "address"],
     ["f", "find", null], ["d", "bookmark", null], ["pagedown", "next-tab"], ["pageup", "previous-tab"],
     ["=", "zoom-in"], ["+", "zoom-in"], ["-", "zoom-out"], ["_", "zoom-out"], ["0", "zoom-reset"],
     ["tab", null], ["1", null], ["k", null], ["constructor", null],
