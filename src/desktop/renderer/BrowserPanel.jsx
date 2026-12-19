@@ -73,8 +73,8 @@ function TabStrip({ view, onAllTabs, onError }) {
     {yours.map(tab)}
     {hidden > 0 && <button type="button" id="browser-more-tabs" className="browser-more-tabs" aria-label={`All ${view.tabs.length} tabs in this session (${hidden} hidden)`}
       title={`See all tabs in the Library (${hidden} more)`} onClick={onAllTabs}
-      onContextMenu={event => { event.preventDefault(); api.browser.tabMenu().catch(onError); }}>+{hidden}</button>}
-    <IconButton id="browser-new-tab" icon="plus" size={15} label="New tab" title={`New tab (${COMMAND}+T)`} onClick={() => api.browser.open('').catch(onError)} />
+      onContextMenu={event => { event.preventDefault(); api.browser.tabMenu(view.chatId).catch(onError); }}>+{hidden}</button>}
+    <IconButton id="browser-new-tab" icon="plus" size={15} label="New tab" title={`New tab (${COMMAND}+T)`} onClick={() => api.browser.open('', view.chatId).catch(onError)} />
   </div>;
 }
 
@@ -112,7 +112,7 @@ function HistoryButton({ tab, direction, onError }) {
 // to what was typed); onChoose(index), onPick(row). field: the input's ref.
 // reset: a count that grows when a suggestion was picked (the bar shows the
 // tab's address again).
-function AddressBar({ tab, field, focusRequest, reset = 0, suggestions = [], choice = -1, onTyped, onChoose, onPick, onError }) {
+function AddressBar({ chatId, tab, field, focusRequest, reset = 0, suggestions = [], choice = -1, onTyped, onChoose, onPick, onError }) {
   const [text, setText] = useState(addressOf(tab));
   const [editing, setEditing] = useState(false);
   const url = tab?.url ?? '';
@@ -141,7 +141,7 @@ function AddressBar({ tab, field, focusRequest, reset = 0, suggestions = [], cho
     const address = text.trim();
     if (!address) return;
     leave();
-    (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address)).catch(onError);
+    (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address, chatId)).catch(onError);
   };
   const onKeyDown = event => {
     if (event.key === 'Escape') { event.preventDefault(); setText(addressOf(tab)); leave(); }
@@ -366,7 +366,7 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
 // row also says where it leads. Chips narrow the list to a folder or to
 // Wingman's. onOpened() after one was opened; onEdit(id) opens the editor.
 // query: the Library's search, in place of the list's own field.
-function Bookmarks({ bookmarks, query, onOpened, onEdit, onError }) {
+function Bookmarks({ chatId, bookmarks, query, onOpened, onEdit, onError }) {
   const [ownFilter, setFilter] = useState('');
   const filter = query ?? ownFilter;
   const [chip, setChip] = useState('all');
@@ -381,7 +381,7 @@ function Bookmarks({ bookmarks, query, onOpened, onEdit, onError }) {
     </div>}
     <ul className="browser-bookmark-list">
       {shown.map(bookmark => <li key={bookmark.id} className="browser-bookmark" data-bookmark-id={bookmark.id}>
-        <button type="button" className="browser-bookmark-open" title={bookmark.url} onClick={() => api.browser.openBookmark(bookmark.id).then(onOpened, onError)}>
+        <button type="button" className="browser-bookmark-open" title={bookmark.url} onClick={() => api.browser.openBookmark(bookmark.id, chatId).then(onOpened, onError)}>
           <span className="browser-bookmark-title">{bookmark.title}</span>
           <span className="browser-bookmark-detail">{bookmarkDetail(bookmark)}</span>
         </button>
@@ -483,7 +483,7 @@ function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
 // browsed in this chat, newest first, by the user and by Wingman, with
 // Reopen for a tab that was closed.
 function LibraryChat({ view, query, onDone, onError }) {
-  const [timeline] = useFetched(() => api.browser.timeline().then(timelineOf), [view.tabs]);
+  const [timeline] = useFetched(() => api.browser.timeline(view.chatId).then(timelineOf), [view.tabs]);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (...fields) => words.every(word => fields.join('\n').toLowerCase().includes(word));
   const tabs = view.tabs.filter(tab => matches(tabLabel(tab), tab.url));
@@ -507,9 +507,9 @@ function LibraryChat({ view, query, onDone, onError }) {
     {entries.length > 0 && <><h3 className="browser-group">Timeline</h3><ul className="browser-rows" id="browser-timeline">
       {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time">{clockTime(entry.at)}</span>} label={entry.url}
         title={timelineText(entry)} detail={hostOf(entry.url)}
-        onOpen={entry.url ? () => api.browser.open(entry.url).then(onDone, onError) : undefined}
+        onOpen={entry.url ? () => api.browser.open(entry.url, view.chatId).then(onDone, onError) : undefined}
         end={entry.kind === 'closed' && entry.url && !entry.open ? <Button variant="text" small className="browser-reopen"
-          onClick={() => api.browser.open(entry.url).then(onDone, onError)}>Reopen</Button> : null} />)}
+          onClick={() => api.browser.open(entry.url, view.chatId).then(onDone, onError)}>Reopen</Button> : null} />)}
     </ul></>}
   </>;
 }
@@ -517,15 +517,15 @@ function LibraryChat({ view, query, onDone, onError }) {
 // The Library's History: Wingman's own list of the pages visited in its
 // browser (not the profile's), by day, newest first; kept 90 days, never
 // given to the model. Clear history forgets it.
-function LibraryHistory({ query, onDone, onError }) {
-  const [visits, refresh] = useFetched(() => api.browser.history(query.trim(), 200).then(visitsOf), [query], { delay: query ? 150 : 0 });
-  const clear = () => api.browser.clearHistory().then(refresh, onError);
+function LibraryHistory({ chatId, query, onDone, onError }) {
+  const [visits, refresh] = useFetched(() => api.browser.history(query.trim(), 200, chatId).then(visitsOf), [chatId, query], { delay: query ? 150 : 0 });
+  const clear = () => api.browser.clearHistory(chatId).then(refresh, onError);
   return <>
     {visits.length ? byDay(visits).map(group => <React.Fragment key={group.day}>
       <h3 className="browser-group">{group.day}</h3>
       <ul className="browser-rows">{group.items.map(visit => <Row key={visit.url} lead={<SiteLead url={visit.url} />} label={visit.url} title={visit.title}
         detail={[hostOf(visit.url), clockTime(visit.at), visit.here ? 'in this session' : 'in another session', visit.byAgent ? 'by Wingman' : ''].filter(Boolean).join(' · ')}
-        onOpen={() => api.browser.open(visit.url).then(onDone, onError)} />)}</ul>
+        onOpen={() => api.browser.open(visit.url, chatId).then(onDone, onError)} />)}</ul>
     </React.Fragment>)
       : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
     <div className="browser-bookmarks-foot">
@@ -556,10 +556,10 @@ function Library({ section, onSection, view, bookmarks, onEdit, onClose, onError
     <div className="browser-lib-body">
       {section === 'chat' && <LibraryChat view={view} query={query} onDone={onClose} onError={onError} />}
       {section === 'bookmarks' && <>
-        <Bookmarks bookmarks={bookmarks} query={query} onOpened={onClose} onEdit={onEdit} onError={onError} />
+        <Bookmarks chatId={view.chatId} bookmarks={bookmarks} query={query} onOpened={onClose} onEdit={onEdit} onError={onError} />
         <ImportBookmarks onError={onError} />
       </>}
-      {section === 'history' && <LibraryHistory query={query} onDone={onClose} onError={onError} />}
+      {section === 'history' && <LibraryHistory chatId={view.chatId} query={query} onDone={onClose} onError={onError} />}
       {section === 'downloads' && <DownloadList downloads={view.downloads} onError={onError} />}
     </div>
   </div>;
@@ -679,7 +679,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   const [choice, setChoice] = useState(-1);
   const onTyped = value => { setTyped(value); setChoice(-1); };
   const searching = typed?.trim() ?? '';
-  const [visits] = useFetched(() => (searching ? api.browser.history(searching, 20).then(visitsOf) : Promise.resolve([])), [searching], { delay: searching ? 120 : 0 });
+  const [visits] = useFetched(() => (searching ? api.browser.history(searching, 20, view.chatId).then(visitsOf) : Promise.resolve([])), [view.chatId, searching], { delay: searching ? 120 : 0 });
   // The bookmark the star's editor shows (its id), or null.
   const [editing, setEditing] = useState(null);
   // The tab whose hand-back strip is open (its id), or null.
@@ -702,8 +702,8 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
   // The browser's own keys: in a page they arrive as shortcut events, in the
   // panel as key presses (Ctrl, or Cmd on a Mac).
   const runShortcut = action => {
-    if (action === 'new-tab') api.browser.open('').catch(onError);
-    else if (action === 'reopen') api.browser.reopen().catch(onError);
+    if (action === 'new-tab') api.browser.open('', view.chatId).catch(onError);
+    else if (action === 'reopen') api.browser.reopen(view.chatId).catch(onError);
     else if (action === 'find') { if (tab && !tab.failed) openFind(); }
     else if (action === 'bookmark') bookmarkPage();
     else if (action === 'library') toggleLibrary();
@@ -756,7 +756,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     else if (row.kind === 'ask') onAsk?.(row.text);
     else {
       const address = row.kind === 'search' ? row.text : row.url;
-      (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address)).catch(onError);
+      (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address, view.chatId)).catch(onError);
     }
   };
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
@@ -778,7 +778,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
       <IconButton icon={tab?.loading ? 'stop' : 'reload'} label={tab?.loading ? 'Stop loading' : 'Reload'}
         title={tab?.loading ? 'Stop loading' : `Reload (${COMMAND}+R). Shift: without the cache`} disabled={!tab}
         onClick={event => (tab?.loading || !event.shiftKey ? act(tab?.loading ? 'stop' : 'reload')() : api.browser.reloadFresh(tab.id).catch(onError))} />
-      <AddressBar tab={tab} field={addressField} reset={addressReset} focusRequest={focusAddress} suggestions={rows} choice={choice} onTyped={onTyped} onChoose={setChoice} onPick={pick} onError={onError} />
+      <AddressBar chatId={view.chatId} tab={tab} field={addressField} reset={addressReset} focusRequest={focusAddress} suggestions={rows} choice={choice} onTyped={onTyped} onChoose={setChoice} onPick={pick} onError={onError} />
       <IconButton id="browser-find-toggle" icon="search" size={15} label="Find in page" title={`Find in page (${COMMAND}+F)`}
         onClick={() => (finding ? setFinding(false) : openFind())} disabled={!tab || Boolean(tab.failed)} aria-pressed={finding} />
       <IconButton id="browser-bookmark" className="browser-star" icon="star" label={saved ? 'Edit this bookmark' : 'Bookmark this page'}
@@ -793,7 +793,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
     {drawer === 'more' && <div id="browser-more" className="browser-more">
       <p>{head.ownBrowser ? `${head.botName} uses a separate browser profile on this computer.` : 'This is Wingman’s shared browser profile.'} The bot can read pages you’re signed into. Your cookies and password fields stay out of the model’s input.</p>
       <p>Clearing this profile signs out of its sites and clears its history. Shared bookmarks stay.</p>
-      <ConfirmButton confirmLabel="Clear this profile?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
+      <ConfirmButton confirmLabel="Clear this profile?" onConfirm={() => api.browser.clearData(view.chatId).then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.id}`} tab={tab} onError={onError} />}
@@ -811,7 +811,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], h
         <h2>Wingman's browser</h2>
         <p>Enter an address above or ask Wingman to open a site. You can sign in, watch the work, or take over at any time.</p>
         {bookmarks.length > 0 && <div className="browser-empty-bookmarks" role="region" aria-label="Bookmarks">
-          <Bookmarks bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
+          <Bookmarks chatId={view.chatId} bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
         </div>}
       </div>}
     {tab && (handingBack === tab.id && tab.takenOver

@@ -50,14 +50,14 @@ export function createBrowserProfiles({ root, visits, computerForChat, open, cla
       return folder ? childDirectory(folder, "Downloads") : fallback;
     },
     // Capture the profile now. The user may switch bots while clearing it.
-    async clear(scope, timelines, tabs, all) {
+    async clear(scope, forgetHistory, tabs, all) {
       const { profile } = resolve(scope);
       if (all) {
         const active = session(scope);
         await active.clearStorageData();
         await active.clearCache();
       }
-      for (const key of timelines.keys()) if (scopes.get(key)?.profile === profile) timelines.delete(key);
+      for (const [key, binding] of scopes) if (binding.profile === profile) forgetHistory(key);
       await profile.visits.clear();
       if (all) for (const tab of tabs.values()) {
         if (scopes.get(tab.scope)?.profile === profile && !tab.unloaded && !tab.view.webContents.isDestroyed()) tab.restorePage();

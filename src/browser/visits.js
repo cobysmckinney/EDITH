@@ -99,6 +99,8 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
   let pending = [];
   let timer = null;
   let writing = Promise.resolve();
+  const flushing = new Set();
+  let clearing = 0;
 
   // A batch of recorded visits merged into the file's list, oldest first: a
   // page visited again moves to the top; a title learnt later only renames.
@@ -118,8 +120,10 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
     if (!pending.length) return writing;
     const batch = pending;
     pending = [];
+    flushing.add(batch);
     writing = writing.then(() => file.updateAsync((saved) => ({ ...saved, version: 1, visits: merged(saved, batch) })))
-      .catch(() => { /* the list is a convenience: a write that fails loses these visits */ });
+      .catch(() => { /* the list is a convenience: a write that fails loses these visits */ })
+      .finally(() => flushing.delete(batch));
     return writing;
   }
 
@@ -158,16 +162,22 @@ export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDela
     // The visits, newest first, with every word of query (when given), at
     // most limit. chat: the chat whose visits are marked `here`.
     list({ query = "", limit = MAX_LISTED_VISITS, chat = "" } = {}) {
-      const all = merged(file.read(), pending);
+      // Keep new pages visible even while an earlier write waits for its lock.
+      const batch = flushing.size ? [...flushing].flat().concat(pending) : pending;
+      const all = merged(clearing ? {} : file.read(), batch);
       const matching = query ? all.filter((visit) => visitMatches(visit, query)) : all;
       return listed(matching.slice(0, Math.max(0, Math.min(limit, MAX_LISTED_VISITS))), chat);
     },
     // Forgets every visit: the file and what waits to be written.
     async clear() {
       pending = [];
+      flushing.clear();
       clearTimeout(timer); timer = null;
-      await writing;
-      file.remove();
+      // Hide the old list immediately. A later visit queues behind this removal.
+      clearing++;
+      const removed = writing.then(() => file.remove());
+      writing = removed.catch(() => {});
+      try { await removed; } finally { clearing--; }
     },
     flush,
   };

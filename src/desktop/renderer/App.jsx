@@ -399,7 +399,7 @@ export function App() {
             textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
           </ErrorBoundary>
         </div>
-        {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId && browser.view.chatId !== selectedId ? EMPTY_BROWSER_VIEW : browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
+        {browserShown && <ErrorBoundary key={selectedId} area="browser"><BrowserPanel view={browser.view.chatId === selectedId ? browser.view : { ...EMPTY_BROWSER_VIEW, chatId: selectedId }} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult} onAsk={askWingman} onError={report} /></ErrorBoundary>}
         {rdpShown && <ErrorBoundary key={selectedId} area="remote-desktop"><RemoteDesktopPanel head={panelHead} chatId={selectedId}
           view={rdpView} onAsk={askWingman} onError={report} refresh={refresh} /></ErrorBoundary>}

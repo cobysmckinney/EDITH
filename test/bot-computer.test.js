@@ -124,7 +124,7 @@ test("tab scopes share a profile only with their own runs or by explicit choice"
   assert.equal(profiles.downloads("run:b", home), home);
   assert.equal(opened.length, 3);
   const timelines = new Map([["chat:one", [1]], ["chat:two", [2]]]);
-  await profiles.clear("chat:one", timelines, new Map(), true);
+  await profiles.clear("chat:one", key => timelines.delete(key), new Map(), true);
   assert.deepEqual(first.cleared, ["storage", "cache"]);
   assert.deepEqual(second.cleared, []);
   assert.deepEqual(main.cleared, []);
@@ -132,6 +132,29 @@ test("tab scopes share a profile only with their own runs or by explicit choice"
   profiles.end("run:a");
   assert.throws(() => profiles.session("run:a"), /closed/);
   profiles.dispose(() => {});
+});
+
+test("switching back during a profile write keeps new visits visible and never restores a cleared list", async () => {
+  const store = createVisitStore({ path: join(root, "queued.json") });
+  const first = "https://one.example/", second = "https://two.example/", last = "https://three.example/";
+  const urls = () => store.list().map(item => item.url);
+  store.record({ url: first });
+  const earlier = store.flush();
+  assert.deepEqual(urls(), [first]);
+  store.record({ url: second });
+  const later = store.flush();
+  store.retitle(second, "Updated title");
+  assert.deepEqual(urls(), [second, first]);
+  assert.equal(store.list()[0].title, "Updated title");
+  await earlier;
+  assert.deepEqual(urls(), [second, first]);
+  const cleared = store.clear();
+  assert.deepEqual(urls(), []);
+  store.record({ url: last });
+  const saved = store.flush();
+  assert.deepEqual(urls(), [last]);
+  await Promise.all([later, cleared, saved]);
+  assert.deepEqual(urls(), [last]);
 });
 
 const stand = await standInBrowser();
@@ -149,6 +172,15 @@ test("a bot's history is scoped, stays on reopen and never includes the pages of
   try {
     await open("a", "https://office.example/one");
     await open("b", "https://office.example/two");
+    const changed = /bot in view has changed/;
+    for (const read of [() => browser.user.history({ chatId: "a" }), () => browser.user.timeline("a"),
+      () => browser.user.open("https://office.example/wrong", "a"), () => browser.user.reopen("a"),
+      () => browser.user.openBookmark("b1", "a"), () => browser.user.tabMenu("a")]) {
+      assert.throws(read, changed);
+    }
+    await assert.rejects(browser.user.clearData("a"), changed);
+    await assert.rejects(browser.user.clearHistory("a"), changed);
+    assert.equal(browser.user.state().tabs.length, 1);
     assert.deepEqual(urls(), ["https://office.example/two"]);
     await browser.run("open", { url: "https://office.example/run" }, { run: "daily", computer: computers.a });
     await stand.settle();
@@ -157,7 +189,14 @@ test("a bot's history is scoped, stays on reopen and never includes the pages of
     assert.deepEqual(urls(), ["https://office.example/one"]);
     browser.endChat("a");
     assert.deepEqual(urls(), ["https://office.example/one"]);
-    await browser.user.clearData();
+    await open("a", "https://office.example/closed");
+    browser.user.close(browser.user.state().activeTabId);
+    const clear = browser.user.clearData("a");
+    browser.showChat("b");
+    await clear;
+    assert.deepEqual(urls(), ["https://office.example/two"]);
+    browser.showChat("a");
+    assert.equal(browser.user.reopen("a"), null);
     assert.deepEqual(urls(), []);
     browser.showChat("b");
     assert.deepEqual(urls(), ["https://office.example/two"]);

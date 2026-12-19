@@ -1,7 +1,11 @@
 // window.wingman.browser: Wingman's browser (the Browser panel). Tab ids,
 // addresses and bounds are checked here and again in main; a page in the
 // browser has no bridge at all.
-import { arg, method, tab, v } from './declare.js';
+import { arg, chat, method, tab, v } from './declare.js';
+
+// The panel names the bot it was drawn for when an action has no tab id.
+// An older caller can still address the current view without that check.
+const inView = chat({ optional: true });
 
 export default [
   // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog,
@@ -12,7 +16,7 @@ export default [
   }),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   method('browser.open', 'browser:open', {
-    params: [arg('address', v.string({ max: 4096 }), { default: '' })],
+    params: [arg('address', v.string({ max: 4096 }), { default: '' }), inView],
     invalid: 'Invalid address.',
     doc: {
       table: 'browser',
@@ -86,6 +90,7 @@ export default [
   }),
   // Every tab of the chat in view as a native menu (the "+n" past the strip's room).
   method('browser.tabMenu', 'browser:tab-menu', {
+    params: [inView],
     doc: {
       table: 'browser',
       returns: 'number',
@@ -94,6 +99,7 @@ export default [
   }),
   // Opens the tab closed last again. Resolves its tab id, or null.
   method('browser.reopen', 'browser:reopen', {
+    params: [inView],
     doc: {
       table: 'browser',
       returns: 'tab id or `null`',
@@ -180,6 +186,7 @@ export default [
   }),
   // Signs out of every site in the active profile.
   method('browser.clearData', 'browser:clear-data', {
+    params: [inView],
     doc: {
       table: 'browser',
       returns: '`true`',
@@ -188,7 +195,7 @@ export default [
   }),
   // Wingman's list of visited pages, newest first: [{ url, title, at, by, here }] (#848).
   method('browser.history', 'browser:history', {
-    params: [arg('query', v.string({ max: 200 }), { default: '' }), arg('limit', v.integer({ min: 1, max: 200 }), { default: 50 })],
+    params: [arg('query', v.string({ max: 200 }), { default: '' }), arg('limit', v.integer({ min: 1, max: 200 }), { default: 50 }), inView],
     invalid: 'Invalid history request.',
     doc: {
       table: 'browser',
@@ -198,14 +205,16 @@ export default [
   }),
   // Forgets the visited pages.
   method('browser.clearHistory', 'browser:history-clear', {
+    params: [inView],
     doc: {
       table: 'browser',
       returns: '`true`',
-      notes: 'Forgets visited pages and timelines for the active profile, keeping site sign-ins.',
+      notes: 'Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay.',
     },
   }),
   // The chat in view's browsing, newest first: [{ at, kind, by, tab, url, title, open }].
   method('browser.timeline', 'browser:timeline', {
+    params: [inView],
     doc: {
       table: 'browser',
       returns: '`TimelineEntry[]`',
@@ -277,7 +286,7 @@ export default [
   // Opens a bookmark in the tab on display when that is blank, else in a new tab. Resolves the tab
   // id.
   method('browser.openBookmark', 'browser:bookmark-open', {
-    params: [arg('bookmarkId', v.string({ pattern: 'BOOKMARK_ID' }))],
+    params: [arg('bookmarkId', v.string({ pattern: 'BOOKMARK_ID' })), inView],
     invalid: 'Invalid bookmark.',
     doc: {
       table: 'browser',

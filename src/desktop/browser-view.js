@@ -143,7 +143,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   let panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
   // The chat the window shows (decided in the main process); null: none yet.
   let chatInView = null;
-  const viewScope = () => scopeKey({ chat: chatInView });
+  // A request from the panel can arrive after another bot took its place.
+  // The id only confirms the selection. It cannot address an off-screen bot.
+  function viewScope(chatId = chatInView) {
+    if (chatId !== chatInView) throw new Error("The bot in view has changed. Try again.");
+    return scopeKey({ chat: chatInView });
+  }
   const activeIn = (scope) => activeTabs.get(scope) ?? null;
   // The window closed while chats keep working: nobody can see or hear a page.
   let windowless = false;
@@ -1049,8 +1054,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // The native list of every tab of the chat in view, for the tabs the strip
   // has no room for ("+3"); choosing one shows it. The shown tab is checked.
-  function tabMenu() {
-    const scope = viewScope();
+  function tabMenu(chatId) {
+    const scope = viewScope(chatId);
     const active = activeIn(scope);
     const template = tabsIn(scope).map((tab) => {
       const { title, url } = tabView(tab);
@@ -1095,6 +1100,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // --- The user's side (the Browser panel, over IPC) ------------------------
 
+  function forgetHistory(scope) {
+    timelines.delete(scope);
+    for (let i = closedTabs.length - 1; i >= 0; i--) if (closedTabs[i].scope === scope) closedTabs.splice(i, 1);
+  }
+
   // A tab of the chat in view, the only ones the panel shows: the renderer
   // cannot act on another chat's tab by its id. wake: an unloaded tab loads.
   function userTab(id, { wake: load = true } = {}) {
@@ -1106,11 +1116,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   const user = {
     state: view,
-    open(address) {
+    open(address, chatId) {
       const url = address === undefined || address === "" ? BLANK : addressToUrl(address);
       if (!url) throw new Error("Enter a web address.");
       // A tab the user opens belongs to the chat in view (owner decision 8 b).
-      const tab = createTab({ scope: viewScope(), opening: url !== BLANK });
+      const tab = createTab({ scope: viewScope(chatId), opening: url !== BLANK });
       if (url !== BLANK) void loadWhenReady(tab, url);
       return tab.id;
     },
@@ -1140,7 +1150,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return historyMenu(userTab(id), direction);
     },
     // Every tab of the chat in view, as a native menu.
-    tabMenu: () => tabMenu(),
+    tabMenu,
     // Finds text in the page: a new search, or the next (or previous) match.
     // Chromium reports the matches with a browser-find event.
     find(id, text, { forward = true, next = false } = {}) {
@@ -1151,8 +1161,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     stopFind(id) { userTab(id).view.webContents.stopFindInPage("keepSelection"); return true; },
     // Opens the tab closed last again. Resolves its tab id, or null when none is left.
     // Only a tab of the chat in view: another chat's closed tabs are its own.
-    reopen() {
-      const index = closedTabs.findLastIndex((closed) => closed.scope === viewScope());
+    reopen(chatId) {
+      const scope = viewScope(chatId);
+      const index = closedTabs.findLastIndex((closed) => closed.scope === scope);
       if (index < 0) return null;
       const id = user.open(closedTabs[index].url);
       closedTabs.splice(index, 1);
@@ -1228,27 +1239,27 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Wingman's list of visited pages, newest first, with every word of
     // query: [{ url, title, at, by, here }] (here: in the chat in view). For
     // the Library and the address bar only; the model is never given it.
-    history({ query = "", limit = MAX_LISTED_VISITS } = {}) {
+    history({ query = "", limit = MAX_LISTED_VISITS, chatId } = {}) {
       if (typeof query !== "string" || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid history request.");
-      return profiles.history(viewScope()).list({ query, limit, chat: chatInView ?? "" });
+      return profiles.history(viewScope(chatId)).list({ query, limit, chat: chatInView ?? "" });
     },
     // Forgets the visited pages (the list and the chats' timelines), and nothing else.
-    async clearHistory() {
-      await profiles.clear(viewScope(), timelines, tabs, false);
+    async clearHistory(chatId) {
+      await profiles.clear(viewScope(chatId), forgetHistory, tabs, false);
       recordDiagnostic("browser_history_cleared");
       return true;
     },
     // The chat in view's browsing, newest first: [{ at, kind ("visited" or
     // "closed"), by ("user", "agent"), tab, url, title, open
     // (the tab is still open) }].
-    timeline() {
-      const scope = viewScope();
+    timeline(chatId) {
+      const scope = viewScope(chatId);
       return (timelines.get(scope) ?? []).map((entry) => ({ ...entry, open: tabs.get(entry.tab)?.scope === scope && present(tabs.get(entry.tab)) })).reverse();
     },
     // Signs out of every site: cookies, site storage and cache; and forgets
     // Wingman's list of visited pages.
-    async clearData() {
-      await profiles.clear(viewScope(), timelines, tabs, true);
+    async clearData(chatId) {
+      await profiles.clear(viewScope(chatId), forgetHistory, tabs, true);
       return true;
     },
     showDownload(id) {
@@ -1305,10 +1316,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     removeBookmark: async (id) => Boolean(await removeBookmark(id, "user")),
     // Opens a bookmark: in the shown tab while it is a blank one of the
     // user's, else in a new tab. Resolves the tab id.
-    openBookmark(id) {
+    openBookmark(id, chatId) {
+      const scope = viewScope(chatId);
       const bookmark = bookmarks.get(id);
       if (!bookmark) throw new Error("That bookmark is no longer saved.");
-      const shown = tabs.get(activeIn(viewScope()));
+      const shown = tabs.get(activeIn(scope));
       const blank = shown && shown.owner === "user" && !shown.unloaded && !shown.view.webContents.isDestroyed() && [BLANK, ""].includes(shown.view.webContents.getURL());
       if (!blank) return user.open(bookmark.url);
       user.navigate(shown.id, bookmark.url);
@@ -1788,9 +1800,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (typeof chatId !== "string" || !chatId || disposed) return;
       const scope = scopeKey({ chat: chatId });
       for (const tab of [...tabs.values()]) if (tab.scope === scope && present(tab)) closeTab(tab.id, { remember: false });
-      for (let index = closedTabs.length - 1; index >= 0; index--) if (closedTabs[index].scope === scope) closedTabs.splice(index, 1);
       activeTabs.delete(scope);
-      timelines.delete(scope);
+      forgetHistory(scope);
       // A Done chat can reopen with its downloads. Switching the browser
       // profile reuses the chat id, so remove the old list as well as its tabs.
       if (closed) { stopDownloads(scope); profiles.end(scope); publish(); }

@@ -314,20 +314,23 @@ The control draws directly into a native child of the app window.
 Wingman's own browser (`src/desktop/browser-view.js`). Its tabs are native views
 owned by the main process; the renderer draws the panel around the shown tab
 and tells main where the page area is. A page in the browser has no preload
-and cannot call any of this.
+and cannot call any of this. Operations that do not name a tab take the
+panel's `chatId` when they open a page, read history or clear browsing
+data. Main rejects a stale id after a bot switch. An id can never select
+a different bot's browser.
 
 <!-- BEGIN GENERATED ipc browser: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
-| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
+| `open(address = '', chatId?)` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
 | `reloadFresh(tabId)` | `true` | Reloads without the browser's cache (Shift with Reload, Ctrl+Shift+R or Shift+F5 in a page). |
 | `zoom(tabId, direction)` | percent | Zooms the page `'in'`, `'out'` or `'reset'` (to 100 %), in the steps other browsers use (25 % to 500 %). Chromium keeps the level per site in the browser's profile while Wingman runs, so every tab of that site follows; it is not kept after Wingman quits. Ctrl+= / Ctrl+- / Ctrl+0 (and Ctrl with the mouse wheel) in a page zoom the page, not Wingman's text. |
 | `historyMenu(tabId, direction)` | number | Opens a native menu of the tab's pages before (`'back'`) or after (`'forward'`) the shown one, nearest first, at most 15; choosing one goes there. Resolves how many it lists (`0`: no menu opened). |
-| `tabMenu()` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. The panel opens it on a right-click of "+n" (a click opens the Library). |
-| `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
+| `tabMenu(chatId?)` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. The panel opens it on a right-click of "+n" (a click opens the Library). |
+| `reopen(chatId?)` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
 | `find(tabId, text, forward = true, next = false)` | `true` | Find in page (at most 200 characters, case ignored). `next` moves to the next (`forward`) or previous match of the same text; otherwise a new search starts. Matches arrive as `browser-find` events. |
 | `stopFind(tabId)` | `true` | Ends find in page, keeping the match selected. |
 | `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
@@ -336,10 +339,10 @@ and cannot call any of this.
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
 | `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
-| `clearData()` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
-| `history(query = '', limit = 50)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
-| `clearHistory()` | `true` | Forgets visited pages and timelines for the active profile, keeping site sign-ins. |
-| `timeline()` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
+| `clearData(chatId?)` | `true` | Clears the selected browser profile's site data, cache, history and timelines, then reloads its tabs. Other profiles are unaffected. |
+| `history(query = '', limit = 50, chatId?)` | `Visit[]` | Pages visited in the active browser profile (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json` for the shared profile or `visits.json` beside a bot's profile), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
+| `clearHistory(chatId?)` | `true` | Forgets visited pages and timelines for the active profile, including recently closed tabs. Site sign-ins stay. |
+| `timeline(chatId?)` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
 | `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.wingman/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
@@ -347,7 +350,7 @@ and cannot call any of this.
 | `updateBookmark(bookmarkId, fields)` | `Bookmark` | The star's editor: `fields` is `{ title?, note?, folder? }`, plain text of at most 200, 300 and 60 characters; one left out stays as it was, an empty title becomes the site's host, an empty folder is none. |
 | `importBookmarks()` | `{ added, existing, unusable, over_limit }` or `null` | Opens main's file window for an exported bookmarks file (HTML, the format every browser exports; at most 10 MB) and adds its links: address without user name or password, web addresses only, title and folder; nothing else in the file is kept. Addresses already saved are skipped (`existing`), as are other schemes (`unusable`) and those past 500 bookmarks (`over_limit`). `null` when the user chose no file. The path never reaches the renderer. |
 | `removeBookmark(bookmarkId)` | boolean | `false` when that bookmark is no longer saved. |
-| `openBookmark(bookmarkId)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
+| `openBookmark(bookmarkId, chatId?)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
 <!-- END GENERATED ipc -->
 
 ```
@@ -1019,7 +1022,7 @@ in main.
 | `preferences()` | `preferences:get` | none | |
 | `setPreferences(changes)` | `preferences:set` | `changes`: an object | Invalid preferences. |
 | `browser.state()` | `browser:state` | none | |
-| `browser.open(address = '')` | `browser:open` | `address`: text of at most 4096 characters (default `''`) | Invalid address. |
+| `browser.open(address = '', chatId?)` | `browser:open` | `address`: text of at most 4096 characters (default `''`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid address. |
 | `browser.navigate(tabId, address)` | `browser:navigate` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `address`: text of at most 4096 characters | Invalid address. |
 | `browser.back(tabId)` | `browser:back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.forward(tabId)` | `browser:forward` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
@@ -1030,8 +1033,8 @@ in main.
 | `browser.reloadFresh(tabId)` | `browser:reload-fresh` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.zoom(tabId, direction)` | `browser:zoom` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'in'`, `'out'` or `'reset'` | Invalid page zoom. |
 | `browser.historyMenu(tabId, direction)` | `browser:history-menu` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `direction`: `'back'` or `'forward'` | Invalid history direction. |
-| `browser.tabMenu()` | `browser:tab-menu` | none | |
-| `browser.reopen()` | `browser:reopen` | none | |
+| `browser.tabMenu(chatId?)` | `browser:tab-menu` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.reopen(chatId?)` | `browser:reopen` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
 | `browser.find(tabId, text, forward = true, next = false)` | `browser:find` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `text`: text of 1 to 200 characters; `forward`: a boolean (default `true`); `next`: a boolean (default `false`) | Invalid find. |
 | `browser.stopFind(tabId)` | `browser:find-stop` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.setBounds(bounds)` | `browser:bounds` | `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid browser bounds. |
@@ -1040,10 +1043,10 @@ in main.
 | `browser.handoff(tabId, done)` | `browser:handoff` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `done`: a boolean | Invalid hand-off answer. |
 | `browser.takeOver(tabId)` | `browser:take-over` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`) | |
 | `browser.handBack(tabId, note = '')` | `browser:hand-back` | `tabId`: a tab id (`/^t[1-9][0-9]{0,5}$/`); `note`: text of at most 500 characters (default `''`) | Invalid note. |
-| `browser.clearData()` | `browser:clear-data` | none | |
-| `browser.history(query = '', limit = 50)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`) | Invalid history request. |
-| `browser.clearHistory()` | `browser:history-clear` | none | |
-| `browser.timeline()` | `browser:timeline` | none | |
+| `browser.clearData(chatId?)` | `browser:clear-data` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.history(query = '', limit = 50, chatId?)` | `browser:history` | `query`: text of at most 200 characters (default `''`); `limit`: a safe integer, from 1 to 200 (default `50`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid history request. |
+| `browser.clearHistory(chatId?)` | `browser:history-clear` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
+| `browser.timeline(chatId?)` | `browser:timeline` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | |
 | `browser.showDownload(downloadId)` | `browser:show-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
 | `browser.cancelDownload(downloadId)` | `browser:cancel-download` | `downloadId`: a download id (`/^d[1-9][0-9]{0,8}$/`) | Invalid download. |
 | `browser.bookmarks()` | `browser:bookmarks` | none | |
@@ -1051,7 +1054,7 @@ in main.
 | `browser.updateBookmark(bookmarkId, fields)` | `browser:bookmark-update` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `fields`: `{ title?, note?, folder? }`: text of at most 200, 300, 60 characters | Invalid bookmark change. |
 | `browser.importBookmarks()` | `browser:bookmark-import` | none | |
 | `browser.removeBookmark(bookmarkId)` | `browser:bookmark-remove` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
-| `browser.openBookmark(bookmarkId)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`) | Invalid bookmark. |
+| `browser.openBookmark(bookmarkId, chatId?)` | `browser:bookmark-open` | `bookmarkId`: a bookmark id (`/^b[1-9][0-9]{0,8}$/`); `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) (optional) | Invalid bookmark. |
 | `rdp.hosts(chatId)` | `rdp:hosts` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`) | |
 | `rdp.connect(chatId, address, port)` | `rdp:connect` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `address`: text of 1 to 253 characters; `port`: a safe integer, from 1 to 65535 | Invalid remote desktop target. |
 | `rdp.setBounds(chatId, session, bounds)` | `rdp:bounds` | `chatId`: a chat id (`/^chat-[0-9a-f]{12}$/`); `session`: a safe integer, at least 1; `bounds`: `{ x, y, width, height }` (whole numbers from 0 to 20000) or `null` | Invalid remote desktop bounds. |

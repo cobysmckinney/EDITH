@@ -935,7 +935,7 @@ function installBrowserHandlers() {
     return text;
   };
   handle('browser:state', () => browser.user.state());
-  handle('browser:open', (text = '') => browser.user.open(address(text)));
+  handle('browser:open', (text = '', chatId) => browser.user.open(address(text), chatId));
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
   handle('browser:reload-fresh', id => browser.user.reloadFresh(tab(id)));
@@ -949,7 +949,7 @@ function installBrowserHandlers() {
     if (direction !== 'back' && direction !== 'forward') throw new Error('Invalid history direction.');
     return browser.user.historyMenu(tab(id), direction);
   });
-  handle('browser:tab-menu', () => browser.user.tabMenu());
+  handle('browser:tab-menu', chatId => browser.user.tabMenu(chatId));
   handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
   // Find in page: a new search, or the next (forward) or previous match.
   handle('browser:find', (id, text, forward = true, next = false) => {
@@ -957,7 +957,7 @@ function installBrowserHandlers() {
     return browser.user.find(tab(id), text, { forward, next });
   });
   handle('browser:find-stop', id => browser.user.stopFind(tab(id)));
-  handle('browser:reopen', () => browser.user.reopen());
+  handle('browser:reopen', chatId => browser.user.reopen(chatId));
   // The user's answer to a page's alert, confirm or prompt.
   handle('browser:dialog', (id, accept, text = null) => {
     if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');
@@ -982,13 +982,13 @@ function installBrowserHandlers() {
   });
   // Wingman's own list of visited pages and the chat's timeline (#848): for
   // the Library and the address bar's suggestions.
-  handle('browser:history', (query = '', limit = 50) => {
+  handle('browser:history', (query = '', limit = 50, chatId) => {
     if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
-    return browser.user.history({ query, limit });
+    return browser.user.history({ query, limit, chatId });
   });
-  handle('browser:history-clear', () => browser.user.clearHistory());
-  handle('browser:timeline', () => browser.user.timeline());
-  handle('browser:clear-data', () => browser.user.clearData());
+  handle('browser:history-clear', chatId => browser.user.clearHistory(chatId));
+  handle('browser:timeline', chatId => browser.user.timeline(chatId));
+  handle('browser:clear-data', chatId => browser.user.clearData(chatId));
   const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
     return id;
@@ -1011,7 +1011,7 @@ function installBrowserHandlers() {
   handle('browser:bookmarks', () => browser.user.bookmarks());
   handle('browser:bookmark-add', id => browser.user.addBookmark(tab(id)));
   handle('browser:bookmark-remove', id => browser.user.removeBookmark(bookmark(id)));
-  handle('browser:bookmark-open', id => browser.user.openBookmark(bookmark(id)));
+  handle('browser:bookmark-open', (id, chatId) => browser.user.openBookmark(bookmark(id), chatId));
   // The star's editor: a new title, note or folder (plain text, each optional).
   handle('browser:bookmark-update', (id, fields) => browser.user.updateBookmark(bookmark(id), bookmarkFields(fields)));
   // Import from an exported bookmarks file the user chooses in main's file

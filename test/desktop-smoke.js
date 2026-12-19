@@ -512,10 +512,17 @@ try {
     assert.equal(await js(directory), bot.workspace);
     assert.ok(bot.workspace.startsWith(join(fixture, 'Wingman', 'Bots')));
     const separate = await visit('specialist');
+    const previous = JSON.stringify((await browserState()).chatId);
     await clickBot('#bots-list [data-bot-id=main] .chat-open');
     await until("document.getElementById('input')?.value !== 'Keep this draft with this bot'");
     const main = await visit('wingman');
     assert.notEqual(main.session, separate.session);
+    // Even a delayed command from the retired panel must not reach this profile.
+    for (const request of [`clearData(${previous})`, `clearHistory(${previous})`, `history('', 20, ${previous})`, `open('', ${previous})`]) {
+      const error = await js(`window.wingman.browser.${request}.then(() => '', error => error.message)`);
+      assert.match(error, /bot in view has changed/);
+    }
+    assert.ok((await js(history)).includes(main.url));
     assert.equal((await js(history)).includes(separate.url), false);
     await js(`window.wingman.browser.close(${JSON.stringify(main.tab)})`);
     await clickBot(row);
@@ -538,7 +545,7 @@ try {
     const before = await js(history);
     await checkScheduledBrowser(id, specialist.tab, 'Scout');
     assert.deepEqual(await js(history), before, 'an unattended task does not add to the user’s history');
-    await js('window.wingman.browser.clearHistory()');
+    await js(`window.wingman.browser.clearHistory(${previous})`);
     assert.deepEqual(await js(history), []);
   }
 

@@ -241,7 +241,7 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     focusChatAfterRender();
   });
   // A link a document asked to open goes to Wingman's browser.
-  const openLink = useStableCallback(url => { api.browser.open(url).then(showBrowser, report); });
+  const openLink = useStableCallback(url => { api.browser.open(url, storeRef.current.selectedChatId).then(showBrowser, report); });
 
   return {
     page, place, collapsed, compact, setCompact, sidebarOverlay: narrow && !collapsed, solo, panel, panelShown, browserShown, filesShown, artifact, canSplit,
