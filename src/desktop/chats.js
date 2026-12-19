@@ -959,16 +959,6 @@ export function createChatManager(options) {
     return true;
   }
 
-  // The chat's approval mode: ask, auto or plan (src/agent/modes.js). Allowed
-  // while the chat works, so a running task can switch to auto.
-  function setMode(chatId, mode) {
-    const chat = get(chatId);
-    if (!["ask", "auto", "plan"].includes(mode)) throw new Error("Invalid mode.");
-    const problem = chat.agent.setApprovalMode(mode);
-    if (problem) throw new Error(problem);
-    return chat.agent.approvalMode;
-  }
-
   // The folder the chat works in: an existing folder's full path, or null for
   // the default workspace (src/agent/directory.js). The chat must be idle.
   // Returns the folder now in use, or null.
@@ -1375,7 +1365,7 @@ export function createChatManager(options) {
     quitting = true;
     // Files attached to a message never sent: staging lives only in this process.
     for (const chat of chats.values()) discardStagedAttachments(chat.staged);
-    await bounded(Promise.all([...chats.values()].map((chat) => chat.agent.quit())), timeoutMs);
+    return bounded(Promise.all([...chats.values()].map((chat) => chat.agent.quit())).then(() => true), timeoutMs);
   }
 
   function debugState() {
@@ -1400,7 +1390,7 @@ export function createChatManager(options) {
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
     pickAttachments, submitDraft,
-    list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
+    list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, computerChange, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,

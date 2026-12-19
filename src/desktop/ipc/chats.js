@@ -79,13 +79,6 @@ export default [
     returns: '`visible`',
     notes: '"Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat\'s `reasoning-visible` event reports it.',
   }),
-  // The chat's approval mode: 'ask', 'auto' or 'plan'.
-  chats('setMode', 'chats:set-mode', {
-    params: [chat(), arg('mode', v.oneOf('ask', 'auto', 'plan'))],
-    invalid: 'Invalid mode.',
-    returns: '`mode`',
-    notes: 'The chat\'s approval mode: `\'ask\'`, `\'auto\'` or `\'plan\'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`.',
-  }),
   // The folder the chat works in. The main process shows the folder dialog; no path is ever sent
   // from here. Both resolve the folder now in use (null: the default workspace).
   chats('pickDirectory', 'chats:pick-directory', {

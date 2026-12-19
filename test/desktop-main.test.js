@@ -68,6 +68,21 @@ async function started(listPath, options) {
   return { manager, events, first };
 }
 
+test("a restart can distinguish a clean exit from failed or timed-out chat shutdown", async () => {
+  const { manager, first } = await started(setup().listPath);
+  const agent = manager.get(first).agent;
+  const original = agent.quit;
+  try {
+    agent.quit = async () => { throw new Error("chat failed to quit"); };
+    assert.equal(await manager.quitAll(), undefined);
+    agent.quit = () => new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(await manager.quitAll({ timeoutMs: 1 }), undefined);
+  } finally {
+    agent.quit = original;
+  }
+  assert.equal(await manager.quitAll({ timeoutMs: 2_000 }), true);
+});
+
 test("closing the window before the renderer is ready leaves the saved chat list as it was (#102)", async () => {
   for (const leave of ["quitAll", "drain"]) {
     const { listPath } = setup();
